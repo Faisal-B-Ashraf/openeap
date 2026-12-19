@@ -1,0 +1,377 @@
+"""Assemble the draft EAP (FEMA P-64 basic elements) as Markdown and DOCX.
+
+Section order follows FEMA P-64 (2013) basic EAP elements:
+  1 Notification flowcharts
+  2 Statement of purpose
+  3 Project description
+  4 Response process (Step 1 detection, evaluation and emergency level determination;
+    Step 2 notification and communication; Step 3 emergency actions; Step 4 termination and follow-up)
+  5 Roles and responsibilities
+  6 Preparedness
+  7 Inundation maps
+  8 Appendices (breach analysis, validation gate report and sign-offs, revision record, distribution, logs)
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from .. import DISCLAIMER, __version__
+from ..gates import GateReport, Status
+from . import flowchart, maps
+from .provenance import PHONE_RE, untraced_numbers
+
+Block = tuple  # ("p", text) | ("h3", text) | ("table", headers, rows) | ("img", path, caption) | ("bullets", [..])
+
+SECTIONS = [
+    ("flowcharts", "1. Notification Flowcharts"),
+    ("purpose", "2. Statement of Purpose"),
+    ("project", "3. Project Description"),
+    ("response", "4. Response Process"),
+    ("responsibilities", "5. Roles and Responsibilities"),
+    ("preparedness", "6. Preparedness"),
+    ("maps", "7. Inundation Maps"),
+    ("appendices", "8. Appendices"),
+]
+
+PLACEHOLDER_PHONE = re.compile(r"555-01\d\d")
+
+
+def _fmt(v: Any, nd: int = 0) -> str:
+    if v is None:
+        return "TBD"
+    if isinstance(v, (int, float)):
+        return f"{v:,.{nd}f}"
+    return str(v)
+
+
+def default_sections(run) -> dict[str, list[Block]]:
+    p, d, rec = run.project, run.project.dam, run.record
+    g = rec.get
+    out: dict[str, list[Block]] = {}
+    figs = run.outdir / "figures"
+    figs.mkdir(exist_ok=True)
+
+    # 1 flowcharts
+    blocks: list[Block] = [("p", "Use the chart for the emergency level determined in Section 4, Step 1. "
+                                 "Call in the order shown. If you cannot reach a contact, move to the next and keep calling.")]
+    for lvl in (3, 2, 1):
+        fp = flowchart.draw(p.contacts, lvl, figs / f"flowchart_level{lvl}.png", d.name)
+        blocks.append(("img", fp, flowchart.LEVEL_TITLES[lvl]))
+    out["flowcharts"] = blocks
+
+    # 2 purpose
+    out["purpose"] = [("p",
+        f"This Emergency Action Plan (EAP) defines the responsibilities and procedures for identifying a potential "
+        f"emergency at {d.name}, notifying emergency management authorities and the public, and reducing loss of life "
+        f"and property damage downstream. It covers conditions ranging from unusual events that need monitoring to an "
+        f"imminent or ongoing dam failure. The EAP follows FEMA P-64, Federal Guidelines for Dam Safety: Emergency Action "
+        f"Planning for Dams (2013), and inundation mapping follows FEMA P-946 (2013).")]
+
+    # 3 project description
+    rows = [
+        ["Dam name", d.name], ["NID ID", d.nid_id or "TBD"], ["Owner", d.owner or "TBD"],
+        ["Location", f"{d.county or ''} County, {d.state or ''} ({d.latitude:.4f}, {d.longitude:.4f})"],
+        ["Stream", d.river or "TBD"], ["Year completed", d.year_completed or "TBD"],
+        ["Dam type", d.dam_type.replace("_", " ")], ["Hazard potential classification", d.hazard_class.value],
+        ["Dam height", f"{_fmt(d.height_ft)} ft"], ["Crest length", f"{_fmt(d.crest_length_ft)} ft"],
+        ["Crest elevation (project datum)", f"{_fmt(d.crest, 1)} ft"],
+        ["Normal pool elevation (project datum)", f"{_fmt(d.normal_pool_elev_ft, 1)} ft"],
+        ["Normal storage", f"{_fmt(d.normal_storage_acft)} ac-ft"], ["Storage at top of dam", f"{_fmt(d.max_storage_acft)} ac-ft"],
+        ["Surface area at normal pool", f"{_fmt(d.surface_area_acres)} acres"],
+        ["Drainage area", f"{_fmt(d.drainage_area_sqmi, 1)} sq mi"],
+    ]
+    for o in d.outlets:
+        rows.append([f"Outlet: {o.name}", f"crest {o.crest_elev_ft:.1f} ft, length {o.length_ft:.0f} ft"])
+    ds_rows = [[s.name, s.kind, _fmt(s.river_mile, 2)] for s in p.downstream]
+    out["project"] = [
+        ("p", f"{d.name} is a {d.hazard_class.value.lower()} hazard {d.dam_type.replace('_', ' ')} dam on {d.river or 'an unnamed stream'}."),
+        ("table", ["Item", "Value"], rows),
+        ("h3", "Downstream area"),
+        ("p", "Locations used to report flood-wave arrival times and depths (Section 7):"),
+        ("table", ["Location", "Type", "River mile below dam"], ds_rows or [["None listed", "", ""]]),
+    ]
+
+    # 4 response process
+    crest = d.crest
+    sp = min((o.crest_elev_ft for o in d.outlets), default=None)
+    level_rows = [
+        ["Reservoir level / spillway flow",
+         f"Flow in the emergency spillway (pool above {_fmt(sp, 1)} ft)" if sp is not None else "Unusually high pool",
+         f"Pool within 1 ft of the dam crest ({_fmt(crest - 1, 1)} ft) and rising",
+         f"Water flowing over the dam crest ({_fmt(crest, 1)} ft)"],
+        ["Seepage", "New seepage area or increased clear seepage", "Seepage carrying soil particles, or increasing rapidly",
+         "Rapidly increasing muddy flow, boils, or a whirlpool in the reservoir"],
+        ["Sinkholes", "Sinkhole observed on or near the dam", "Sinkhole growing, or with seepage", "Rapidly enlarging sinkhole"],
+        ["Cracking / movement", "New cracks in the embankment", "Cracks with seepage, or slope slide/slump",
+         "Slide or settlement reducing freeboard; crest breached"],
+        ["Earthquake", "Felt earthquake, no visible damage", "Damage observed (cracks, seepage)", "Major damage with uncontrolled release"],
+        ["Security threat", "Verified threat", "Damage from sabotage or vandalism", "Damage threatening dam integrity"],
+    ]
+    breach_rows = []
+    for sid in ("sunny_day", "sdf"):
+        if g(f"breach.{sid}.label"):
+            breach_rows.append([g(f"breach.{sid}.label"), _fmt(g(f"breach.{sid}.peak_outflow_cfs")) + " cfs",
+                                _fmt(g(f"breach.{sid}.selected_tf_hr"), 2) + " hr"])
+    out["response"] = [
+        ("h3", "Step 1: Incident detection, evaluation and emergency level determination"),
+        ("p", "An unusual condition may be detected by the owner's staff, by the public, or by instruments. The dam "
+              "owner evaluates the condition and assigns an emergency level using the table below. When in doubt, "
+              "assign the higher level."),
+        ("table", ["Condition", "Level 1 (non-failure)", "Level 2 (potential failure)", "Level 3 (imminent failure)"], level_rows),
+        ("h3", "Step 2: Notification and communication"),
+        ("p", "Make notifications in the order shown on the flowchart for the assigned level (Section 1). For Level 3, "
+              "call 911 first. Record every call on the contact log (Appendix E). Use plain language: name the dam, the "
+              "emergency level, what was observed, and the time."),
+        ("h3", "Step 3: Emergency actions"),
+        ("p", "Emergency management authorities decide on warnings and evacuation. The dam owner takes actions to "
+              "reduce the threat where it is safe to do so: lower the pool through the outlet, place sandbags or riprap "
+              "at a seepage exit, and keep observers at the dam. Expected peak breach outflows and failure times used "
+              "for planning are:"),
+        ("table", ["Scenario", "Peak breach outflow (screening)", "Breach formation time"], breach_rows or [["TBD", "", ""]]),
+        ("h3", "Step 4: Termination and follow-up"),
+        ("p", "Emergency management authorities terminate the emergency response. The dam owner terminates EAP "
+              "operations at the dam, documents the event, and arranges an inspection by a qualified engineer before "
+              "returning the reservoir to normal operation. Review and update this EAP after every activation."),
+    ]
+
+    # 5 responsibilities
+    out["responsibilities"] = [
+        ("p", "General responsibilities under this EAP:"),
+        ("table", ["Role", "Organization", "Responsibility"], [
+            [c.role, c.organization,
+             "Detect and evaluate conditions, declare the emergency level, notify per flowchart, take actions at the dam"
+             if i == 0 else "Receive notification, warn and evacuate the public, coordinate response"
+             if "911" in c.role or "Emergency" in c.role else "Receive notification and act per agency procedures"]
+            for i, c in enumerate(p.contacts)] or [["TBD", "", ""]]),
+    ]
+
+    # 6 preparedness
+    out["preparedness"] = [("bullets", [
+        "Inspect the dam on a routine schedule and after heavy rain or earthquakes.",
+        "Keep a supply of sandbags, riprap, and lighting available, with their locations listed in Appendix D.",
+        "Verify all contact names and phone numbers at least once a year and update the flowcharts.",
+        "Hold an EAP exercise (tabletop or functional) with emergency management authorities on the schedule required by the regulator.",
+        "Distribute revised EAPs to every holder on the distribution list (Appendix D).",
+    ])]
+
+    # 7 maps
+    R = run.cache.get("ras")
+    blocks = [("p", "Inundation maps show the area expected to flood for each failure scenario, from engineer-supplied "
+                    "HEC-RAS results. Arrival times are measured from the start of breach formation.")]
+    for sid in ("sunny_day", "sdf"):
+        label = g(f"breach.{sid}.label", sid)
+        gj = R.inundation.get(sid) if R else None
+        sres = {r["structure"]: r for r in (R.structures if R else []) if r["scenario"] == sid}
+        fp = maps.draw(p, sid, label, gj, figs / f"inundation_{sid}.png", bool(R and R.meta.get("synthetic")), sres)
+        blocks.append(("img", fp, f"Inundation map: {label}"))
+        if sres:
+            blocks.append(("table", ["Location", "River mile", "Max depth (ft)", "Arrival (hr)", "Peak (hr)"],
+                           [[k, _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), _fmt(v.get("arrival_hr"), 2),
+                             _fmt(v.get("peak_hr"), 2)] for k, v in sres.items()]))
+    out["maps"] = blocks
+
+    # 8 appendices
+    bt = []
+    for sid in ("sunny_day", "sdf"):
+        if not g(f"breach.{sid}.selected_method"):
+            continue
+        bt.append([g(f"breach.{sid}.label"), g(f"breach.{sid}.selected_method"), _fmt(g(f"breach.{sid}.hw_ft"), 1),
+                   _fmt(g(f"breach.{sid}.vw_acft")), _fmt(g(f"breach.{sid}.selected_bavg_ft")),
+                   _fmt(g(f"breach.{sid}.selected_tf_hr"), 2), _fmt(g(f"breach.{sid}.peak_outflow_cfs"))])
+    hyd = [["Spillway design flood", g("sdf.requirement")], ["Design storm", g("sdf.storm")],
+           ["Peak inflow", _fmt(g("sdf.peak_inflow_cfs")) + " cfs"], ["Peak outflow", _fmt(g("sdf.peak_outflow_cfs")) + " cfs"],
+           ["Peak pool", _fmt(g("sdf.peak_pool_elev_ft"), 2) + " ft"], ["Overtopping depth", _fmt(g("sdf.overtopping_depth_ft"), 2) + " ft"]]
+    gate_rows = []
+    for st, rep in run.reports.items():
+        for c in rep.checks:
+            so = run.signoffs.get(c.id)
+            gate_rows.append([c.id, c.status.value, c.message[:160],
+                              f"{so['decision']} by {so['engineer']} {so['at'][:10]}" if so else ""])
+    out["appendices"] = [
+        ("h3", "Appendix A: Hydrologic and breach analysis summary"),
+        ("table", ["Item", "Value"], hyd),
+        ("table", ["Scenario", "Method", "hw (ft)", "Vw (ac-ft)", "Avg width (ft)", "tf (hr)", "Peak (cfs)"], bt or [["TBD"] * 7]),
+        ("p", "Full inputs, intermediate values and references are in calc_record.json."),
+        ("h3", "Appendix B: Validation gate report and engineer sign-offs"),
+        ("table", ["Check", "Status", "Finding", "Sign-off"], gate_rows),
+        ("h3", "Appendix C: Revision record"),
+        ("table", ["Revision", "Date", "Description", "By"], [["0", date.today().isoformat(), f"Initial draft (OpenEAP {__version__})", p.project.prepared_by]]),
+        ("h3", "Appendix D: Distribution list and resources"),
+        ("table", ["Holder", "Organization", "Copies"], [[c.role, c.organization, "1"] for c in p.contacts]),
+        ("h3", "Appendix E: Contact log"),
+        ("table", ["Date/time", "Person contacted", "Organization", "Message", "Called by"], [["", "", "", "", ""]] * 6),
+    ]
+    return out
+
+
+def _all_known_numbers(run) -> list[float]:
+    nums = run.record.numbers()
+    pj = run.project.model_dump(mode="json")
+
+    def walk(x):
+        if isinstance(x, bool):
+            return
+        if isinstance(x, (int, float)):
+            nums.append(float(x))
+        elif isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(pj)
+    return nums
+
+
+def apply_narrative(run, sections: dict[str, list[Block]], narrative: dict[str, str], rep: GateReport) -> None:
+    known = _all_known_numbers(run)
+    for sid, text in narrative.items():
+        if sid not in sections:
+            rep.add(f"eap.narrative.{sid}", "eap", Status.FAIL, f"Narrative given for unknown section '{sid}'.")
+            continue
+        bad = untraced_numbers(text, known)
+        if bad:
+            rep.add(f"eap.provenance.{sid}", "eap", Status.FAIL,
+                    f"Section '{sid}' narrative contains numbers not found in the calculation record or inputs: "
+                    + ", ".join(sorted(set(bad))) + ". Remove them or add the value to the record with its source.",
+                    value=";".join(sorted(set(bad))))
+            continue
+        rep.add(f"eap.provenance.{sid}", "eap", Status.PASS, f"Every number in the '{sid}' narrative traces to the record.")
+        paras = [("p", t.strip()) for t in re.split(r"\n\s*\n", text) if t.strip()]
+        # replace the leading paragraphs, keep tables, figures and sub-headings
+        blocks = sections[sid]
+        i = 0
+        while i < len(blocks) and blocks[i][0] == "p":
+            i += 1
+        sections[sid] = paras + blocks[i:]
+
+
+def check_contacts(run, rep: GateReport) -> None:
+    cs = run.project.contacts
+    if not cs:
+        rep.add("eap.contacts", "eap", Status.FAIL, "No contacts defined; the notification flowcharts cannot be built.")
+        return
+    for c in cs:
+        if c.phone and c.phone.strip() == "911":
+            continue
+        if not c.phone or not PHONE_RE.search(c.phone):
+            rep.add(f"eap.contact.{c.role}", "eap", Status.FAIL, f"Contact '{c.role}' ({c.organization}) has no valid phone number.")
+        elif PLACEHOLDER_PHONE.search(c.phone):
+            rep.add(f"eap.contact.{c.role}", "eap", Status.WARN,
+                    f"Contact '{c.role}' uses a placeholder number ({c.phone}). Replace before distribution.", value=c.phone)
+    roles = {c.role for c in cs}
+    for c in cs:
+        for r in c.notifies:
+            if r not in roles:
+                rep.add(f"eap.contact_link.{c.role}.{r}", "eap", Status.FAIL, f"'{c.role}' notifies unknown role '{r}'.")
+    for lvl in (1, 2, 3):
+        tiers = flowchart.tree(cs, lvl)
+        if not tiers:
+            rep.add(f"eap.flowchart.level{lvl}", "eap", Status.FAIL, f"No contacts for Emergency Level {lvl}.")
+        elif lvl == 3 and not any("911" in (c.phone or "") or "911" in c.role for c in cs if 3 in c.levels):
+            rep.add("eap.flowchart.level3_911", "eap", Status.FAIL, "The Level 3 flowchart must include 911 / emergency dispatch.")
+        else:
+            rep.add(f"eap.flowchart.level{lvl}", "eap", Status.PASS,
+                    f"Level {lvl} flowchart has {sum(len(t) for t in tiers)} contacts in {len(tiers)} tiers.")
+
+
+def write_markdown(run, sections: dict[str, list[Block]], path: Path) -> Path:
+    d = run.project.dam
+    L = [f"# Emergency Action Plan: {d.name}", "", f"**{DISCLAIMER}**", "",
+         f"NID ID {d.nid_id or 'TBD'} | Prepared by {run.project.project.prepared_by} | Draft {date.today().isoformat()}", ""]
+    for sid, title in SECTIONS:
+        L += [f"## {title}", ""]
+        for b in sections.get(sid, []):
+            if b[0] == "p":
+                L += [b[1], ""]
+            elif b[0] == "h3":
+                L += [f"### {b[1]}", ""]
+            elif b[0] == "bullets":
+                L += [f"- {x}" for x in b[1]] + [""]
+            elif b[0] == "img":
+                rel = Path(b[1]).relative_to(path.parent) if Path(b[1]).is_relative_to(path.parent) else b[1]
+                L += [f"![{b[2]}]({rel})", "", f"*{b[2]}*", ""]
+            elif b[0] == "table":
+                L += ["| " + " | ".join(map(str, b[1])) + " |", "|" + "---|" * len(b[1])]
+                L += ["| " + " | ".join(str(c).replace("|", "/") for c in r) + " |" for r in b[2]] + [""]
+    path.write_text("\n".join(L))
+    return path
+
+
+def write_docx(run, sections: dict[str, list[Block]], path: Path) -> Path:
+    from docx import Document
+    from docx.shared import Inches, Pt, RGBColor
+
+    d = run.project.dam
+    doc = Document()
+    st = doc.styles["Normal"]
+    st.font.name = "Calibri"
+    st.font.size = Pt(10.5)
+    doc.add_heading(f"Emergency Action Plan\n{d.name}", 0)
+    p = doc.add_paragraph()
+    r = p.add_run(DISCLAIMER)
+    r.bold = True
+    r.font.color.rgb = RGBColor(0xC5, 0x30, 0x30)
+    doc.add_paragraph(f"NID ID {d.nid_id or 'TBD'}  |  Prepared by {run.project.project.prepared_by}  |  Draft {date.today().isoformat()}")
+    doc.add_page_break()
+    for sid, title in SECTIONS:
+        doc.add_heading(title, 1)
+        for b in sections.get(sid, []):
+            if b[0] == "p":
+                doc.add_paragraph(b[1])
+            elif b[0] == "h3":
+                doc.add_heading(b[1], 2)
+            elif b[0] == "bullets":
+                for x in b[1]:
+                    doc.add_paragraph(x, style="List Bullet")
+            elif b[0] == "img":
+                doc.add_picture(str(b[1]), width=Inches(6.3))
+                cap = doc.add_paragraph(b[2])
+                cap.runs[0].italic = True
+            elif b[0] == "table":
+                t = doc.add_table(rows=1, cols=len(b[1]))
+                t.style = "Light Grid Accent 1"
+                for i, h in enumerate(b[1]):
+                    t.rows[0].cells[i].text = str(h)
+                for row in b[2]:
+                    cells = t.add_row().cells
+                    for i, v in enumerate(row):
+                        cells[i].text = str(v)
+                doc.add_paragraph()
+        if sid in ("flowcharts", "maps"):
+            doc.add_page_break()
+    doc.save(path)
+    return path
+
+
+def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path]:
+    check_contacts(run, rep)
+    sections = default_sections(run)
+    apply_narrative(run, sections, narrative, rep)
+    missing = [sid for sid, _ in SECTIONS if not sections.get(sid)]
+    if missing:
+        rep.add("eap.sections", "eap", Status.FAIL, "Missing FEMA P-64 sections: " + ", ".join(missing), "FEMA P-64 (2013)")
+    else:
+        rep.add("eap.sections", "eap", Status.PASS, f"All {len(SECTIONS)} FEMA P-64 basic elements are present.", "FEMA P-64 (2013)")
+    for sid in ("sunny_day", "sdf"):
+        f = run.outdir / "figures" / f"inundation_{sid}.png"
+        R = run.cache.get("ras")
+        ok = f.exists() and R is not None and sid in R.inundation
+        rep.add(f"eap.map.{sid}", "eap", Status.PASS if ok else Status.FAIL,
+                f"Inundation map for '{sid}' " + ("rendered from imported boundary." if ok else "has no inundation boundary."))
+    # upstream gates must be open for the EAP to be final
+    for st in ("intake", "hydrology", "breach", "hydraulics"):
+        r = run.reports.get(st)
+        if not r or not r.is_open(run.signoffs):
+            rep.add(f"eap.upstream.{st}", "eap", Status.FAIL, f"The {st} gate is not open; the EAP is built on unapproved inputs.")
+    rep.add("eap.pe_approval", "eap", Status.SIGNOFF,
+            "Professional Engineer review and approval of the complete draft EAP.")
+    md = write_markdown(run, sections, run.outdir / "EAP_draft.md")
+    dx = write_docx(run, sections, run.outdir / "EAP_draft.docx")
+    run.cache["eap_files"] = {"markdown": md, "docx": dx}
+    return run.cache["eap_files"]

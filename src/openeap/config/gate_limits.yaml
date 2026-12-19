@@ -1,0 +1,40 @@
+# Numeric limits used by the validation gates. Every limit carries its source.
+# Edit a copy and pass it with --limits to apply your agency's criteria.
+
+breach_earthen_engineered:
+  source: "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2"
+  width_over_height: {fail_below: 1.0, warn_below: 2.0, warn_above: 4.0, fail_above: 5.0}
+  side_slope_z: {warn_below: 0.25, warn_above: 1.0}
+  failure_time_hr: {fail_below: 0.05, warn_below: 0.1, warn_above: 1.0, fail_above: 4.0}
+
+breach_earthen_non_engineered:
+  source: "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2"
+  width_over_height: {fail_below: 1.0, warn_below: 2.0, warn_above: 4.0, fail_above: 5.0}
+  side_slope_z: {warn_below: 1.0, warn_above: 2.0}
+  failure_time_hr: {fail_below: 0.05, warn_below: 0.1, warn_above: 0.5, fail_above: 4.0}
+
+breach_method_spread:
+  source: "OpenEAP default; Froehlich (2008) reports roughly +/-30-60% prediction intervals"
+  width_ratio_warn: 2.5
+  tf_ratio_warn: 4.0
+
+peak_flow:
+  source: "OpenEAP default; regression scatter in Wahl (2004) J. Hydraul. Eng. 130(5) is about +/- one order of magnitude"
+  sim_vs_regression_median: {fail_below: 0.2, warn_below: 0.5, warn_above: 2.0, fail_above: 5.0}
+  ras_vs_screening: {fail_below: 0.33, warn_below: 0.7, warn_above: 1.3, fail_above: 3.0}
+
+hydrology:
+  source: "OpenEAP numerical tolerances"
+  uh_volume_tolerance_pct: 2.0
+  routing_mass_balance_pct: 1.0
+  curve_number: {warn_below: 40, warn_above: 95}
+
+hydraulics:
+  source: "OpenEAP defaults"
+  peak_increase_downstream_warn_pct: 5.0
+  ras_volume_balance_warn_pct: 5.0
+  incremental_rise_ft_significant: 2.0
+
+intake:
+  source: "OpenEAP defaults; NID data dictionary"
+  max_storage_check_ratio: 1.05

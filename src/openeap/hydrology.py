@@ -1,0 +1,329 @@
+"""Screening hydrology: design storm, SCS runoff and unit hydrograph, reservoir routing.
+
+These calculations do two jobs:
+  1. A screening estimate of the SDF inflow and peak pool, used to choose the breach
+     scenarios and to write HEC-HMS inputs.
+  2. An independent cross-check of HEC-HMS / HEC-RAS results the engineer imports later.
+
+References
+  NRCS NEH Part 630, Ch. 10 (runoff curve number), Ch. 15 (lag equation), Ch. 16 (unit hydrograph)
+  NRCS TR-55 (1986), Table B-2 (24-hr Type II and III distributions)
+  USACE HEC-HMS Technical Reference Manual (frequency storm, level-pool routing)
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from importlib import resources
+from typing import Callable, Optional
+
+import numpy as np
+import yaml
+
+from .data.atlas14 import DDF
+from .project import Dam, HazardClass
+from .units import ACRE_TO_SQFT
+
+# --- design flood requirement -------------------------------------------------
+
+
+def load_profiles() -> dict:
+    return yaml.safe_load(resources.files("openeap.config").joinpath("hazard_profiles.yaml").read_text())
+
+
+@dataclass
+class SDFRequirement:
+    profile: str
+    hazard_class: str
+    kind: str  # "pmf_fraction" | "ari"
+    value: float
+    reference: str
+    verify: bool
+
+    @property
+    def label(self) -> str:
+        if self.kind == "pmf_fraction":
+            return "PMF" if self.value == 1.0 else f"{self.value:g} PMF"
+        return f"{self.value:g}-year, 24-hour storm"
+
+
+def sdf_requirement(hazard: HazardClass | str, profile: str = "fema_p94") -> SDFRequirement:
+    profiles = load_profiles()
+    if profile not in profiles:
+        raise KeyError(f"hazard profile '{profile}' not found; available: {sorted(profiles)}")
+    p = profiles[profile]
+    hz = hazard.value if isinstance(hazard, HazardClass) else str(hazard)
+    if hz not in p["classes"]:
+        raise KeyError(f"profile '{profile}' has no SDF for hazard class '{hz}'")
+    c = p["classes"][hz]
+    return SDFRequirement(profile, hz, c["type"], float(c["value"]), p.get("reference", ""), bool(p.get("verify", True)))
+
+
+# --- design storms ------------------------------------------------------------
+
+# TR-55 Table B-2, cumulative fraction of 24-hr rainfall
+_SCS_T = [0, 2, 4, 6, 7, 8, 8.5, 9, 9.5, 9.75, 10, 10.5, 11, 11.5, 11.75, 12, 12.5, 13, 13.5, 14, 16, 20, 24]
+_SCS_II = [0, .022, .048, .080, .098, .120, .133, .147, .163, .172, .181, .204, .235, .283, .357, .663, .735, .772, .799, .820, .880, .952, 1.0]
+_SCS_III = [0, .020, .043, .072, .089, .115, .130, .148, .167, .178, .189, .216, .250, .298, .339, .500, .702, .751, .785, .811, .886, .957, 1.0]
+
+
+@dataclass
+class Hyetograph:
+    dt_hr: float
+    incr_in: np.ndarray
+    label: str
+
+    @property
+    def total_in(self) -> float:
+        return float(self.incr_in.sum())
+
+    @property
+    def time_hr(self) -> np.ndarray:
+        return np.arange(1, len(self.incr_in) + 1) * self.dt_hr
+
+
+def scs_storm(total_in: float, dt_hr: float, kind: str = "II") -> Hyetograph:
+    cum = np.interp(np.arange(0, 24 + 1e-9, dt_hr), _SCS_T, _SCS_II if kind == "II" else _SCS_III) * total_in
+    return Hyetograph(dt_hr, np.diff(cum), f"SCS Type {kind} 24-hr, {total_in:.2f} in")
+
+
+def balanced_storm(ddf: DDF, ari: int, dt_hr: float, duration_hr: float = 24.0, peak_frac: float = 0.5) -> Hyetograph:
+    """Nested (alternating-block) storm built directly from the Atlas 14 DDF table,
+    the same idea as the HEC-HMS Frequency Storm method."""
+    n = int(round(duration_hr / dt_hr))
+    cum = np.array([ddf.depth(ari, (k + 1) * dt_hr) for k in range(n)])
+    blocks = np.diff(np.concatenate([[0.0], cum]))
+    blocks = np.maximum(blocks, 0.0)
+    order = np.zeros(n)
+    center = min(n - 1, int(round(peak_frac * n)))
+    left, right = center - 1, center + 1
+    order[center] = blocks[0]
+    for i, b in enumerate(blocks[1:], start=1):
+        if (i % 2 == 1 and right < n) or left < 0:
+            order[right] = b
+            right += 1
+        else:
+            order[left] = b
+            left -= 1
+    return Hyetograph(dt_hr, order, f"Atlas 14 balanced {ari}-yr {duration_hr:g}-hr, {order.sum():.2f} in")
+
+
+# --- runoff and unit hydrograph -------------------------------------------------
+
+
+def scs_excess(hyeto: Hyetograph, cn: float, ia_ratio: float = 0.2) -> np.ndarray:
+    s = 1000.0 / cn - 10.0
+    ia = ia_ratio * s
+    p = np.cumsum(hyeto.incr_in)
+    q = np.where(p > ia, (p - ia) ** 2 / (p - ia + s), 0.0)
+    return np.diff(np.concatenate([[0.0], q]))
+
+
+def scs_lag_hr(length_ft: float, cn: float, slope_pct: float) -> float:
+    """NEH 630 Ch. 15, eq. 15-4."""
+    s = 1000.0 / cn - 10.0
+    return length_ft**0.8 * (s + 1) ** 0.7 / (1900.0 * slope_pct**0.5)
+
+
+_UH_T = [0, .1, .2, .3, .4, .5, .6, .7, .8, .9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.2, 3.4, 3.6, 3.8, 4.0, 4.5, 5.0]
+_UH_Q = [0, .030, .100, .190, .310, .470, .660, .820, .930, .990, 1.0, .990, .930, .860, .780, .680, .560, .460, .390, .330, .280, .207, .147, .107, .077, .055, .040, .029, .021, .015, .011, .005, 0]
+
+
+@dataclass
+class UnitHydrograph:
+    dt_hr: float
+    q_cfs_per_in: np.ndarray
+    tp_hr: float
+    qp_cfs_per_in: float
+    raw_volume_in: float  # before normalization, a check on the discretization
+
+
+def scs_unit_hydrograph(area_sqmi: float, lag_hr: float, dt_hr: float, peak_rate_factor: float = 484.0) -> UnitHydrograph:
+    tp = dt_hr / 2.0 + lag_hr
+    qp = peak_rate_factor * area_sqmi / tp
+    t = np.arange(0, 5.0 * tp + dt_hr, dt_hr)
+    q = np.interp(t / tp, _UH_T, _UH_Q) * qp
+    area_ft2 = area_sqmi * 27_878_400.0
+    vol_in = q.sum() * dt_hr * 3600.0 / area_ft2 * 12.0
+    q_norm = q / vol_in
+    return UnitHydrograph(dt_hr, q_norm, tp, qp, vol_in)
+
+
+def runoff_hydrograph(excess_in: np.ndarray, uh: UnitHydrograph, baseflow_cfs: float = 0.0, tail_hr: float = 24.0) -> np.ndarray:
+    q = np.convolve(excess_in, uh.q_cfs_per_in)
+    q = np.concatenate([[0.0], q, np.zeros(int(tail_hr / uh.dt_hr))])
+    return q + baseflow_cfs
+
+
+# --- reservoir ----------------------------------------------------------------
+
+
+@dataclass
+class Reservoir:
+    """Elevation-storage-discharge model on the project datum."""
+
+    dam: Dam
+    elev_storage: Callable[[float], float] = field(init=False)
+    storage_elev: Callable[[float], float] = field(init=False)
+    fit_note: str = field(init=False, default="")
+    area_matched: bool = field(init=False, default=True)
+    dam_weir_coefficient: float = 2.6
+
+    def __post_init__(self) -> None:
+        d = self.dam
+        bed, crest = d.streambed_elev_ft, d.crest
+        if d.stage_storage:
+            pts = sorted(d.stage_storage)
+            e = np.array([p[0] for p in pts])
+            s = np.array([p[1] for p in pts])
+            # extrapolate above the table with the last slope
+            self.elev_storage = lambda h: float(np.interp(h, e, s) if h <= e[-1] else s[-1] + (h - e[-1]) * (s[-1] - s[-2]) / (e[-1] - e[-2]))
+            self.storage_elev = lambda v: float(np.interp(v, s, e) if v <= s[-1] else e[-1] + (v - s[-1]) * (e[-1] - e[-2]) / (s[-1] - s[-2]))
+            self.fit_note = "stage-storage table supplied by user"
+            return
+        # Power-law fit S = a (h - bed)^b through normal pool (storage and surface area) and top of dam.
+        hmax = crest - bed
+        sn, smax, an = d.normal_storage_acft, d.max_storage_acft, d.surface_area_acres
+        self.area_matched = False
+        b = 2.0
+        if sn > 0:
+            # S'(hn) = a b hn^(b-1) = An  with  hn = b Sn / An  and  a hmax^b = Smax
+            # => f(b) = b ln(c / b) - ln(Smax / Sn) = 0 with c = hmax An / Sn; f peaks at b = c / e
+            c = hmax * an / sn
+
+            def f(b: float) -> float:
+                return b * np.log(c / b) - np.log(smax / sn)
+
+            lo, hi = 1.0, c / np.e
+            if hi > lo and f(hi) >= 0 > f(lo):
+                for _ in range(100):
+                    mid = 0.5 * (lo + hi)
+                    if f(mid) < 0:
+                        lo = mid
+                    else:
+                        hi = mid
+                b = 0.5 * (lo + hi)
+                self.area_matched = True
+        a = smax / hmax**b
+        self.b, self.a = b, a
+        self.elev_storage = lambda h: float(a * max(h - bed, 0.0) ** b)
+        self.storage_elev = lambda v: float(bed + (max(v, 0.0) / a) ** (1.0 / b))
+        self.fit_note = f"power-law fit S = {a:.4g}(h - {bed:g})^{b:.3f} through normal pool and top of dam (no stage-storage table)"
+        if not self.area_matched:
+            self.fit_note += "; surface area at normal pool could not be matched, exponent set to 2"
+        if d.normal_pool_elev_ft is None and sn > 0:
+            d.normal_pool_elev_ft = float(self.storage_elev(sn))
+
+    def outflow(self, h: float) -> float:
+        q = 0.0
+        for o in self.dam.outlets:
+            if h > o.crest_elev_ft:
+                q += o.coefficient * o.length_ft * (h - o.crest_elev_ft) ** 1.5
+        if h > self.dam.crest:
+            q += self.dam_weir_coefficient * self.dam.crest_length_ft * (h - self.dam.crest) ** 1.5
+        return q
+
+
+@dataclass
+class RoutingResult:
+    t_hr: np.ndarray
+    inflow: np.ndarray
+    outflow: np.ndarray
+    elev: np.ndarray
+    storage_acft: np.ndarray
+    mass_balance_error_pct: float
+
+    @property
+    def peak_inflow(self) -> float:
+        return float(self.inflow.max())
+
+    @property
+    def peak_outflow(self) -> float:
+        return float(self.outflow.max())
+
+    @property
+    def peak_elev(self) -> float:
+        return float(self.elev.max())
+
+
+def route(res: Reservoir, inflow_cfs: np.ndarray, dt_hr: float, start_elev: float, substeps: int = 20) -> RoutingResult:
+    """Level-pool routing, dS/dt = I - O(h), integrated with RK4 sub-steps."""
+    to_acft = 3600.0 / ACRE_TO_SQFT  # cfs*hr -> ac-ft
+    n = len(inflow_cfs)
+    S = np.zeros(n)
+    O = np.zeros(n)
+    H = np.zeros(n)
+    s = res.elev_storage(start_elev)
+    h = dt_hr / substeps
+
+    def dsdt(s_: float, i_: float) -> float:
+        return (i_ - res.outflow(res.storage_elev(s_))) * to_acft
+
+    S[0], H[0], O[0] = s, start_elev, res.outflow(start_elev)
+    for k in range(1, n):
+        i0, i1 = inflow_cfs[k - 1], inflow_cfs[k]
+        for j in range(substeps):
+            a = i0 + (i1 - i0) * j / substeps
+            b = i0 + (i1 - i0) * (j + 0.5) / substeps
+            c = i0 + (i1 - i0) * (j + 1) / substeps
+            k1 = dsdt(s, a)
+            k2 = dsdt(s + 0.5 * h * k1, b)
+            k3 = dsdt(s + 0.5 * h * k2, b)
+            k4 = dsdt(s + h * k3, c)
+            s = max(s + h * (k1 + 2 * k2 + 2 * k3 + k4) / 6.0, 0.0)
+        S[k] = s
+        H[k] = res.storage_elev(s)
+        O[k] = res.outflow(H[k])
+    vin = np.trapezoid(inflow_cfs, dx=dt_hr) * to_acft
+    vout = np.trapezoid(O, dx=dt_hr) * to_acft
+    ds = S[-1] - S[0]
+    err = 100.0 * (vin - vout - ds) / max(vin, 1e-9)
+    t = np.arange(n) * dt_hr
+    return RoutingResult(t, np.asarray(inflow_cfs, float), O, H, S, float(err))
+
+
+def design_inflow(dam: Dam, hyd, ddf: Optional[DDF], req: SDFRequirement) -> tuple[np.ndarray, dict]:
+    """Return (inflow hydrograph cfs at hyd.timestep_min, info dict)."""
+    dt = hyd.timestep_min / 60.0
+    info: dict = {"requirement": req.label}
+    if req.kind == "ari":
+        ari = int(req.value)
+        if ddf is None:
+            raise ValueError("Atlas 14 table required for a frequency-based SDF")
+        if hyd.storm_method == "atlas14_balanced":
+            storm = balanced_storm(ddf, ari, dt)
+        else:
+            storm = scs_storm(ddf.depth(ari, 24.0), dt, "II" if hyd.storm_method == "scs_type_ii" else "III")
+        ratio = 1.0
+    else:
+        if hyd.pmp_24hr_in is None:
+            raise ValueError("pmp_24hr_in is required for a PMF-based SDF")
+        if ddf is not None and hyd.storm_method == "atlas14_balanced":
+            shape = balanced_storm(ddf, max(ddf.aris), dt)
+            storm = Hyetograph(dt, shape.incr_in * hyd.pmp_24hr_in / shape.total_in, f"PMP {hyd.pmp_24hr_in:.1f} in, Atlas 14 balanced shape")
+        else:
+            storm = scs_storm(hyd.pmp_24hr_in, dt, "III" if hyd.storm_method == "scs_type_iii" else "II")
+        ratio = req.value
+    lag = hyd.lag_hr
+    if lag is None:
+        if hyd.hydraulic_length_ft and hyd.watershed_slope_pct:
+            lag = scs_lag_hr(hyd.hydraulic_length_ft, hyd.curve_number, hyd.watershed_slope_pct)
+            info["lag_method"] = "NRCS lag equation (NEH 630 Ch. 15)"
+        else:
+            raise ValueError("Provide hydrology.lag_hr or hydraulic_length_ft and watershed_slope_pct")
+    excess = scs_excess(storm, hyd.curve_number)
+    uh = scs_unit_hydrograph(dam.drainage_area_sqmi, lag, dt)
+    q = runoff_hydrograph(excess, uh) * ratio
+    info.update(
+        storm=storm.label,
+        rain_in=storm.total_in,
+        runoff_in=float(excess.sum()) * ratio,
+        lag_hr=lag,
+        uh_tp_hr=uh.tp_hr,
+        uh_qp_cfs_per_in=uh.qp_cfs_per_in,
+        uh_raw_volume_in=uh.raw_volume_in,
+        pmf_ratio=ratio,
+        storm_increments_in=storm.incr_in.tolist(),
+        excess_in=float(excess.sum()),
+    )
+    return q, info

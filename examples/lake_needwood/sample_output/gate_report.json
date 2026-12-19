@@ -1,0 +1,756 @@
+{
+  "intake": {
+    "stage": "intake",
+    "checks": [
+      {
+        "id": "intake.demo_data",
+        "stage": "intake",
+        "status": "WARN",
+        "message": "Project is flagged as a demonstration; some inputs are assumed and marked as such.",
+        "reference": "",
+        "value": "demo",
+        "expected": ""
+      },
+      {
+        "id": "intake.hazard_class",
+        "stage": "intake",
+        "status": "SIGNOFF",
+        "message": "Confirm hazard potential classification: High. This is an engineering and regulatory determination the agent cannot make.",
+        "reference": "FEMA P-333 (2004)",
+        "value": "High",
+        "expected": ""
+      },
+      {
+        "id": "intake.coordinates",
+        "stage": "intake",
+        "status": "PASS",
+        "message": "Dam location 39.1140, -77.1295 is inside the U.S. and territories",
+        "reference": "",
+        "value": "39.114,-77.1295",
+        "expected": ""
+      },
+      {
+        "id": "intake.storage_order",
+        "stage": "intake",
+        "status": "PASS",
+        "message": "Normal storage is less than or equal to max storage.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "intake.mean_depth",
+        "stage": "intake",
+        "status": "PASS",
+        "message": "Mean depth at normal pool = 8.1 ft is plausible",
+        "reference": "",
+        "value": 8.11,
+        "expected": "0.5 to 65 ft"
+      },
+      {
+        "id": "intake.stage_storage",
+        "stage": "intake",
+        "status": "WARN",
+        "message": "No stage-storage table; using power-law fit S = 18.48(h - 0)^1.423 through normal pool and top of dam (no stage-storage table). Replace with a survey-based curve for final work.",
+        "reference": "",
+        "value": "power-law fit S = 18.48(h - 0)^1.423 through normal pool and top of dam (no stage-storage table)",
+        "expected": ""
+      },
+      {
+        "id": "intake.outlet.Emergency spillway",
+        "stage": "intake",
+        "status": "WARN",
+        "message": "Outlet 'Emergency spillway' crest 51.9 ft, length 180 ft is back-calculated from NID maxDischarge (25,652 cfs) at top of dam, C = 3.0 (ASSUMED). Verify against record drawings.",
+        "reference": "",
+        "value": "51.88/180.0",
+        "expected": ""
+      },
+      {
+        "id": "intake.spillway_vs_nid",
+        "stage": "intake",
+        "status": "PASS",
+        "message": "Spillway capacity at crest / NID max discharge = 1 : within the typical range",
+        "reference": "NID maxDischarge field",
+        "value": 1.0004,
+        "expected": "0.7 to 1.3"
+      },
+      {
+        "id": "intake.downstream_dams",
+        "stage": "intake",
+        "status": "SIGNOFF",
+        "message": "Confirm which NID dams lie downstream within the study reach: none listed. Nearby dams are not necessarily downstream; this needs a map review.",
+        "reference": "",
+        "value": "",
+        "expected": ""
+      },
+      {
+        "id": "intake.downstream_structures",
+        "stage": "intake",
+        "status": "PASS",
+        "message": "4 downstream locations listed.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      }
+    ]
+  },
+  "hydrology": {
+    "stage": "hydrology",
+    "checks": [
+      {
+        "id": "hydrology.sdf_requirement",
+        "stage": "hydrology",
+        "status": "SIGNOFF",
+        "message": "Spillway design flood for a High hazard dam under profile 'fema_p94': PMF. Profile is a default; confirm against the governing regulation.",
+        "reference": "FEMA P-94 (2013), Sections 2 and 3",
+        "value": "PMF",
+        "expected": ""
+      },
+      {
+        "id": "hydrology.atlas14_monotonic",
+        "stage": "hydrology",
+        "status": "PASS",
+        "message": "Atlas 14 depths increase with duration and recurrence interval",
+        "reference": "NOAA Atlas 14",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "hydrology.curve_number",
+        "stage": "hydrology",
+        "status": "PASS",
+        "message": "Curve number = 75 : within the typical range",
+        "reference": "NRCS NEH 630 Ch. 9",
+        "value": 75.0,
+        "expected": "40 to 95"
+      },
+      {
+        "id": "hydrology.pmp_vs_atlas14",
+        "stage": "hydrology",
+        "status": "PASS",
+        "message": "PMP / 1000-yr 24-hr rainfall = 2.34 : within the typical range",
+        "reference": "typical CONUS range, HMR-51 vs NOAA Atlas 14",
+        "value": 2.3358,
+        "expected": "1.5 to 5.0"
+      },
+      {
+        "id": "hydrology.pmp_source",
+        "stage": "hydrology",
+        "status": "SIGNOFF",
+        "message": "Confirm PMP depth 32.0 in from: ILLUSTRATIVE value of the order of HMR-51 for about 10 sq mi; not read from HMR-51. Replace with HMR-51/52 or the Maryland PMP study.",
+        "reference": "",
+        "value": 32.0,
+        "expected": ""
+      },
+      {
+        "id": "hydrology.uh_volume",
+        "stage": "hydrology",
+        "status": "PASS",
+        "message": "Discretized SCS unit hydrograph holds 1.002 in before normalization (0.2% error).",
+        "reference": "NRCS NEH 630 Ch. 16",
+        "value": 0.199,
+        "expected": "<= 2.0%"
+      },
+      {
+        "id": "hydrology.runoff_le_rain",
+        "stage": "hydrology",
+        "status": "PASS",
+        "message": "Runoff 28.32 in <= rainfall 32.00 in.",
+        "reference": "",
+        "value": 28.321,
+        "expected": ""
+      },
+      {
+        "id": "hydrology.mass_balance",
+        "stage": "hydrology",
+        "status": "PASS",
+        "message": "Routing volume balance error 0.000% (inflow - outflow - change in storage).",
+        "reference": "",
+        "value": 0.0004,
+        "expected": "<= 1.0%"
+      },
+      {
+        "id": "hydrology.attenuation",
+        "stage": "hydrology",
+        "status": "PASS",
+        "message": "Peak outflow 35,094 cfs <= peak inflow 39,130 cfs.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "hydrology.overtopping",
+        "stage": "hydrology",
+        "status": "WARN",
+        "message": "The SDF (PMF) overtops the dam by 2.04 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping.",
+        "reference": "",
+        "value": 2.04,
+        "expected": ""
+      }
+    ]
+  },
+  "breach": {
+    "stage": "breach",
+    "checks": [
+      {
+        "id": "breach.sunny_day.froehlich_2008.width",
+        "stage": "breach",
+        "status": "WARN",
+        "message": "Sunny-day (fair weather) piping failure at normal pool / froehlich_2008: average breach width / dam height = 1.23 : below the typical range (>= 2.0)",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 1.2327,
+        "expected": "2.0 to 4.0"
+      },
+      {
+        "id": "breach.sunny_day.froehlich_2008.z",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "froehlich_2008: breach side slope (H:1V) = 0.7 : within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.7,
+        "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sunny_day.froehlich_2008.tf",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "froehlich_2008: breach formation time = 0.243 hr: within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.2434,
+        "expected": "0.1 to 1.0 hr"
+      },
+      {
+        "id": "breach.sunny_day.froehlich_1995.width",
+        "stage": "breach",
+        "status": "INFO",
+        "message": "Sunny-day (fair weather) piping failure at normal pool / froehlich_1995: average breach width / dam height = 1.21 : below the typical range (>= 2.0) (alternative method, not selected)",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 1.2124,
+        "expected": "2.0 to 4.0"
+      },
+      {
+        "id": "breach.sunny_day.froehlich_1995.z",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "froehlich_1995: breach side slope (H:1V) = 0.9 : within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.9,
+        "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sunny_day.froehlich_1995.tf",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "froehlich_1995: breach formation time = 0.223 hr: within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.223,
+        "expected": "0.1 to 1.0 hr"
+      },
+      {
+        "id": "breach.sunny_day.macdonald_1984.z",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "macdonald_1984: breach side slope (H:1V) = 0.5 : within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.5,
+        "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sunny_day.macdonald_1984.tf",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "macdonald_1984: breach formation time = 0.297 hr: within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.2967,
+        "expected": "0.1 to 1.0 hr"
+      },
+      {
+        "id": "breach.sunny_day.von_thun_1990.width",
+        "stage": "breach",
+        "status": "INFO",
+        "message": "Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: average breach width / dam height = 0.752 : below the hard limit 1.0 (alternative method, not selected)",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.7517,
+        "expected": "2.0 to 4.0"
+      },
+      {
+        "id": "breach.sunny_day.von_thun_1990.bottom_width",
+        "stage": "breach",
+        "status": "INFO",
+        "message": "von_thun_1990: negative breach bottom width (-16.1 ft); side slope too flat for this width. (alternative method, not selected)",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "breach.sunny_day.von_thun_1990.z",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "von_thun_1990: breach side slope (H:1V) = 1 : within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 1.0,
+        "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sunny_day.von_thun_1990.tf",
+        "stage": "breach",
+        "status": "INFO",
+        "message": "von_thun_1990: breach formation time = 0.0528 hr: below the typical range (>= 0.1) (alternative method, not selected)",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.0528,
+        "expected": "0.1 to 1.0 hr"
+      },
+      {
+        "id": "breach.sunny_day.width_spread",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "Sunny-day (fair weather) piping failure at normal pool: breach widths differ by a factor of 1.64 across methods.",
+        "reference": "OpenEAP default; Froehlich (2008) reports roughly +/-30-60% prediction intervals",
+        "value": 1.64,
+        "expected": "<= 2.5"
+      },
+      {
+        "id": "breach.sunny_day.tf_spread",
+        "stage": "breach",
+        "status": "WARN",
+        "message": "Sunny-day (fair weather) piping failure at normal pool: failure times differ by a factor of 5.62 across methods.",
+        "reference": "OpenEAP default; Froehlich (2008) reports roughly +/-30-60% prediction intervals",
+        "value": 5.624,
+        "expected": "<= 4.0"
+      },
+      {
+        "id": "breach.sunny_day.peak_vs_regression",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "Sunny-day (fair weather) piping failure at normal pool: simulated peak (froehlich_2008) / regression median = 1.2 : within the typical range",
+        "reference": "OpenEAP default; regression scatter in Wahl (2004) J. Hydraul. Eng. 130(5) is about +/- one order of magnitude",
+        "value": 1.2023,
+        "expected": "0.5 to 2.0"
+      },
+      {
+        "id": "breach.sunny_day.selection",
+        "stage": "breach",
+        "status": "SIGNOFF",
+        "message": "Sunny-day (fair weather) piping failure at normal pool: approve breach parameters from froehlich_2008: average width 80 ft, bottom width 35 ft, side slope 0.7:1, formation time 0.24 hr, screening peak outflow 8,305 cfs.",
+        "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)",
+        "value": "froehlich_2008:80.1:0.243",
+        "expected": ""
+      },
+      {
+        "id": "breach.sdf.froehlich_2008.width",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "Hydrologic overtopping failure during the SDF / froehlich_2008: average breach width / dam height = 3.69 : within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 3.6923,
+        "expected": "2.0 to 4.0"
+      },
+      {
+        "id": "breach.sdf.froehlich_2008.z",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "froehlich_2008: breach side slope (H:1V) = 1 : within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 1.0,
+        "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sdf.froehlich_2008.tf",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "froehlich_2008: breach formation time = 0.851 hr: within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.8513,
+        "expected": "0.1 to 1.0 hr"
+      },
+      {
+        "id": "breach.sdf.froehlich_1995.width",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "Hydrologic overtopping failure during the SDF / froehlich_1995: average breach width / dam height = 3.78 : within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 3.7824,
+        "expected": "2.0 to 4.0"
+      },
+      {
+        "id": "breach.sdf.froehlich_1995.z",
+        "stage": "breach",
+        "status": "INFO",
+        "message": "froehlich_1995: breach side slope (H:1V) = 1.4 : above the typical range (<= 1.0) (alternative method, not selected)",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 1.4,
+        "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sdf.froehlich_1995.tf",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "froehlich_1995: breach formation time = 0.841 hr: within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.8408,
+        "expected": "0.1 to 1.0 hr"
+      },
+      {
+        "id": "breach.sdf.macdonald_1984.z",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "macdonald_1984: breach side slope (H:1V) = 0.5 : within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.5,
+        "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sdf.macdonald_1984.tf",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "macdonald_1984: breach formation time = 0.979 hr: within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.9786,
+        "expected": "0.1 to 1.0 hr"
+      },
+      {
+        "id": "breach.sdf.von_thun_1990.width",
+        "stage": "breach",
+        "status": "INFO",
+        "message": "Hydrologic overtopping failure during the SDF / von_thun_1990: average breach width / dam height = 4.73 : above the typical range (<= 4.0) (alternative method, not selected)",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 4.7337,
+        "expected": "2.0 to 4.0"
+      },
+      {
+        "id": "breach.sdf.von_thun_1990.z",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "von_thun_1990: breach side slope (H:1V) = 1 : within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 1.0,
+        "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sdf.von_thun_1990.tf",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "von_thun_1990: breach formation time = 0.307 hr: within the typical range",
+        "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
+        "value": 0.3065,
+        "expected": "0.1 to 1.0 hr"
+      },
+      {
+        "id": "breach.sdf.width_spread",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "Hydrologic overtopping failure during the SDF: breach widths differ by a factor of 1.28 across methods.",
+        "reference": "OpenEAP default; Froehlich (2008) reports roughly +/-30-60% prediction intervals",
+        "value": 1.282,
+        "expected": "<= 2.5"
+      },
+      {
+        "id": "breach.sdf.tf_spread",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "Hydrologic overtopping failure during the SDF: failure times differ by a factor of 3.19 across methods.",
+        "reference": "OpenEAP default; Froehlich (2008) reports roughly +/-30-60% prediction intervals",
+        "value": 3.193,
+        "expected": "<= 4.0"
+      },
+      {
+        "id": "breach.sdf.peak_vs_regression",
+        "stage": "breach",
+        "status": "PASS",
+        "message": "Hydrologic overtopping failure during the SDF: simulated peak (froehlich_2008) / regression median = 1.64 : within the typical range",
+        "reference": "OpenEAP default; regression scatter in Wahl (2004) J. Hydraul. Eng. 130(5) is about +/- one order of magnitude",
+        "value": 1.6448,
+        "expected": "0.5 to 2.0"
+      },
+      {
+        "id": "breach.sdf.selection",
+        "stage": "breach",
+        "status": "SIGNOFF",
+        "message": "Hydrologic overtopping failure during the SDF: approve breach parameters from froehlich_2008: average width 240 ft, bottom width 175 ft, side slope 1.0:1, formation time 0.85 hr, screening peak outflow 170,731 cfs.",
+        "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)",
+        "value": "froehlich_2008:240.0:0.851",
+        "expected": ""
+      }
+    ]
+  },
+  "hydraulics": {
+    "stage": "hydraulics",
+    "checks": [
+      {
+        "id": "hydraulics.synthetic",
+        "stage": "hydraulics",
+        "status": "WARN",
+        "message": "These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model. Do not use for an actual EAP.",
+        "reference": "",
+        "value": "synthetic",
+        "expected": ""
+      },
+      {
+        "id": "hydraulics.sunny_day.arrival_order",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sunny_day: arrival times increase downstream.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "hydraulics.sunny_day.attenuation",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sunny_day: largest downstream increase in peak flow is 0.0%",
+        "reference": "",
+        "value": -8.6,
+        "expected": "<= 5.0%"
+      },
+      {
+        "id": "hydraulics.sunny_day.peak_vs_screening",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sunny_day: HEC-RAS peak at dam / OpenEAP screening peak = 1 : within the typical range",
+        "reference": "OpenEAP default; regression scatter in Wahl (2004) J. Hydraul. Eng. 130(5) is about +/- one order of magnitude",
+        "value": 1.0,
+        "expected": "0.7 to 1.3"
+      },
+      {
+        "id": "hydraulics.sunny_day.volume",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sunny_day: breach outflow volume 600 ac-ft vs available 600 ac-ft (storage plus inflow), ratio 1.00.",
+        "reference": "",
+        "value": 1.0,
+        "expected": "<= 1.05"
+      },
+      {
+        "id": "hydraulics.sdf.arrival_order",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sdf: arrival times increase downstream.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "hydraulics.sdf.attenuation",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sdf: largest downstream increase in peak flow is 0.0%",
+        "reference": "",
+        "value": -4.88,
+        "expected": "<= 5.0%"
+      },
+      {
+        "id": "hydraulics.sdf.peak_vs_screening",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sdf: HEC-RAS peak at dam / OpenEAP screening peak = 1 : within the typical range",
+        "reference": "OpenEAP default; regression scatter in Wahl (2004) J. Hydraul. Eng. 130(5) is about +/- one order of magnitude",
+        "value": 1.0,
+        "expected": "0.7 to 1.3"
+      },
+      {
+        "id": "hydraulics.sdf.volume",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sdf: breach outflow volume 7,338 ac-ft vs available 26,672 ac-ft (storage plus inflow), ratio 0.28.",
+        "reference": "",
+        "value": 0.275,
+        "expected": "<= 1.05"
+      },
+      {
+        "id": "hydraulics.sdf_no_breach.arrival_order",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sdf_no_breach: arrival times increase downstream.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "hydraulics.sdf_no_breach.attenuation",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "sdf_no_breach: largest downstream increase in peak flow is 0.0%",
+        "reference": "",
+        "value": -1.49,
+        "expected": "<= 5.0%"
+      },
+      {
+        "id": "hydraulics.structures_covered",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "All 4 downstream locations have results.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "hydraulics.incremental_consequence",
+        "stage": "hydraulics",
+        "status": "PASS",
+        "message": "Largest incremental depth at a listed structure is 10.7 ft.",
+        "reference": "FEMA P-333; FEMA P-94 incremental consequence",
+        "value": 10.68,
+        "expected": ""
+      },
+      {
+        "id": "hydraulics.model_review",
+        "stage": "hydraulics",
+        "status": "SIGNOFF",
+        "message": "Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters.",
+        "reference": "",
+        "value": "SYNTHETIC (no HEC-RAS model)",
+        "expected": ""
+      }
+    ]
+  },
+  "eap": {
+    "stage": "eap",
+    "checks": [
+      {
+        "id": "eap.contact.Dam Owner / Operator",
+        "stage": "eap",
+        "status": "WARN",
+        "message": "Contact 'Dam Owner / Operator' uses a placeholder number (301-555-0100). Replace before distribution.",
+        "reference": "",
+        "value": "301-555-0100",
+        "expected": ""
+      },
+      {
+        "id": "eap.contact.County Emergency Management",
+        "stage": "eap",
+        "status": "WARN",
+        "message": "Contact 'County Emergency Management' uses a placeholder number (301-555-0101). Replace before distribution.",
+        "reference": "",
+        "value": "301-555-0101",
+        "expected": ""
+      },
+      {
+        "id": "eap.contact.State Dam Safety",
+        "stage": "eap",
+        "status": "WARN",
+        "message": "Contact 'State Dam Safety' uses a placeholder number (410-555-0102). Replace before distribution.",
+        "reference": "",
+        "value": "410-555-0102",
+        "expected": ""
+      },
+      {
+        "id": "eap.contact.National Weather Service",
+        "stage": "eap",
+        "status": "WARN",
+        "message": "Contact 'National Weather Service' uses a placeholder number (703-555-0103). Replace before distribution.",
+        "reference": "",
+        "value": "703-555-0103",
+        "expected": ""
+      },
+      {
+        "id": "eap.contact.Downstream Facility Manager",
+        "stage": "eap",
+        "status": "WARN",
+        "message": "Contact 'Downstream Facility Manager' uses a placeholder number (301-555-0104). Replace before distribution.",
+        "reference": "",
+        "value": "301-555-0104",
+        "expected": ""
+      },
+      {
+        "id": "eap.flowchart.level1",
+        "stage": "eap",
+        "status": "PASS",
+        "message": "Level 1 flowchart has 3 contacts in 2 tiers.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.flowchart.level2",
+        "stage": "eap",
+        "status": "PASS",
+        "message": "Level 2 flowchart has 6 contacts in 3 tiers.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.flowchart.level3",
+        "stage": "eap",
+        "status": "PASS",
+        "message": "Level 3 flowchart has 6 contacts in 3 tiers.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.sections",
+        "stage": "eap",
+        "status": "PASS",
+        "message": "All 8 FEMA P-64 basic elements are present.",
+        "reference": "FEMA P-64 (2013)",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.map.sunny_day",
+        "stage": "eap",
+        "status": "PASS",
+        "message": "Inundation map for 'sunny_day' rendered from imported boundary.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.map.sdf",
+        "stage": "eap",
+        "status": "PASS",
+        "message": "Inundation map for 'sdf' rendered from imported boundary.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.upstream.intake",
+        "stage": "eap",
+        "status": "FAIL",
+        "message": "The intake gate is not open; the EAP is built on unapproved inputs.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.upstream.hydrology",
+        "stage": "eap",
+        "status": "FAIL",
+        "message": "The hydrology gate is not open; the EAP is built on unapproved inputs.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.upstream.breach",
+        "stage": "eap",
+        "status": "FAIL",
+        "message": "The breach gate is not open; the EAP is built on unapproved inputs.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.upstream.hydraulics",
+        "stage": "eap",
+        "status": "FAIL",
+        "message": "The hydraulics gate is not open; the EAP is built on unapproved inputs.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "eap.pe_approval",
+        "stage": "eap",
+        "status": "SIGNOFF",
+        "message": "Professional Engineer review and approval of the complete draft EAP.",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      }
+    ]
+  }
+}

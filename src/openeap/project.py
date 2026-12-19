@@ -1,0 +1,192 @@
+"""Project definition (what the engineer provides) and the calculation record
+(what OpenEAP computes). Both are plain YAML/JSON on disk so every number in the
+draft EAP can be traced back to an input or a computed value."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+from typing import Any, Literal, Optional
+
+import yaml
+from pydantic import BaseModel, Field, field_validator
+
+
+class HazardClass(str, Enum):
+    HIGH = "High"
+    SIGNIFICANT = "Significant"
+    LOW = "Low"
+    UNDETERMINED = "Undetermined"
+
+
+class Outlet(BaseModel):
+    """A weir-type outlet used in reservoir routing. Elevations are on the project datum."""
+
+    name: str
+    kind: Literal["weir"] = "weir"
+    crest_elev_ft: float
+    length_ft: float
+    coefficient: float = 3.0
+    source: str = "user"
+
+
+class Dam(BaseModel):
+    nid_id: Optional[str] = None
+    name: str
+    latitude: float
+    longitude: float
+    state: Optional[str] = None
+    county: Optional[str] = None
+    river: Optional[str] = None
+    owner: Optional[str] = None
+    year_completed: Optional[int] = None
+    dam_type: Literal["earthen", "rockfill", "concrete_gravity", "concrete_arch", "other"] = "earthen"
+    construction: Literal["engineered", "non_engineered"] = "engineered"
+    hazard_class: HazardClass
+    height_ft: float = Field(gt=0, description="Dam height, streambed to crest")
+    crest_length_ft: float = Field(gt=0)
+    crest_width_ft: Optional[float] = None
+    streambed_elev_ft: float = 0.0
+    crest_elev_ft: Optional[float] = None
+    normal_pool_elev_ft: Optional[float] = None
+    normal_storage_acft: float = Field(ge=0)
+    max_storage_acft: float = Field(gt=0, description="Storage at top of dam")
+    surface_area_acres: float = Field(gt=0, description="Surface area at normal pool")
+    drainage_area_sqmi: float = Field(gt=0)
+    nid_max_discharge_cfs: Optional[float] = None
+    outlets: list[Outlet] = Field(default_factory=list)
+    stage_storage: Optional[list[tuple[float, float]]] = Field(
+        default=None, description="[(elev_ft, storage_acft), ...] if known; otherwise a power-law fit is used"
+    )
+
+    @property
+    def crest(self) -> float:
+        return self.crest_elev_ft if self.crest_elev_ft is not None else self.streambed_elev_ft + self.height_ft
+
+
+class Hydrology(BaseModel):
+    hazard_profile: str = "fema_p94"
+    storm_method: Literal["atlas14_balanced", "scs_type_ii", "scs_type_iii"] = "atlas14_balanced"
+    curve_number: float = Field(75, ge=30, le=100)
+    lag_hr: Optional[float] = Field(None, description="SCS lag; if omitted, estimated with the SCS lag equation")
+    hydraulic_length_ft: Optional[float] = None
+    watershed_slope_pct: Optional[float] = None
+    timestep_min: float = 5.0
+    atlas14_csv: Optional[str] = None
+    pmp_24hr_in: Optional[float] = Field(None, description="24-hr PMP depth for the drainage area (HMR-51/52 or state study)")
+    pmp_source: Optional[str] = None
+    starting_pool: Literal["normal", "spillway_crest"] = "normal"
+
+
+class BreachConfig(BaseModel):
+    failure_modes: list[Literal["overtopping", "piping"]] = Field(default_factory=lambda: ["overtopping", "piping"])
+    selected_method: Optional[str] = Field(None, description="Set after PE sign-off, e.g. 'froehlich_2008'")
+    piping_pool_elev_ft: Optional[float] = Field(None, description="Pool at failure for the sunny-day (piping) case")
+
+
+class DownstreamStructure(BaseModel):
+    name: str
+    kind: str = "structure"
+    latitude: float
+    longitude: float
+    river_mile: Optional[float] = None
+
+
+class Contact(BaseModel):
+    role: str
+    organization: str
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    alt_phone: Optional[str] = None
+    levels: list[int] = Field(default_factory=lambda: [1, 2, 3])
+    notifies: list[str] = Field(default_factory=list, description="roles this contact notifies")
+
+
+class ProjectMeta(BaseModel):
+    name: str
+    prepared_by: str = "TBD"
+    pe_of_record: Optional[str] = None
+    demo: bool = False
+    notes: list[str] = Field(default_factory=list)
+
+
+class Project(BaseModel):
+    project: ProjectMeta
+    dam: Dam
+    hydrology: Hydrology = Field(default_factory=Hydrology)
+    breach: BreachConfig = Field(default_factory=BreachConfig)
+    downstream: list[DownstreamStructure] = Field(default_factory=list)
+    downstream_dams_reviewed: Optional[list[str]] = None
+    contacts: list[Contact] = Field(default_factory=list)
+    ras_results_dir: Optional[str] = None
+    root: Optional[str] = Field(default=None, exclude=True)
+
+    @field_validator("contacts")
+    @classmethod
+    def _roles_unique(cls, v: list[Contact]) -> list[Contact]:
+        roles = [c.role for c in v]
+        if len(roles) != len(set(roles)):
+            raise ValueError("contact roles must be unique")
+        return v
+
+    def path(self, rel: Optional[str]) -> Optional[Path]:
+        if rel is None:
+            return None
+        p = Path(rel)
+        if not p.is_absolute() and self.root:
+            p = Path(self.root) / p
+        return p
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Project":
+        path = Path(path)
+        data = yaml.safe_load(path.read_text())
+        proj = cls.model_validate(data)
+        proj.root = str(path.parent.resolve())
+        return proj
+
+    def save(self, path: str | Path) -> None:
+        Path(path).write_text(yaml.safe_dump(self.model_dump(mode="json", exclude_none=True), sort_keys=False))
+
+
+class CalcRecord(BaseModel):
+    """Every computed value, with the method and reference that produced it."""
+
+    created: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    values: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    def put(self, key: str, value: Any, units: str = "", method: str = "", reference: str = "") -> Any:
+        self.values[key] = {"value": value, "units": units, "method": method, "reference": reference}
+        return value
+
+    def get(self, key: str, default: Any = None) -> Any:
+        v = self.values.get(key)
+        return v["value"] if v else default
+
+    def numbers(self) -> list[float]:
+        out: list[float] = []
+
+        def walk(x: Any) -> None:
+            if isinstance(x, bool):
+                return
+            if isinstance(x, (int, float)):
+                out.append(float(x))
+            elif isinstance(x, dict):
+                for y in x.values():
+                    walk(y)
+            elif isinstance(x, (list, tuple)):
+                for y in x:
+                    walk(y)
+
+        for v in self.values.values():
+            walk(v["value"])
+        return out
+
+    def save(self, path: str | Path) -> None:
+        Path(path).write_text(json.dumps(self.model_dump(), indent=2, default=float))
+
+    @classmethod
+    def load(cls, path: str | Path) -> "CalcRecord":
+        return cls.model_validate_json(Path(path).read_text())

@@ -1,0 +1,80 @@
+"""HEC-HMS setup package.
+
+Writes the parameters an engineer enters in HEC-HMS for the SDF run, the design
+hyetograph as a paste-ready table (Time-Series Data > Precipitation Gage > Manual
+Entry), and the reservoir elevation-storage-discharge table. The HMS run is then a
+check on OpenEAP's screening routing, and vice versa.
+"""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+import numpy as np
+
+
+def write_setup(run, outdir: Path) -> list[Path]:
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    d, h, rec = run.project.dam, run.project.hydrology, run.record
+    res = run.reservoir()
+    files = []
+    md = [
+        f"# HEC-HMS setup for {d.name} (OpenEAP)",
+        "",
+        "## Basin model",
+        "",
+        "| Element | Field | Value |",
+        "|---|---|---|",
+        f"| Subbasin | Area | {d.drainage_area_sqmi} sq mi |",
+        f"| Subbasin | Loss Method | SCS Curve Number |",
+        f"| Subbasin | Curve Number | {h.curve_number:g} |",
+        f"| Subbasin | Initial Abstraction | {0.2 * (1000 / h.curve_number - 10):.2f} in (0.2 S) |",
+        f"| Subbasin | Transform Method | SCS Unit Hydrograph, Standard (PRF 484) |",
+        f"| Subbasin | Lag Time | {rec.get('sdf.lag_hr', 0) * 60:.1f} min |",
+        f"| Reservoir | Method | Outflow Structures, or Outflow Curve: Elevation-Storage-Discharge (table below) |",
+        f"| Reservoir | Initial Condition | Elevation {rec.get('sdf.start_pool_elev_ft')} ft |",
+        f"| Reservoir | Dam Top | Elevation {d.crest:g} ft, length {d.crest_length_ft:g} ft, coefficient 2.6 |",
+        "",
+        "## Meteorologic model",
+        "",
+        f"Design storm: {rec.get('sdf.storm')}. Enter `hms_hyetograph.csv` as a precipitation gage "
+        f"({h.timestep_min:g}-minute incremental depths) and use the Specified Hyetograph method.",
+        f"PMF ratio applied to runoff: {run.cache.get('pmf_ratio', 1.0)} (use a Ratio in the Simulation Run if < 1).",
+        "",
+        "## Control specifications",
+        "",
+        f"Time interval {h.timestep_min:g} minutes; duration at least 48 hours.",
+        "",
+        "## Expected results (OpenEAP screening)",
+        "",
+        f"- Peak inflow: {rec.get('sdf.peak_inflow_cfs'):,} cfs",
+        f"- Peak outflow: {rec.get('sdf.peak_outflow_cfs'):,} cfs",
+        f"- Peak pool: {rec.get('sdf.peak_pool_elev_ft')} ft (dam crest {d.crest:g} ft)",
+        "",
+        "Differences larger than about 10% in peak outflow usually mean a different lag, storage curve, or outlet rating.",
+    ]
+    p = outdir / "hms_setup.md"
+    p.write_text("\n".join(md))
+    files.append(p)
+
+    storm = run.cache.get("sdf_storm_increments")
+    if storm is not None:
+        p = outdir / "hms_hyetograph.csv"
+        dt = h.timestep_min
+        with open(p, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["time_min", "incremental_precip_in"])
+            for i, v in enumerate(storm, start=1):
+                w.writerow([f"{i * dt:g}", f"{v:.4f}"])
+        files.append(p)
+
+    p = outdir / "hms_elev_storage_discharge.csv"
+    with open(p, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["elevation_ft", "storage_acft", "discharge_cfs"])
+        for e in np.linspace(d.normal_pool_elev_ft or d.streambed_elev_ft, d.crest + 8.0, 40):
+            w.writerow([f"{e:.2f}", f"{res.elev_storage(float(e)):.1f}", f"{res.outflow(float(e)):.0f}"])
+    files.append(p)
+    return files

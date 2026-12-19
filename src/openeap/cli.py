@@ -1,0 +1,183 @@
+"""OpenEAP command line."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import click
+import yaml
+
+from . import DISCLAIMER, __version__
+from .pipeline import STAGES, Run, run_all
+from .project import Project
+
+ICON = {"PASS": "✓", "WARN": "!", "FAIL": "✗", "SIGNOFF": "✎", "INFO": "·"}
+COLOR = {"PASS": "green", "WARN": "yellow", "FAIL": "red", "SIGNOFF": "cyan", "INFO": "white"}
+
+
+def _print_report(rep, log, verbose=False):
+    click.secho(f"\n== Gate: {rep.stage} ==  {rep.summary()}", bold=True)
+    for c in rep.checks:
+        s = c.status.value
+        if s in ("PASS", "INFO") and not verbose:
+            continue
+        done = log.approved(c.id, c.value) if s in ("WARN", "SIGNOFF") else False
+        tag = " [signed off]" if done else ""
+        click.secho(f"  {ICON[s]} {s:<7} {c.id}{tag}", fg=COLOR[s])
+        click.echo(f"      {c.message}")
+    state = "OPEN" if rep.is_open(log) else "CLOSED"
+    click.secho(f"  gate {state}", fg="green" if state == "OPEN" else "red", bold=True)
+
+
+def _make_run(project, outdir, offline, limits=None):
+    from .gates import load_limits
+
+    p = Project.load(project)
+    return Run(p, Path(outdir or Path(p.root) / "out"), limits=load_limits(limits), offline=offline)
+
+
+@click.group()
+@click.version_option(__version__)
+def main():
+    """OpenEAP: validation-first drafting of dam Emergency Action Plans (FEMA P-64)."""
+
+
+@main.command()
+@click.option("--nid", "nid_id", required=True, help="NID ID, e.g. MD00046")
+@click.option("-o", "--output", default="project.yaml", type=click.Path())
+@click.option("--radius", default=10.0, help="radius (mi) for the nearby-dams query")
+def init(nid_id, output, radius):
+    """Create a starter project from the public NID record."""
+    from .data import nid
+    from .intake import project_from_nid
+
+    out = Path(output)
+    inputs = out.parent / "inputs"
+    inv = nid.fetch_inventory(nid_id, inputs)
+    proj, notes = project_from_nid(inv)
+    try:
+        near = nid.query_nearby(inv["latitude"], inv["longitude"], radius)
+        (inputs / "nearby_dams.json").write_text(json.dumps(near, indent=2))
+    except Exception as e:  # network optional
+        notes.append(f"nearby-dams query failed: {e}")
+    out.write_text(yaml.safe_dump(proj, sort_keys=False))
+    click.echo(f"wrote {out}")
+    for n in notes:
+        click.echo(f"  note: {n}")
+    click.echo("Next: fill in hydrology (curve_number, lag_hr, pmp_24hr_in), downstream locations and contacts, then `openeap run`.")
+
+
+@main.command()
+@click.argument("project", type=click.Path(exists=True))
+@click.option("-o", "--outdir", type=click.Path())
+@click.option("--offline", is_flag=True, help="never call public web services")
+@click.option("--limits", type=click.Path(exists=True), help="custom gate_limits.yaml")
+@click.option("--through", type=click.Choice(STAGES), help="run every stage even if a gate is closed, up to this stage")
+@click.option("-v", "--verbose", is_flag=True)
+def run(project, outdir, offline, limits, through, verbose):
+    """Run the deterministic pipeline; stop at the first closed gate."""
+    r = _make_run(project, outdir, offline, limits)
+    if through:
+        from .pipeline import STAGE_FUNCS
+
+        reps = []
+        for s in STAGES[: STAGES.index(through) + 1]:
+            reps.append(STAGE_FUNCS[s](r))
+        r.save()
+    else:
+        reps = run_all(r)
+    for rep in reps:
+        _print_report(rep, r.signoffs, verbose)
+    from .hec import hms, ras
+
+    if "breach" in r.reports:
+        files = hms.write_setup(r, r.outdir / "hec") + ras.write_setup(r, r.outdir / "hec")
+        click.echo(f"\nHEC setup sheets: {', '.join(f.name for f in files)}")
+    if "eap_files" in r.cache:
+        click.echo(f"Draft EAP: {r.cache['eap_files']['docx']}")
+    click.echo(f"Calculation record: {r.outdir / 'calc_record.json'}")
+    click.secho(DISCLAIMER, fg="red")
+
+
+@main.command()
+@click.argument("project", type=click.Path(exists=True))
+@click.option("-o", "--outdir", type=click.Path())
+@click.option("--offline", is_flag=True)
+@click.option("--engineer", prompt="Engineer name (as it will appear in the sign-off log)")
+def review(project, outdir, offline, engineer):
+    """Walk through every open WARN / SIGNOFF item and record your decision."""
+    from .pipeline import STAGE_FUNCS
+
+    r = _make_run(project, outdir, offline)
+    for s in STAGES:
+        rep = STAGE_FUNCS[s](r)
+        pending = [c for c in rep.needs_signoff() if not r.signoffs.approved(c.id, c.value)]
+        if rep.failures:
+            _print_report(rep, r.signoffs)
+            click.secho(f"Fix the FAIL items in '{s}' before reviewing later stages.", fg="red")
+            break
+        for c in pending:
+            click.secho(f"\n[{s}] {c.status.value} {c.id}", fg=COLOR[c.status.value], bold=True)
+            click.echo(f"  {c.message}")
+            if c.reference:
+                click.echo(f"  reference: {c.reference}")
+            choice = click.prompt("  approve / reject / skip", type=click.Choice(["a", "r", "s"]), default="s")
+            if choice == "s":
+                continue
+            note = click.prompt("  note", default="", show_default=False)
+            r.signoffs.record(c.id, "approve" if choice == "a" else "reject", engineer, note, c.value)
+        if not rep.is_open(r.signoffs):
+            click.secho(f"Gate '{s}' is still closed.", fg="yellow")
+            break
+    r.save()
+
+
+@main.command()
+@click.argument("project", type=click.Path(exists=True))
+@click.argument("check_id")
+@click.option("--engineer", required=True)
+@click.option("--reject", is_flag=True)
+@click.option("--note", default="")
+@click.option("--value", default=None, help="value being approved (from the gate report); approval goes stale if it changes")
+def signoff(project, check_id, engineer, reject, note, value):
+    """Record a sign-off for one check (non-interactive)."""
+    from .gates import SignoffLog
+
+    p = Project.load(project)
+    log = SignoffLog(Path(p.root) / "signoffs.yaml")
+    rec = log.record(check_id, "reject" if reject else "approve", engineer, note, value)
+    click.echo(f"recorded: {rec}")
+
+
+@main.command()
+@click.argument("project", type=click.Path(exists=True))
+@click.option("-o", "--outdir", type=click.Path())
+@click.option("--offline", is_flag=True)
+@click.option("--model", default="claude-opus-5-5", show_default=True)
+@click.option("--effort", default="high", type=click.Choice(["low", "medium", "high", "xhigh", "max"]), show_default=True)
+@click.option("--auto-approve-none", is_flag=True, hidden=True)
+def agent(project, outdir, offline, model, effort, auto_approve_none):
+    """Run the Claude agent: it drives the stages, explains findings, asks you for sign-offs,
+    and writes the EAP narrative under the number-provenance check."""
+    from .agent import EAPAgent, cli_signoff_prompt
+
+    r = _make_run(project, outdir, offline)
+    ag = EAPAgent(r, signoff_callback=cli_signoff_prompt, model=model, effort=effort)
+    final = ag.run(printer=lambda s: click.echo(s))
+    click.echo("\n" + final)
+
+
+@main.command()
+@click.option("--port", default=8501)
+def ui(port):
+    """Launch the web UI (needs `pip install openeap[ui]`)."""
+    import subprocess
+
+    app = Path(__file__).with_name("webui.py")
+    sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(port)]))
+
+
+if __name__ == "__main__":
+    main()

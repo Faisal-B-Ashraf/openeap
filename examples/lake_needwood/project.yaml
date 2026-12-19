@@ -1,0 +1,101 @@
+# Worked example: Lake Needwood Dam (NID MD00046), Montgomery County, Maryland.
+#
+# Dam data are from the public National Inventory of Dams and NOAA Atlas 14.
+# Values marked ASSUMED are illustrative and were NOT taken from the owner's records.
+# The hydraulic results in ras_results/ are SYNTHETIC. This example demonstrates the
+# workflow and the validation gates; it is not an EAP for Lake Needwood, which has its own
+# EAP maintained by the owner.
+
+project:
+  name: Lake Needwood Dam - OpenEAP worked example
+  prepared_by: OpenEAP demo
+  demo: true
+  notes:
+    - Elevations use a local datum with streambed = 0 ft.
+    - Spillway crest back-calculated from the NID max discharge (ASSUMED rating).
+
+dam:
+  nid_id: MD00046
+  name: Lake Needwood Dam
+  latitude: 39.114
+  longitude: -77.1295
+  state: Maryland
+  county: Montgomery
+  river: Rock Creek
+  owner: MNCPPC-Upper Rock Creek
+  year_completed: 1965
+  dam_type: earthen
+  construction: engineered
+  hazard_class: High
+  height_ft: 65
+  crest_length_ft: 426
+  streambed_elev_ft: 0.0
+  normal_storage_acft: 600
+  max_storage_acft: 7023
+  surface_area_acres: 74
+  drainage_area_sqmi: 12.8
+  nid_max_discharge_cfs: 25652
+  outlets:
+    - name: Emergency spillway
+      crest_elev_ft: 51.88
+      length_ft: 180
+      coefficient: 3.0
+      source: back-calculated from NID maxDischarge (25,652 cfs) at top of dam, C = 3.0 (ASSUMED)
+
+hydrology:
+  hazard_profile: fema_p94
+  storm_method: atlas14_balanced
+  curve_number: 75          # ASSUMED, suburban watershed
+  lag_hr: 2.0               # ASSUMED
+  timestep_min: 5
+  atlas14_csv: inputs/atlas14_39.114_-77.1295.csv
+  pmp_24hr_in: 32.0         # ILLUSTRATIVE ONLY
+  pmp_source: "ILLUSTRATIVE value of the order of HMR-51 for about 10 sq mi; not read from HMR-51. Replace with HMR-51/52 or the Maryland PMP study."
+  starting_pool: normal
+
+breach:
+  failure_modes: [overtopping, piping]
+  selected_method: froehlich_2008
+
+downstream_dams_reviewed: []   # Lake Frank (MD00050) is on a tributary, not downstream of the dam
+
+downstream:
+  - {name: "Road crossing A", kind: road, latitude: 39.1000, longitude: -77.1262, river_mile: 1.0}
+  - {name: "Residential area B", kind: residential, latitude: 39.0852, longitude: -77.1183, river_mile: 2.2}
+  - {name: "Road crossing C", kind: road, latitude: 39.0700, longitude: -77.1080, river_mile: 3.4}
+  - {name: "Park facility D", kind: public facility, latitude: 39.0550, longitude: -77.1000, river_mile: 4.6}
+
+contacts:
+  - role: Dam Owner / Operator
+    organization: Dam owner (example)
+    name: Operations duty officer
+    phone: 301-555-0100
+    levels: [1, 2, 3]
+    notifies: [911 Emergency Dispatch, County Emergency Management, State Dam Safety]
+  - role: 911 Emergency Dispatch
+    organization: County 911 Center
+    phone: "911"
+    levels: [2, 3]
+    notifies: [County Emergency Management]
+  - role: County Emergency Management
+    organization: County Office of Emergency Management (example)
+    phone: 301-555-0101
+    levels: [1, 2, 3]
+    notifies: [National Weather Service, Downstream Facility Manager]
+  - role: State Dam Safety
+    organization: State Dam Safety Program (example)
+    phone: 410-555-0102
+    levels: [1, 2, 3]
+    notifies: []
+  - role: National Weather Service
+    organization: NWS Weather Forecast Office (example)
+    phone: 703-555-0103
+    levels: [2, 3]
+    notifies: []
+  - role: Downstream Facility Manager
+    organization: Park facility D (example)
+    phone: 301-555-0104
+    levels: [2, 3]
+    notifies: []
+
+ras_results_dir: ras_results

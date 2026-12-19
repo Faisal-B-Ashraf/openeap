@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openeap"
+version = "0.1.0"
+description = "Open-source, validation-first agent that drafts dam Emergency Action Plans (FEMA P-64) from public data, with stage gates and PE sign-offs."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Faisal Ashraf" }]
+keywords = ["dam safety", "emergency action plan", "FEMA P-64", "dam breach", "HEC-RAS", "HEC-HMS", "Claude", "agent"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Hydrology",
+  "Intended Audience :: Science/Research",
+]
+dependencies = [
+  "anthropic>=2.23",
+  "pydantic>=2.5",
+  "pyyaml>=6",
+  "click>=8.1",
+  "requests>=2.31",
+  "numpy>=2.0",
+  "matplotlib>=3.7",
+  "python-docx>=1.1",
+  "jinja2>=3.1",
+]
+
+[project.optional-dependencies]
+ui = ["streamlit>=1.45", "pandas"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+openeap = "openeap.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+openeap = ["config/*.yaml", "eap/templates/*.j2"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

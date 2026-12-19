@@ -1,0 +1,29 @@
+# Spillway / Inflow Design Flood (SDF/IDF) requirement by hazard class.
+#
+# The SDF is set by the regulator with jurisdiction. These profiles are PRESCRIPTIVE
+# DEFAULTS that you must replace with your state's regulation. OpenEAP raises a
+# sign-off item every time a profile marked `verify: true` is used.
+#
+# type: pmf_fraction -> value is the fraction of the PMF (1.0 = full PMF)
+# type: ari          -> value is the annual recurrence interval in years (NOAA Atlas 14, 24-hr)
+
+fema_p94:
+  description: >-
+    Federal default after FEMA P-94 (Selecting and Accommodating Inflow Design Floods for Dams, 2013):
+    high hazard dams pass the PMF unless an incremental consequence analysis justifies a smaller IDF.
+    The Significant and Low entries are common prescriptive values, not federal requirements.
+  reference: "FEMA P-94 (2013), Sections 2 and 3"
+  verify: true
+  classes:
+    High: {type: pmf_fraction, value: 1.0}
+    Significant: {type: pmf_fraction, value: 0.5}
+    Low: {type: ari, value: 100}
+
+state_template:
+  description: Copy this profile, name it for your state, fill in each class from the regulation, and set verify to false once checked.
+  reference: "<state regulation and section>"
+  verify: true
+  classes:
+    High: {type: pmf_fraction, value: 1.0}
+    Significant: {type: pmf_fraction, value: 0.5}
+    Low: {type: ari, value: 100}

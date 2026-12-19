@@ -1,0 +1,95 @@
+import subprocess
+import sys
+
+import yaml
+
+from openeap.gates import Status
+from openeap.pipeline import Run, run_all, stage_breach, stage_hydraulics, stage_hydrology, stage_intake, stage_eap
+from openeap.project import Project
+
+
+def _run(example, **kw):
+    return Run(Project.load(example / "project.yaml"), example / "out", offline=True, **kw)
+
+
+def test_pipeline_stops_at_first_closed_gate(example):
+    r = _run(example)
+    reps = run_all(r)
+    assert [x.stage for x in reps] == ["intake"]  # hazard class needs a PE sign-off
+    assert any(c.id == "intake.hazard_class" and c.status == Status.SIGNOFF for c in reps[0].checks)
+
+
+def test_full_example_with_signoffs(example):
+    r = _run(example)
+    for f in (stage_intake, stage_hydrology, stage_breach):
+        rep = f(r)
+        assert not rep.failures, [c.message for c in rep.failures]
+    r.save()
+    subprocess.check_call([sys.executable, str(example / "make_synthetic_ras_results.py"),
+                           str(example / "out" / "calc_record.json"), str(example / "ras_results")])
+    rep = stage_hydraulics(r)
+    assert not rep.failures, [c.message for c in rep.failures]
+    # approve everything as a test engineer
+    for st in ("intake", "hydrology", "breach", "hydraulics"):
+        for c in r.reports[st].needs_signoff():
+            r.signoffs.record(c.id, "approve", "Test Engineer, PE", "test", c.value)
+        assert r.reports[st].is_open(r.signoffs)
+    rep = stage_eap(r)
+    ids = {c.id: c.status for c in rep.checks}
+    assert ids["eap.sections"] == Status.PASS
+    assert ids["eap.map.sdf"] == Status.PASS and ids["eap.map.sunny_day"] == Status.PASS
+    assert not rep.failures, [c.message for c in rep.failures]
+    assert (example / "out" / "EAP_draft.docx").stat().st_size > 50_000
+    md = (example / "out" / "EAP_draft.md").read_text()
+    for title in ("Notification Flowcharts", "Response Process", "Inundation Maps", "Appendix B"):
+        assert title in md
+    # key physical sanity on the worked example
+    rec = r.record
+    assert rec.get("sdf.peak_outflow_cfs") < rec.get("sdf.peak_inflow_cfs")
+    assert abs(rec.get("sdf.mass_balance_error_pct")) < 0.01
+    assert rec.get("breach.sdf.peak_outflow_cfs") > rec.get("breach.sunny_day.peak_outflow_cfs")
+
+
+def test_changed_input_invalidates_signoff(example):
+    r = _run(example)
+    stage_intake(r)
+    c = next(c for c in r.reports["intake"].checks if c.id == "intake.hazard_class")
+    r.signoffs.record(c.id, "approve", "PE", value=c.value)
+    data = yaml.safe_load((example / "project.yaml").read_text())
+    data["dam"]["hazard_class"] = "Significant"
+    (example / "project.yaml").write_text(yaml.safe_dump(data))
+    r2 = _run(example)
+    stage_intake(r2)
+    assert any(x.id == "intake.hazard_class" for x in r2.reports["intake"].blocking(r2.signoffs))
+
+
+def test_narrative_with_invented_number_fails(example):
+    r = _run(example)
+    for f in (stage_intake, stage_hydrology, stage_breach):
+        f(r)
+    rep = stage_eap(r, {"purpose": "The dam could release 999,999 cfs."})
+    assert any(c.id == "eap.provenance.purpose" and c.status == Status.FAIL for c in rep.checks)
+    rep = stage_eap(r, {"purpose": f"Peak breach outflow is about {r.record.get('breach.sdf.peak_outflow_cfs'):,} cfs."})
+    assert any(c.id == "eap.provenance.purpose" and c.status == Status.PASS for c in rep.checks)
+
+
+def test_missing_pmp_fails(example):
+    data = yaml.safe_load((example / "project.yaml").read_text())
+    data["hydrology"]["pmp_24hr_in"] = None
+    (example / "project.yaml").write_text(yaml.safe_dump(data))
+    r = _run(example)
+    stage_intake(r)
+    rep = stage_hydrology(r)
+    assert any(c.id == "hydrology.pmp" and c.status == Status.FAIL for c in rep.checks)
+
+
+def test_nid_intake_mapping():
+    import json
+    from conftest import EX
+    from openeap.intake import project_from_nid
+
+    inv = json.loads((EX / "inputs" / "nid_MD00046.json").read_text())
+    proj, notes = project_from_nid(inv)
+    d = proj["dam"]
+    assert d["hazard_class"] == "High" and d["height_ft"] == 65 and d["max_storage_acft"] == 7023
+    assert abs(d["outlets"][0]["crest_elev_ft"] - 51.88) < 0.02
