@@ -185,16 +185,15 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     def length_slope():
         comid = state["comid"]
         fl = S.nldi_navigate(http, comid, "UM", "flowlines", 1000.0)
-        L = 0.0
-        for f in fl:
-            g = f["geometry"]
-            for ln in ([g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]):
-                L += S.polyline_length_ft(ln)
-        if L > 0:
-            ev.add(key="hydrology.hydraulic_length_ft", value=round(L, -1), units="ft", source="USGS NLDI",
+        fx = S.flow_length_ft(fl, state.get("basin"))
+        L = fx["total_ft"]
+        if L:
+            ext = (f" plus {fx['extension_ft']:,.0f} ft from the channel head on to the basin divide (the lag equation's "
+                   "flow length runs from the divide; NEH 630 Ch. 15)") if fx["extension_ft"] else (
+                   "; the SCS hydraulic length runs on to the divide, so this is short (shorter lag, higher peak)")
+            ev.add(key="hydrology.hydraulic_length_ft", value=L, units="ft", source="USGS NLDI",
                    url=f"{S.NLDI}/comid/{comid}/navigation/UM/flowlines?distance=1000", origin="derived",
-                   method="length of the NHDPlus upstream mainstem from the dam reach to its headwater end; the SCS "
-                          "hydraulic length runs on to the divide, so this is slightly short (shorter lag, higher peak)")
+                   method=f"NHDPlus upstream mainstem from the dam reach to its channel head ({fx['channel_ft']:,.0f} ft){ext}")
         geom = state.get("basin")
         if not geom:
             raise ValueError("needs the NHDPlus basin")
@@ -370,8 +369,8 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                url=TR.ITEMS, origin="derived",
                method=(f"flowlines draining into the {reach_mi:g}-mi NHDPlus mainstem below the dam (dnhydroseq), with "
                        "total drainage area, GNIS name and EROM mean annual flow; for side streams of "
-                       f"{TR.MIN_SQMI:g} to {TR.MAX_STORM_SQMI:g} sq mi (largest {TR.MAX_MODELED}) the NHDPlus basin, upstream "
-                       "mainstem length, 3DEP land slope and NLCD/SSURGO curve number, as for the dam's watershed"),
+                       f"{TR.MIN_SQMI:g} to {TR.MAX_STORM_SQMI:g} sq mi (largest {TR.MAX_MODELED}) the NHDPlus basin, flow length "
+                       "to the divide, 3DEP land slope and NLCD/SSURGO curve number, as for the dam's watershed"),
                note=(f"{len(streams)} side streams, {total:.1f} sq mi in all; the mainstem drains "
                      f"{found['reach_end_area_sqmi']:.1f} sq mi at the end of the reach"))
         ev.add(key="downstream.reach_end_area_sqmi", value=found["reach_end_area_sqmi"], units="sq mi",

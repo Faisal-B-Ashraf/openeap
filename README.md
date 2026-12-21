@@ -109,7 +109,7 @@ Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in
 | No reservoir survey since 1965 | (searched) | WARN: for the engineer, or for `--agent` to look for |
 | No state or site-specific PMP study recorded, so HMR-51 is used | (searched) | INFO |
 
-Run `pytest` to reproduce: 75 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam and the crest search off a hillside NID point, the NLCD grid reader and TR-55 curve number, cascade dams, FEMA cross sections, the agent's citation rules), the HMR-51 PMP lookup and state design flood rules, guided setup (automatic fill from official data, file readers, the quote check on AI-read values, the terminal and web flows), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, the full example, and the agent loop (with a fake client).
+Run `pytest` to reproduce: 76 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam and the crest search off a hillside NID point, the NLCD grid reader and TR-55 curve number, cascade dams, FEMA cross sections, the agent's citation rules), the HMR-51 PMP lookup and state design flood rules, guided setup (automatic fill from official data, file readers, the quote check on AI-read values, the terminal and web flows), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, the full example, and the agent loop (with a fake client).
 
 ## Repository layout
 

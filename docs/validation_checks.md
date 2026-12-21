@@ -60,6 +60,9 @@ Facts live in `research/facts.json`. Each has a source, a link, a retrieval date
 | `hydrology.overtopping` | WARN | The SDF overtops the dam; sets the hydrologic breach mode to overtopping |
 | `hydrology.side_streams` | SIGNOFF / PASS / INFO | Side streams below the dam (NHDPlus) given the design storm at the same time as the dam's watershed, scaled by the same ratio. PMF-based: each gets the HMR-51 PMP for the combined drainage area at its confluence; frequency-based: the dam's Atlas 14 point depth. Asks for design-flood runs with and without the breach, same side-stream inflows, to show what the breach adds. PASS if none found; INFO if research has not run |
 | `hydrology.receiving_river.*` | WARN | The dam's stream joins a larger river. Up to 100 sq mi it gets the design storm like the other side streams, but its backwater can control depths at the confluence (carry it as its own reach or a stage boundary); over 100 sq mi set its flow in HEC-RAS |
+| `hydrology.side_streams_lag_range` | WARN | Side streams over 19 sq mi: the NRCS lag equation was developed on watersheds up to 9.2 sq mi (upper limit perhaps 19 sq mi); check the lag with the velocity method or a calibrated HMS model |
+| `hydrology.side_streams_short_length` | WARN | Side streams whose flow length is under half the NEH 630 eq. 15-5 length for their area (l = 209 A^0.6): short lag, high peak; check the longest flow path |
+| `hydrology.lag_range` | WARN | The dam's lag comes from the NRCS lag equation on a basin over 19 sq mi |
 | `hydrology.side_streams_not_modeled` | INFO | Side streams listed but not given a storm (under 0.1 sq mi, over 100 sq mi, beyond the largest 12, or basin data missing) |
 
 ## Breach

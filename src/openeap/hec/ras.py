@@ -106,6 +106,8 @@ def write_setup(run, outdir: Path) -> list[Path]:
             "clock as ras_sdf_inflow.csv): columns of ras_side_stream_inflows.csv. One storm covers the dam's watershed and",
             "the side streams, so for a PMF-based design flood each stream gets the HMR-51 depth for the combined drainage",
             "area at its confluence (the Storm column); a frequency-based storm keeps the dam's Atlas 14 point depth.",
+            "The dam's own inflow keeps the PMP for its drainage area alone (the most severe storm for the dam), so the",
+            "dam's depth is higher than its side streams'. The hydrographs already carry the design-flood ratio.",
             "",
             "Run the design flood twice with the same side-stream inflows, with and without the breach. Below a large side",
             "stream its own flood can be bigger than the breach flood; the difference between the two runs (depth and",

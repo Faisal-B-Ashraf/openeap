@@ -538,10 +538,19 @@ def stage_hydrology(run: Run) -> GateReport:
         rep.add("hydrology.overtopping", "hydrology", Status.PASS,
                 f"The SDF passes with {-over:.2f} ft of freeboard; the hydrologic breach is modeled as piping at peak pool.",
                 value=round(-over, 2))
+    if info.get("lag_method", "").startswith("NRCS lag equation") and d.drainage_area_sqmi > LAG_EQ_MAX_SQMI:
+        rep.add("hydrology.lag_range", "hydrology", Status.WARN,
+                f"The lag ({info['lag_hr']:.2f} hr) comes from the NRCS lag equation, developed on watersheds up to 9.2 sq "
+                f"mi (a reasonable upper limit may be about {LAG_EQ_MAX_SQMI:g} sq mi); this basin is "
+                f"{d.drainage_area_sqmi:g} sq mi. Check it with the velocity method (TR-55 travel time) or a calibrated "
+                "HEC-HMS model.", "NRCS NEH 630 Ch. 15", value=d.drainage_area_sqmi)
     _write_hydrograph(run.outdir / "sdf_routing.csv", rr)
     _side_streams(run, rep, info, dt, req)
     run.reports["hydrology"] = rep
     return rep
+
+
+LAG_EQ_MAX_SQMI = 19.0  # NEH 630 Ch. 15: lag equation data 1.3 ac to 9.2 sq mi; upper limit perhaps 19 sq mi
 
 
 def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None:
@@ -553,6 +562,7 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
     with area), read at the confluence. A frequency-based storm keeps the Atlas 14 point depth (no areal
     reduction: conservative up to the 100 sq mi limit)."""
     from .hydrology import Hyetograph, runoff_hydrograph, scs_excess, scs_lag_hr, scs_unit_hydrograph
+    from .research import sources as S
     from .research import tributaries as TR
 
     rec, ev, d = run.record, run.evidence(), run.project.dam
@@ -608,8 +618,10 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
             lag = scs_lag_hr(float(L), float(cn), float(slope))
             uh = scs_unit_hydrograph(float(t["drainage_area_sqmi"]), lag, dt)
             q = runoff_hydrograph(scs_excess(storm, float(cn)), uh) * ratio
+            a = float(t["drainage_area_sqmi"])
             row.update(lag_hr=round(lag, 2), storm_in=round(depth, 1), storm_area_sqmi=round(area, 1) if area else None,
-                       storm_basis=how, peak_cfs=round(float(q.max())), time_to_peak_hr=round(float(q.argmax() * dt), 2))
+                       storm_basis=how, peak_cfs=round(float(q.max())), time_to_peak_hr=round(float(q.argmax() * dt), 2),
+                       peak_cfs_per_sqmi=round(float(q.max()) / a), neh_length_ft=round(S.neh_flow_length_ft(a), -1))
             hydro[f"{t['name']} (RM {t['river_mile']:g})"] = q
         elif not (t.get("receiving_river") and t["drainage_area_sqmi"] > TR.MAX_STORM_SQMI):
             why = ("under 0.1 sq mi" if t["drainage_area_sqmi"] < TR.MIN_SQMI else t.get("error") or
@@ -632,20 +644,45 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
             "NRCS NEH 630 Ch. 10, 15, 16")
     if hydro:
         big = max((r for r in rows if r.get("peak_cfs")), key=lambda r: r["peak_cfs"])
-        total = sum(float(q.max()) for q in hydro.values())
+        rr = run.cache.get("sdf_routing")
+        q_dam = float(rr.peak_outflow) if rr is not None else None
+        over = [r for r in rows if q_dam and (r.get("peak_cfs") or 0) > q_dam]
         depth = ("each gets the HMR-51 PMP for the combined area at its confluence (one storm over the dam's watershed "
                  "and the stream, so less than the dam's own depth), " if pmf else
                  "each gets the dam's Atlas 14 point depth (no areal reduction, conservative), ")
+        bigger = ""
+        if over:
+            bigger = (f" {len(over)} of them peak higher than the dam's design-flood outflow ({q_dam:,.0f} cfs): "
+                      + ", ".join(f"{r['name']} at RM {r['river_mile']:g} ({r['peak_cfs'] / q_dam:.1f} times)" for r in over)
+                      + ". Below those confluences the side stream's flood, not the dam's, sets the water level.")
         rep.add("hydrology.side_streams", "hydrology", Status.SIGNOFF,
                 f"{len(hydro)} side streams below the dam get the design storm ({info['storm']}) at the same time as the "
                 f"dam's watershed: {depth}scaled like the dam's flood (x{ratio:g}). Largest: {big['name']} at RM "
                 f"{big['river_mile']:g}, {big['drainage_area_sqmi']:g} sq mi, {big.get('storm_in', 0):g} in, peak "
-                f"{big['peak_cfs']:,} cfs. Sum of their peaks {total:,.0f} cfs. Enter them in HEC-RAS as lateral inflow "
-                "hydrographs (hec/ras_side_streams.md, ras_side_stream_inflows.csv). Below a large side stream its flood "
-                "can be bigger than the breach flood, so run the design flood twice with the same side-stream inflows, "
-                "with and without the breach: the difference in depth and arrival time is what the breach adds "
-                "(incremental hazard), and that is what the inundation maps must show.",
+                f"{big['peak_cfs']:,} cfs.{bigger} Enter them in HEC-RAS as lateral inflow hydrographs "
+                "(hec/ras_side_streams.md, ras_side_stream_inflows.csv); their peaks come at different times, so they "
+                "are not added here. Run the design flood twice with the same side-stream inflows, with and without the "
+                "breach: the difference in depth and arrival time is what the breach adds (incremental hazard), and that "
+                "is what the inundation maps must show.",
                 "FEMA P-946 (2013); NRCS NEH 630", value=len(hydro))
+        wide = [r for r in rows if r.get("peak_cfs") and r["drainage_area_sqmi"] > LAG_EQ_MAX_SQMI]
+        if wide:
+            rep.add("hydrology.side_streams_lag_range", "hydrology", Status.WARN,
+                    "The NRCS lag equation was developed on watersheds up to 9.2 sq mi (a reasonable upper limit may be "
+                    f"about {LAG_EQ_MAX_SQMI:g} sq mi), and these side streams are larger: "
+                    + ", ".join(f"{r['name']} ({r['drainage_area_sqmi']:g} sq mi, lag {r['lag_hr']:g} hr)" for r in wide)
+                    + ". Check their lag with the velocity method (TR-55 travel time) or a calibrated HEC-HMS model; a "
+                    "longer lag lowers and delays the peak.", "NRCS NEH 630 Ch. 15", value=len(wide))
+        short = [r for r in rows if r.get("peak_cfs") and r.get("hydraulic_length_ft")
+                 and r["hydraulic_length_ft"] < 0.5 * r["neh_length_ft"]]
+        if short:
+            rep.add("hydrology.side_streams_short_length", "hydrology", Status.WARN,
+                    "Flow length well under the NEH 630 relation for the basin's size (l = 209 A^0.6, eq. 15-5), so the "
+                    "lag is short and the peak high: "
+                    + ", ".join(f"{r['name']} at RM {r['river_mile']:g} ({r['hydraulic_length_ft']:,.0f} ft measured, "
+                                f"{r['neh_length_ft']:,.0f} ft by eq. 15-5; {r['peak_cfs_per_sqmi']:,} cfs/sq mi)" for r in short)
+                    + ". Check the longest flow path on a map (a basin wider than it is long is fine).",
+                    "NRCS NEH 630 Ch. 15", value=len(short))
     for r in rows:
         if r.get("receiving_river"):
             mf = f" Its mean annual flow is about {r['mean_flow_cfs']:,.0f} cfs (NHDPlus EROM)." if r.get("mean_flow_cfs") else ""

@@ -308,7 +308,7 @@ items:
     need: optional
     used_by: [hydrology]
     why: With the land slope and CN, gives the watershed lag time (SCS lag equation).
-    get: Longest flow path to the divide on a topographic map; research measures the NHDPlus upstream mainstem.
+    get: Longest flow path to the divide on a topographic map; research measures the NHDPlus upstream mainstem and extends it from the channel head to the basin divide.
     facts: [hydrology.hydraulic_length_ft]
     tolerance_pct: 10
     fallback: {kind: assume, text: Not used; lag time must be entered.}

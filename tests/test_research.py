@@ -92,7 +92,7 @@ class FakeHttp(S.Http):
                 {"properties": {"name": "Test Dam", "identifier": "1"}, "geometry": {"type": "Point", "coordinates": [LON, LAT]}},
                 {"properties": {"name": "Lower Dam", "identifier": "2", "uri": "u"}, "geometry": {"type": "Point", "coordinates": [LON, LAT - 0.03]}}]}
         if "/navigation/UM/flowlines" in url:
-            return {"features": [{"geometry": {"type": "LineString", "coordinates": [[LON, LAT + 0.001], [LON, LAT + 0.03]]}}]}
+            return {"features": [{"geometry": {"type": "LineString", "coordinates": [[LON, LAT + 0.03], [LON, LAT + 0.001]]}}]}
         if "/navigation/UM/ref_dams" in url:
             return {"features": [{"properties": {"name": "Upper Dam", "identifier": "3"}, "geometry": {"type": "Point", "coordinates": [LON, LAT + 0.05]}}]}
         if "/nwissite" in url:
@@ -199,7 +199,8 @@ def test_collect_records_cited_facts(researched):
     assert [x["xs"] for x in xs] == ["B", "A"] and xs[0]["river_mile"] < xs[1]["river_mile"]
     area = [f.value for f in ev.get("dam.drainage_area_sqmi") if f.origin == "derived"][0]
     assert area == pytest.approx(5.0, rel=0.05)
-    assert ev.first("hydrology.hydraulic_length_ft") == pytest.approx(0.029 * 111_320 / 0.3048, rel=0.02)
+    # the NHDPlus channel (0.029 deg) plus its extension north to the basin divide (0.0323 - 0.03 deg)
+    assert ev.first("hydrology.hydraulic_length_ft") == pytest.approx((0.029 + 0.0023) * 111_320 / 0.3048, rel=0.02)
     assert ev.first("hydrology.watershed_slope_pct") > 0
     assert ev.first("hydrology.curve_number") == 77.0  # forest on a B/D soil (dual group as D): TR-55 woods, good, D
     assert ev.first("watershed.land_cover_pct") == {"Deciduous forest": 100.0} and ev.first("watershed.soil_group_pct") == {"D": 100.0}
@@ -215,6 +216,23 @@ def test_collect_records_cited_facts(researched):
     assert "curve_number" not in side["Unnamed tributary"]
     ids = {p.field for p in ev.proposals}
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
+
+
+def test_flow_length_runs_on_from_the_channel_head_to_the_divide():
+    """Two NHDPlus flowlines digitized downstream in a 1 x 1 mile basin; the channel head is 0.2 mi below the divide."""
+    deg = 5280 * 0.3048 / 111_320  # one mile of latitude
+    k = 1 / math.cos(math.radians(LAT))
+    sq = {"type": "Polygon", "coordinates": [[[LON, LAT], [LON + deg * k, LAT], [LON + deg * k, LAT + deg],
+                                               [LON, LAT + deg], [LON, LAT]]]}
+    x = LON + 0.5 * deg * k
+    fl = [{"geometry": {"type": "LineString", "coordinates": [[x, LAT + 0.4 * deg], [x, LAT]]}},
+          {"geometry": {"type": "LineString", "coordinates": [[x, LAT + 0.8 * deg], [x, LAT + 0.4 * deg]]}}]
+    fx = S.flow_length_ft(fl, sq)
+    assert fx["channel_ft"] == pytest.approx(0.8 * 5280, abs=20)
+    assert fx["extension_ft"] == pytest.approx(0.2 * 5280, abs=20)
+    assert fx["total_ft"] == pytest.approx(5280, abs=20)
+    assert S.flow_length_ft(fl, None)["total_ft"] == fx["channel_ft"]  # no basin: channel only
+    assert S.neh_flow_length_ft(1.0) == pytest.approx(209 * 640 ** 0.6)
 
 
 def test_side_streams_get_the_design_storm_and_the_receiving_river_is_flagged(researched):
@@ -253,8 +271,28 @@ def test_side_streams_get_the_design_storm_and_the_receiving_river_is_flagged(re
     assert "ras_side_streams.md" in names and "ras_side_stream_inflows.csv" in names
     head = (run.outdir / "hec" / "ras_side_stream_inflows.csv").read_text().splitlines()[0]
     assert head.startswith("time_hr,Mill Brook (RM ")
+    import csv as _csv
+    with open(run.outdir / "hec" / "ras_side_stream_inflows.csv") as f:
+        cols = list(zip(*list(_csv.reader(f))[1:]))
+    head_cols = head.split(",")
+    for name, r in rows.items():  # the CSV carries the design-flood ratio already: its peaks are the table's
+        if r.get("peak_cfs"):
+            j = head_cols.index(f"{name} (RM {r['river_mile']:g}) cfs")
+            assert max(float(v) for v in cols[j]) == pytest.approx(r["peak_cfs"], abs=0.6)
+    assert "Sum of their peaks" not in by["hydrology.side_streams"].message
+    assert "hydrology.side_streams_lag_range" in by and "Middle Creek" in by["hydrology.side_streams_lag_range"].message
     sheet = (run.outdir / "hec" / "ras_side_streams.md").read_text()
     assert "| Big River |" in sheet and "with and without the breach" in sheet and "| Storm (in) |" in sheet
+    # 50% of the PMF (NYSDEC, existing High hazard dam): the side-stream flows are halved with the dam's flood
+    run.project.hydrology.hazard_profile = "new_york_existing"
+    rep = stage_hydrology(run)
+    half = {r["name"]: r for r in run.record.get("side_streams")}
+    assert run.record.get("sdf.requirement") == "50% of the PMF"
+    assert half["Mill Brook"]["peak_cfs"] == pytest.approx(0.5 * mill["peak_cfs"], abs=1)
+    with open(run.outdir / "side_stream_inflows.csv") as f:
+        rows50 = list(_csv.reader(f))
+    j = rows50[0].index(f"Mill Brook (RM {mill['river_mile']:g}) cfs")
+    assert max(float(r[j]) for r in rows50[1:]) == pytest.approx(half["Mill Brook"]["peak_cfs"], abs=0.6)
 
 
 def test_research_gate_findings(researched):

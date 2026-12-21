@@ -157,6 +157,82 @@ def polyline_length_ft(coords: list) -> float:
     return L / 0.3048
 
 
+def neh_flow_length_ft(area_sqmi: float) -> float:
+    """NRCS NEH 630 Ch. 15 eq. 15-5 (Mockus): flow length l = 209 A^0.6, l in ft, A in acres."""
+    return 209.0 * (area_sqmi * 640.0) ** 0.6
+
+
+def flow_length_ft(features: list[dict], basin: Optional[dict]) -> dict[str, Optional[float]]:
+    """SCS hydraulic length: the NHDPlus upstream mainstem plus its extension from the channel head to the divide.
+
+    NHDPlus flowlines start at the channel head (where the blue line starts), some way below the divide, but the
+    lag equation's flow length runs from the divide to the outlet (NEH 630 Ch. 15). The extension follows the
+    direction of the top of the channel from its head until it meets the basin boundary (the nearest boundary
+    point if it meets none), and is capped at the width of a square of the basin's area."""
+    lines = []
+    for f in features:
+        g = f.get("geometry") or {}
+        for ln in ([g.get("coordinates") or []] if g.get("type") == "LineString" else (g.get("coordinates") or [])):
+            if len(ln) >= 2:
+                lines.append([tuple(q[:2]) for q in ln])
+    channel = sum(polyline_length_ft(ln) for ln in lines)
+    out: dict[str, Optional[float]] = {"channel_ft": round(channel, -1) if channel else None, "extension_ft": None}
+    if not lines or not basin:
+        out["total_ft"] = out["channel_ft"]
+        return out
+    ends = [ln[-1] for ln in lines]
+    heads = [ln for ln in lines if all(_d2(ln[0], e) > 1e-10 for e in ends)] or lines  # top flowline: nothing drains in
+    outlet = max(ends, key=lambda e: min(_d2(e, ln[0]) for ln in lines))  # the end nothing continues from
+    top = max(heads, key=lambda ln: _d2(ln[0], outlet))
+    x0, y0 = top[0]
+    kx, ky = 111_320.0 * math.cos(math.radians(y0)) / 0.3048, 111_320.0 / 0.3048  # ft per degree
+
+    def xy(q):
+        return ((q[0] - x0) * kx, (q[1] - y0) * ky)
+
+    pts, run_ft, back = [xy(q) for q in top], 0.0, None  # direction: from ~300 ft down the channel up to its head
+    for a, b in zip(pts, pts[1:]):
+        run_ft += math.hypot(b[0] - a[0], b[1] - a[1])
+        back = b
+        if run_ft >= 300.0:
+            break
+    rings = [basin["coordinates"][0]] if basin["type"] == "Polygon" else [pl[0] for pl in basin["coordinates"]]
+    segs = [(xy(a), xy(b)) for r in rings for a, b in zip(r, r[1:])]
+    if not segs:
+        out["total_ft"] = out["channel_ft"]
+        return out
+    near = min(_seg_dist((0.0, 0.0), a, b) for a, b in segs)
+    ext = None
+    if back and math.hypot(*back) > 1.0:
+        dx, dy = -back[0] / math.hypot(*back), -back[1] / math.hypot(*back)
+        hits = [t for a, b in segs if (t := _ray_hit(dx, dy, a, b)) is not None]
+        ext = min(hits) if hits else None
+    ext = near if ext is None else ext
+    ext = min(ext, math.sqrt(geodesic_area_sqmi(basin)) * 5280.0)
+    out["extension_ft"] = round(ext, -1)
+    out["total_ft"] = round(channel + ext, -1)
+    return out
+
+
+def _seg_dist(p, a, b) -> float:
+    ax, ay, bx, by = a[0] - p[0], a[1] - p[1], b[0] - p[0], b[1] - p[1]
+    vx, vy = bx - ax, by - ay
+    L2 = vx * vx + vy * vy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, -(ax * vx + ay * vy) / L2))
+    return math.hypot(ax + t * vx, ay + t * vy)
+
+
+def _ray_hit(dx: float, dy: float, a, b) -> Optional[float]:
+    """Distance along the ray from the origin in direction (dx, dy) to segment a-b, or None."""
+    ex, ey = b[0] - a[0], b[1] - a[1]
+    den = dx * ey - dy * ex
+    if abs(den) < 1e-12:
+        return None
+    t = (a[0] * ey - a[1] * ex) / den
+    u = (a[0] * dy - a[1] * dx) / den
+    return t if t > 0 and 0.0 <= u <= 1.0 else None
+
+
 def point_in_polygon(lon: float, lat: float, geom: dict) -> bool:
     polys = [geom["coordinates"]] if geom["type"] == "Polygon" else geom["coordinates"]
     for poly in polys:

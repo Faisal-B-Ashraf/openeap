@@ -9,7 +9,7 @@ mainstem. One filtered query on the USGS National Hydrologic Geospatial Fabric f
 Features; it replaced the WaterData GeoServer, retired with HTTP 410 in 2026) finds them all.
 
 For each side stream large enough to matter, OpenEAP also measures what the SCS lag and curve number need
-(the same methods as for the dam's own watershed): the NHDPlus basin, the upstream mainstem length, the
+(the same methods as for the dam's own watershed): the NHDPlus basin, the flow length to the divide, the
 3DEP land slope, and the NLCD / SSURGO curve number. The hydrology stage then runs the dam's design storm
 over each one (coincident inflows) and writes HEC-RAS lateral inflow hydrographs.
 """
@@ -122,12 +122,10 @@ def basin_inputs(http: S.Http, comid: int, n_points: int = 120) -> dict[str, Any
     geom = b["features"][0]["geometry"]
     out: dict[str, Any] = {"basin_area_sqmi": round(S.geodesic_area_sqmi(geom), 2)}
     fl = S.nldi_navigate(http, comid, "UM", "flowlines", 1000.0)
-    L = 0.0
-    for f in fl:
-        g = f["geometry"]
-        for ln in ([g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]):
-            L += S.polyline_length_ft(ln)
-    out["hydraulic_length_ft"] = round(L, -1) if L > 0 else None
+    fx = S.flow_length_ft(fl, geom)
+    out["hydraulic_length_ft"] = fx["total_ft"] or None
+    out["channel_length_ft"] = fx["channel_ft"]
+    out["divide_extension_ft"] = fx["extension_ft"]
     pts = S.grid_in_polygon(geom, n_points)
     z = S.dep_sampler(http)
     dd = 30.0

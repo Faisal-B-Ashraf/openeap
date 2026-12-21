@@ -16,7 +16,7 @@ decision or a document is genuinely needed.
 
 1. **Filled in automatically.** When research has run (from the page, `openeap setup`, or `openeap research`),
    every empty input that an official service supplies is filled in and recorded with its source and
-   "filled in automatically": hydraulic length (USGS NLDI), land slope (USGS 3DEP), the area-weighted curve
+   "filled in automatically": hydraulic length (USGS NLDI mainstem, extended from the channel head to the divide), land slope (USGS 3DEP), the area-weighted curve
    number (MRLC NLCD 2021 land cover + NRCS SSURGO soil groups, TR-55 Table 2-2), the datum offset to NAVD88
    (lidar crest tied to the top of dam), the normal pool (lidar pool on the flight date), dams downstream
    (NLDI). Automatic values follow the research when it is refreshed. Values you, a file, a document or NID
