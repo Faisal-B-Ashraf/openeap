@@ -96,7 +96,7 @@ items:
     why: The breach equations in OpenEAP apply to embankment (earthen or rockfill) dams.
     get: NID "dam type" (read automatically when you start from the NID record) or the record drawings.
     facts: [dam.dam_type]
-    fallback: {kind: default, value: earthen, text: Treated as an earthen embankment.}
+    fallback: {kind: default, value: earthen, text: "Treated as an earthen embankment. Only right for an embankment dam; for a concrete or masonry dam the breach stage needs a structure-specific failure analysis."}
 
   - path: dam.construction
     group: Dam
