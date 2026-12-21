@@ -358,22 +358,25 @@ items:
     units: in
     range: [1, 80]
     need: required
-    need_if: {dam.hazard_class: [High, Significant]}
+    need_if: {sdf.kind: [pmf_fraction]}
     used_by: [hydrology]
-    why: The PMF (or a fraction of it) is the design flood for high and significant hazard dams.
-    get: HMR-51 and HMR-52 (east of the 105th meridian), HMR-55A/57/59 in the West, or your state's site-specific PMP study.
-    fallback: {kind: none}
+    why: The PMF, or the fraction of it that the design flood rule sets for this dam's class and size, is the design flood.
+    get: >-
+      OpenEAP reads it from the HMR-51 24-hour maps (east of the 105th meridian) at the dam for its drainage area.
+      Enter it only if a state or site-specific PMP study governs, or in the West (HMR-55A/57/59).
+    fallback: {kind: compute, requires: [dam.latitude, dam.longitude, dam.drainage_area_sqmi],
+               text: "Read from the HMR-51 24-hour maps at the dam for the drainage area, with a sign-off."}
 
   - path: hydrology.pmp_source
     group: Watershed and rainfall
     label: Source of the PMP depth
     kind: text
     need: required
-    need_if: {dam.hazard_class: [High, Significant]}
+    need_if: {sdf.kind: [pmf_fraction]}
     used_by: [hydrology]
     why: The hydrology gate asks the PE to confirm the PMP source.
     get: Report, figure and duration-area reduction used.
-    fallback: {kind: none}
+    fallback: {kind: compute, text: "Cited automatically with the HMR-51 figures OpenEAP reads."}
 
   - path: hydrology.hazard_profile
     group: Watershed and rainfall
@@ -382,9 +385,12 @@ items:
     choices_from: hazard_profiles
     need: recommended
     used_by: [hydrology]
-    why: The rule that maps hazard class to the design flood (PMF fraction or return period). States differ.
-    get: Your state dam safety regulation. Add your state to config/hazard_profiles.yaml.
-    fallback: {kind: default, value: fema_p94, text: "FEMA P-94 default (High = PMF, Significant = 0.5 PMF, Low = 100-yr), with a sign-off."}
+    why: >-
+      The rule that maps hazard class (and for some states, dam size) to the design flood: a fraction of the PMF or a
+      percentage of a frequency flood. States differ.
+    get: Your state dam safety regulation. OpenEAP carries New York's; add your state to config/hazard_profiles.yaml.
+    fallback: {kind: default, value: fema_p94,
+               text: "FEMA P-94 default (High = PMF, Significant = 0.5 PMF, Low = 100-yr) where OpenEAP has no rule for the dam's state, with a sign-off."}
 
   - path: hydrology.starting_pool
     group: Watershed and rainfall

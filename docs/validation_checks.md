@@ -24,7 +24,7 @@ Facts live in `research/facts.json`. Each has a source, a link, a retrieval date
 | `research.downstream_dams` | WARN | Dams on the downstream flow path differ from the project list |
 | `research.fema_study` | PASS / WARN | FEMA effective study and lettered cross sections found, or none (validate with gages instead) |
 | `research.storage_survey` | SIGNOFF / WARN | A reservoir survey was found (update the curve?), or none for an old dam |
-| `research.pmp_study` | WARN | No PMP study recorded for a High or Significant hazard dam |
+| `research.pmp_study` | INFO | No state or site-specific PMP study recorded for a dam whose design flood is PMF-based (HMR-51 is used) |
 | `research.web_facts` | SIGNOFF | Review the facts Claude found on the web before they are used |
 | `research.update.*` | SIGNOFF | A proposed change to project.yaml; `openeap apply-research` applies approved ones |
 
@@ -47,10 +47,12 @@ Facts live in `research/facts.json`. Each has a source, a link, a retrieval date
 
 | Check | Status | What it catches |
 |---|---|---|
-| `hydrology.sdf_requirement` | SIGNOFF | SDF by hazard class from a profile (FEMA P-94 default or your state's) |
+| `hydrology.sdf_requirement` | SIGNOFF | SDF by hazard class (and size, where the state rule uses it) from a profile (the state's, e.g. NYSDEC, or the FEMA P-94 default) |
 | `hydrology.atlas14_monotonic` | FAIL | Corrupt or mis-parsed NOAA Atlas 14 table |
 | `hydrology.curve_number` | WARN | CN outside 40 to 95 |
-| `hydrology.pmp` / `pmp_vs_atlas14` / `pmp_source` | FAIL / WARN / SIGNOFF | Missing PMP, PMP not above the 1000-yr depth, PMP/1000-yr ratio outside 1.5 to 5, PMP source confirmation |
+| `hydrology.pmp` / `pmp_vs_atlas14` / `pmp_source` | FAIL / WARN / SIGNOFF | No PMP and none readable from HMR-51 (west of 105°W, over 20,000 sq mi), PMP not above the 1000-yr depth, PMP/1000-yr ratio outside 1.5 to 5, PMP source confirmation (the HMR-51 figures when OpenEAP read it) |
+| `hydrology.pmp_caveat_*` | WARN | HMR-51 read in a stippled region (Sec 1.4.2, terrain effects not evaluated), beyond the last isohyet, or for a basin under 10 sq mi |
+| `hydrology.pmp_vs_hmr51` | WARN | An entered PMP differs from HMR-51 at the dam by more than 10% |
 | `hydrology.uh_volume` | WARN | Discretized unit hydrograph more than 2% off 1 inch |
 | `hydrology.runoff_le_rain` | FAIL | Runoff greater than rainfall |
 | `hydrology.mass_balance` | FAIL | Routing volume error over 1% |

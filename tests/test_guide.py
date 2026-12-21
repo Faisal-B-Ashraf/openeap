@@ -68,20 +68,21 @@ def test_new_from_nid_records_sources_and_asks_only_for_real_gaps(tmp_path):
     assert cn.status == "assumed" and cn.value == 75 and not cn.ask and "filled in automatically" in cn.source
     assert st["hydrology.hazard_profile"].status == "assumed" and d.get("hydrology.hazard_profile") == "fema_p94"
     assert st["hydrology.starting_pool"].status == "assumed" and st["datum_offset_ft"].status == "assumed"
-    assert st["hydrology.pmp_24hr_in"].status == "missing" and st["hydrology.pmp_24hr_in"].blocks  # high hazard
+    pmp = st["hydrology.pmp_24hr_in"]  # high hazard, PMF-based: read from HMR-51, not asked
+    assert pmp.status == "will_compute" and not pmp.ask and "HMR-51" in pmp.message and "Fig 20" in pmp.message
+    assert st["hydrology.pmp_source"].status == "will_compute"
     assert st["hydrology.atlas14_csv"].status == "will_fetch"
     assert st["dam.stage_storage"].status == "will_compute"
     assert st["contacts"].blocks and st["downstream"].blocks
     assert d.get("dam.dam_type") == "earthen" and "dam type Earth" in d.sources["dam.dam_type"]  # NID code 8
     assert st["dam.dam_type"].status == "done"
     asked = [s.req.path for s in E.assess(d) if s.ask]
-    # without research: the lag (needs length and slope), the PMP, downstream, contacts and HEC-RAS results
-    assert asked == ["hydrology.lag_hr", "hydrology.pmp_24hr_in", "hydrology.pmp_source", "downstream", "contacts",
-                     "ras_results_dir"]
+    # without research: the lag (needs length and slope), downstream, contacts and HEC-RAS results
+    assert asked == ["hydrology.lag_hr", "downstream", "contacts", "ras_results_dir"]
     assert "Look up official sources" in st["hydrology.lag_hr"].message
     ready = E.readiness(E.assess(d))
     assert ready["research"] == [] and ready["intake"] == []
-    assert "hydrology.pmp_24hr_in" in [s.req.path for s in ready["hydrology"]]
+    assert "hydrology.pmp_24hr_in" not in [s.req.path for s in ready["hydrology"]]
     assert "contacts" in [s.req.path for s in ready["eap"]]
 
 
@@ -124,8 +125,7 @@ def test_autofill_takes_official_values_without_asking(tmp_path):
     assert st["dam.drainage_area_sqmi"].status == "conflict"  # NID 12.8 vs the USGS basin 11.0: a real judgment call
     assert st["dam.height_ft"].status == "done"  # lidar never offers a dam height
     asked = [s.req.path for s in E.assess(d) if s.ask]
-    assert asked == ["dam.drainage_area_sqmi", "hydrology.pmp_24hr_in", "hydrology.pmp_source", "downstream", "contacts",
-                     "ras_results_dir"]
+    assert asked == ["dam.drainage_area_sqmi", "downstream", "contacts", "ras_results_dir"]
     assert E.autofill(d) == []  # idempotent
 
 
@@ -414,4 +414,4 @@ def test_web_ui_guided_setup_renders(tmp_path, monkeypatch):
     at.button(key="save-hydrology.lag_hr").click().run()
     assert not at.exception
     assert yaml.safe_load(d.path.read_text())["hydrology"]["lag_hr"] == 1.5
-    assert any("PMP" in s.value for s in at.subheader)  # moves on to the next question
+    assert any("Downstream locations" in s.value for s in at.subheader)  # moves on; the PMP is read from HMR-51, not asked

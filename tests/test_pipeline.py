@@ -75,14 +75,37 @@ def test_narrative_with_invented_number_fails(example):
     assert any(c.id == "eap.provenance.purpose" and c.status == Status.PASS for c in rep.checks)
 
 
-def test_missing_pmp_fails(example):
+def test_pmp_is_read_from_hmr51_when_not_given(example):
+    r = _run(example)
+    stage_intake(r)
+    rep = stage_hydrology(r)
+    ids = {c.id: c for c in rep.checks}
+    src = ids["hydrology.pmp_source"]
+    assert src.status == Status.SIGNOFF and "HMR-51" in src.message and "Fig 20" in src.message and "Fig 25" in src.message
+    assert 33.0 < r.record.get("pmp.p24_in") < 37.0  # Rockville, MD, 12.8 sq mi
+    assert "hydrology.pmp" not in ids
+
+
+def test_pmp_outside_hmr51_fails_without_a_depth(example):
     data = yaml.safe_load((example / "project.yaml").read_text())
-    data["hydrology"]["pmp_24hr_in"] = None
+    data["dam"]["longitude"] = -110.0  # west of the 105th meridian: HMR-51 does not apply
     (example / "project.yaml").write_text(yaml.safe_dump(data))
     r = _run(example)
     stage_intake(r)
     rep = stage_hydrology(r)
-    assert any(c.id == "hydrology.pmp" and c.status == Status.FAIL for c in rep.checks)
+    c = next(c for c in rep.checks if c.id == "hydrology.pmp")
+    assert c.status == Status.FAIL and "105th meridian" in c.message
+
+
+def test_entered_pmp_far_from_hmr51_is_flagged(example):
+    data = yaml.safe_load((example / "project.yaml").read_text())
+    data["hydrology"]["pmp_24hr_in"] = 25.0
+    data["hydrology"]["pmp_source"] = "state study (test)"
+    (example / "project.yaml").write_text(yaml.safe_dump(data))
+    r = _run(example)
+    stage_intake(r)
+    rep = stage_hydrology(r)
+    assert any(c.id == "hydrology.pmp_vs_hmr51" and c.status == Status.WARN for c in rep.checks)
 
 
 def test_nid_intake_mapping():

@@ -16,8 +16,8 @@
 
 ## Meteorologic model
 
-Design storm: PMP 32.0 in, Atlas 14 balanced shape. Enter `hms_hyetograph.csv` as a precipitation gage (5-minute incremental depths) and use the Specified Hyetograph method.
-PMF ratio applied to runoff: 1.0 (use a Ratio in the Simulation Run if < 1).
+Design storm: PMP 34.7 in, Atlas 14 balanced shape. Enter `hms_hyetograph.csv` as a precipitation gage (5-minute incremental depths) and use the Specified Hyetograph method.
+Ratio applied to the flood hydrograph: 1 (PMF). Enter it as the Ratio in the Simulation Run when it is not 1; the regulator's percentages apply to the flow, not to the rainfall.
 
 ## Control specifications
 
@@ -25,8 +25,8 @@ Time interval 5 minutes; duration at least 48 hours.
 
 ## Expected results (OpenEAP screening)
 
-- Peak inflow: 39,130 cfs
-- Peak outflow: 35,094 cfs
-- Peak pool: 67.04 ft (dam crest 65 ft)
+- Peak inflow: 42,655 cfs
+- Peak outflow: 39,631 cfs
+- Peak pool: 67.82 ft (dam crest 65 ft)
 
 Differences larger than about 10% in peak outflow usually mean a different lag, storage curve, or outlet rating.

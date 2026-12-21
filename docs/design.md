@@ -21,7 +21,7 @@ flowchart LR
   R --> I[Intake gate]
   NID[NID API] --> I
   A14[NOAA Atlas 14] --> H[Hydrology gate]
-  PMP[PMP study, user] --> H
+  PMP[HMR-51 maps, bundled; or state PMP study] --> H
   I --> H --> B[Breach gate]
   B --> HEC[HMS/RAS setup sheets]
   HEC -.engineer runs HEC-RAS.-> RAS[RAS results]
@@ -44,6 +44,6 @@ flowchart LR
 
 ## Extending
 
-- State rules: copy `state_template` in `config/hazard_profiles.yaml`.
+- State rules: copy `state_template` in `config/hazard_profiles.yaml`, list the state under `states:` so the guided setup picks it, and use `size:` with `small`/`large` entries where the rule depends on dam size (see `new_york`).
 - Agency breach limits: copy `config/gate_limits.yaml` and pass `--limits`.
 - New checks: add to the stage function in `pipeline.py`; every check needs an id, a status, a plain-language message and a reference.

@@ -21,17 +21,19 @@ decision or a document is genuinely needed.
    (lidar crest tied to the top of dam), the normal pool (lidar pool on the flight date), dams downstream
    (NLDI). Automatic values follow the research when it is refreshed. Values you, a file, a document or NID
    provided are never replaced.
-2. **Computed or downloaded.** Lag time (SCS lag equation, shown with its value), the storage curve, the
+2. **Computed or downloaded.** Lag time (SCS lag equation, shown with its value), the 24-hour PMP (read from
+   the HMR-51 maps at the dam for the drainage area, shown with its value and figures), the storage curve, the
    sunny-day pool, NOAA Atlas 14 rainfall.
-3. **Defaults applied without a question.** Spillway design flood rule (FEMA P-94), starting pool (normal),
+3. **Defaults applied without a question.** Spillway design flood rule (your state's where OpenEAP has it,
+   New York so far, otherwise FEMA P-94), starting pool (normal),
    failure modes, the NID back-calculated spillway, CN 75 until research computes the CN. Each is shown as 🟡
    and recorded as `assumed: ...`.
 4. **Reviewed in the gate, not in setup.** Every automatic or assumed input that matters (datum offset, normal
    pool, curve number, the screening spillway) appears in the gate report as a sign-off or warning
    (`research.auto.*`, `intake.outlet.*`), where the PE reviews it once with everything else.
 5. **Asked.** Only: a conflict between sources (e.g. NID drainage area vs the USGS basin), a value offered by a
-   document or the web research agent (to confirm), and inputs no public service has: the PMP depth (published
-   only as maps, see below), downstream locations, notification contacts and your HEC-RAS results. A required
+   document or the web research agent (to confirm), and inputs no public service has: downstream locations,
+   notification contacts and your HEC-RAS results (and the PMP west of the 105th meridian). A required
    one blocks the run until it is in; the page says which stage would stop.
 
 | Status | Meaning | Asked? |
@@ -48,10 +50,19 @@ decision or a document is genuinely needed.
 Any value can still be changed under **All inputs**. Research written by an older OpenEAP version is
 refreshed automatically the first time the page opens it (when the services can be reached).
 
-**Why the PMP is still asked.** No official service publishes PMP depths as data: HMR-51/52 (east of the
-105th meridian) and HMR-55A/57/59 are maps in reports, state site-specific studies are reports or state
-tools, and NOAA's modernized PMP is not expected before 2027. The card says which report applies and how
-to read it for the drainage area; the hydrology gate checks the value against the Atlas 14 1000-year rainfall.
+**The design flood and the PMP.** The design flood rule comes from the dam's state, its hazard class and,
+where the state says so, its size: for New York, NYSDEC's Guidelines for Design of Dams (existing dams,
+Section 5.3: Class C 50% of the PMF, Class B 150% of the 100-year flood, Class A the 100-year flood; profile
+`new_york` has Table 1 for new dams, by size). Percentages and PMF fractions are applied to the flood
+hydrograph, not to the rainfall, as NYSDEC states. The PMP is needed only when the rule is a fraction of the
+PMF. No official service publishes PMP depths as data (NOAA's modernized PMP is not expected before 2027), so
+OpenEAP carries the six HMR-51 24-hour maps as a grid (10 to 20,000 sq mi; how they were digitized and
+checked is in `tools/hmr51/README.md`) and reads them at the dam: the 10 sq mi map for basins up to 10 sq mi,
+log-log interpolation between maps for larger ones. The source names the figures and pages. The hydrology
+gate asks the PE to sign off on it, warns where the dam is in a stippled region of the maps (HMR-51 Sec 1.4.2:
+terrain effects not evaluated), compares it with the Atlas 14 1000-year rainfall, and warns if an entered PMP
+differs from HMR-51 by more than 10%. Enter the PMP yourself when a state or site-specific study governs, or
+west of the 105th meridian (HMR-55A/57/59).
 
 **When the datum offset stays assumed.** The offset is tied through the dry dam crest. If lidar cannot find
 a crest near the NID point (it also searches along the dam axis and the NHDPlus flow line, since NID points

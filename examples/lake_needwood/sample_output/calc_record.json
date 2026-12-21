@@ -1,5 +1,5 @@
 {
-  "created": "2026-12-19T18:47:58+00:00",
+  "created": "2026-12-21T17:38:46+00:00",
   "values": {
     "dam.name": {
       "value": "Lake Needwood Dam",
@@ -161,32 +161,45 @@
       "method": "NOAA Atlas 14, 24-hr PDS",
       "reference": ""
     },
-    "pmp.p24_in": {
-      "value": 32.0,
+    "pmp.hmr51_by_area_in": {
+      "value": {
+        "10": 35.48,
+        "200": 26.7,
+        "1000": 21.31,
+        "5000": 14.63,
+        "10000": 12.12,
+        "20000": 9.96
+      },
       "units": "in",
-      "method": "ILLUSTRATIVE value of the order of HMR-51 for about 10 sq mi; not read from HMR-51. Replace with HMR-51/52 or the Maryland PMP study.",
+      "method": "HMR-51 24-hr maps read at the dam",
+      "reference": "https://www.weather.gov/media/owp/hdsc_documents/PMP/HMR51.pdf"
+    },
+    "pmp.p24_in": {
+      "value": 34.7,
+      "units": "in",
+      "method": "NOAA HMR-51 (1978), 24-hr all-season PMP: Fig 20 (10 sq mi, report p. 50) and Fig 25 (200 sq mi, report p. 55) read at the dam, log-log interpolation to the 12.8 sq mi drainage area",
       "reference": ""
     },
     "pmp.ratio_to_1000yr": {
-      "value": 2.34,
+      "value": 2.53,
       "units": "",
       "method": "PMP / Atlas 14 1000-yr 24-hr",
       "reference": ""
     },
     "sdf.storm": {
-      "value": "PMP 32.0 in, Atlas 14 balanced shape",
+      "value": "PMP 34.7 in, Atlas 14 balanced shape",
       "units": "",
       "method": "atlas14_balanced",
       "reference": ""
     },
     "sdf.rain_in": {
-      "value": 32.0,
+      "value": 34.7,
       "units": "in",
       "method": "",
       "reference": ""
     },
     "sdf.runoff_in": {
-      "value": 28.32,
+      "value": 31.0,
       "units": "in",
       "method": "SCS CN = 75",
       "reference": "NRCS NEH 630 Ch. 10"
@@ -198,19 +211,19 @@
       "reference": ""
     },
     "sdf.peak_inflow_cfs": {
-      "value": 39130,
+      "value": 42655,
       "units": "cfs",
       "method": "SCS unit hydrograph",
       "reference": "NRCS NEH 630 Ch. 16"
     },
     "sdf.peak_outflow_cfs": {
-      "value": 35094,
+      "value": 39631,
       "units": "cfs",
       "method": "level-pool routing",
       "reference": "HEC-HMS Tech. Ref."
     },
     "sdf.peak_pool_elev_ft": {
-      "value": 67.04,
+      "value": 67.82,
       "units": "ft",
       "method": "level-pool routing",
       "reference": ""
@@ -222,19 +235,19 @@
       "reference": ""
     },
     "sdf.time_of_peak_pool_hr": {
-      "value": 14.83,
+      "value": 14.75,
       "units": "hr",
       "method": "",
       "reference": ""
     },
     "sdf.mass_balance_error_pct": {
-      "value": 0.0004,
+      "value": -0.0,
       "units": "%",
       "method": "",
       "reference": ""
     },
     "sdf.overtopping_depth_ft": {
-      "value": 2.04,
+      "value": 2.82,
       "units": "ft",
       "method": "",
       "reference": ""
@@ -446,19 +459,19 @@
       "reference": ""
     },
     "breach.sdf.hw_ft": {
-      "value": 67.04,
+      "value": 67.82,
       "units": "ft",
       "method": "failure pool - streambed",
       "reference": ""
     },
     "breach.sdf.vw_acft": {
-      "value": 7339,
+      "value": 7461,
       "units": "ac-ft",
       "method": "power-law fit S = 18.48(h - 0)^1.423 through normal pool and top of dam (no stage-storage table)",
       "reference": ""
     },
     "breach.sdf.failure_pool_elev_ft": {
-      "value": 67.04,
+      "value": 67.82,
       "units": "ft",
       "method": "",
       "reference": ""
@@ -466,25 +479,25 @@
     "breach.sdf.froehlich_2008": {
       "value": {
         "method": "froehlich_2008",
-        "bavg_ft": 239.997,
+        "bavg_ft": 241.325,
         "z": 1.0,
-        "tf_hr": 0.851,
+        "tf_hr": 0.858,
         "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)",
         "notes": "",
-        "bottom_width_ft": 174.997
+        "bottom_width_ft": 176.325
       },
       "units": "",
       "method": "froehlich_2008",
       "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)"
     },
     "breach.sdf.froehlich_2008.sim_peak_cfs": {
-      "value": 170731,
+      "value": 174474,
       "units": "cfs",
       "method": "DAMBRK breach weir + level pool",
       "reference": "Fread (1988)"
     },
     "breach.sdf.froehlich_2008.sim_time_to_peak_hr": {
-      "value": 0.85,
+      "value": 0.86,
       "units": "hr",
       "method": "",
       "reference": ""
@@ -492,25 +505,25 @@
     "breach.sdf.froehlich_1995": {
       "value": {
         "method": "froehlich_1995",
-        "bavg_ft": 245.857,
+        "bavg_ft": 247.163,
         "z": 1.4,
-        "tf_hr": 0.841,
+        "tf_hr": 0.848,
         "reference": "Froehlich (1995b); Wahl (1998) Table 2",
         "notes": "",
-        "bottom_width_ft": 154.857
+        "bottom_width_ft": 156.163
       },
       "units": "",
       "method": "froehlich_1995",
       "reference": "Froehlich (1995b); Wahl (1998) Table 2"
     },
     "breach.sdf.froehlich_1995.sim_peak_cfs": {
-      "value": 168869,
+      "value": 172517,
       "units": "cfs",
       "method": "DAMBRK breach weir + level pool",
       "reference": "Fread (1988)"
     },
     "breach.sdf.froehlich_1995.sim_time_to_peak_hr": {
-      "value": 0.84,
+      "value": 0.85,
       "units": "hr",
       "method": "",
       "reference": ""
@@ -520,9 +533,9 @@
         "method": "macdonald_1984",
         "bavg_ft": null,
         "z": 0.5,
-        "tf_hr": 0.979,
+        "tf_hr": 0.986,
         "reference": "MacDonald & Langridge-Monopolis (1984), J. Hydraul. Eng. 110(5)",
-        "notes": "eroded volume 59,433 m3; width needs embankment geometry, failure time only",
+        "notes": "eroded volume 60,736 m3; width needs embankment geometry, failure time only",
         "bottom_width_ft": null
       },
       "units": "",
@@ -532,19 +545,19 @@
     "breach.sdf.von_thun_1990": {
       "value": {
         "method": "von_thun_1990",
-        "bavg_ft": 307.688,
+        "bavg_ft": 309.65,
         "z": 1.0,
-        "tf_hr": 0.307,
+        "tf_hr": 0.31,
         "reference": "Von Thun & Gillette (1990); Wahl (1998) Table 2",
         "notes": "easily erodible, Cb = 42.7 m",
-        "bottom_width_ft": 242.688
+        "bottom_width_ft": 244.65
       },
       "units": "",
       "method": "von_thun_1990",
       "reference": "Von Thun & Gillette (1990); Wahl (1998) Table 2"
     },
     "breach.sdf.von_thun_1990.sim_peak_cfs": {
-      "value": 314287,
+      "value": 319020,
       "units": "cfs",
       "method": "DAMBRK breach weir + level pool",
       "reference": "Fread (1988)"
@@ -556,25 +569,25 @@
       "reference": ""
     },
     "breach.sdf.qp_froehlich_1995a_cfs": {
-      "value": 101907,
+      "value": 103895,
       "units": "cfs",
       "method": "froehlich_1995a",
       "reference": "Froehlich (1995a)"
     },
     "breach.sdf.qp_macdonald_1984_cfs": {
-      "value": 103800,
+      "value": 105013,
       "units": "cfs",
       "method": "macdonald_1984",
       "reference": "MacDonald & Langridge-Monopolis (1984)"
     },
     "breach.sdf.qp_usbr_1982_cfs": {
-      "value": 179109,
+      "value": 183007,
       "units": "cfs",
       "method": "usbr_1982",
       "reference": "USBR (1982)"
     },
     "breach.sdf.qp_regression_median_cfs": {
-      "value": 103800,
+      "value": 105013,
       "units": "cfs",
       "method": "median of peak-flow regressions",
       "reference": ""
@@ -586,13 +599,13 @@
       "reference": ""
     },
     "breach.sdf.selected_bavg_ft": {
-      "value": 240.0,
+      "value": 241.3,
       "units": "ft",
       "method": "froehlich_2008",
       "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)"
     },
     "breach.sdf.selected_bottom_width_ft": {
-      "value": 175.0,
+      "value": 176.3,
       "units": "ft",
       "method": "froehlich_2008",
       "reference": ""
@@ -604,19 +617,19 @@
       "reference": ""
     },
     "breach.sdf.selected_tf_hr": {
-      "value": 0.85,
+      "value": 0.86,
       "units": "hr",
       "method": "froehlich_2008",
       "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)"
     },
     "breach.sdf.peak_outflow_cfs": {
-      "value": 170731,
+      "value": 174474,
       "units": "cfs",
       "method": "froehlich_2008 geometry, DAMBRK weir",
       "reference": "Fread (1988)"
     },
     "breach.sdf.time_to_peak_hr": {
-      "value": 0.85,
+      "value": 0.86,
       "units": "hr",
       "method": "",
       "reference": ""
@@ -646,7 +659,7 @@
       "reference": ""
     },
     "ras.sdf.peak_at_dam_cfs": {
-      "value": 170731,
+      "value": 174474,
       "units": "cfs",
       "method": "HEC-RAS",
       "reference": ""
@@ -658,13 +671,13 @@
       "reference": ""
     },
     "ras.sdf.outflow_volume_acft": {
-      "value": 7338,
+      "value": 7461,
       "units": "ac-ft",
       "method": "integrated HEC-RAS breach hydrograph",
       "reference": ""
     },
     "ras.sdf_no_breach.peak_at_dam_cfs": {
-      "value": 35094,
+      "value": 39631,
       "units": "cfs",
       "method": "HEC-RAS",
       "reference": ""
@@ -722,9 +735,9 @@
     "ras.structure.Road crossing A.sdf": {
       "value": {
         "river_mile": 1.0,
-        "max_depth_ft": 17.63,
+        "max_depth_ft": 17.84,
         "arrival_hr": 0.111,
-        "peak_hr": 0.994
+        "peak_hr": 1.004
       },
       "units": "",
       "method": "HEC-RAS",
@@ -733,9 +746,9 @@
     "ras.structure.Residential area B.sdf": {
       "value": {
         "river_mile": 2.2,
-        "max_depth_ft": 16.49,
+        "max_depth_ft": 16.69,
         "arrival_hr": 0.244,
-        "peak_hr": 1.168
+        "peak_hr": 1.178
       },
       "units": "",
       "method": "HEC-RAS",
@@ -744,9 +757,9 @@
     "ras.structure.Road crossing C.sdf": {
       "value": {
         "river_mile": 3.4,
-        "max_depth_ft": 15.41,
+        "max_depth_ft": 15.6,
         "arrival_hr": 0.378,
-        "peak_hr": 1.341
+        "peak_hr": 1.351
       },
       "units": "",
       "method": "HEC-RAS",
@@ -755,9 +768,9 @@
     "ras.structure.Park facility D.sdf": {
       "value": {
         "river_mile": 4.6,
-        "max_depth_ft": 14.39,
+        "max_depth_ft": 14.57,
         "arrival_hr": 0.511,
-        "peak_hr": 1.514
+        "peak_hr": 1.524
       },
       "units": "",
       "method": "HEC-RAS",
@@ -766,7 +779,7 @@
     "ras.structure.Road crossing A.sdf_no_breach": {
       "value": {
         "river_mile": 1.0,
-        "max_depth_ft": 6.95,
+        "max_depth_ft": 7.57,
         "arrival_hr": 0.25,
         "peak_hr": 6.325
       },
@@ -777,7 +790,7 @@
     "ras.structure.Residential area B.sdf_no_breach": {
       "value": {
         "river_mile": 2.2,
-        "max_depth_ft": 6.78,
+        "max_depth_ft": 7.38,
         "arrival_hr": 0.55,
         "peak_hr": 6.715
       },
@@ -788,7 +801,7 @@
     "ras.structure.Road crossing C.sdf_no_breach": {
       "value": {
         "river_mile": 3.4,
-        "max_depth_ft": 6.6,
+        "max_depth_ft": 7.2,
         "arrival_hr": 0.85,
         "peak_hr": 7.105
       },
@@ -799,7 +812,7 @@
     "ras.structure.Park facility D.sdf_no_breach": {
       "value": {
         "river_mile": 4.6,
-        "max_depth_ft": 6.43,
+        "max_depth_ft": 7.02,
         "arrival_hr": 1.15,
         "peak_hr": 7.495
       },
@@ -808,34 +821,118 @@
       "reference": ""
     },
     "ras.structure.Road crossing A.incremental_depth_ft": {
-      "value": 10.68,
+      "value": 10.27,
       "units": "ft",
       "method": "SDF breach minus SDF no-breach",
       "reference": ""
     },
     "ras.structure.Residential area B.incremental_depth_ft": {
-      "value": 9.71,
+      "value": 9.31,
       "units": "ft",
       "method": "SDF breach minus SDF no-breach",
       "reference": ""
     },
     "ras.structure.Road crossing C.incremental_depth_ft": {
-      "value": 8.81,
+      "value": 8.4,
       "units": "ft",
       "method": "SDF breach minus SDF no-breach",
       "reference": ""
     },
     "ras.structure.Park facility D.incremental_depth_ft": {
-      "value": 7.96,
+      "value": 7.55,
       "units": "ft",
       "method": "SDF breach minus SDF no-breach",
       "reference": ""
     },
     "ras.max_incremental_depth_ft": {
-      "value": 10.68,
+      "value": 10.27,
       "units": "ft",
       "method": "",
       "reference": ""
+    },
+    "research.dam.height_ft.usace": {
+      "value": 65.0,
+      "units": "ft",
+      "method": "NID inventory field",
+      "reference": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory"
+    },
+    "research.dam.crest_length_ft.usace": {
+      "value": 426.0,
+      "units": "ft",
+      "method": "NID inventory field",
+      "reference": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory"
+    },
+    "research.dam.max_storage_acft.usace": {
+      "value": 7023.0,
+      "units": "ac-ft",
+      "method": "NID inventory field",
+      "reference": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory"
+    },
+    "research.dam.normal_storage_acft.usace": {
+      "value": 600.0,
+      "units": "ac-ft",
+      "method": "NID inventory field",
+      "reference": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory"
+    },
+    "research.dam.surface_area_acres.usace": {
+      "value": 74.0,
+      "units": "acres",
+      "method": "NID inventory field",
+      "reference": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory"
+    },
+    "research.dam.drainage_area_sqmi.usace": {
+      "value": 12.8,
+      "units": "sq mi",
+      "method": "NID inventory field",
+      "reference": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory"
+    },
+    "research.dam.nid_max_discharge_cfs.usace": {
+      "value": 25652.0,
+      "units": "cfs",
+      "method": "NID inventory field",
+      "reference": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory"
+    },
+    "research.dam.year_completed.usace": {
+      "value": 1965,
+      "units": "",
+      "method": "NID inventory field",
+      "reference": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory"
+    },
+    "research.nid.spillwayWidth.usace": {
+      "value": 180,
+      "units": "",
+      "method": "NID inventory field",
+      "reference": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory"
+    },
+    "research.watershed.nhdplus_comid.usgs": {
+      "value": 22337357,
+      "units": "",
+      "method": "NHDPlus reach at dam point",
+      "reference": "https://api.water.usgs.gov/nldi/linked-data/comid/position?f=json&coords=POINT%28-77.1295+39.114%29"
+    },
+    "research.dam.drainage_area_sqmi.usgs": {
+      "value": 12.76,
+      "units": "sq mi",
+      "method": "geodesic area of the NHDPlus upstream basin at the dam reach (reach outlet, may slightly exceed the dam)",
+      "reference": "https://api.water.usgs.gov/nldi/linked-data/comid/22337357/basin?f=json"
+    },
+    "research.dam.crest_elev_navd88_ft.usgs": {
+      "value": 365.6,
+      "units": "ft NAVD88",
+      "method": "screening: highest point of the valley profile near the NID point; lowest bed within 600 ft downstream",
+      "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
+    },
+    "research.dam.crest_low_point_navd88_ft.usgs": {
+      "value": 357.7,
+      "units": "ft NAVD88",
+      "method": "lowest point across the valley within the middle 80% of the NID crest length",
+      "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
+    },
+    "research.reservoir.water_surface_navd88_ft.usgs": {
+      "value": 324.5,
+      "units": "ft NAVD88",
+      "method": "flat lidar return upstream of the crest (pool on the lidar date)",
+      "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
     }
   }
 }

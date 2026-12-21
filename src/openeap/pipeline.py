@@ -18,6 +18,7 @@ from typing import Any, Optional
 import numpy as np
 
 from . import breach as br
+from . import pmp as pmp_maps
 from .data import atlas14
 from .gates import GateReport, SignoffLog, Status, load_limits, range_check
 from .hydrology import Reservoir, design_inflow, route, sdf_requirement
@@ -249,11 +250,16 @@ def stage_research(run: Run) -> GateReport:
                 f"No stage-storage table and no reservoir survey found for a dam completed in {d.year_completed}. Sediment may "
                 "have reduced storage; consider a bathymetric survey or the latest owner/state survey.", value=d.year_completed)
 
-    if d.hazard_class.value in ("High", "Significant"):
+    try:
+        pmf_based = sdf_requirement(d.hazard_class, run.project.hydrology.hazard_profile, d).kind == "pmf_fraction"
+    except KeyError:
+        pmf_based = d.hazard_class.value in ("High", "Significant")
+    if pmf_based:
         pmp = ev.get("hydrology.pmp_study")
-        rep.add("research.pmp_study", "research", Status.PASS if pmp else Status.WARN,
+        rep.add("research.pmp_study", "research", Status.PASS if pmp else Status.INFO,
                 ("PMP study: " + "; ".join(_fact_line(f) for f in pmp)) if pmp else
-                "No applicable PMP study recorded (HMR-51/52 or a state site-specific study).")
+                "No state or site-specific PMP study recorded. OpenEAP reads HMR-51 at the dam (the hydrology gate shows "
+                "the depth and figures); a state or site-specific study, where one exists, governs.")
 
     web = [f for f in ev.facts if f.origin == "web"]
     if web:
@@ -409,10 +415,13 @@ def stage_hydrology(run: Run) -> GateReport:
     rep = GateReport("hydrology")
     rec, lim = run.record, run.limits["hydrology"]
 
-    req = sdf_requirement(d.hazard_class, h.hazard_profile)
-    rec.put("sdf.requirement", req.label, method=f"profile '{req.profile}'", reference=req.reference)
+    req = sdf_requirement(d.hazard_class, h.hazard_profile, d)
+    rec.put("sdf.requirement", req.label, method=f"profile '{req.profile}'" + (f", {req.size_reason}" if req.size else ""),
+            reference=req.reference)
+    size = f" ({req.size_reason})" if req.size else ""
     rep.add("hydrology.sdf_requirement", "hydrology", Status.SIGNOFF if req.verify else Status.PASS,
-            f"Spillway design flood for a {req.hazard_class} hazard dam under profile '{req.profile}': {req.label}. "
+            f"Spillway design flood for a {req.hazard_class} hazard dam{size} under profile '{req.profile}': {req.label}"
+            + (" (the percentage is applied to the flow, not the rainfall)" if req.flow_ratio != 1.0 else "") + ". "
             + ("Profile is a default; confirm against the governing regulation." if req.verify else ""),
             req.reference, req.label)
 
@@ -437,11 +446,27 @@ def stage_hydrology(run: Run) -> GateReport:
     range_check(rep, "hydrology.curve_number", h.curve_number, lim["curve_number"], "Curve number", "", "NRCS NEH 630 Ch. 9")
 
     if req.kind == "pmf_fraction":
+        try:
+            maps = pmp_maps.hmr51_24hr(d.latitude, d.longitude, d.drainage_area_sqmi)
+        except pmp_maps.OutsideHMR51 as e:
+            maps, outside = None, str(e)
         if h.pmp_24hr_in is None:
-            rep.add("hydrology.pmp", "hydrology", Status.FAIL,
-                    "SDF is PMF-based but no 24-hr PMP depth was given (HMR-51/52 or a state site-specific PMP study).")
-            run.reports["hydrology"] = rep
-            return rep
+            if maps is None:
+                rep.add("hydrology.pmp", "hydrology", Status.FAIL,
+                        f"SDF is PMF-based and OpenEAP cannot read the PMP here ({outside}). Enter the 24-hr PMP depth "
+                        "and its source (HMR-55A/57/59 or the state's PMP study).")
+                run.reports["hydrology"] = rep
+                return rep
+            h = h.model_copy(update={"pmp_24hr_in": maps.depth_in, "pmp_source": maps.source})
+            rec.put("pmp.hmr51_by_area_in", {f"{a:g}": v for a, v in maps.by_area_in.items()}, "in",
+                    "HMR-51 24-hr maps read at the dam", reference=pmp_maps.URL)
+            for i, c in enumerate(maps.caveats()):
+                rep.add(f"hydrology.pmp_caveat_{i + 1}", "hydrology", Status.WARN, c, pmp_maps.REPORT)
+        elif maps is not None and abs(h.pmp_24hr_in - maps.depth_in) > 0.1 * maps.depth_in:
+            rep.add("hydrology.pmp_vs_hmr51", "hydrology", Status.WARN,
+                    f"The PMP entered ({h.pmp_24hr_in:g} in) differs by more than 10% from HMR-51 at the dam "
+                    f"({maps.depth_in:g} in: {maps.source}). Fine if a state or site-specific study governs; say so in "
+                    "the source.", pmp_maps.REPORT, value=h.pmp_24hr_in)
         p1000 = ddf.depth(max(ddf.aris), 24.0)
         ratio = h.pmp_24hr_in / p1000
         rec.put("pmp.p24_in", h.pmp_24hr_in, "in", h.pmp_source or "user-supplied")
@@ -467,7 +492,7 @@ def stage_hydrology(run: Run) -> GateReport:
         return rep
     dt = h.timestep_min / 60.0
     run.cache["sdf_storm_increments"] = info["storm_increments_in"]
-    run.cache["pmf_ratio"] = info["pmf_ratio"]
+    run.cache["flow_ratio"] = info["flow_ratio"]
     err_uh = abs(info["uh_raw_volume_in"] - 1.0) * 100
     rep.add("hydrology.uh_volume", "hydrology", Status.PASS if err_uh <= lim["uh_volume_tolerance_pct"] else Status.WARN,
             f"Discretized SCS unit hydrograph holds {info['uh_raw_volume_in']:.3f} in before normalization ({err_uh:.1f}% error).",

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openeap"
-version = "0.3.3"
+version = "0.4.0"
 description = "Open-source, validation-first agent that drafts dam Emergency Action Plans (FEMA P-64) from public data, with stage gates and PE sign-offs."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -40,7 +40,7 @@ openeap = "openeap.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-openeap = ["config/*.yaml", "eap/templates/*.j2"]
+openeap = ["config/*.yaml", "config/*.csv", "eap/templates/*.j2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

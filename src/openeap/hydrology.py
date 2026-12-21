@@ -39,15 +39,58 @@ class SDFRequirement:
     value: float
     reference: str
     verify: bool
+    multiplier: float = 1.0  # "150% of the 100-year flood" -> 1.5, applied to the discharge
+    size: Optional[str] = None  # "small" | "large" when the profile depends on dam size
+    size_reason: str = ""
 
     @property
     def label(self) -> str:
         if self.kind == "pmf_fraction":
-            return "PMF" if self.value == 1.0 else f"{self.value:g} PMF"
-        return f"{self.value:g}-year, 24-hour storm"
+            return "PMF" if self.value == 1.0 else f"{self.value * 100:g}% of the PMF"
+        base = f"{self.value:g}-year, 24-hour storm"
+        return base if self.multiplier == 1.0 else f"{self.multiplier * 100:g}% of the {self.value:g}-year flood (24-hour storm)"
+
+    @property
+    def flow_ratio(self) -> float:
+        """Factor applied to the flood hydrograph (PMF fraction or percentage of a frequency flood)."""
+        return self.value if self.kind == "pmf_fraction" else self.multiplier
 
 
-def sdf_requirement(hazard: HazardClass | str, profile: str = "fema_p94") -> SDFRequirement:
+STATE_CODES = {"NY": "New York"}
+
+
+def profile_for_state(state: Optional[str]) -> Optional[str]:
+    """The profile listed for a state (two-letter code or name), if any."""
+    if not state:
+        return None
+    s = str(state).strip().lower()
+    for name, p in load_profiles().items():
+        for st in p.get("states") or []:
+            if s == str(st).lower() or s == STATE_CODES.get(str(st), "").lower():
+                return name
+    return None
+
+
+def dam_size(profile: dict, dam) -> tuple[str, str]:
+    """Size category under a profile's size rule: small only if every limit is met."""
+    rule = (profile.get("size") or {}).get("small_if") or {}
+    over, under = [], []
+    for field_name, limit in rule.items():
+        v = getattr(dam, field_name, None) if dam is not None else None
+        label = field_name.replace("_ft", "").replace("_acft", "").replace("_", " ")
+        units = "ft" if field_name.endswith("_ft") else "ac-ft" if field_name.endswith("_acft") else ""
+        if v is None:
+            over.append(f"{label} unknown")
+        elif float(v) >= float(limit):
+            over.append(f"{label} {float(v):g} {units} (at least {float(limit):g})")
+        else:
+            under.append(f"{label} {float(v):g} {units} (under {float(limit):g})")
+    if over:
+        return "large", "large: " + "; ".join(over)
+    return "small", "small: " + "; ".join(under)
+
+
+def sdf_requirement(hazard: HazardClass | str, profile: str = "fema_p94", dam=None) -> SDFRequirement:
     profiles = load_profiles()
     if profile not in profiles:
         raise KeyError(f"hazard profile '{profile}' not found; available: {sorted(profiles)}")
@@ -56,7 +99,12 @@ def sdf_requirement(hazard: HazardClass | str, profile: str = "fema_p94") -> SDF
     if hz not in p["classes"]:
         raise KeyError(f"profile '{profile}' has no SDF for hazard class '{hz}'")
     c = p["classes"][hz]
-    return SDFRequirement(profile, hz, c["type"], float(c["value"]), p.get("reference", ""), bool(p.get("verify", True)))
+    size, why = None, ""
+    if "type" not in c:
+        size, why = dam_size(p, dam)
+        c = c[size]
+    return SDFRequirement(profile, hz, c["type"], float(c["value"]), p.get("reference", ""), bool(p.get("verify", True)),
+                          float(c.get("multiplier", 1.0)), size, why)
 
 
 # --- design storms ------------------------------------------------------------
@@ -311,7 +359,7 @@ def design_inflow(dam: Dam, hyd, ddf: Optional[DDF], req: SDFRequirement) -> tup
             storm = balanced_storm(ddf, ari, dt)
         else:
             storm = scs_storm(ddf.depth(ari, 24.0), dt, "II" if hyd.storm_method == "scs_type_ii" else "III")
-        ratio = 1.0
+        ratio = req.flow_ratio
     else:
         if hyd.pmp_24hr_in is None:
             raise ValueError("pmp_24hr_in is required for a PMF-based SDF")
@@ -320,7 +368,7 @@ def design_inflow(dam: Dam, hyd, ddf: Optional[DDF], req: SDFRequirement) -> tup
             storm = Hyetograph(dt, shape.incr_in * hyd.pmp_24hr_in / shape.total_in, f"PMP {hyd.pmp_24hr_in:.1f} in, Atlas 14 balanced shape")
         else:
             storm = scs_storm(hyd.pmp_24hr_in, dt, "III" if hyd.storm_method == "scs_type_iii" else "II")
-        ratio = req.value
+        ratio = req.flow_ratio
     lag = hyd.lag_hr
     if lag is None:
         if hyd.hydraulic_length_ft and hyd.watershed_slope_pct:
@@ -339,7 +387,7 @@ def design_inflow(dam: Dam, hyd, ddf: Optional[DDF], req: SDFRequirement) -> tup
         uh_tp_hr=uh.tp_hr,
         uh_qp_cfs_per_in=uh.qp_cfs_per_in,
         uh_raw_volume_in=uh.raw_volume_in,
-        pmf_ratio=ratio,
+        flow_ratio=ratio,
         storm_increments_in=storm.incr_in.tolist(),
         excess_in=float(excess.sum()),
     )

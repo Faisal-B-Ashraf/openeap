@@ -41,7 +41,9 @@ def write_setup(run, outdir: Path) -> list[Path]:
         "",
         f"Design storm: {rec.get('sdf.storm')}. Enter `hms_hyetograph.csv` as a precipitation gage "
         f"({h.timestep_min:g}-minute incremental depths) and use the Specified Hyetograph method.",
-        f"PMF ratio applied to runoff: {run.cache.get('pmf_ratio', 1.0)} (use a Ratio in the Simulation Run if < 1).",
+        f"Ratio applied to the flood hydrograph: {run.cache.get('flow_ratio', 1.0):g} ({rec.get('sdf.requirement')}). "
+        "Enter it as the Ratio in the Simulation Run when it is not 1; the regulator's percentages apply to the flow, "
+        "not to the rainfall.",
         "",
         "## Control specifications",
         "",

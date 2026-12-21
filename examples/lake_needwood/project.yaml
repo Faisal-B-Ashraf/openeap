@@ -49,8 +49,7 @@ hydrology:
   lag_hr: 2.0               # ASSUMED
   timestep_min: 5
   atlas14_csv: inputs/atlas14_39.114_-77.1295.csv
-  pmp_24hr_in: 32.0         # ILLUSTRATIVE ONLY
-  pmp_source: "ILLUSTRATIVE value of the order of HMR-51 for about 10 sq mi; not read from HMR-51. Replace with HMR-51/52 or the Maryland PMP study."
+  pmp_24hr_in: null         # read from the HMR-51 24-hour maps at the dam for 12.8 sq mi (hydrology gate, with a sign-off)
   starting_pool: normal
 
 breach:
@@ -125,8 +124,6 @@ input_sources:
   hydrology.curve_number: "assumed: CN 75 (a mixed suburban watershed), not area-weighted."
   hydrology.lag_hr: "assumed: 2.0 hr, illustrative."
   hydrology.atlas14_csv: "file: NOAA Atlas 14 Volume 2 PFDS precipitation-depth CSV for 39.114, -77.1295 (2026-12-19)"
-  hydrology.pmp_24hr_in: "assumed: 32 in, illustrative only, not read from HMR-51."
-  hydrology.pmp_source: "assumed: illustrative"
   hydrology.hazard_profile: "assumed: FEMA P-94 default (High = PMF, Significant = 0.5 PMF, Low = 100-yr), with a sign-off."
   downstream: "user: placeholder locations for the demo"
   downstream_dams_reviewed: "user: map review; Lake Frank (MD00050) is on a tributary"

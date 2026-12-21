@@ -29,14 +29,14 @@ Method: froehlich_2008. Screening peak outflow 8,305 cfs at 0.24 hr after breach
 |---|---|
 | Breach Method | User Entered Data |
 | Center Station | (dam centerline at the maximum section; set from geometry) |
-| Final Bottom Width | 175.0 ft |
+| Final Bottom Width | 176.3 ft |
 | Final Bottom Elevation | 0 ft |
 | Left Side Slope | 1.0 |
 | Right Side Slope | 1.0 |
 | Breach Weir Coef | 2.6 (overtopping) / 3.0 (piping), adjust per RAS manual |
-| Full Formation Time | 0.85 hr |
+| Full Formation Time | 0.86 hr |
 | Failure Mode | Overtop |
-| Trigger | WS Elev = 67.04 ft |
+| Trigger | WS Elev = 67.82 ft |
 | Breach Progression | Linear |
 
-Method: froehlich_2008. Screening peak outflow 170,731 cfs at 0.85 hr after breach initiation (use to check the RAS result).
+Method: froehlich_2008. Screening peak outflow 174,474 cfs at 0.86 hr after breach initiation (use to check the RAS result).

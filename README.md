@@ -13,7 +13,7 @@ It then pulls rainfall from NOAA Atlas 14, sizes the spillway design flood for t
   <img src="docs/img/inundation_sdf.png" width="34%"/>
 </p>
 
-**You don't need to know the program.** `openeap setup` (or the Guided setup page of `openeap ui`) fills in everything open data can supply or compute (hydraulic length, land slope, an area-weighted curve number from NLCD land cover and NRCS soils, the NAVD88 datum tie, the lidar pool, lag time, Atlas 14 rainfall) and applies documented defaults, each recorded with its source and reviewed in the gate report. It asks only for what no public service has (PMP depth, downstream locations, contacts, your HEC-RAS results) or where two sources disagree, and for each question it says why it is needed, where it goes and where engineers find it. It reads your files (stage-storage or stage-area tables, spillways, contacts, downstream locations, Atlas 14, HEC-RAS results). See [docs/guided_setup.md](docs/guided_setup.md).
+**You don't need to know the program.** `openeap setup` (or the Guided setup page of `openeap ui`) fills in everything open data can supply or compute (hydraulic length, land slope, an area-weighted curve number from NLCD land cover and NRCS soils, the NAVD88 datum tie, the lidar pool, lag time, Atlas 14 rainfall, the design flood rule for the dam's state, class and size, and the 24-hour PMP read from the HMR-51 maps) and applies documented defaults, each recorded with its source and reviewed in the gate report. It asks only for what no public service has (downstream locations, contacts, your HEC-RAS results) or where two sources disagree, and for each question it says why it is needed, where it goes and where engineers find it. It reads your files (stage-storage or stage-area tables, spillways, contacts, downstream locations, Atlas 14, HEC-RAS results). See [docs/guided_setup.md](docs/guided_setup.md).
 
 **Where AI is used, and where it isn't.** The official-source queries, the guided setup, all calculations, gates, sign-offs, HEC setup sheets and the EAP document are plain Python, so every number is reproducible and no AI is needed. An optional AI helper reads documents (inspection and design reports, drawing notes) and answers questions during setup. It can be **a local open-source model through Ollama** (nothing leaves your computer) or **Claude**; either way a value is offered only if its quote is found word for word in the source, and you accept each one. Claude also powers the optional web research agent and the guided agent (`pip install openeap[agent]`).
 
@@ -40,7 +40,7 @@ The full list of checks and their limits is in [docs/validation_checks.md](docs/
 |---|---|---|
 | **Research** | Official sources: NID record; USGS NLDI flow path, dams up/downstream on the mainstem, streamgages, NHDPlus basin; USGS 3DEP lidar crest, crest low point, toe and pool surfaces (lidar sees ground and water surfaces only, so it never sets the dam height) and basin land slope; MRLC NLCD 2021 and NRCS SSURGO curve number (TR-55 Table 2-2); FEMA NFHL effective study, FIRM panel, lettered cross sections with the 1% water surface, flood zones at downstream locations. Claude agent: state records, inspection reports, design data, bathymetry, PMP study, FIS report and model availability, critical facilities | Every fact cited; agent can only cite pages it opened and quotes found in them; drainage area, height and normal pool vs project; crest low spot; cascade dams; FEMA study present; storage curve age; PMP study; every proposed project change signed off |
 | **Intake** | Dam data from the NID API; stage-storage fit; spillway rating | Hazard class sign-off, storage/area consistency, spillway capacity vs NID max discharge, which nearby dams are downstream |
-| **Hydrology** | SDF by hazard class (FEMA P-94 default or your state's rule), Atlas 14 balanced storm or PMP, SCS CN runoff, SCS unit hydrograph, level-pool routing | Atlas 14 table sanity, PMP vs 1000-yr ratio, unit hydrograph volume, routing mass balance < 1%, overtopping |
+| **Hydrology** | SDF by hazard class and size (the state's rule, e.g. NYSDEC, or the FEMA P-94 default; percentages applied to the flow), PMP read from the HMR-51 maps at the dam for the drainage area, Atlas 14 balanced storm or PMP, SCS CN runoff, SCS unit hydrograph, level-pool routing | Atlas 14 table sanity, PMP figures signed off, stippled HMR-51 regions, entered PMP vs HMR-51, PMP vs 1000-yr ratio, unit hydrograph volume, routing mass balance < 1%, overtopping |
 | **Breach** | Froehlich (2008), Froehlich (1995), MacDonald & Langridge-Monopolis (1984), Von Thun & Gillette (1990); peak-flow regressions; a DAMBRK-style breach hydrograph for sunny-day and SDF failures | Width/height, side slope and formation time against FERC ranges (Wahl 1998), spread across methods, simulated peak vs regressions, PE selection |
 | **Hydraulics** | Writes HEC-HMS and HEC-RAS setup sheets; imports your RAS results | 100-yr no-breach run vs FEMA's effective 1% profile at lettered cross sections, arrival order, attenuation, RAS peak vs screening peak, volume balance, inundation boundary present, every downstream location covered, incremental consequence vs hazard class |
 | **EAP** | FEMA P-64 basic elements: notification flowcharts for Levels 1 to 3, purpose, project description, response process, responsibilities, preparedness, inundation maps, appendices (analysis summary, gate report with sign-offs, revision record, distribution, contact log) | Contact phones, 911 on Level 3, every section present, maps for each breach scenario, all upstream gates open, final PE approval |
@@ -84,14 +84,14 @@ Outputs land in `out/`: `EAP_draft.docx`, `EAP_draft.md`, `calc_record.json`, `g
 
 ## Worked example: Lake Needwood Dam
 
-Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in Montgomery County, Maryland. Dam data come from the public NID record and rainfall from NOAA Atlas 14 Volume 2. The curve number, lag, PMP depth and spillway rating are **assumed**, the downstream locations and contacts are **placeholders**, and the hydraulic results are **synthetic** (each is flagged by a gate). This is a demonstration of the workflow, not an EAP for the dam, which has its own EAP maintained by the owner.
+Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in Montgomery County, Maryland. Dam data come from the public NID record and rainfall from NOAA Atlas 14 Volume 2. The PMP is read from HMR-51 at the dam; the curve number, lag and spillway rating are **assumed**, the downstream locations and contacts are **placeholders**, and the hydraulic results are **synthetic** (each is flagged by a gate). This is a demonstration of the workflow, not an EAP for the dam, which has its own EAP maintained by the owner.
 
 | Result | Value | Gate finding |
 |---|---|---|
-| SDF (high hazard, FEMA P-94 default) | PMF, 32 in PMP (illustrative) | SIGNOFF: confirm SDF rule and PMP source |
-| Peak inflow / routed outflow | 39,130 / 35,094 cfs | PASS: mass balance error 0.0004% |
-| Peak pool | 2.04 ft over the crest | WARN: spillway inadequate for the SDF; breach modeled as overtopping |
-| SDF breach (Froehlich 2008) | avg width 240 ft, tf 0.85 hr, peak 170,731 cfs | PASS vs regression median 103,800 cfs (ratio 1.6) |
+| SDF (high hazard, Maryland: FEMA P-94 default) | PMF; 24-hr PMP 34.7 in read from HMR-51 Figs 20 and 25 at the dam for 12.8 sq mi | SIGNOFF: confirm SDF rule and PMP; WARN: stippled region of the HMR-51 maps (Sec 1.4.2) |
+| Peak inflow / routed outflow | 42,655 / 39,631 cfs | PASS: mass balance error under 0.001% |
+| Peak pool | 2.82 ft over the crest | WARN: spillway inadequate for the SDF; breach modeled as overtopping |
+| SDF breach (Froehlich 2008) | avg width 241 ft, tf 0.86 hr, peak 174,474 cfs | PASS vs regression median 105,013 cfs (ratio 1.7) |
 | Sunny-day breach at normal pool | avg width 80 ft, tf 0.24 hr, peak 8,305 cfs | WARN: width/height 1.23 below the typical 2 to 4; methods disagree 5.6x on time |
 | Hydraulics | synthetic | WARN: synthetic data, cannot be used for an EAP |
 
@@ -106,9 +106,10 @@ Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in
 | Crest low point 7.9 ft below the crest, 150 ft off the valley centerline (likely the spillway) | USGS 3DEP lidar | WARN: confirm with a crest survey |
 | No dams upstream or downstream on the mainstem | USGS NLDI | PASS |
 | Effective FEMA study 24031C, FIRM panel 24031C0332D (2006), 121 lettered cross sections with 1% WSELs | FEMA NFHL | PASS; the hydraulics gate checks the 100-yr run against them |
-| No reservoir survey since 1965; no PMP study recorded | (searched) | WARN: for the engineer, or for `--agent` to look for |
+| No reservoir survey since 1965 | (searched) | WARN: for the engineer, or for `--agent` to look for |
+| No state or site-specific PMP study recorded, so HMR-51 is used | (searched) | INFO |
 
-Run `pytest` to reproduce: 63 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam and the crest search off a hillside NID point, the NLCD grid reader and TR-55 curve number, cascade dams, FEMA cross sections, the agent's citation rules), guided setup (automatic fill from official data, file readers, the quote check on AI-read values, the terminal and web flows), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, the full example, and the agent loop (with a fake client).
+Run `pytest` to reproduce: 72 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam and the crest search off a hillside NID point, the NLCD grid reader and TR-55 curve number, cascade dams, FEMA cross sections, the agent's citation rules), the HMR-51 PMP lookup and state design flood rules, guided setup (automatic fill from official data, file readers, the quote check on AI-read values, the terminal and web flows), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, the full example, and the agent loop (with a fake client).
 
 ## Repository layout
 
@@ -133,8 +134,8 @@ docs/                     guided setup, design, validation checks, RAS results f
 
 ## Limitations and roadmap
 
-- SDF rules differ by state. The bundled profile is a FEMA P-94 default; add your state's rule in `config/hazard_profiles.yaml`.
-- PMP is an input (HMR-51/52 or a state site-specific study); OpenEAP does not compute it.
+- SDF rules differ by state. OpenEAP carries New York's (NYSDEC) and a FEMA P-94 default; add your state's rule in `config/hazard_profiles.yaml`.
+- The PMP comes from the HMR-51 24-hour maps (east of 105°W). A state or site-specific PMP study governs where one exists; enter it. HMR-52 storm patterns, other durations (the 6-hour PMP for small basins) and the western reports (HMR-55A/57/59) are not built in.
 - The power-law stage-storage fit is a screening placeholder; use a surveyed curve for final work.
 - Screening breach hydraulics are level-pool with a DAMBRK breach weir. Downstream routing and mapping come from HEC-RAS.
 - Embankment dams only; concrete dams need structure-specific failure modes.
@@ -142,7 +143,7 @@ docs/                     guided setup, design, validation checks, RAS results f
 
 ## References
 
-FEMA P-64 (2013) *Emergency Action Planning for Dams*; FEMA P-94 (2013) *Selecting and Accommodating Inflow Design Floods for Dams*; FEMA P-946 (2013) *Inundation Mapping of Flood Risks Associated with Dam Incidents and Failures*; FEMA P-333 (2004) *Hazard Potential Classification System for Dams*; Froehlich (1995a, 1995b, 2008); MacDonald & Langridge-Monopolis (1984); Von Thun & Gillette (1990); Wahl (1998) USBR DSO-98-004; Fread (1988) NWS DAMBRK; NRCS NEH Part 630 Ch. 10, 15, 16 and TR-55; NOAA Atlas 14; USACE National Inventory of Dams.
+FEMA P-64 (2013) *Emergency Action Planning for Dams*; FEMA P-94 (2013) *Selecting and Accommodating Inflow Design Floods for Dams*; FEMA P-946 (2013) *Inundation Mapping of Flood Risks Associated with Dam Incidents and Failures*; FEMA P-333 (2004) *Hazard Potential Classification System for Dams*; Froehlich (1995a, 1995b, 2008); MacDonald & Langridge-Monopolis (1984); Von Thun & Gillette (1990); Wahl (1998) USBR DSO-98-004; Fread (1988) NWS DAMBRK; NRCS NEH Part 630 Ch. 10, 15, 16 and TR-55; NOAA Atlas 14; Schreiner & Riedel (1978) NOAA HMR-51 *Probable Maximum Precipitation Estimates, United States East of the 105th Meridian*; NYSDEC *Guidelines for Design of Dams* (rev. 1989); USACE National Inventory of Dams.
 
 ## Author
 

@@ -238,9 +238,41 @@ class ItemState:
 
 def _effective_need(req: Requirement, draft: Draft) -> str:
     for p, allowed in req.need_if.items():
-        if draft.get(p) not in allowed:
+        if _need_value(draft, p) not in allowed:
             return "not_needed"
     return req.need
+
+
+def design_flood(draft: Draft):
+    """The design flood rule that applies to the draft (profile chosen, or the one for its state), or None."""
+    from ..hydrology import profile_for_state, sdf_requirement
+
+    hz = draft.get("dam.hazard_class")
+    if hz is None:
+        return None
+    profile = draft.get("hydrology.hazard_profile") or profile_for_state(draft.get("dam.state")) or "fema_p94"
+    dam = _DamView(draft)
+    try:
+        return sdf_requirement(hz, profile, dam)
+    except KeyError:
+        return None
+
+
+class _DamView:
+    """Attribute access to the draft's dam values, for the size rules of a design flood profile."""
+
+    def __init__(self, draft: Draft):
+        self._d = draft
+
+    def __getattr__(self, name):
+        return self._d.get(f"dam.{name}")
+
+
+def _need_value(draft: Draft, path: str):
+    if path == "sdf.kind":  # PMF-based or frequency-based design flood
+        req = design_flood(draft)
+        return req.kind if req is not None else "pmf_fraction"  # unknown yet: keep asking as if PMF-based
+    return draft.get(path)
 
 
 def _fact_suggestions(req: Requirement, draft: Draft, ev) -> list[Suggestion]:
@@ -312,12 +344,16 @@ def assess_item(req: Requirement, draft: Draft, ev=None) -> ItemState:
         return ItemState(req, "suggested", None, src, need, f"{s.source} gives {_fmt(s.value)}. Use it?", sugg)
     if fb.kind == "compute":
         lacking = [p for p in fb.requires if draft.get(p) is None]
-        if not lacking:
+        blocker = _compute_blocker(req, draft) if not lacking else ""
+        if not lacking and not blocker:
             return ItemState(req, "will_compute", None, src, need, _preview(req, draft) or fb.text, sugg)
+        if blocker:
+            return ItemState(req, "missing", None, src, need, _explain(req, draft, ev, blocker), sugg)
         names = " and ".join(_label(p).lower() for p in lacking)
+        usgs = (" Look up official sources measures both from USGS data."
+                if set(lacking) <= {"hydrology.hydraulic_length_ft", "hydrology.watershed_slope_pct"} else "")
         return ItemState(req, "missing", None, src, need,
-                         f"Enter it, or give OpenEAP the {names} and it computes this. Look up official sources measures "
-                         f"both from USGS data. {fb.text}", sugg)
+                         f"Enter it, or give OpenEAP the {names} and it computes this.{usgs} {fb.text}", sugg)
     if fb.kind == "fetch":
         return ItemState(req, "will_fetch", None, src, need, fb.text, sugg)
     if fb.kind in ("default", "assume"):
@@ -348,6 +384,48 @@ def _preview(req: Requirement, draft: Draft) -> str:
             return ""
         return (f"OpenEAP computes {lag:.2f} hr ({lag * 60:.0f} min) with the SCS lag equation from the hydraulic length "
                 f"({_fmt(float(L))} ft), land slope ({_fmt(float(S))}%) and CN {_fmt(float(cn))} (NRCS NEH 630 Ch. 15).")
+    if req.path in ("hydrology.pmp_24hr_in", "hydrology.pmp_source"):
+        est = _hmr51(draft)
+        if est is None:
+            return ""
+        if req.path == "hydrology.pmp_source":
+            return f"OpenEAP cites it: {est.source}."
+        rule = design_flood(draft)
+        use = ""
+        if rule is not None and rule.kind == "pmf_fraction":
+            use = (" The design flood is the full PMF." if rule.value == 1.0 else
+                   f" The design flood is {rule.label}: OpenEAP applies that fraction to the PMF flood, not to the rainfall.")
+        return (f"OpenEAP reads {est.depth_in:g} in from the HMR-51 24-hour maps: {est.source}.{use} "
+                + " ".join(est.caveats()) + " The hydrology gate asks you to sign off on it.").replace("  ", " ")
+    return ""
+
+
+def _hmr51(draft: Draft):
+    from .. import pmp
+
+    lat, lon, area = draft.get("dam.latitude"), draft.get("dam.longitude"), draft.get("dam.drainage_area_sqmi")
+    try:
+        return pmp.hmr51_24hr(float(lat), float(lon), float(area))
+    except (TypeError, ValueError):
+        return None
+
+
+def _compute_blocker(req: Requirement, draft: Draft) -> str:
+    """Why OpenEAP cannot compute this input for this dam, or '' if it can."""
+    if req.path == "hydrology.pmp_24hr_in":
+        from .. import pmp
+
+        try:
+            pmp.hmr51_24hr(float(draft.get("dam.latitude")), float(draft.get("dam.longitude")),
+                           float(draft.get("dam.drainage_area_sqmi")))
+        except (TypeError, ValueError) as e:  # OutsideHMR51 is a ValueError
+            return f"OpenEAP cannot read the PMP from HMR-51 here: {e}."
+    if req.path == "hydrology.pmp_source":
+        if draft.get("hydrology.pmp_24hr_in") is not None:
+            return "You entered the PMP depth, so say where it comes from (report, figure, area reduction)."
+        if all(draft.get(k) is not None for k in ("dam.latitude", "dam.longitude", "dam.drainage_area_sqmi")) and \
+                _compute_blocker(load_catalog().get("hydrology.pmp_24hr_in"), draft):
+            return "Give the report and figure the PMP depth comes from."
     return ""
 
 
@@ -361,16 +439,12 @@ def _explain(req: Requirement, draft: Draft, ev, text: str) -> str:
         if chk is None:
             return f"{text} Look up official sources (or refresh research) to tie the datum through the lidar crest."
     if req.path == "hydrology.pmp_24hr_in":
-        area, state = draft.get("dam.drainage_area_sqmi"), draft.get("dam.state")
-        where = f" for this dam ({_fmt(float(area))} sq mi" + (f", {state})" if state else ")") if area else ""
         lon = draft.get("dam.longitude")
-        report = ("HMR-51 (all-season PMP, east of the 105th meridian)" if lon is None or lon > -105 else
-                  "HMR-55A, 57 or 59 (western states)")
+        report = ("HMR-55A, 57 or 59 (west of the 105th meridian)" if lon is not None and float(lon) < -105 else
+                  "the HMR-51 printed maps")
         return (f"{text} No official service publishes PMP depths as data yet (NOAA's modernized PMP is not expected "
-                f"before 2027), so this is the one hydrology number OpenEAP cannot look up. Read the 24-hour PMP{where} "
-                f"from {report}: take the depth at the dam on the 10 sq mi map (and the next larger area map for bigger "
-                f"basins, interpolating on log scales). If your state has a site-specific PMP study, it governs. "
-                f"Put the report and figure in the source box; the hydrology gate checks it against the 1000-year rainfall.")
+                f"before 2027). Read the 24-hour PMP for this dam from {report} or the state's PMP study, and put the "
+                f"report and figure in the source box; the hydrology gate checks it against the 1000-year rainfall.")
     return text
 
 
@@ -427,12 +501,36 @@ def autofill(draft: Draft, catalog: Optional[Catalog] = None, ev=None) -> list[s
                 draft.record(path, given, "copied from the source given with the PMP depth")
                 changes.append(f"{req.label}: {given}")
             continue
-        if fb.kind in ("default", "assume") and req.need != "required" and not src:
-            if value is None and not sugg:  # a value offered by a document or the web agent is asked, not assumed
-                draft.record(path, fb.value, f"assumed: {fb.text} ({AUTO} {today()})")
-            elif fb.value is not None and _agrees(req, value, fb.value):
-                draft.sources[path] = f"assumed: {fb.text} ({AUTO} {today()})"  # a template default, now documented
+        if fb.kind in ("default", "assume") and req.need != "required":
+            fv, ftext = _fallback(req, draft)
+            if not src:
+                if value is None and not sugg:  # a value offered by a document or the web agent is asked, not assumed
+                    draft.record(path, fv, f"assumed: {ftext} ({AUTO} {today()})")
+                    if fv != fb.value:
+                        changes.append(f"{req.label}: {_fmt(fv)} ({ftext})")
+                elif fv is not None and _agrees(req, value, fv):
+                    draft.sources[path] = f"assumed: {ftext} ({AUTO} {today()})"  # a template default, now documented
+                elif fb.value is not None and _agrees(req, value, fb.value) and fv != fb.value:
+                    draft.record(path, fv, f"assumed: {ftext} ({AUTO} {today()})")  # template default, but the state has a rule
+                    changes.append(f"{req.label}: {_fmt(fv)} ({ftext})")
+            elif src.startswith("assumed:") and _is_auto(src) and value != fv:  # follows the dam's state
+                draft.record(path, fv, f"assumed: {ftext} ({AUTO} {today()})")
+                changes.append(f"{req.label}: {_fmt(fv)} ({ftext})")
     return changes
+
+
+def _fallback(req: Requirement, draft: Draft) -> tuple[Any, str]:
+    """The default for an input; the design flood rule follows the dam's state where OpenEAP has that state's rule."""
+    fb = req.fallback
+    if req.path == "hydrology.hazard_profile":
+        from ..hydrology import load_profiles, profile_for_state
+
+        st = draft.get("dam.state")
+        name = profile_for_state(st)
+        if name:
+            p = load_profiles()[name]
+            return name, f"the rule for {st} dams: {p.get('reference', name)}, with a sign-off"
+    return fb.value, fb.text
 
 
 def assess(draft: Draft, catalog: Optional[Catalog] = None) -> list[ItemState]:

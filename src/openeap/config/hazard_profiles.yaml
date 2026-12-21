@@ -6,6 +6,13 @@
 #
 # type: pmf_fraction -> value is the fraction of the PMF (1.0 = full PMF)
 # type: ari          -> value is the annual recurrence interval in years (NOAA Atlas 14, 24-hr)
+#   multiplier       -> optional, e.g. 1.5 for "150% of the 100-year flood"
+# Percentages and PMF fractions are applied to the flood hydrograph (discharge), never to the rainfall.
+#
+# states:   profiles listed here are picked automatically for dams in these states (NID state name or
+#           two-letter code). Otherwise the guided setup uses fema_p94. The engineer can change it.
+# size:     optional size rule. A class entry may then give `small` and `large` requirements.
+#           small_if lists limits that must ALL hold for the small category (strictly less than).
 
 fema_p94:
   description: >-
@@ -18,6 +25,42 @@ fema_p94:
     High: {type: pmf_fraction, value: 1.0}
     Significant: {type: pmf_fraction, value: 0.5}
     Low: {type: ari, value: 100}
+
+new_york_existing:
+  description: >-
+    New York, existing dams: NYSDEC Guidelines for Design of Dams, Section 5.3 (existing dams being rehabilitated
+    should pass these floods without overtopping). Class C = High, Class B = Intermediate (Significant),
+    Class A = Low. The PMP comes from HMR-51 (Sec 5.2; minimum storm duration 6 hours). New dams use Table 1
+    (profile new_york).
+  reference: "NYSDEC, Guidelines for Design of Dams (rev. 1989), Sections 5.2 and 5.3"
+  url: https://extapps.dec.ny.gov/docs/water_pdf/damguideli.pdf
+  states: [NY, New York]
+  verify: true
+  classes:
+    High: {type: pmf_fraction, value: 0.5}
+    Significant: {type: ari, value: 100, multiplier: 1.5}
+    Low: {type: ari, value: 100}
+
+new_york:
+  description: >-
+    New York, new dams: NYSDEC Guidelines for Design of Dams, Table 1. Size is set by height or by storage at the
+    normal water surface, whichever gives the larger category (small: height under 40 ft and normal storage under
+    1,000 acre-feet).
+  reference: "NYSDEC, Guidelines for Design of Dams (rev. 1989), Section 5.2 and Table 1"
+  url: https://extapps.dec.ny.gov/docs/water_pdf/damguideli.pdf
+  verify: true
+  size:
+    small_if: {height_ft: 40, normal_storage_acft: 1000}
+  classes:
+    High:
+      small: {type: pmf_fraction, value: 0.5}
+      large: {type: pmf_fraction, value: 1.0}
+    Significant:
+      small: {type: ari, value: 100, multiplier: 2.25}
+      large: {type: pmf_fraction, value: 0.4}
+    Low:
+      small: {type: ari, value: 100}
+      large: {type: ari, value: 100, multiplier: 1.5}
 
 state_template:
   description: Copy this profile, name it for your state, fill in each class from the regulation, and set verify to false once checked.
