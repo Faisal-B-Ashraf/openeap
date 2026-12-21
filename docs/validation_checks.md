@@ -58,9 +58,9 @@ Facts live in `research/facts.json`. Each has a source, a link, a retrieval date
 | `hydrology.mass_balance` | FAIL | Routing volume error over 1% |
 | `hydrology.attenuation` | FAIL | Routed outflow peak above inflow peak (unstable routing) |
 | `hydrology.overtopping` | WARN | The SDF overtops the dam; sets the hydrologic breach mode to overtopping |
-| `hydrology.side_streams` | SIGNOFF / PASS / INFO | Side streams below the dam (NHDPlus) given the design storm at the same time as the dam's watershed (coincident, uniform storm, same ratio); none found; or research not run |
-| `hydrology.receiving_river.*` | WARN | The dam's stream joins a larger river: its flow and backwater govern below the confluence; set its flow in HEC-RAS |
-| `hydrology.side_streams_not_modeled` | INFO | Side streams listed but not given a storm (under 0.1 sq mi, over 100 sq mi, or basin data missing) |
+| `hydrology.side_streams` | SIGNOFF / PASS / INFO | Side streams below the dam (NHDPlus) given the design storm at the same time as the dam's watershed, scaled by the same ratio. PMF-based: each gets the HMR-51 PMP for the combined drainage area at its confluence; frequency-based: the dam's Atlas 14 point depth. Asks for design-flood runs with and without the breach, same side-stream inflows, to show what the breach adds. PASS if none found; INFO if research has not run |
+| `hydrology.receiving_river.*` | WARN | The dam's stream joins a larger river. Up to 100 sq mi it gets the design storm like the other side streams, but its backwater can control depths at the confluence (carry it as its own reach or a stage boundary); over 100 sq mi set its flow in HEC-RAS |
+| `hydrology.side_streams_not_modeled` | INFO | Side streams listed but not given a storm (under 0.1 sq mi, over 100 sq mi, beyond the largest 12, or basin data missing) |
 
 ## Breach
 

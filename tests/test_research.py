@@ -84,8 +84,9 @@ class FakeHttp(S.Http):
         if "/navigation/DM/flowlines" in url:  # two NHDPlus flowlines; a large river joins at the second
             return {"features": [{"properties": {"nhdplus_comid": 123}, "geometry": {"type": "LineString", "coordinates": self.flow[:3]}},
                                  {"properties": {"nhdplus_comid": 124}, "geometry": {"type": "LineString", "coordinates": self.flow[2:]}}]}
-        if url.startswith("https://api.water.usgs.gov/geoserver/"):
-            return {"features": self.wfs(params["cql_filter"])}
+        if url.startswith("https://api.water.usgs.gov/fabric/pygeoapi/collections/nhdflowline_network/items"):
+            assert params["filter-lang"] == "cql-text" and params["f"] == "json"
+            return {"features": self.nhd(params["filter"]) if params["offset"] == 0 else []}
         if "/navigation/DM/ref_dams" in url:
             return {"features": [
                 {"properties": {"name": "Test Dam", "identifier": "1"}, "geometry": {"type": "Point", "coordinates": [LON, LAT]}},
@@ -114,8 +115,8 @@ class FakeHttp(S.Http):
         raise AssertionError(url)
 
     @staticmethod
-    def wfs(cql):
-        """USGS WaterData NHDPlus flowlines: the mainstem, then the flowlines draining into it."""
+    def nhd(cql):
+        """NHDPlus flowlines from the USGS Geospatial Fabric service: the mainstem, then the flowlines draining into it."""
         def line(comid, name, sqkm, dn, mouth_lat, east=0.02, **kw):
             return {"type": "Feature", "properties": {"COMID": comid, "GNIS_NAME": name, "TotDASqKm": sqkm, "DnHydroseq": dn,
                                                       "Hydroseq": comid * 10, "Divergence": 0, **kw},
@@ -128,6 +129,7 @@ class FakeHttp(S.Http):
         return [line(456, "Mill Brook", 5.18, 1000, LAT - 0.015, QE_MA=3.2),  # 2.0 sq mi, joins about 1 mi below the dam
                 line(457, "Upper Inlet", 3.0, 1000, LAT + 0.0008),  # joins above the dam: a reservoir inflow, not listed
                 line(458, None, 0.1, 1000, LAT - 0.018),  # 0.04 sq mi: listed, too small to model
+                line(460, "Middle Creek", 155.4, 999, LAT - 0.025),  # 60 sq mi: larger than the creek, small enough to model
                 line(459, "Big River", 1250.0, 999, LAT - 0.03, QE_MA=900.0)]  # larger than the creek: receiving river
 
     def post_json(self, url, data):
@@ -203,11 +205,13 @@ def test_collect_records_cited_facts(researched):
     assert ev.first("watershed.land_cover_pct") == {"Deciduous forest": 100.0} and ev.first("watershed.soil_group_pct") == {"D": 100.0}
     assert ev.first("dam.lidar_crest_check") == "resolved at the NID point" and ev.collector >= 5
     side = {t["name"]: t for t in ev.first("downstream.side_streams")}
-    assert list(side) == ["Mill Brook", "Unnamed tributary", "Big River"]  # downstream order; the inlet above the dam is left out
+    assert list(side) == ["Mill Brook", "Unnamed tributary", "Middle Creek", "Big River"]  # downstream order; the inlet above the dam is left out
     mill = side["Mill Brook"]
     assert mill["drainage_area_sqmi"] == 2.0 and mill["mean_flow_cfs"] == 3.2 and 0.9 < mill["river_mile"] < 1.1
     assert mill["curve_number"] == 77.0 and mill["hydraulic_length_ft"] > 0 and mill["watershed_slope_pct"] > 0
-    assert side["Big River"]["receiving_river"] and "curve_number" not in side["Big River"]
+    assert side["Big River"]["receiving_river"] and "curve_number" not in side["Big River"]  # 482 sq mi: no storm
+    assert side["Middle Creek"]["receiving_river"] and side["Middle Creek"]["curve_number"] == 77.0  # 60 sq mi: modeled
+    assert side["Middle Creek"]["mainstem_area_above_sqmi"] == pytest.approx(11.58, abs=0.01)
     assert "curve_number" not in side["Unnamed tributary"]
     ids = {p.field for p in ev.proposals}
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
@@ -225,17 +229,32 @@ def test_side_streams_get_the_design_storm_and_the_receiving_river_is_flagged(re
     run.project.dam.outlets = [P.Outlet(name="spillway", crest_elev_ft=30.0, length_ft=60.0)]
     rep = stage_hydrology(run)
     by = {c.id: c for c in rep.checks}
-    assert by["hydrology.side_streams"].status == Status.SIGNOFF and "Mill Brook" in by["hydrology.side_streams"].message
+    assert by["hydrology.side_streams"].status == Status.SIGNOFF and "Largest: Middle Creek" in by["hydrology.side_streams"].message
     assert by["hydrology.receiving_river.459"].status == Status.WARN and "Big River" in by["hydrology.receiving_river.459"].message
     assert "Unnamed tributary" in by["hydrology.side_streams_not_modeled"].message
-    mill = next(r for r in run.record.get("side_streams") if r["name"] == "Mill Brook")
+    rows = {r["name"]: r for r in run.record.get("side_streams")}
+    mill, mid = rows["Mill Brook"], rows["Middle Creek"]
     assert mill["peak_cfs"] > 0 and mill["lag_hr"] > 0
+    # one storm over the dam's watershed and the side stream: the PMP for the combined area at the confluence
+    p_dam = run.record.get("pmp.p24_in")
+    from openeap import pmp
+    assert mill["storm_area_sqmi"] == pytest.approx(7.0) and mill["storm_in"] == pytest.approx(p_dam, abs=0.2)  # under 10 sq mi
+    assert mill["storm_in"] == pytest.approx(pmp.hmr51_24hr(LAT - 0.015, LON + 0.0003, 7.0).depth_in, abs=0.1)  # read at the mouth
+    assert mid["storm_area_sqmi"] == pytest.approx(71.6, abs=0.1) and 0.7 * p_dam < mid["storm_in"] < 0.95 * p_dam
+    assert mid["storm_in"] == pytest.approx(pmp.hmr51_24hr(LAT - 0.025, LON + 0.0003, 71.6).depth_in, abs=0.1)
+    assert "HMR-51 at the confluence" in mid["storm_basis"]
+    # a receiving river small enough to model gets the storm, and the backwater warning stays
+    msg = by["hydrology.receiving_river.460"].message
+    assert by["hydrology.receiving_river.460"].status == Status.WARN and "backwater" in msg and "does not run" not in msg
+    assert "does not run the dam's storm" in by["hydrology.receiving_river.459"].message
+    assert "with and without the breach" in by["hydrology.side_streams"].message
     files = ras.write_setup(run, run.outdir / "hec")
     names = [f.name for f in files]
     assert "ras_side_streams.md" in names and "ras_side_stream_inflows.csv" in names
     head = (run.outdir / "hec" / "ras_side_stream_inflows.csv").read_text().splitlines()[0]
     assert head.startswith("time_hr,Mill Brook (RM ")
-    assert "| Big River |" in (run.outdir / "hec" / "ras_side_streams.md").read_text()
+    sheet = (run.outdir / "hec" / "ras_side_streams.md").read_text()
+    assert "| Big River |" in sheet and "with and without the breach" in sheet and "| Storm (in) |" in sheet
 
 
 def test_research_gate_findings(researched):

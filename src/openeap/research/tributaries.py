@@ -2,10 +2,11 @@
 
 NHDPlus V2 flowlines carry their network attributes (value-added attributes): every flowline has a
 hydrologic sequence number (hydroseq) and the number of the flowline it drains into (dnhydroseq), plus
-its total upstream drainage area (totdasqkm) and GNIS name. A side stream's last flowline drains into a
-flowline of the downstream mainstem, so the side streams of the reach are the flowlines whose dnhydroseq
-is a mainstem hydroseq and that are not themselves on the mainstem. One WFS query on the USGS WaterData
-GeoServer (the layer nhdplusTools and PyNHD use) finds them all.
+its total upstream drainage area (totdasqkm), GNIS name and EROM mean annual flow (qe_ma, gage-adjusted).
+A side stream's last flowline drains into a flowline of the downstream mainstem, so the side streams of
+the reach are the flowlines whose dnhydroseq is a mainstem hydroseq and that are not themselves on the
+mainstem. One filtered query on the USGS National Hydrologic Geospatial Fabric feature service (OGC API
+Features; it replaced the WaterData GeoServer, retired with HTTP 410 in 2026) finds them all.
 
 For each side stream large enough to matter, OpenEAP also measures what the SCS lag and curve number need
 (the same methods as for the dam's own watershed): the NHDPlus basin, the upstream mainstem length, the
@@ -20,18 +21,29 @@ from typing import Any, Optional
 
 from . import sources as S
 
-WFS = "https://api.water.usgs.gov/geoserver/wmadata/ows"
-LAYER = "wmadata:nhdflowline_network"
+FABRIC = "https://api.water.usgs.gov/fabric/pygeoapi"
+COLLECTION = "nhdflowline_network"
+ITEMS = f"{FABRIC}/collections/{COLLECTION}/items"
+PAGE = 500
 SQKM_TO_SQMI = 0.386102
 MIN_SQMI = 0.1  # smaller side streams are listed, not modeled
-MAX_STORM_SQMI = 100.0  # larger ones (receiving rivers) get no storm: their flow is set by the engineer
+MAX_STORM_SQMI = 100.0  # larger ones get no storm: their flow is set by the engineer
 MAX_MODELED = 12
 
 
-def wfs_flowlines(http: S.Http, cql: str) -> list[dict]:
-    params = {"service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": LAYER,
-              "outputFormat": "application/json", "cql_filter": cql}
-    return http.get_json(WFS, params).get("features", [])
+def nhd_flowlines(http: S.Http, cql: str, geometry: bool = True) -> list[dict]:
+    """NHDPlus V2 flowlines matching a CQL filter, every page. A misspelt field matches nothing (no error),
+    so callers check that what must exist came back."""
+    out, offset = [], 0
+    while True:
+        params = {"f": "json", "filter": cql, "filter-lang": "cql-text", "limit": PAGE, "offset": offset}
+        if not geometry:
+            params["skipGeometry"] = "true"
+        feats = http.get_json(ITEMS, params).get("features", [])
+        out += feats
+        if len(feats) < PAGE:
+            return out
+        offset += PAGE
 
 
 def _props(f: dict) -> dict:
@@ -39,7 +51,7 @@ def _props(f: dict) -> dict:
 
 
 def _lonlat(p) -> tuple[float, float]:
-    """GeoServer may return lat/lon order for EPSG:4326/4269; CONUS longitudes are negative."""
+    """Guard against lat/lon order (some services swap it for EPSG:4326/4269); CONUS longitudes are negative."""
     a, b = float(p[0]), float(p[1])
     return (b, a) if a > 0 and b < 0 else (a, b)
 
@@ -59,13 +71,14 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
     """Side streams joining the downstream mainstem below the dam, with confluence river miles."""
     if not mainstem_comids:
         raise ValueError("needs the NHDPlus downstream mainstem")
-    main = [_props(f) for f in wfs_flowlines(http, f"comid IN ({_in_list(mainstem_comids)})")]
+    main = [_props(f) for f in nhd_flowlines(http, f"comid IN ({_in_list(mainstem_comids)})", geometry=False)]
     if not main:
-        raise ValueError("the WaterData service returned none of the mainstem flowlines")
+        raise ValueError("the NHDPlus feature service returned none of the mainstem flowlines (service or field names "
+                         "changed?), so side streams cannot be listed")
     by_hs = {int(p["hydroseq"]): p for p in main if p.get("hydroseq") is not None}
     above = {int(p["dnhydroseq"]): p for p in main if p.get("dnhydroseq") is not None}  # mainstem segment just upstream
     main_ids = {int(p["comid"]) for p in main}
-    cand = wfs_flowlines(http, f"dnhydroseq IN ({_in_list(by_hs)})")
+    cand = nhd_flowlines(http, f"dnhydroseq IN ({_in_list(by_hs)})")
     rm_dam = S.miles_along(line, dam_lon, dam_lat)[0] if line else 0.0
     out = []
     for f in cand:
@@ -135,7 +148,7 @@ def basin_inputs(http: S.Http, comid: int, n_points: int = 120) -> dict[str, Any
 
 def modeled(streams: list[dict]) -> list[dict]:
     """The side streams that get a storm: at least MIN_SQMI, at most MAX_STORM_SQMI, largest first, capped."""
-    ok = [t for t in streams if MIN_SQMI <= t["drainage_area_sqmi"] <= MAX_STORM_SQMI and not t["receiving_river"]]
+    ok = [t for t in streams if MIN_SQMI <= t["drainage_area_sqmi"] <= MAX_STORM_SQMI]
     return sorted(ok, key=lambda t: -t["drainage_area_sqmi"])[:MAX_MODELED]
 
 

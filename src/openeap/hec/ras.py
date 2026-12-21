@@ -103,17 +103,26 @@ def write_setup(run, outdir: Path) -> list[Path]:
             "Side streams that join the mainstem below the dam (NHDPlus V2). River miles are measured down the NHDPlus",
             "flow line from the dam. For the breach during the design flood, enter each modeled stream as a Lateral Inflow",
             "Hydrograph at the first cross section below its confluence (time 0 = start of the design storm, the same",
-            "clock as ras_sdf_inflow.csv): columns of ras_side_stream_inflows.csv. For the sunny-day breach use a normal",
-            "flow (the NHDPlus EROM mean annual flow where shown). A receiving river larger than the dam's stream needs",
-            "its own reach or boundary condition.",
+            "clock as ras_sdf_inflow.csv): columns of ras_side_stream_inflows.csv. One storm covers the dam's watershed and",
+            "the side streams, so for a PMF-based design flood each stream gets the HMR-51 depth for the combined drainage",
+            "area at its confluence (the Storm column); a frequency-based storm keeps the dam's Atlas 14 point depth.",
             "",
-            "| Side stream | River mile | Drainage area (sq mi) | CN | Lag (hr) | Design-storm peak (cfs) | Mean annual flow (cfs) | Note |",
-            "|---|---|---|---|---|---|---|---|",
+            "Run the design flood twice with the same side-stream inflows, with and without the breach. Below a large side",
+            "stream its own flood can be bigger than the breach flood; the difference between the two runs (depth and",
+            "arrival time) is what the breach adds, and that incremental effect is what the inundation maps must show",
+            "(FEMA P-946). For the sunny-day breach use a normal flow: the NHDPlus EROM mean annual flow where shown.",
+            "A receiving river (larger than the stream it receives) can back water up the dam's stream; carry it as its",
+            "own reach or a stage boundary if HEC-RAS shows the tailwater rising at the confluence.",
+            "",
+            "| Side stream | River mile | Drainage area (sq mi) | CN | Lag (hr) | Storm (in) | Design-storm peak (cfs) | Mean annual flow (cfs) | Note |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
         for r in rows:
-            note = "receiving river: set its flow" if r.get("receiving_river") else ("" if r.get("peak_cfs") else "not modeled")
+            note = ("receiving river" + ("" if r.get("peak_cfs") else ": set its flow") if r.get("receiving_river")
+                    else ("" if r.get("peak_cfs") else "not modeled"))
             cells = [r["name"], f"{r['river_mile']:g}", f"{r['drainage_area_sqmi']:g}", _cell(r.get("curve_number")),
-                     _cell(r.get("lag_hr")), f"{r['peak_cfs']:,}" if r.get("peak_cfs") else "", _cell(r.get("mean_flow_cfs")), note]
+                     _cell(r.get("lag_hr")), _cell(r.get("storm_in")), f"{r['peak_cfs']:,}" if r.get("peak_cfs") else "",
+                     _cell(r.get("mean_flow_cfs")), note]
             lines.append("| " + " | ".join(cells) + " |")
         p = outdir / "ras_side_streams.md"
         p.write_text("\n".join(lines) + "\n")

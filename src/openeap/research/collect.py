@@ -366,8 +366,8 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                 t["error"] = f"{type(e).__name__}: {e}"
         total = sum(t["drainage_area_sqmi"] for t in streams)
         ev.add(key="downstream.side_streams", value=streams, units="sq mi, river miles below the dam",
-               source="USGS NHDPlus V2 (WaterData GeoServer, NLDI), 3DEP lidar, MRLC NLCD, NRCS SSURGO",
-               url=f"{TR.WFS}?typeNames={TR.LAYER}", origin="derived",
+               source="USGS NHDPlus V2 (Hydrologic Geospatial Fabric, NLDI), 3DEP lidar, MRLC NLCD, NRCS SSURGO",
+               url=TR.ITEMS, origin="derived",
                method=(f"flowlines draining into the {reach_mi:g}-mi NHDPlus mainstem below the dam (dnhydroseq), with "
                        "total drainage area, GNIS name and EROM mean annual flow; for side streams of "
                        f"{TR.MIN_SQMI:g} to {TR.MAX_STORM_SQMI:g} sq mi (largest {TR.MAX_MODELED}) the NHDPlus basin, upstream "
@@ -375,7 +375,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                note=(f"{len(streams)} side streams, {total:.1f} sq mi in all; the mainstem drains "
                      f"{found['reach_end_area_sqmi']:.1f} sq mi at the end of the reach"))
         ev.add(key="downstream.reach_end_area_sqmi", value=found["reach_end_area_sqmi"], units="sq mi",
-               source="USGS NHDPlus V2 (WaterData GeoServer)", url=f"{TR.WFS}?typeNames={TR.LAYER}", origin="derived",
+               source="USGS NHDPlus V2 (Hydrologic Geospatial Fabric)", url=TR.ITEMS, origin="derived",
                method=f"total drainage area of the last mainstem flowline within {reach_mi:g} mi")
 
     step("Side streams below the dam (NHDPlus)", side_streams)
