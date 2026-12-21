@@ -38,7 +38,7 @@ class Http:
     (timeouts, 5xx), and the SSL fallbacks of openeap.net (OS trust store for an untrusted
     certificate, TLS 1.2 for a dropped handshake)."""
 
-    def __init__(self, timeout: float = 60.0, retries: int = 3, backoff_s: float = 2.0):
+    def __init__(self, timeout: float = 60.0, retries: int = 4, backoff_s: float = 2.0):
         self.timeout, self.retries, self.backoff_s = timeout, retries, backoff_s
         self.seen: list[str] = []
         self.session = net.session()

@@ -152,8 +152,9 @@ class FakeHttp(S.Http):
             return {"attributes": {"NAME": name, "MTFCC": mtfcc},
                     "geometry": {"paths": [[[LON - 0.01, lat], [LON + 0.01, lat]]]}}
         layer = int(url.split("/MapServer/")[1].split("/")[0])
-        return {8: [line("Mill Rd", "S1400", LAT - 0.01), line("", "S1740", LAT - 0.015)],
-                9: [line("Test Railway", "R1011", LAT - 0.03)]}.get(layer, [])
+        return {6: [line("State Hwy 9", "S1200", LAT - 0.01)],  # the same road under its route name
+                8: [line("Mill Rd", "S1400", LAT - 0.01), line("", "S1740", LAT - 0.015)],
+                9: [line("Test Railway", "R1011", LAT - 0.03), line("", "R1011", LAT - 0.03)]}.get(layer, [])
 
     @staticmethod
     def nhd(cql):
@@ -268,14 +269,19 @@ def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     secs = flood["sections"]
     # USBR (1982) is the largest regression for a 50 ft dam: 19.1 hw^1.85 (m, m3/s)
     assert flood["q_cfs"] == pytest.approx(19.1 * (50 * 0.3048) ** 1.85 / 0.3048 ** 3, rel=0.01)
-    # 300 ft valley floor with 1:4 walls, n 0.08, slope 0.0005: about 47 ft deep and 690 ft wide below the dam (the
-    # synthetic bed rises downstream while the walls stay, so the floor widens and the water gets shallower)
-    assert secs[0]["depth_ft"] == pytest.approx(47.4, abs=1.0) and secs[0]["left_ft"] == pytest.approx(344, abs=10)
-    assert all(35 < x["depth_ft"] < 50 and x["bounded"] for x in secs), secs
-    assert all(330 < x["left_ft"] < 420 and x["left_ft"] == x["right_ft"] for x in secs)
+    # 300 ft valley floor with 1:4 walls, n 0.08, slope 0.0005: about 47 ft deep and 690 ft wide below the dam
+    assert secs[0]["depth_ft"] == pytest.approx(47, abs=1.5) and secs[0]["left_ft"] == pytest.approx(342, abs=10)
+    # the 3,000 ac-ft breach hydrograph (42 min base) is routed down the valley: the peak falls by more than half
+    q = [x["q_cfs"] for x in secs]
+    assert all(a > b for a, b in zip(q, q[1:])) and q[-1] < 0.5 * q[0] and flood["routing"]["base_time_min"] == pytest.approx(41.8, abs=0.5)
+    assert all(20 < x["depth_ft"] < 50 and x["bounded"] for x in secs), secs
+    assert all(320 < x["left_ft"] < 420 and x["left_ft"] == x["right_ft"] for x in secs)
+    ring = flood["outline"]  # the outline follows the flow line at the edges plus the 200 ft margin
+    assert max(abs(x - LON) for x, _ in ring) * M_LON / 0.3048 == pytest.approx(342 + 200, abs=15)
     assert secs[0]["river_mile"] == pytest.approx(0.1, abs=0.02) and secs[1]["river_mile"] - secs[0]["river_mile"] == pytest.approx(0.25, abs=0.01)
     locs = {x["name"]: x for x in ev.first("downstream.locations")}
-    mill = locs["Mill Rd crossing"]
+    assert not any(n.startswith(("Mill Rd crossing", "State Hwy 9 crossing")) for n in locs)  # one crossing, both names
+    mill = locs["State Hwy 9 / Mill Rd crossing"] if "State Hwy 9 / Mill Rd crossing" in locs else locs["Mill Rd / State Hwy 9 crossing"]
     assert mill["kind"] == "road crossing" and mill["river_mile"] == pytest.approx(0.69, abs=0.03)
     assert "NBI bridge B1" in mill["note"] and "built 1931" in mill["note"]
     assert locs["CREEK LN bridge"]["kind"] == "road crossing"  # NBI bridge where TIGER has no crossing

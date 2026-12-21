@@ -5,11 +5,12 @@ facilities. Before the HEC-RAS model exists, OpenEAP finds them in a screening c
 
 1. Cross sections of USGS 3DEP lidar across the NHDPlus flow path below the dam (every 0.25 mi for the
    first 3 mi, then every 0.5 mi), each 8,000 ft wide.
-2. At each section, the Manning normal depth for the screening breach peak (the largest of the
-   Froehlich 1995a, MacDonald & Langridge-Monopolis 1984 and USBR 1982 peak-flow regressions with the
-   pool at the top of dam and the maximum storage), with n = 0.08 and the slope of the lidar low points.
-   The peak is not attenuated downstream and lidar sees water surfaces, not the channel below them,
-   so the corridor is wider and deeper than the breach flood: it is for finding places, and the
+2. The breach peak (the largest of the Froehlich 1995a, MacDonald & Langridge-Monopolis 1984 and USBR 1982
+   peak-flow regressions, pool at the top of dam) as a triangular hydrograph holding the storage at the
+   top of dam, routed down the valley reach by reach with the modified Puls method (storage from the
+   sections at normal depth), so a small reservoir's flood dies out as it should. At each section, the
+   Manning normal depth for the routed peak, n = 0.08, slope of the lidar low points. Lidar sees water
+   surfaces, not the channel below them. The corridor is for finding places, not an inundation map: the
    HEC-RAS inundation boundary decides which of them flood.
 3. Road and rail crossings of the flow path (U.S. Census TIGER/Line roads and railroads, with the National
    Bridge Inventory bridge at each), buildings (FEMA USA Structures, with occupancy and population; ground
@@ -42,6 +43,8 @@ MANNING_N = 0.08
 HALF_WIDTH_FT = 4000.0
 STEP_FT = 100.0
 MIN_SLOPE = 0.0005
+EDGE_MARGIN_FT = 200.0  # buildings this far past a section edge still count (edges are interpolated)
+EDGE_TOL_FT = 1.0  # and ground up to 1 ft above the screening water surface (listed as at the edge)
 BIN_MI = 0.5
 FT_PER_MI = 5280.0
 
@@ -108,55 +111,96 @@ def screening_peak_cfs(height_ft: float, storage_acft: float) -> tuple[float, st
     return float(reg[k]["qp_cfs"]), reg[k]["reference"]
 
 
-def normal_wse(off: np.ndarray, z: np.ndarray, ich: int, q_cfs: float, slope: float, n: float = MANNING_N) -> dict:
-    """Water surface for q at Manning normal depth on one lidar section (contiguous wetted run around ich)."""
-    def wetted(w):
-        wet = z < w
-        lo = hi = ich
+class Section:
+    """One lidar cross section with its rating: discharge, flow area and edges against water-surface level."""
+
+    def __init__(self, off: np.ndarray, z: np.ndarray, ich: int, slope: float, n: float = MANNING_N):
+        self.off, self.z, self.ich, self.slope, self.n = off, z, ich, slope, n
+        self.z0 = float(z[ich])
+        self.h = np.linspace(0.3, math.sqrt(250.0), 70) ** 2  # depths 0.1 to 250 ft, finer near the bottom
+        qa = [self._flow(self.z0 + h) for h in self.h]
+        self.q = np.maximum.accumulate(np.array([x[0] for x in qa]))
+        self.a = np.array([x[1] for x in qa])
+
+    def _wetted(self, w: float) -> tuple[int, int]:
+        wet = self.z < w
+        lo = hi = self.ich
         while lo > 0 and wet[lo - 1]:
             lo -= 1
-        while hi < len(z) - 1 and wet[hi + 1]:
+        while hi < len(self.z) - 1 and wet[hi + 1]:
             hi += 1
         return lo, hi
 
-    def flow(w):
-        lo, hi = wetted(w)
+    def _flow(self, w: float) -> tuple[float, float, int, int]:
+        lo, hi = self._wetted(w)
         if hi <= lo:
-            return 0.0, lo, hi
-        dz = np.clip(w - z[lo:hi + 1], 0.0, None)
-        A = float(np.trapezoid(dz, off[lo:hi + 1]))
-        P = float(np.hypot(np.diff(off[lo:hi + 1]), np.diff(z[lo:hi + 1])).sum())
+            return 0.0, 0.0, lo, hi
+        o, z = self.off[lo:hi + 1], self.z[lo:hi + 1]
+        dz = np.clip(w - z, 0.0, None)
+        A = float(np.trapezoid(dz, o))
+        P = float(np.hypot(np.diff(o), np.diff(z)).sum())
         if A <= 0 or P <= 0:
-            return 0.0, lo, hi
-        return 1.486 / n * A * (A / P) ** (2 / 3) * math.sqrt(slope), lo, hi
+            return 0.0, A, lo, hi
+        return 1.486 / self.n * A * (A / P) ** (2 / 3) * math.sqrt(self.slope), A, lo, hi
 
-    z0 = float(z[ich])
-    w_lo, w_hi = z0, z0 + 10.0
-    while flow(w_hi)[0] < q_cfs and w_hi < z0 + 400.0:
-        w_hi = z0 + 2 * (w_hi - z0)
-    for _ in range(40):
-        w = 0.5 * (w_lo + w_hi)
-        if flow(w)[0] < q_cfs:
-            w_lo = w
-        else:
-            w_hi = w
-    _, lo, hi = flow(w_hi)
+    def area(self, q):
+        return np.interp(q, self.q, self.a)
 
-    def edge(i, j):  # interpolate where the ground rises through the water surface, between points i (wet) and j
-        if j < 0 or j >= len(z):
-            return float(off[i]), False
-        f = (w_hi - z[i]) / (z[j] - z[i]) if z[j] != z[i] else 0.0
-        return float(off[i] + f * (off[j] - off[i])), True
+    def at(self, q: float) -> dict:
+        """Water surface, depth and edges for discharge q at normal depth."""
+        w = self.z0 + float(np.interp(q, self.q, self.h))
+        _, _, lo, hi = self._flow(w)
 
-    right, rb = edge(lo, lo - 1)  # offsets run from right bank (-) to left bank (+)
-    left, lb = edge(hi, hi + 1)
-    return {"wse_ft": round(w_hi, 2), "depth_ft": round(w_hi - z0, 2), "left_ft": round(left, 0), "right_ft": round(-right, 0),
-            "bounded": rb and lb}
+        def edge(i, j):  # where the ground rises through the water surface, between points i (wet) and j
+            if j < 0 or j >= len(self.z):
+                return float(self.off[i]), False
+            f = (w - self.z[i]) / (self.z[j] - self.z[i]) if self.z[j] != self.z[i] else 0.0
+            return float(self.off[i] + f * (self.off[j] - self.off[i])), True
+
+        right, rb = edge(lo, lo - 1)  # offsets run from the right bank (-) to the left bank (+)
+        left, lb = edge(hi, hi + 1)
+        return {"wse_ft": round(w, 2), "depth_ft": round(w - self.z0, 2), "left_ft": round(left, 0),
+                "right_ft": round(-right, 0), "bounded": rb and lb}
+
+
+def normal_wse(off: np.ndarray, z: np.ndarray, ich: int, q_cfs: float, slope: float, n: float = MANNING_N) -> dict:
+    return Section(off, z, ich, slope, n).at(q_cfs)
+
+
+def breach_hydrograph(q_peak: float, volume_acft: float, dt_s: float, t_end_s: float) -> np.ndarray:
+    """Triangular breach outflow: peak at a third of the base time, base time from the volume (cfs)."""
+    tb = 2.0 * volume_acft * 43_560.0 / q_peak
+    t = np.arange(0.0, t_end_s + dt_s, dt_s)
+    tp = tb / 3.0
+    return np.where(t <= tp, q_peak * t / tp, np.clip(q_peak * (tb - t) / (tb - tp), 0.0, None))
+
+
+def route_peaks(sections: list[Section], stations_ft: list[float], q_peak: float, volume_acft: float) -> tuple[list[float], dict]:
+    """Peak discharge at each section: the breach hydrograph routed reach by reach with the modified Puls
+    (storage-indication) method, storage from the lidar sections at normal depth (NEH 630 Ch. 17; HEC-HMS)."""
+    tb = 2.0 * volume_acft * 43_560.0 / q_peak
+    dt = float(np.clip(tb / 40.0, 5.0, 120.0))
+    t_end = max(12 * 3600.0, 30 * tb)
+    inflow = breach_hydrograph(q_peak, volume_acft, dt, t_end)
+    peaks = [float(inflow.max())]
+    qg = np.concatenate([[0.0], np.geomspace(1.0, q_peak * 1.2, 120)])
+    for k in range(1, len(sections)):
+        L = stations_ft[k] - stations_ft[k - 1]
+        S = L * 0.5 * (sections[k - 1].area(qg) + sections[k].area(qg))  # ft3, outflow taken as steady over the reach
+        ind = 2.0 * S / dt + qg
+        out = np.zeros_like(inflow)
+        for i in range(1, len(inflow)):
+            rhs = inflow[i - 1] + inflow[i] + (2.0 * float(np.interp(out[i - 1], qg, S)) / dt - out[i - 1])
+            out[i] = float(np.interp(rhs, ind, qg))
+        inflow = out
+        peaks.append(float(out.max()))
+    return peaks, {"base_time_min": round(tb / 60.0, 1), "dt_s": round(dt, 1)}
 
 
 def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: float, q_cfs: float,
-                    reach_mi: float = 15.0) -> dict[str, Any]:
-    """Lidar sections across the flow path below the dam, each with the normal-depth water surface for q_cfs."""
+                    reach_mi: float = 15.0, volume_acft: Optional[float] = None) -> dict[str, Any]:
+    """Lidar sections across the flow path below the dam, each with the normal-depth water surface for the
+    breach peak there (routed down the valley when the reservoir volume is known)."""
     fr = Frame(dam_lon, dam_lat)
     lxy = fr.xy(line)
     sta = _stations(lxy)
@@ -172,44 +216,79 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
     for s in rms:
         c, d = _point_at(lxy, sta, s)
         left = np.array([-d[1], d[0]])  # left bank looking downstream
-        xy = c + offs[:, None] * left
         frames.append((c, left))
-        pts += [tuple(p) for p in fr.lonlat(xy)]
+        pts += [tuple(p) for p in fr.lonlat(c + offs[:, None] * left)]
     zs = sampler(pts)
-    m = len(offs)
+    m, mid = len(offs), len(offs) // 2
     raw = []
     for i, s in enumerate(rms):
         z = np.array([v if v is not None else np.nan for v in zs[i * m:(i + 1) * m]], float)
         if np.isnan(z).mean() > 0.2:
             continue
         z = np.where(np.isnan(z), np.nanmax(z), z)
-        mid = m // 2
         w = int(300 / STEP_FT)
         ich = mid - w + int(np.argmin(z[mid - w:mid + w + 1]))
-        raw.append((s, z, ich))
+        raw.append([s, z, ich, frames[i], False])
     if len(raw) < 2:
         raise ValueError("lidar returned too few cross sections below the dam")
+    # a low point well above its neighbours' means the NHDPlus line missed the channel there: search wider
+    zmin = np.array([r[1][r[2]] for r in raw])
+    for k, r in enumerate(raw):
+        nb = [zmin[j] for j in range(max(0, k - 2), min(len(raw), k + 3)) if j != k]
+        if nb and zmin[k] > np.median(nb) + 10.0:
+            w = int(1000 / STEP_FT)
+            r[2] = mid - w + int(np.argmin(r[1][mid - w:mid + w + 1]))
+            r[4] = True
     st = np.array([r[0] for r in raw])
     zmin = np.array([r[1][r[2]] for r in raw])
-    sections = []
-    for k, (s, z, ich) in enumerate(raw):
+    secs_obj = []
+    for k, (s, z, ich, _, _) in enumerate(raw):
         near = np.abs(st - s) <= FT_PER_MI
         slope = MIN_SLOPE
         if near.sum() >= 3:
             slope = max(-np.polyfit(st[near], zmin[near], 1)[0], MIN_SLOPE)
-        r = normal_wse(offs, z, ich, q_cfs, slope)
-        c, left = frames[rms.index(s)]
+        secs_obj.append(Section(offs, z, ich, slope))
+    routing = {}
+    if volume_acft:
+        peaks, routing = route_peaks(secs_obj, list(st), q_cfs, volume_acft)
+    else:
+        peaks = [q_cfs] * len(raw)
+    sections = []
+    for (s, z, ich, (c, left), moved), so, qk in zip(raw, secs_obj, peaks):
+        r = so.at(qk)
         lpt, rpt = fr.lonlat([c + r["left_ft"] * left, c - r["right_ft"] * left])
         sections.append({"river_mile": round((s - s0) / FT_PER_MI, 2), "station_ft": round(s - s0, 1),
-                         "ground_ft": round(float(z[ich]), 2), "slope": round(float(slope), 5), **r,
+                         "ground_ft": round(so.z0, 2), "slope": round(float(so.slope), 5), "q_cfs": round(qk), **r,
+                         "channel_searched_wider": moved,
                          "left_edge": [round(float(v), 6) for v in lpt], "right_edge": [round(float(v), 6) for v in rpt]})
-    return {"q_cfs": round(q_cfs), "manning_n": MANNING_N, "half_width_ft": HALF_WIDTH_FT, "sections": sections}
+    flood = {"q_cfs": round(q_cfs), "volume_acft": volume_acft, "manning_n": MANNING_N, "half_width_ft": HALF_WIDTH_FT,
+             "routing": routing, "sections": sections}
+    flood["outline"] = _outline(lxy, sta, s0, sections, fr)
+    return flood
+
+
+def _outline(lxy: np.ndarray, sta: np.ndarray, s0: float, sections: list[dict], fr: Frame,
+             margin_ft: float = EDGE_MARGIN_FT) -> list[list[float]]:
+    """The corridor as the flow line offset left and right by the interpolated edges (plus the margin the
+    building test allows), every 200 ft: it follows the meanders the way the point test does."""
+    ss = np.array([x["station_ft"] for x in sections]) + s0
+    out_l, out_r = [], []
+    for s in np.arange(ss[0], ss[-1] + 1.0, 200.0):
+        c, d = _point_at(lxy, sta, float(s))
+        left = np.array([-d[1], d[0]])
+        out_l.append(c + (np.interp(s, ss, [x["left_ft"] for x in sections]) + margin_ft) * left)
+        out_r.append(c - (np.interp(s, ss, [x["right_ft"] for x in sections]) + margin_ft) * left)
+    ring = fr.lonlat(np.array(out_l + out_r[::-1]))
+    return [[round(float(x), 6), round(float(y), 6)] for x, y in ring]
 
 
 def corridor_polygon(flood: dict) -> dict:
-    """GeoJSON polygon through the section edges (left bank down, right bank back up)."""
-    secs = flood["sections"]
-    ring = [s["left_edge"] for s in secs] + [s["right_edge"] for s in reversed(secs)]
+    """GeoJSON polygon of the screening corridor."""
+    if flood.get("outline"):
+        ring = flood["outline"]
+    else:
+        secs = flood["sections"]
+        ring = [s["left_edge"] for s in secs] + [s["right_edge"] for s in reversed(secs)]
     return {"type": "Polygon", "coordinates": [ring + [ring[0]]]}
 
 
@@ -230,7 +309,7 @@ class Corridor:
     def locate(self, lonlat) -> tuple[np.ndarray, np.ndarray]:
         return project(self.fr.xy(lonlat), self.lxy, self.sta)
 
-    def test(self, lonlat, ground_ft=None, margin_ft: float = 200.0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    def test(self, lonlat, ground_ft=None, margin_ft: float = EDGE_MARGIN_FT) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """(inside, river mile, offset ft (+ left), depth of the screening water surface over the ground, ft)."""
         s, o = self.locate(lonlat)
         inside_reach = (s >= self.s[0] - 0.1 * FT_PER_MI) & (s <= self.s[-1])
@@ -241,19 +320,24 @@ class Corridor:
         if ground_ft is not None:
             g = np.array([np.nan if v is None else v for v in ground_ft], float)
             depth = wse - g
-            ok &= ~(depth < 0)  # unknown ground passes on the lateral test alone
+            ok &= ~(depth < -EDGE_TOL_FT)  # unknown ground passes on the lateral test alone
         return ok, (s - self.s0) / FT_PER_MI, o, depth
 
     def bbox_chunks(self, per: int = 2, pad_ft: float = 300.0, flood: Optional[dict] = None) -> list[tuple]:
-        secs = flood["sections"] if flood else []
-        out = []
-        for k in range(0, max(len(secs) - 1, 1), per):
-            grp = secs[k:k + per + 1]
-            xs = [p for s in grp for p in (s["left_edge"][0], s["right_edge"][0])]
-            ys = [p for s in grp for p in (s["left_edge"][1], s["right_edge"][1])]
-            px, py = pad_ft / self.fr.kx, pad_ft / self.fr.ky
-            out.append((min(xs) - px, min(ys) - py, max(xs) + px, max(ys) + py))
-        return out
+        """Query boxes that together cover the corridor: about `per` quarter miles of it each."""
+        ring = (flood or {}).get("outline")
+        if ring:
+            n = len(ring) // 2
+            sides = [ring[:n], ring[n:][::-1]]
+            step = max(1, int(per * 0.25 * FT_PER_MI / 200.0))
+            groups = [[p for side in sides for p in side[k:k + step + 1]] for k in range(0, n, step)]
+        else:
+            secs = (flood or {}).get("sections", [])
+            groups = [[p for x in secs[k:k + per + 1] for p in (x["left_edge"], x["right_edge"])]
+                      for k in range(0, max(len(secs) - 1, 1), per)]
+        px, py = pad_ft / self.fr.kx, pad_ft / self.fr.ky
+        return [(min(p[0] for p in g) - px, min(p[1] for p in g) - py, max(p[0] for p in g) + px, max(p[1] for p in g) + py)
+                for g in groups if g]
 
 
 # ------------------------------------------------------------------ official layers
@@ -322,16 +406,22 @@ def crossings(http: S.Http, line: list, dam_lon: float, dam_lat: float, reach_mi
                         rm = (s - s0) / FT_PER_MI
                         if 0.02 < rm <= reach_mi:
                             lon, lat = fr.lonlat(a[i] + u * (b[i] - a[i]))[0]
-                            found.append({"name": f"{str(name).strip()} {'rail ' if kind == 'railroad' else ''}crossing",
-                                          "kind": f"{kind} crossing", "river_mile": round(rm, 2),
+                            found.append({"road": str(name).strip(), "kind": f"{kind} crossing", "river_mile": round(rm, 2),
                                           "latitude": round(float(lat), 6), "longitude": round(float(lon), 6),
                                           "mtfcc": mtfcc or None})
     found.sort(key=lambda c: c["river_mile"])
     out: list[dict] = []
-    for c in found:  # the same road crossing twice within 300 ft (divided lanes, layers that overlap) is one crossing
-        if any(o["name"] == c["name"] and abs(o["river_mile"] - c["river_mile"]) * FT_PER_MI < 300 for o in out):
-            continue
-        out.append(c)
+    for c in found:  # one place, one crossing: TIGER names a road by street and by route, and lists divided lanes
+        o = next((o for o in out if o["kind"] == c["kind"] and abs(o["river_mile"] - c["river_mile"]) * FT_PER_MI <= 150), None)
+        if o is None:
+            out.append({**c, "names": [c["road"]]})
+        elif c["road"] not in o["names"]:
+            o["names"].append(c["road"])
+    for o in out:
+        names = [n for n in o.pop("names") if not (len(o.get("names", [])) > 1 and n in ("Railroad", "Unnamed road"))]
+        specific = [n for n in names if n not in ("Railroad", "Unnamed road")] or names
+        o["name"] = " / ".join(specific) + (" rail crossing" if o["kind"] == "railroad crossing" else " crossing")
+        o.pop("road", None)
     return out
 
 
@@ -386,6 +476,7 @@ def group_buildings(bldgs: list[dict]) -> list[dict]:
             occ[b["occ"]] = occ.get(b["occ"], 0) + 1
         mix = ", ".join(f"{n} {c.lower()}" for c, n in sorted(occ.items(), key=lambda kv: -kv[1]))
         pop = sum(int(b["pop"]) for b in bs if b.get("pop") not in (None, ""))
+        edge = sum(1 for b in bs if b["depth_ft"] is not None and b["depth_ft"] < EDGE_TOL_FT)
         where = ", ".join(x for x in (lo.get("addr"), lo.get("city")) if x)
         a, b_ = k * BIN_MI, (k + 1) * BIN_MI
         low = (f"lowest{' at ' + where if where else ''}: {lo['depth_ft']:.1f} ft under the screening water surface"
@@ -395,7 +486,9 @@ def group_buildings(bldgs: list[dict]) -> list[dict]:
             "kind": "buildings", "river_mile": round(lo["river_mile"], 2),
             "latitude": round(lo["lat"], 6), "longitude": round(lo["lon"], 6),
             "count": len(bs), "population": pop or None,
-            "note": "; ".join(x for x in (f"{len(bs)} buildings: {mix}", f"about {pop} people" if pop else "", low) if x),
+            "note": "; ".join(x for x in (f"{len(bs)} buildings: {mix}", f"about {pop} people" if pop else "", low,
+                                          f"{edge} within 1 ft of the screening water surface (at the edge)" if edge else "")
+                              if x),
         })
     return out
 
@@ -461,16 +554,21 @@ def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict]) ->
                         "year": _attr(f, "YEAR_BUILT_027"), "adt": _attr(f, "ADT_029")})
     if not out:
         return []
-    _, rm, off, _ = cor.test([(b["lon"], b["lat"]) for b in out])
+    _, rm, off, _ = cor.test([(b["lon"], b["lat"]) for b in out], margin_ft=1e9)
+    roads = [c for c in crossings_ if c["kind"] == "road crossing"]
+    cxy = cor.fr.xy([(c["longitude"], c["latitude"]) for c in roads]) if roads else np.zeros((0, 2))
     extra = []
     for b, m, o in zip(out, rm, off):
-        if abs(o) > 300 or m <= 0.02 or m > cor.s[-1] / FT_PER_MI:
-            continue
         note = (f"NBI bridge {b['number']} carrying {b['carries']} over {b['over']}"
                 + (f", built {b['year']}" if b["year"] else "") + (f", {int(b['adt']):,} vehicles/day" if b["adt"] else ""))
-        match = min(crossings_, key=lambda c: abs(c["river_mile"] - m), default=None)
-        if match and abs(match["river_mile"] - m) * FT_PER_MI <= 500 and match["kind"] == "road crossing":
-            match["note"] = "; ".join(x for x in (match.get("note"), note) if x)
+        if len(cxy):  # an NBI point can sit off the crossing on a long bridge: match within 800 ft
+            dist = np.hypot(*(cxy - cor.fr.xy([(b["lon"], b["lat"])])[0]).T)
+            j = int(dist.argmin())
+            if dist[j] <= 800.0:
+                roads[j]["note"] = "; ".join(x for x in (roads[j].get("note"), note) if x)
+                continue
+        if abs(o) > 150 or m <= 0.02 or m > cor.s[-1] / FT_PER_MI or "TRIB" in b["over"].upper():
+            continue  # not on the flow path, or over a side stream
         else:
             extra.append({"name": f"{b['carries'] or b['number']} bridge", "kind": "road crossing",
                           "river_mile": round(float(m), 2), "latitude": round(b["lat"], 6),

@@ -393,17 +393,22 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
             raise ValueError("needs the dam height and storage (NID) for the screening breach peak")
         q, ref = DS.screening_peak_cfs(float(d.height_ft), float(d.max_storage_acft or d.normal_storage_acft))
         z = S.dep_sampler(http)
-        flood = DS.screening_flood(z, line, lon, lat, q, reach_mi)
+        vol = float(d.max_storage_acft or d.normal_storage_acft)
+        flood = DS.screening_flood(z, line, lon, lat, q, reach_mi, volume_acft=vol)
         secs = flood["sections"]
         open_ = sum(1 for x in secs if not x["bounded"])
         ev.add(key="downstream.screening_flood", value=flood, units="ft NAVD88, cfs", origin="derived",
                source="USGS 3DEP lidar cross sections; breach peak-flow regression", url=f"{S.DEP}/getSamples",
                method=(f"{len(secs)} lidar sections across the NHDPlus flow path (every 0.25 mi to RM 3, then 0.5 mi, "
-                       f"{2 * DS.HALF_WIDTH_FT:,.0f} ft wide); Manning normal depth for {q:,.0f} cfs ({ref}, pool at "
-                       f"the top of dam, maximum storage, not attenuated), n = {DS.MANNING_N}, slope of the lidar low "
-                       "points over 2 mi. Lidar sees water surfaces, not the channel below them. A screening corridor "
-                       "for finding places, wider and deeper than the breach flood; HEC-RAS decides which of them flood"),
-               note=(f"water {min(x['depth_ft'] for x in secs):.0f} to {max(x['depth_ft'] for x in secs):.0f} ft deep"
+                       f"{2 * DS.HALF_WIDTH_FT:,.0f} ft wide). Breach peak {q:,.0f} cfs ({ref}, pool at the top of dam), "
+                       f"a triangular hydrograph holding the {vol:,.0f} ac-ft at the top of dam, routed down the valley "
+                       "reach by reach (modified Puls, storage from the sections); Manning normal depth for the routed "
+                       f"peak at each section, n = {DS.MANNING_N}, slope of the lidar low points over 2 mi. Lidar sees "
+                       "water surfaces, not the channel below them. A screening corridor for finding places, not an "
+                       "inundation map; HEC-RAS decides which of them flood"),
+               note=(f"peak {secs[0]['q_cfs']:,} cfs at RM {secs[0]['river_mile']:g}, {secs[-1]['q_cfs']:,} cfs at RM "
+                     f"{secs[-1]['river_mile']:g}; water {min(x['depth_ft'] for x in secs):.0f} to "
+                     f"{max(x['depth_ft'] for x in secs):.0f} ft deep"
                      + (f"; at {open_} sections the water reaches the end of the {2 * DS.HALF_WIDTH_FT:,.0f} ft section"
                         if open_ else "")))
         cor = DS.Corridor(flood, line, lon, lat)
