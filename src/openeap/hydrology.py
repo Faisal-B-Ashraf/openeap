@@ -169,8 +169,11 @@ class Reservoir:
     area_matched: bool = field(init=False, default=True)
     dam_weir_coefficient: float = 2.6
 
+    normal_pool_given: bool = field(init=False, default=False)
+
     def __post_init__(self) -> None:
         d = self.dam
+        self.normal_pool_given = d.normal_pool_elev_ft is not None
         bed, crest = d.streambed_elev_ft, d.crest
         if d.stage_storage:
             pts = sorted(d.stage_storage)
@@ -186,6 +189,20 @@ class Reservoir:
         sn, smax, an = d.normal_storage_acft, d.max_storage_acft, d.surface_area_acres
         self.area_matched = False
         b = 2.0
+        hn = (d.normal_pool_elev_ft - bed) if self.normal_pool_given else None
+        if sn > 0 and hn is not None and 0 < hn < hmax and smax > sn:
+            # Normal pool known: pass through (hn, Sn) and (hmax, Smax); check the surface area it implies.
+            b = float(np.log(smax / sn) / np.log(hmax / hn))
+            self.area_at_normal_acres = b * sn / hn
+            self.area_matched = an <= 0 or abs(self.area_at_normal_acres - an) / an <= 0.25
+            a = smax / hmax**b
+            self.b, self.a = b, a
+            self.elev_storage = lambda h: float(a * max(h - bed, 0.0) ** b)
+            self.storage_elev = lambda v: float(bed + (max(v, 0.0) / a) ** (1.0 / b))
+            self.fit_note = (f"power-law fit S = {a:.4g}(h - {bed:g})^{b:.3f} through normal pool ({d.normal_pool_elev_ft:g} ft, "
+                             f"{sn:,.0f} ac-ft) and top of dam (no stage-storage table); implied surface area at normal pool "
+                             f"{self.area_at_normal_acres:,.0f} acres vs {an:,.0f} acres")
+            return
         if sn > 0:
             # S'(hn) = a b hn^(b-1) = An  with  hn = b Sn / An  and  a hmax^b = Smax
             # => f(b) = b ln(c / b) - ln(Smax / Sn) = 0 with c = hmax An / Sn; f peaks at b = c / e

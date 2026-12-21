@@ -137,6 +137,8 @@ def stage_research(run: Run) -> GateReport:
 
     compare("research.drainage_area", "dam.drainage_area_sqmi", d.drainage_area_sqmi, L.get("drainage_area_tolerance_pct", 10), "Drainage area", "sq mi", pct=True)
     compare("research.height", "dam.height_ft", d.height_ft, L.get("height_tolerance_ft", 5), "Dam height", "ft")
+    if d.normal_pool_elev_ft is None:
+        run.reservoir()  # derives the normal pool from the storage curve, as intake does
     if d.normal_pool_elev_ft is not None:
         compare("research.normal_pool", "reservoir.pool_above_streambed_ft", d.normal_pool_elev_ft - d.streambed_elev_ft,
                 L.get("pool_tolerance_ft", 3), "Normal pool depth above streambed (lidar shows the pool on the flight date)", "ft")
@@ -278,6 +280,17 @@ def stage_intake(run: Run) -> GateReport:
     res = run.reservoir()
     rec.put("reservoir.stage_storage_method", res.fit_note)
     rec.put("dam.normal_pool_elev_ft", round(d.normal_pool_elev_ft, 2) if d.normal_pool_elev_ft is not None else None, "ft", res.fit_note)
+    if d.stage_storage and res.normal_pool_given and d.normal_storage_acft > 0:
+        s_at = res.elev_storage(d.normal_pool_elev_ft)
+        err = (s_at - d.normal_storage_acft) / d.normal_storage_acft * 100
+        tol = run.limits.get("intake", {}).get("normal_pool_storage_tolerance_pct", 20)
+        rec.put("reservoir.storage_at_normal_pool_acft", round(s_at, 0), "ac-ft", "storage curve at the normal pool elevation")
+        rep.add("intake.normal_pool_storage", "intake", Status.PASS if abs(err) <= tol else Status.WARN,
+                f"The storage curve gives {s_at:,.0f} ac-ft at the normal pool ({d.normal_pool_elev_ft:.1f} ft) versus "
+                f"{d.normal_storage_acft:,.0f} ac-ft normal storage ({err:+.0f}%). "
+                + ("" if abs(err) <= tol else "The normal pool, normal storage and storage curve disagree; a stage-storage "
+                   "table from record drawings or a bathymetric survey is needed before routing."),
+                value=round(err, 1), expected=f"within {tol:g}%")
     if not d.stage_storage and not res.area_matched:
         rep.add("intake.stage_storage_area", "intake", Status.WARN,
                 "The power-law storage curve cannot match both the normal-pool surface area and the storages; "

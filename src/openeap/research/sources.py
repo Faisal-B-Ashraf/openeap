@@ -28,19 +28,37 @@ UA = {"User-Agent": "OpenEAP (open-source dam EAP tool)"}
 
 
 class Http:
-    def __init__(self, timeout: float = 60.0):
-        self.timeout = timeout
+    """JSON over HTTPS with a few retries for transient failures (SSL resets, timeouts, 5xx)."""
+
+    def __init__(self, timeout: float = 60.0, retries: int = 3, backoff_s: float = 2.0):
+        self.timeout, self.retries, self.backoff_s = timeout, retries, backoff_s
         self.seen: list[str] = []
 
+    def _send(self, method: str, url: str, **kw) -> requests.Response:
+        import time
+
+        last: Exception | None = None
+        for attempt in range(self.retries + 1):
+            try:
+                r = requests.request(method, url, timeout=self.timeout, headers=UA, **kw)
+                if r.status_code >= 500 and attempt < self.retries:
+                    last = requests.HTTPError(f"{r.status_code} from {url}")
+                else:
+                    r.raise_for_status()
+                    return r
+            except (requests.ConnectionError, requests.Timeout) as e:  # SSLError is a ConnectionError
+                last = e
+            if attempt < self.retries:
+                time.sleep(self.backoff_s * 2**attempt)
+        raise last  # type: ignore[misc]
+
     def get_json(self, url: str, params: Optional[dict] = None) -> Any:
-        r = requests.get(url, params=params, timeout=self.timeout, headers=UA)
-        r.raise_for_status()
+        r = self._send("GET", url, params=params)
         self.seen.append(r.url)
         return r.json()
 
     def post_json(self, url: str, data: dict) -> Any:
-        r = requests.post(url, data=data, timeout=self.timeout, headers=UA)
-        r.raise_for_status()
+        r = self._send("POST", url, data=data)
         self.seen.append(url)
         return r.json()
 

@@ -38,6 +38,7 @@ hydraulics:
 intake:
   source: "OpenEAP defaults; NID data dictionary"
   max_storage_check_ratio: 1.05
+  normal_pool_storage_tolerance_pct: 20.0   # storage table at the normal pool vs NID normal storage
 
 research:
   source: "OpenEAP defaults"

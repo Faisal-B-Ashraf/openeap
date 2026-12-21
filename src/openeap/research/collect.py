@@ -217,10 +217,18 @@ def derive_proposals(project, ev: EvidenceLog) -> None:
         ev.propose("datum_offset_ft", off, "Lidar streambed gives the NAVD88 offset of the project datum; needed to compare with FEMA.",
                    ["project.datum_offset_ft"])
     pool = ev.first("reservoir.pool_above_streambed_ft")
-    if pool is not None and d.normal_pool_elev_ft is not None and abs(pool + d.streambed_elev_ft - d.normal_pool_elev_ft) > 3.0:
+    normal = d.normal_pool_elev_ft
+    how = "project normal pool"
+    if normal is None and d.normal_storage_acft > 0:
+        from ..hydrology import Reservoir
+
+        normal = Reservoir(d.model_copy(deep=True)).storage_elev(d.normal_storage_acft)
+        how = "normal pool implied by the storage curve"
+    if pool is not None and normal is not None and abs(pool + d.streambed_elev_ft - normal) > 3.0:
         ev.propose("dam.normal_pool_elev_ft", round(d.streambed_elev_ft + pool, 1),
-                   "Pool on the lidar date differs from the project normal pool by more than 3 ft; confirm the normal pool "
-                   "and the stage-storage curve (record drawings or a bathymetric survey).",
+                   f"Pool on the lidar date ({pool:.1f} ft above the streambed) differs from the {how} "
+                   f"({normal - d.streambed_elev_ft:.1f} ft) by more than 3 ft; confirm the normal pool and the "
+                   "stage-storage curve (record drawings or a bathymetric survey).",
                    ["reservoir.water_surface_navd88_ft", "dam.streambed_navd88_ft"])
     dd = ev.first("watershed.downstream_dams")
     if dd is not None and sorted(x.get("name") or "" for x in dd) != sorted(project.downstream_dams_reviewed or []):

@@ -149,6 +149,55 @@ def test_research_gate_findings(researched):
     assert not rep.is_open(run.signoffs)
 
 
+def test_normal_pool_derived_from_storage_is_checked(tmp_path, monkeypatch):
+    """No normal pool in project.yaml: research compares the pool implied by the storage curve with lidar."""
+    from openeap.data import nid
+    monkeypatch.setattr(nid, "fetch_inventory", lambda i, c=None: {"nidId": i, "damHeight": 50, "drainageArea": 5.0, "hazardId": 4})
+    p = make_project(tmp_path, normal_pool_elev_ft=None)
+    run = Run(p, tmp_path / "out", offline=True)
+    ev = run.evidence()
+    collect(p, ev, FakeHttp(), printer=lambda s: None)
+    derive_proposals(p, ev)
+    assert p.dam.normal_pool_elev_ft is None  # proposals never change the project in place
+    prop = next(x for x in ev.proposals if x.field == "dam.normal_pool_elev_ft")
+    assert "implied by the storage curve" in prop.reason
+    rep = stage_research(run)
+    c = next(c for c in rep.checks if c.id == "research.normal_pool")
+    assert c.status == Status.WARN
+
+
+def test_storage_fit_through_known_normal_pool():
+    from openeap.hydrology import Reservoir
+    from openeap.project import Dam
+    d = Dam(nid_id="X", name="X", latitude=LAT, longitude=LON, hazard_class="High", height_ft=65, crest_length_ft=400,
+            normal_storage_acft=600, max_storage_acft=7023, surface_area_acres=74, drainage_area_sqmi=12.8,
+            normal_pool_elev_ft=21.9)
+    r = Reservoir(d)
+    assert r.elev_storage(21.9) == pytest.approx(600, rel=1e-6)
+    assert r.elev_storage(65) == pytest.approx(7023, rel=1e-6)
+    assert 2.0 < r.b < 2.5 and r.area_matched  # implied area about 62 acres vs 74
+
+
+def test_http_retries_transient_errors(monkeypatch):
+    import requests
+    calls = []
+
+    class R:
+        status_code, url = 200, "https://x"
+        def raise_for_status(self): pass
+        def json(self): return {"ok": True}
+
+    def fake(method, url, **kw):
+        calls.append(method)
+        if len(calls) < 3:
+            raise requests.exceptions.SSLError("EOF occurred in violation of protocol")
+        return R()
+
+    monkeypatch.setattr(requests, "request", fake)
+    h = S.Http(retries=3, backoff_s=0)
+    assert h.get_json("https://x") == {"ok": True} and len(calls) == 3
+
+
 def test_uncited_fact_fails(tmp_path):
     p = make_project(tmp_path)
     run = Run(p, tmp_path / "out", offline=True)
