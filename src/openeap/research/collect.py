@@ -16,6 +16,12 @@ from . import sources as S
 from .evidence import EvidenceLog
 from .terrain import analyze_crest, flow_direction
 
+# every fact the lidar step writes, including keys from earlier versions (removed on refresh)
+LIDAR_KEYS = {"dam.lidar_crest_check", "dam.crest_elev_navd88_ft", "dam.toe_surface_navd88_ft", "dam.crest_above_toe_ft",
+              "dam.crest_low_point_navd88_ft", "dam.crest_profile", "reservoir.water_surface_navd88_ft",
+              "reservoir.water_surface_project_datum_ft", "project.datum_offset_ft",
+              "dam.height_ft", "dam.streambed_navd88_ft", "reservoir.pool_above_streambed_ft"}
+
 
 def _self_dam(f: dict, lon: float, lat: float, name: str) -> bool:
     g = f.get("geometry") or {}
@@ -174,28 +180,44 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         state["crest"] = ca
         url = f"{S.DEP}/getSamples"
         src = "USGS 3DEP lidar (bare earth)"
-        meth = "screening: highest point of the valley profile near the NID point; lowest bed within 600 ft downstream"
+        ev.facts = [f for f in ev.facts if not (f.source == src and f.key in LIDAR_KEYS)]  # refresh, drop old keys
+        ev.add(key="dam.lidar_crest_check", value="resolved" if ca.resolved else "not resolved: " + "; ".join(ca.problems),
+               source=src, url=url, origin="derived",
+               method="self-check of the valley profile at the NID point (crest must be a high point above the toe, "
+                      "the reservoir and the line across the valley)")
+        if ca.water_surface_ft is not None:
+            ev.add(key="reservoir.water_surface_navd88_ft", value=round(ca.water_surface_ft, 1), units="ft NAVD88", source=src,
+                   url=url, origin="derived", method="flat lidar return upstream of the dam (the pool on the lidar date)")
+        if not ca.resolved:
+            return
+        meth = "screening: highest point of the valley profile within 250 ft of the NID point"
         ev.add(key="dam.crest_elev_navd88_ft", value=round(ca.crest_elev_ft, 1), units="ft NAVD88", source=src, url=url,
                origin="derived", method=meth, note=f"at {ca.crest_lat:.5f}, {ca.crest_lon:.5f}")
-        ev.add(key="dam.streambed_navd88_ft", value=round(ca.streambed_elev_ft, 1), units="ft NAVD88", source=src, url=url,
-               origin="derived", method=meth)
-        ev.add(key="dam.height_ft", value=round(ca.height_ft, 1), units="ft", source=src, url=url, origin="derived",
-               method="lidar crest minus lidar streambed")
+        toe = "the tailwater WATER SURFACE (flat returns; the streambed is below it)" if ca.toe_is_water else \
+              "ground or water at the toe (lidar does not see below water)"
+        ev.add(key="dam.toe_surface_navd88_ft", value=round(ca.toe_elev_ft, 1), units="ft NAVD88", source=src, url=url,
+               origin="derived", method="lowest lidar return 50 to 600 ft downstream of the crest", note=toe)
+        ev.add(key="dam.crest_above_toe_ft", value=round(ca.crest_above_toe_ft, 1), units="ft", source=src, url=url,
+               origin="derived", method="lidar crest minus the lowest lidar return downstream",
+               note="a LOWER BOUND on the dam height: lidar cannot see the streambed under water or the foundation")
         ev.add(key="dam.crest_low_point_navd88_ft", value=round(ca.crest_low_ft, 1), units="ft NAVD88", source=src, url=url,
                origin="derived", method="lowest point across the valley within the middle 80% of the NID crest length",
                note=f"{ca.crest_low_offset_ft:+.0f} ft from the valley centerline (a spillway or a low spot)")
         ev.add(key="dam.crest_profile", value=[[round(a), round(b, 1)] for a, b in ca.crest_profile], units="ft, ft NAVD88",
                source=src, url=url, origin="derived", method="cross-valley profile through the crest")
-        if ca.water_surface_ft is not None:
-            ev.add(key="reservoir.water_surface_navd88_ft", value=round(ca.water_surface_ft, 1), units="ft NAVD88", source=src,
-                   url=url, origin="derived", method="flat lidar return upstream of the crest (pool on the lidar date)")
-            ev.add(key="reservoir.pool_above_streambed_ft", value=round(ca.water_surface_ft - ca.streambed_elev_ft, 1), units="ft",
-                   source=src, url=url, origin="derived", method="lidar water surface minus lidar streambed")
-        ev.add(key="project.datum_offset_ft", value=round(ca.streambed_elev_ft - d.streambed_elev_ft, 1), units="ft",
-               source=src, url=url, origin="derived",
-               method="NAVD88 = project datum + offset, from lidar streambed vs project streambed elevation")
+        top = d.crest_elev_ft if getattr(d, "crest_elev_ft", None) is not None else (
+            d.streambed_elev_ft + d.height_ft if getattr(d, "height_ft", None) else None)
+        if top is not None:
+            off = ca.crest_elev_ft - top
+            ev.add(key="project.datum_offset_ft", value=round(off, 1), units="ft", source=src, url=url, origin="derived",
+                   method=f"lidar crest ({ca.crest_elev_ft:.1f} ft NAVD88) minus the project top of dam ({top:g} ft); the crest "
+                          "is dry and measurable, the streambed under water is not")
+            if ca.water_surface_ft is not None:
+                ev.add(key="reservoir.water_surface_project_datum_ft", value=round(ca.water_surface_ft - off, 1), units="ft",
+                       source=src, url=url, origin="derived",
+                       method="lidar pool (NAVD88) moved to the project datum with the crest-based offset")
 
-    step("3DEP lidar crest, streambed and pool", lidar)
+    step("3DEP lidar crest, toe and pool", lidar)
 
     # ---- FEMA NFHL ------------------------------------------------------------
     def fema():
@@ -256,9 +278,10 @@ def derive_proposals(project, ev: EvidenceLog) -> None:
     d = project.dam
     off = ev.first("project.datum_offset_ft")
     if off is not None and project.datum_offset_ft is None:
-        ev.propose("datum_offset_ft", off, "Lidar streambed gives the NAVD88 offset of the project datum; needed to compare with FEMA.",
+        ev.propose("datum_offset_ft", off, "The lidar crest tied to the project top of dam gives the NAVD88 offset; "
+                   "needed to compare with FEMA.",
                    ["project.datum_offset_ft"])
-    pool = ev.first("reservoir.pool_above_streambed_ft")
+    pool = ev.first("reservoir.water_surface_project_datum_ft")
     normal = d.normal_pool_elev_ft
     how = "project normal pool"
     if normal is None and d.normal_storage_acft > 0:
@@ -266,12 +289,12 @@ def derive_proposals(project, ev: EvidenceLog) -> None:
 
         normal = Reservoir(d.model_copy(deep=True)).storage_elev(d.normal_storage_acft)
         how = "normal pool implied by the storage curve"
-    if pool is not None and normal is not None and abs(pool + d.streambed_elev_ft - normal) > 3.0:
-        ev.propose("dam.normal_pool_elev_ft", round(d.streambed_elev_ft + pool, 1),
-                   f"Pool on the lidar date ({pool:.1f} ft above the streambed) differs from the {how} "
-                   f"({normal - d.streambed_elev_ft:.1f} ft) by more than 3 ft; confirm the normal pool and the "
-                   "stage-storage curve (record drawings or a bathymetric survey).",
-                   ["reservoir.water_surface_navd88_ft", "dam.streambed_navd88_ft"])
+    if pool is not None and normal is not None and abs(pool - normal) > 3.0:
+        ev.propose("dam.normal_pool_elev_ft", round(pool, 1),
+                   f"Pool on the lidar date ({pool:.1f} ft on the project datum, tied through the dam crest) differs from "
+                   f"the {how} ({normal:.1f} ft) by more than 3 ft; confirm the normal pool and the stage-storage curve "
+                   "(record drawings or a bathymetric survey).",
+                   ["reservoir.water_surface_navd88_ft", "project.datum_offset_ft"])
     dd = ev.first("watershed.downstream_dams")
     if dd is not None and sorted(x.get("name") or "" for x in dd) != sorted(project.downstream_dams_reviewed or []):
         ev.propose("downstream_dams_reviewed", [x.get("name") for x in dd],

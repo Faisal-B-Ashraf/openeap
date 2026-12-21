@@ -47,11 +47,26 @@ def sampler(points):
 
 def test_crest_analysis_on_synthetic_dam():
     ca = analyze_crest(sampler, LON, LAT, (0.0, -1.0), crest_length_ft=400)
+    assert ca.resolved, ca.problems
     assert ca.crest_elev_ft == pytest.approx(350, abs=0.5)
-    assert ca.streambed_elev_ft == pytest.approx(300, abs=1.5)
+    assert ca.toe_elev_ft == pytest.approx(300, abs=1.5)
     assert ca.water_surface_ft == pytest.approx(330, abs=0.2)
     assert ca.crest_low_ft == pytest.approx(348, abs=0.2)
     assert 30 <= abs(ca.crest_low_offset_ft) <= 90
+
+
+def test_crest_analysis_rejects_a_hillside_and_flags_tailwater():
+    """NID point off the dam: the profile only rises. Lidar must say it did not find the dam."""
+    def hill(points):
+        return [400 + 0.06 * local_ft(x, y)[1] for x, y in points]
+    ca = analyze_crest(hill, LON, LAT, (0.0, -1.0), crest_length_ft=400)
+    assert not ca.resolved and "slope" in " ".join(ca.problems)
+
+    def with_tailwater(points):  # 8 ft of water below the dam: lidar returns a flat 308 surface, not the 300 bed
+        return [max(v, 308.0) if local_ft(x, y)[1] < -60 else v for v, (x, y) in zip(sampler(points), points)]
+    ca = analyze_crest(with_tailwater, LON, LAT, (0.0, -1.0), crest_length_ft=400)
+    assert ca.resolved and ca.toe_is_water
+    assert ca.crest_above_toe_ft == pytest.approx(42, abs=0.5)  # a lower bound on the 50 ft dam
 
 
 class FakeHttp(S.Http):
@@ -144,6 +159,8 @@ def test_research_gate_findings(researched):
     by = {c.id: c for c in rep.checks}
     assert by["research.provenance"].status == Status.PASS
     assert by["research.normal_pool"].status == Status.WARN  # project 20 ft vs lidar ~30 ft
+    assert by["research.height_lower_bound"].status == Status.PASS  # crest 50 ft above the toe, height 50 ft
+    assert "research.lidar_crest" not in by
     assert by["research.crest_low_point"].status == Status.WARN  # 2 ft low spot
     assert by["research.upstream_dams"].status == Status.SIGNOFF
     assert by["research.downstream_dams"].status == Status.WARN

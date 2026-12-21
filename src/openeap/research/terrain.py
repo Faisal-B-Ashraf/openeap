@@ -1,12 +1,16 @@
 """Screening terrain analysis at the dam from 3DEP lidar samples.
 
-Given a sampler z(lon, lat) -> elevation (ft, NAVD88) and the local flow direction, find:
-  * the embankment crest where it crosses the valley (the high point of the valley profile
-    near the NID dam point),
-  * the streambed just downstream (the low point within a few hundred feet),
-  * the reservoir water surface on the lidar date (flat area upstream),
+Lidar measures the ground and the WATER SURFACE; it does not see below water (3DEP DEMs are
+hydro-flattened) or into the foundation. So, from above-water lidar only:
+  * the dam crest where it crosses the valley (the high point of the valley profile near the
+    NID dam point), when the crest is dry;
+  * the toe surface just downstream: the lowest lidar return, which is usually the tailwater
+    WATER SURFACE, not the streambed. Crest minus toe is therefore a lower bound on the dam
+    height, never the height itself;
+  * the reservoir water surface on the lidar date (flat area upstream);
   * the crest profile across the valley and its lowest point within the dam length.
-These are screening values for comparison with NID and design data, never final survey.
+The analysis checks itself and reports `resolved = False` when the samples do not look like a
+dam (e.g. the NID point is off the crest and the profile is a hillside). Screening only.
 """
 
 from __future__ import annotations
@@ -28,13 +32,20 @@ class CrestAnalysis:
     crest_lon: float
     crest_lat: float
     crest_elev_ft: float
-    streambed_elev_ft: float
-    height_ft: float
+    toe_elev_ft: float  # lowest lidar return 50-600 ft downstream: tailwater surface or ground
+    toe_is_water: bool  # flat (hydro-flattened) returns at the toe: a water surface, the bed is deeper
+    crest_above_toe_ft: float  # lower bound on the dam height
     water_surface_ft: Optional[float]
     crest_low_ft: float
     crest_low_offset_ft: float
     valley_profile: list[tuple[float, float]]  # (distance along flow ft, elev ft); + is downstream
     crest_profile: list[tuple[float, float]]  # (offset across valley ft, elev ft)
+    resolved: bool = True
+    problems: list[str] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.problems is None:
+            self.problems = []
 
 
 def _offset(lon: float, lat: float, dx_ft: float, dy_ft: float) -> tuple[float, float]:
@@ -77,7 +88,22 @@ def analyze_crest(z: Sampler, lon: float, lat: float, flow: tuple[float, float],
     cz = np.array([np.nan if v is None else v for v in z(cp)], float)
     core = np.abs(t) <= 0.8 * half  # ignore the abutment ends
     i_low = int(np.nanargmin(np.where(core, cz, np.nan)))
+    # a water surface at the toe shows up as several equal (hydro-flattened) returns
+    dz = zv[down]
+    toe_is_water = bool(np.sum(np.abs(dz - bed) < 0.3) >= 4) if down.any() else False
+
+    problems = []
+    edge = float(np.max(np.abs(s[near])))
+    if abs(s0) >= edge - step_ft / 2:
+        problems.append(f"the highest point is at the edge of the search window ({s0:+.0f} ft), so the profile is a slope, not a crest")
+    if crest - bed < 5.0:
+        problems.append(f"the 'crest' is only {crest - bed:.1f} ft above the ground or water downstream")
+    if np.nanmin(cz[core]) < bed - 1.0:
+        problems.append(f"the line across the valley drops to {np.nanmin(cz[core]):.1f} ft, below the toe ({bed:.1f} ft)")
+    if ws is not None and crest < ws + 1.0:
+        problems.append(f"the 'crest' ({crest:.1f} ft) is not above the reservoir surface ({ws:.1f} ft)")
     return CrestAnalysis(
-        clon, clat, crest, bed, crest - bed, ws, float(cz[i_low]), float(t[i_low]),
+        clon, clat, crest, bed, toe_is_water, crest - bed, ws, float(cz[i_low]), float(t[i_low]),
         [(float(a), float(b)) for a, b in zip(s, zv)], [(float(a), float(b)) for a, b in zip(t, cz)],
+        resolved=not problems, problems=problems,
     )

@@ -14,8 +14,10 @@ Facts live in `research/facts.json`. Each has a source, a link, a retrieval date
 | `research.provenance` | FAIL | A fact without a link and date |
 | `research.gaps` | WARN | An official service failed; the gap is listed |
 | `research.drainage_area` | WARN | Project drainage area vs NID and NHDPlus basin, more than 10% apart |
-| `research.height` | WARN | Project height vs NID and lidar (crest minus streambed), more than 5 ft apart |
-| `research.normal_pool` | WARN | Project normal pool (or, if none is given, the pool implied by the storage curve) vs the lidar pool on the flight date, more than 3 ft apart; often a wrong storage curve |
+| `research.height` | WARN | Project height vs NID, more than 5 ft apart |
+| `research.lidar_crest` | WARN | Lidar samples at the NID point do not look like a dam (a slope, a 'crest' below the toe or the pool): no lidar crest, low point or datum offset |
+| `research.height_lower_bound` | WARN | Lidar crest minus the lowest surface downstream exceeds the project height. Lidar sees the tailwater water surface, not the streambed or foundation, so this is only a lower bound; lidar never sets the height |
+| `research.normal_pool` | WARN | Project normal pool (or, if none is given, the pool implied by the storage curve) vs the lidar pool on the flight date, tied to the project datum through the dam crest, more than 3 ft apart; often a wrong storage curve |
 | `research.crest_low_point` | WARN | Lidar crest profile has a point more than 1 ft below the crest: a spillway or a low spot where overtopping starts |
 | `research.upstream_dams` | SIGNOFF | Dams upstream on the mainstem: decide on a cascade scenario |
 | `research.downstream_dams` | WARN | Dams on the downstream flow path differ from the project list |

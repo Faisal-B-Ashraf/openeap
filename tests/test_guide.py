@@ -78,6 +78,21 @@ def test_new_from_nid_records_sources_and_asks_for_the_rest(tmp_path):
     assert "contacts" in [s.req.path for s in ready["eap"]]
 
 
+def test_old_lidar_height_is_dropped(tmp_path):
+    """Logs from before v0.3.1 used the downstream water surface as the streambed; those values are dropped."""
+    url = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
+    ev = EvidenceLog.load(tmp_path / "facts.json")
+    ev.add(key="dam.height_ft", value=17.6, units="ft", source="USGS 3DEP lidar (bare earth)", url=url, origin="derived")
+    ev.add(key="dam.height_ft", value=37.0, units="ft", source="USACE National Inventory of Dams", url="https://nid", origin="official_api")
+    ev.add(key="project.datum_offset_ft", value=400.6, units="ft", source="USGS 3DEP lidar (bare earth)", url=url, origin="derived",
+           method="NAVD88 = project datum + offset, from lidar streambed vs project streambed elevation")
+    ev.propose("datum_offset_ft", 400.6, "old", ["project.datum_offset_ft"])
+    ev.save()
+    ev2 = EvidenceLog.load(tmp_path / "facts.json")
+    assert [f.value for f in ev2.get("dam.height_ft")] == [37.0] and not ev2.get("project.datum_offset_ft")
+    assert ev2.proposals == []
+
+
 def test_nid_codes_are_decoded():
     from openeap.data import nid
     words = nid.describe(NID)
@@ -111,20 +126,21 @@ def test_research_facts_become_suggestions_and_conflicts(tmp_path):
     d = nid_draft(tmp_path)
     ev = EvidenceLog.load(d.root / "research" / "facts.json")
     url = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
-    ev.add(key="dam.height_ft", value=62.9, units="ft", source="USGS 3DEP lidar (bare earth)", url=url, origin="derived")
-    ev.add(key="reservoir.pool_above_streambed_ft", value=21.9, units="ft", source="USGS 3DEP lidar (bare earth)", url=url, origin="derived")
+    ev.add(key="dam.drainage_area_sqmi", value=11.0, units="sq mi", source="USGS NLDI basin", url="https://api.water.usgs.gov/nldi", origin="derived")
+    ev.add(key="reservoir.water_surface_project_datum_ft", value=23.9, units="ft", source="USGS 3DEP lidar (bare earth)", url=url, origin="derived")
     ev.add(key="hydrology.hydraulic_length_ft", value=30000.0, units="ft", source="USGS NLDI", url="https://api.water.usgs.gov/nldi", origin="derived")
     ev.add(key="hydrology.watershed_slope_pct", value=6.5, units="%", source="USGS 3DEP lidar (bare earth)", url=url, origin="derived")
     ev.save()
     st = by_path(E.assess(d))
-    assert st["dam.height_ft"].status == "conflict"  # NID 65 vs lidar 62.9
-    assert st["dam.normal_pool_elev_ft"].status == "suggested" and st["dam.normal_pool_elev_ft"].suggestions[0].value == 21.9
+    assert st["dam.drainage_area_sqmi"].status == "conflict"  # NID 12.8 vs NHDPlus basin 11.0 (beyond 5%)
+    assert st["dam.height_ft"].status == "done"  # lidar never offers a dam height
+    assert st["dam.normal_pool_elev_ft"].status == "suggested" and st["dam.normal_pool_elev_ft"].suggestions[0].value == 23.9
     cat = load_catalog()
     E.accept_suggestion(d, cat.get("hydrology.hydraulic_length_ft"), st["hydrology.hydraulic_length_ft"].suggestions[0])
     E.accept_suggestion(d, cat.get("hydrology.watershed_slope_pct"), st["hydrology.watershed_slope_pct"].suggestions[0])
-    E.keep_value(d, cat.get("dam.height_ft"), "record drawings")
+    E.keep_value(d, cat.get("dam.drainage_area_sqmi"), "NID value kept")
     st = by_path(E.assess(d))
-    assert st["dam.height_ft"].status == "done"
+    assert st["dam.drainage_area_sqmi"].status == "done"
     assert st["hydrology.lag_hr"].status == "will_compute"  # SCS lag from the researched length and slope
     assert d.sources["hydrology.hydraulic_length_ft"].startswith("research: USGS NLDI")
 

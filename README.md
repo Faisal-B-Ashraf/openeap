@@ -38,7 +38,7 @@ The full list of checks and their limits is in [docs/validation_checks.md](docs/
 
 | Stage | Computes | Checks (examples) |
 |---|---|---|
-| **Research** | Official sources: NID record; USGS NLDI flow path, dams up/downstream on the mainstem, streamgages, NHDPlus basin; USGS 3DEP lidar crest, streambed and pool; FEMA NFHL effective study, FIRM panel, lettered cross sections with the 1% water surface, flood zones at downstream locations. Claude agent: state records, inspection reports, design data, bathymetry, PMP study, FIS report and model availability, critical facilities | Every fact cited; agent can only cite pages it opened and quotes found in them; drainage area, height and normal pool vs project; crest low spot; cascade dams; FEMA study present; storage curve age; PMP study; every proposed project change signed off |
+| **Research** | Official sources: NID record; USGS NLDI flow path, dams up/downstream on the mainstem, streamgages, NHDPlus basin; USGS 3DEP lidar crest, crest low point, toe and pool surfaces (lidar sees ground and water surfaces only, so it never sets the dam height); FEMA NFHL effective study, FIRM panel, lettered cross sections with the 1% water surface, flood zones at downstream locations. Claude agent: state records, inspection reports, design data, bathymetry, PMP study, FIS report and model availability, critical facilities | Every fact cited; agent can only cite pages it opened and quotes found in them; drainage area, height and normal pool vs project; crest low spot; cascade dams; FEMA study present; storage curve age; PMP study; every proposed project change signed off |
 | **Intake** | Dam data from the NID API; stage-storage fit; spillway rating | Hazard class sign-off, storage/area consistency, spillway capacity vs NID max discharge, which nearby dams are downstream |
 | **Hydrology** | SDF by hazard class (FEMA P-94 default or your state's rule), Atlas 14 balanced storm or PMP, SCS CN runoff, SCS unit hydrograph, level-pool routing | Atlas 14 table sanity, PMP vs 1000-yr ratio, unit hydrograph volume, routing mass balance < 1%, overtopping |
 | **Breach** | Froehlich (2008), Froehlich (1995), MacDonald & Langridge-Monopolis (1984), Von Thun & Gillette (1990); peak-flow regressions; a DAMBRK-style breach hydrograph for sunny-day and SDF failures | Width/height, side slope and formation time against FERC ranges (Wahl 1998), spread across methods, simulated peak vs regressions, PE selection |
@@ -100,8 +100,9 @@ Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in
 | Finding | Source | Gate |
 |---|---|---|
 | Drainage area 12.76 sq mi vs 12.8 in NID | USGS NLDI basin (NHDPlus) | PASS |
-| Dam height 62.9 ft (crest 365.6, streambed 302.7 ft NAVD88) vs 65 ft in NID | USGS 3DEP lidar | PASS (within 5 ft) |
-| Pool on the lidar date 21.9 ft above the streambed; the assumed storage curve implies 11.5 ft | USGS 3DEP lidar | WARN, with a proposed update for the engineer |
+| Crest 365.6 ft NAVD88, 62.9 ft above the water surface below the dam (302.7 ft). Lidar cannot see the streambed under water or the foundation, so this only bounds the 65 ft NID height from below | USGS 3DEP lidar | PASS (consistent) |
+| Datum offset 300.6 ft: the lidar crest tied to the 65 ft top of dam on the project datum | USGS 3DEP lidar + NID | SIGNOFF: proposed update |
+| Pool on the lidar date 324.5 ft NAVD88 = 23.9 ft on the project datum; the assumed storage curve implies 11.5 ft | USGS 3DEP lidar | WARN, with a proposed update for the engineer |
 | Crest low point 7.9 ft below the crest, 150 ft off the valley centerline (likely the spillway) | USGS 3DEP lidar | WARN: confirm with a crest survey |
 | No dams upstream or downstream on the mainstem | USGS NLDI | PASS |
 | Effective FEMA study 24031C, FIRM panel 24031C0332D (2006), 121 lettered cross sections with 1% WSELs | FEMA NFHL | PASS; the hydraulics gate checks the 100-yr run against them |

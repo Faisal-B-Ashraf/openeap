@@ -145,11 +145,37 @@ def stage_research(run: Run) -> GateReport:
 
     compare("research.drainage_area", "dam.drainage_area_sqmi", d.drainage_area_sqmi, L.get("drainage_area_tolerance_pct", 10), "Drainage area", "sq mi", pct=True)
     compare("research.height", "dam.height_ft", d.height_ft, L.get("height_tolerance_ft", 5), "Dam height", "ft")
+
+    # Lidar sees ground and water surfaces only. Crest minus the lowest return downstream is a lower bound on the height.
+    chk = ev.first("dam.lidar_crest_check")
+    if isinstance(chk, str) and chk.startswith("not resolved"):
+        rep.add("research.lidar_crest", "research", Status.WARN,
+                "Lidar did not find the dam crest at the NID point (" + chk[len("not resolved: "):] + "). Crest, crest low "
+                "point and datum offset are not available from lidar; check the NID coordinates against aerial imagery "
+                "and use record drawings or a survey.", ev.get("dam.lidar_crest_check")[0].url, chk)
+    cat = ev.first("dam.crest_above_toe_ft")
+    if cat is not None:
+        f = ev.get("dam.crest_above_toe_ft")[0]
+        toe = ev.get("dam.toe_surface_navd88_ft")
+        low_by = cat - d.height_ft
+        if low_by > L.get("height_tolerance_ft", 5):
+            rep.add("research.height_lower_bound", "research", Status.WARN,
+                    f"Lidar shows the crest {cat:.1f} ft above the lowest surface downstream, more than the project's "
+                    f"{d.height_ft:g} ft dam height. The height must be at least that; check the height and the NID point.",
+                    f.url, f"{d.height_ft}:{cat}")
+        else:
+            rep.add("research.height_lower_bound", "research", Status.PASS,
+                    f"Lidar shows the crest {cat:.1f} ft above the lowest surface downstream ({toe[0].note if toe else ''}). "
+                    f"Lidar cannot see the streambed under water or the foundation, so this is only a lower bound; it is "
+                    f"consistent with the project's {d.height_ft:g} ft height.", f.url)
+
     if d.normal_pool_elev_ft is None:
         run.reservoir()  # derives the normal pool from the storage curve, as intake does
     if d.normal_pool_elev_ft is not None:
-        compare("research.normal_pool", "reservoir.pool_above_streambed_ft", d.normal_pool_elev_ft - d.streambed_elev_ft,
-                L.get("pool_tolerance_ft", 3), "Normal pool depth above streambed (lidar shows the pool on the flight date)", "ft")
+        compare("research.normal_pool", "reservoir.water_surface_project_datum_ft", d.normal_pool_elev_ft,
+                L.get("pool_tolerance_ft", 3),
+                "Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest",
+                "ft")
 
     crest, low = ev.first("dam.crest_elev_navd88_ft"), ev.first("dam.crest_low_point_navd88_ft")
     if crest is not None and low is not None:

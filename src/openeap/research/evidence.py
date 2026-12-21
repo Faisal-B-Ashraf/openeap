@@ -88,8 +88,26 @@ class EvidenceLog(BaseModel):
             e = cls()
         else:
             e = cls.model_validate_json(p.read_text())
+            e._drop_obsolete()
         e.path = str(p)
         return e
+
+    def _drop_obsolete(self) -> None:
+        """Logs written before v0.3.1 treated the lowest lidar return below the dam as the streambed.
+        Lidar sees the tailwater water surface, not the bed, so those values (a lidar 'dam height',
+        the streambed-based datum offset and pool depth) are dropped; re-run research to refresh."""
+        def bad(f: "Fact") -> bool:
+            if not f.source.startswith("USGS 3DEP"):
+                return False
+            return (f.key in ("dam.height_ft", "dam.streambed_navd88_ft", "reservoir.pool_above_streambed_ft")
+                    or (f.key == "project.datum_offset_ft" and "from lidar streambed" in (f.method or "")))
+        n = len(self.facts)
+        self.facts = [f for f in self.facts if not bad(f)]
+        if len(self.facts) < n:
+            keys = {f.key for f in self.facts}
+            self.proposals = [pr for pr in self.proposals if all(k in keys for k in pr.fact_keys)]
+            self.log.append(f"{now()} dropped {n - len(self.facts)} lidar value(s) from an older version that used the "
+                            "downstream water surface as the streambed; refresh research")
 
 
 def set_dotted(data: dict, field: str, value: Any) -> None:

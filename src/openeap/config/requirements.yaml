@@ -131,7 +131,8 @@ items:
     need: required
     used_by: [intake, hydrology, breach]
     why: Sets the top-of-dam elevation used for overtopping and the breach depth used in every breach equation.
-    get: Record drawings, NID, or the lidar crest minus streambed (research finds it).
+    get: Record drawings or NID. Lidar cannot measure it (it does not see the streambed under water or the
+      foundation); research only checks that the height is at least the crest's height above the water downstream.
     facts: [dam.height_ft]
     tolerance: 2.0
     fallback: {kind: none}
@@ -169,7 +170,7 @@ items:
     need: recommended
     used_by: [hydraulics]
     why: Needed to compare your model with the FEMA flood profile and to put inundation depths on real ground.
-    get: Research finds it from the lidar streambed (NAVD88 = project elevation + offset).
+    get: Record drawings on NAVD88, or research ties the lidar crest (NAVD88) to your top-of-dam elevation.
     facts: [project.datum_offset_ft]
     tolerance: 0.5
     fallback: {kind: assume, text: "Elevations stay on the local datum and the FEMA profile check is skipped."}
@@ -225,9 +226,8 @@ items:
     need: recommended
     used_by: [hydrology, breach]
     why: Starting pool for the design flood and the pool at failure for the sunny-day breach.
-    get: Record drawings (principal spillway crest), owner's operating records, or the lidar pool (research).
-    facts: [reservoir.pool_above_streambed_ft]
-    fact_offset: dam.streambed_elev_ft
+    get: Record drawings (principal spillway crest), owner's operating records, or the lidar pool on the flight date (research).
+    facts: [reservoir.water_surface_project_datum_ft]
     tolerance: 1.0
     fallback: {kind: compute, text: "Taken from the storage curve at the normal storage.", flagged_by: research.normal_pool}
 

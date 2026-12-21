@@ -32,7 +32,9 @@ would stop at and what is still blocking it.
 ## For each input, four ways to answer
 
 1. **From official sources**: values the research found (NID, USGS NLDI, 3DEP lidar, FEMA NFHL), each
-   with its link. Run research from the page or `openeap research`.
+   with its link. Lidar only offers what it can see: dry ground and water surfaces. It never offers a dam height
+   (the streambed under the tailwater and the foundation are invisible to it); it ties the project datum to NAVD88
+   through the dam crest and gives the pool on the flight date. Run research from the page or `openeap research`.
 2. **Type it**: with a plausible-range check and a place to say where it came from.
 3. **Upload a file**: the readers recognise common column names and units:
 
@@ -81,16 +83,14 @@ Look the dam up in official sources now (NID, USGS, FEMA)? [Y/n]: y
   ✓ NID inventory
   ✓ USGS NLDI flow path
   ...
-[13/27 settled]  Dam: Dam height (streambed to crest) (ft)
-  Needed: required.  Why: Sets the top-of-dam elevation used for overtopping and the breach depth ...
-  Goes in: project.yaml -> dam.height_ft; used by: intake, hydrology, breach
-  Where to find it: Record drawings, NID, or the lidar crest minus streambed (research finds it).
-  Current value: 65  [nid: National Inventory of Dams MD00046, ...]
-  ⚠️ You have 65; USGS 3DEP lidar (bare earth) gives 62.9. Decide which one governs.
-   u1) Use 65 from USACE National Inventory of Dams
-   u2) Use 62.9 from USGS 3DEP lidar (bare earth)
-   k) Keep 65
+[14/27 settled]  Reservoir: Normal pool elevation (project datum) (ft)
+  Needed: recommended.  Why: Starting pool for the design flood and the pool at failure for the sunny-day breach.
+  Goes in: project.yaml -> dam.normal_pool_elev_ft; used by: hydrology, breach
+  Where to find it: Record drawings (principal spillway crest), owner's operating records, or the lidar pool on the flight date (research).
+  💡 USGS 3DEP lidar (bare earth) gives 23.9. Use it?
+   u1) Use 23.9 from USGS 3DEP lidar (bare earth)
    e) Enter it
+   a) I don't have it: Taken from the storage curve at the normal storage.
    s) Skip for now
    q) Save and quit
 ```
