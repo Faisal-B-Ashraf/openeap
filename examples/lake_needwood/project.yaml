@@ -111,7 +111,7 @@ input_sources:
   dam.longitude: *nid
   dam.hazard_class: *nid
   dam.year_completed: *nid
-  dam.dam_type: "assumed: Treated as an earthen embankment (NID primary dam type)."
+  dam.dam_type: "nid: National Inventory of Dams MD00046, dam type Earth (NID code table d_dam_type) (2026-12-21)"
   dam.height_ft: *nid
   dam.crest_length_ft: *nid
   dam.streambed_elev_ft: "assumed: A local datum with streambed = 0 ft; elevations are heights above the streambed."

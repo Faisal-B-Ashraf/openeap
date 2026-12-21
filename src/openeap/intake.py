@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from .data.nid import to_dam_fields
+from .data.nid import describe, to_dam_fields
 
 
 def project_from_nid(inv: dict[str, Any], weir_c: float = 3.0) -> tuple[dict, list[str]]:
     """Return (project dict, assumptions). Anything not in the NID record is flagged as an assumption."""
     f = to_dam_fields(inv)
     notes: list[str] = []
+    words = describe(inv)
+    if words:
+        notes.append("NID: " + ", ".join(f"{k} {v}" for k, v in words.items()) + ".")
     sw = f.pop("_spillway_width_ft", None)
     dam: dict[str, Any] = {k: v for k, v in f.items()}
     dam.setdefault("normal_storage_acft", 0.0)
@@ -28,9 +31,12 @@ def project_from_nid(inv: dict[str, Any], weir_c: float = 3.0) -> tuple[dict, li
             "crest_elev_ft": crest,
             "length_ft": sw,
             "coefficient": weir_c,
-            "source": f"back-calculated from NID maxDischarge ({q:,.0f} cfs) at top of dam, C = {weir_c}",
+            "source": f"back-calculated from NID maxDischarge ({q:,.0f} cfs) at top of dam, C = {weir_c}"
+                      + (f"; NID spillway type {words['spillway type'].lower()}" if words.get("spillway type") else ""),
         }]
         notes.append(f"Spillway crest {crest} ft back-calculated so the spillway passes the NID max discharge at the dam crest.")
+        if words.get("spillway type") == "Controlled":
+            notes.append("NID lists a controlled (gated) spillway; a free weir rating does not apply. Enter the gate rating.")
     proj = {
         "project": {"name": f"{dam.get('name', 'Dam')} EAP", "prepared_by": "TBD", "notes": notes},
         "dam": dam,

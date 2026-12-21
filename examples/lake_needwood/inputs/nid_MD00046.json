@@ -29,5 +29,10 @@
   "eapId": 1,
   "eapLastRevDate": "2024-04-30T12:00:00.000Z",
   "stateRegulatoryAgency": "Maryland Dam Safety",
-  "dataUpdated": "2026-10-06T19:30:46.000Z"
+  "dataUpdated": "2026-10-06T19:30:46.000Z",
+  "damTypeIds": "8",
+  "coreTypeIds": "3",
+  "foundationTypeIds": "1",
+  "primaryPurposeId": 5,
+  "purposeIds": "5;9"
 }

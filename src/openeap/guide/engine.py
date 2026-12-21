@@ -117,6 +117,10 @@ class Draft:
         for k in nid.to_dam_fields(inv):
             if not k.startswith("_"):
                 d.sources[f"dam.{k}"] = src
+        words = nid.describe(inv)
+        if "dam_type" in data["dam"] and words.get("dam type"):
+            d.sources["dam.dam_type"] = (f"nid: National Inventory of Dams {nid_id}, dam type {words['dam type']} "
+                                         f"(NID code table d_dam_type) ({today()})")
         if data["dam"].get("outlets"):
             d.sources["dam.outlets"] = "default: " + data["dam"]["outlets"][0]["source"] + " (screening only)"
         d.sources["dam.streambed_elev_ft"] = "default: local datum with streambed = 0 ft"

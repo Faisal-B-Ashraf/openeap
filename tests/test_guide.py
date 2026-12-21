@@ -68,12 +68,22 @@ def test_new_from_nid_records_sources_and_asks_for_the_rest(tmp_path):
     assert st["hydrology.atlas14_csv"].status == "will_fetch"
     assert st["dam.stage_storage"].status == "will_compute"
     assert st["contacts"].blocks and st["downstream"].blocks
+    assert d.get("dam.dam_type") == "earthen" and "dam type Earth" in d.sources["dam.dam_type"]  # NID code 8
+    assert st["dam.dam_type"].status == "done"
     q = E.next_question(E.assess(d))
-    assert q.req.path == "dam.dam_type"  # NID does not say it in words: assume earthen, or say otherwise
+    assert q.req.path == "datum_offset_ft"
     ready = E.readiness(E.assess(d))
     assert ready["research"] == [] and ready["intake"] == []
     assert "hydrology.pmp_24hr_in" in [s.req.path for s in ready["hydrology"]]
     assert "contacts" in [s.req.path for s in ready["eap"]]
+
+
+def test_nid_codes_are_decoded():
+    from openeap.data import nid
+    words = nid.describe(NID)
+    assert words["dam type"] == "Earth" and words["spillway type"] == "Uncontrolled"
+    assert nid.to_dam_fields({**NID, "primaryDamTypeId": 9})["dam_type"] == "concrete_gravity"
+    assert nid.to_dam_fields({**NID, "primaryDamTypeId": 10})["dam_type"] == "other"
 
 
 def test_pmp_not_needed_for_low_hazard(tmp_path):
@@ -319,8 +329,8 @@ def test_web_ui_guided_setup_renders(tmp_path, monkeypatch):
     at = AppTest.from_file(str(Path(P.__file__).with_name("webui.py")), default_timeout=60).run()
     assert not at.exception, at.exception
     assert any("Guided setup" in h.value for h in at.header)
-    assert any("Dam type" in s.value for s in at.subheader)
-    at.button(key="fb-dam.dam_type").click().run()
+    assert any("Offset from the project datum" in s.value for s in at.subheader)
+    at.button(key="fb-datum_offset_ft").click().run()
     assert not at.exception
-    assert yaml.safe_load(d.path.read_text())["input_sources"]["dam.dam_type"].startswith("assumed:")
-    assert any("Offset from the project datum" in s.value for s in at.subheader)  # moves on to the next question
+    assert yaml.safe_load(d.path.read_text())["input_sources"]["datum_offset_ft"].startswith("assumed:")
+    assert any("Spillways" in s.value for s in at.subheader)  # moves on to the next question

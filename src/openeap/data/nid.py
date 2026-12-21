@@ -16,10 +16,61 @@ import requests
 BASE = "https://nid.sec.usace.army.mil/api"
 TIMEOUT = 30
 
-# NID hazardId / publicHazardId codes. Order follows the NID web map legend
-# (Undetermined, Low, Significant, High). Confirm against the NID data dictionary;
-# the hazard class is always a PE sign-off item in OpenEAP regardless.
+# NID code tables, from the NID's own domain endpoints (checked 2026-12-21):
+#   https://nid.sec.usace.army.mil/api/domains/d_hazard_pot, d_dam_type, d_core_type,
+#   d_foundation_type, d_spillway_type, d_purpose
+# `fetch_domain` reads them live; these copies keep OpenEAP working offline.
+DOMAINS_URL = f"{BASE}/domains"
 HAZARD_CODES = {1: "Undetermined", 2: "Low", 3: "Significant", 4: "High"}
+DAM_TYPES = {1: "Arch", 2: "Multi-Arch", 3: "Stone", 4: "Roller-Compacted Concrete", 5: "Rockfill", 6: "Buttress",
+             7: "Masonry", 8: "Earth", 9: "Gravity", 10: "Timber Crib", 11: "Concrete", 12: "Other"}
+CORE_TYPES = {1: "Bituminous Concrete", 2: "Concrete", 3: "Earth", 4: "Metal", 5: "Plastic", 6: "Unlisted/Unknown"}
+FOUNDATION_TYPES = {1: "Rock", 2: "Rock and Soil", 3: "Soil", 4: "Unlisted/Unknown"}
+SPILLWAY_TYPES = {1: "Controlled", 2: "None", 3: "Uncontrolled"}
+PURPOSES = {1: "Tailings", 2: "Irrigation", 3: "Navigation", 4: "Fish and Wildlife Pond", 5: "Recreation", 6: "Hydroelectric",
+            7: "Debris Control", 8: "Water Supply", 9: "Flood Risk Reduction",
+            10: "Fire Protection, Stock, Or Small Fish Pond", 11: "Grade Stabilization", 12: "Other"}
+# NID dam type -> OpenEAP dam_type (breach equations apply to earthen and rockfill embankments)
+OPENEAP_DAM_TYPE = {"Earth": "earthen", "Rockfill": "rockfill", "Gravity": "concrete_gravity",
+                    "Roller-Compacted Concrete": "concrete_gravity", "Arch": "concrete_arch", "Multi-Arch": "concrete_arch"}
+
+
+def fetch_domain(name: str) -> dict[int, str]:
+    """A live NID code table, e.g. fetch_domain('d_dam_type') -> {8: 'Earth', ...}."""
+    r = requests.get(f"{DOMAINS_URL}/{name}", timeout=TIMEOUT)
+    r.raise_for_status()
+    return {int(v["id"]): v["value"] for v in r.json()["values"]}
+
+
+def _decode(inv: dict[str, Any], key: str, table: dict[int, str]) -> list[str]:
+    raw = inv.get(key)
+    if raw in (None, ""):
+        return []
+    out = []
+    for part in str(raw).replace(",", ";").split(";"):
+        try:
+            out.append(table[int(float(part))])
+        except (ValueError, KeyError):
+            continue
+    return out
+
+
+def describe(inv: dict[str, Any]) -> dict[str, str]:
+    """NID coded fields in words: dam type(s), core, foundation, spillway type, purposes."""
+    out = {}
+    for label, keys, table in (("dam type", ("primaryDamTypeId", "damTypeIds"), DAM_TYPES),
+                               ("core", ("coreTypeIds",), CORE_TYPES),
+                               ("foundation", ("foundationTypeIds",), FOUNDATION_TYPES),
+                               ("spillway type", ("spillwayTypeId",), SPILLWAY_TYPES),
+                               ("purposes", ("primaryPurposeId", "purposeIds"), PURPOSES)):
+        vals: list[str] = []
+        for k in keys:
+            for v in _decode(inv, k, table):
+                if v not in vals:
+                    vals.append(v)
+        if vals:
+            out[label] = "; ".join(vals)
+    return out
 
 
 def fetch_inventory(nid_id: str, cache_dir: Optional[Path] = None) -> dict[str, Any]:
@@ -82,4 +133,7 @@ def to_dam_fields(inv: dict[str, Any]) -> dict[str, Any]:
         "nid_max_discharge_cfs": _num(inv, "maxDischarge"),
         "_spillway_width_ft": _num(inv, "spillwayWidth"),
     }
+    primary = _decode(inv, "primaryDamTypeId", DAM_TYPES) or _decode(inv, "damTypeIds", DAM_TYPES)
+    if primary:
+        out["dam_type"] = OPENEAP_DAM_TYPE.get(primary[0], "other")
     return {k: v for k, v in out.items() if v is not None}

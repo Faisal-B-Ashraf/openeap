@@ -53,9 +53,12 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         f = nid_api.to_dam_fields(inv)
         for k, u in (("height_ft", "ft"), ("crest_length_ft", "ft"), ("max_storage_acft", "ac-ft"),
                      ("normal_storage_acft", "ac-ft"), ("surface_area_acres", "acres"), ("drainage_area_sqmi", "sq mi"),
-                     ("nid_max_discharge_cfs", "cfs"), ("year_completed", ""), ("hazard_class", "")):
+                     ("nid_max_discharge_cfs", "cfs"), ("year_completed", ""), ("hazard_class", ""), ("dam_type", "")):
             if k in f:
                 ev.add(key=f"dam.{k}", value=f[k], units=u, source=src, url=url, method="NID inventory field")
+        for k, v in nid_api.describe(inv).items():
+            ev.add(key=f"nid.{k.replace(' ', '_')}", value=v, source=src, url=url,
+                   method="NID coded field decoded with the NID code tables (api/domains)")
         for k in ("designerNames", "eapLastRevDate", "inspectionDate", "conditionAssessDetail", "stateRegulatoryAgency",
                   "spillwayWidth", "dataUpdated"):
             if inv.get(k) not in (None, ""):
