@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 import requests
+import requests.adapters
 
 NLDI = "https://api.water.usgs.gov/nldi/linked-data"
 DEP = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer"
@@ -27,26 +28,56 @@ NFHL = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer"
 UA = {"User-Agent": "OpenEAP (open-source dam EAP tool)"}
 
 
+class _CompatAdapter(requests.adapters.HTTPAdapter):
+    """TLS 1.2 with legacy server connect, certificate checks still on. Some government ArcGIS
+    front ends drop OpenSSL 3 / TLS 1.3 handshakes from Python (SSLError UNEXPECTED_EOF) while
+    browsers and Windows connect fine."""
+
+    def init_poolmanager(self, *args, **kwargs):
+        import ssl
+
+        ctx = ssl.create_default_context()
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
+        kwargs["ssl_context"] = ctx
+        return super().init_poolmanager(*args, **kwargs)
+
+
 class Http:
-    """JSON over HTTPS with a few retries for transient failures (SSL resets, timeouts, 5xx)."""
+    """JSON over HTTPS with one kept-alive session per run, retries for transient failures
+    (timeouts, 5xx), and a TLS 1.2 fallback after an SSL handshake failure."""
 
     def __init__(self, timeout: float = 60.0, retries: int = 3, backoff_s: float = 2.0):
         self.timeout, self.retries, self.backoff_s = timeout, retries, backoff_s
         self.seen: list[str] = []
+        self.session = requests.Session()
+        self.session.headers.update(UA)
+        self.compat: Optional[requests.Session] = None
+
+    def _compat_session(self) -> requests.Session:
+        if self.compat is None:
+            self.compat = requests.Session()
+            self.compat.headers.update(UA)
+            self.compat.mount("https://", _CompatAdapter())
+        return self.compat
 
     def _send(self, method: str, url: str, **kw) -> requests.Response:
         import time
 
         last: Exception | None = None
+        sess = self.session
         for attempt in range(self.retries + 1):
             try:
-                r = requests.request(method, url, timeout=self.timeout, headers=UA, **kw)
+                r = sess.request(method, url, timeout=self.timeout, **kw)
                 if r.status_code >= 500 and attempt < self.retries:
                     last = requests.HTTPError(f"{r.status_code} from {url}")
                 else:
                     r.raise_for_status()
                     return r
-            except (requests.ConnectionError, requests.Timeout) as e:  # SSLError is a ConnectionError
+            except requests.exceptions.SSLError as e:
+                last = e
+                sess = self._compat_session()  # retry this host with the TLS 1.2 fallback
+            except (requests.ConnectionError, requests.Timeout) as e:
                 last = e
             if attempt < self.retries:
                 time.sleep(self.backoff_s * 2**attempt)
@@ -226,8 +257,8 @@ def nfhl_query(http: Http, layer: int, **params) -> list[dict]:
     return d.get("features", [])
 
 
-def nfhl_point(http: Http, layer: int, lon: float, lat: float) -> list[dict]:
-    return nfhl_query(http, layer, geometry=f"{lon},{lat}", geometryType="esriGeometryPoint")
+def nfhl_point(http: Http, layer: int, lon: float, lat: float, **params) -> list[dict]:
+    return nfhl_query(http, layer, geometry=f"{lon},{lat}", geometryType="esriGeometryPoint", **params)
 
 
 def nfhl_cross_sections(http: Http, bbox: tuple[float, float, float, float], stream: Optional[str]) -> list[dict]:

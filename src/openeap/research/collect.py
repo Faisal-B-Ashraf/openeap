@@ -261,7 +261,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     def zones():
         out = []
         for s in project.downstream:
-            fz = S.nfhl_point(http, 28, s.longitude, s.latitude)
+            fz = S.nfhl_point(http, 28, s.longitude, s.latitude, outFields="FLD_ZONE,ZONE_SUBTY,SFHA_TF")
             z = fz[0]["attributes"] if fz else {}
             out.append({"location": s.name, "zone": z.get("FLD_ZONE"), "subtype": z.get("ZONE_SUBTY")})
         if out:

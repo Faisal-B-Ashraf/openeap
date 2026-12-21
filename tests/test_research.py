@@ -208,15 +208,16 @@ def test_http_retries_transient_errors(monkeypatch):
         def raise_for_status(self): pass
         def json(self): return {"ok": True}
 
-    def fake(method, url, **kw):
-        calls.append(method)
+    def fake(self, method, url, **kw):
+        calls.append(any(isinstance(a, S._CompatAdapter) for a in self.adapters.values()))
         if len(calls) < 3:
             raise requests.exceptions.SSLError("EOF occurred in violation of protocol")
         return R()
 
-    monkeypatch.setattr(requests, "request", fake)
+    monkeypatch.setattr(requests.Session, "request", fake)
     h = S.Http(retries=3, backoff_s=0)
-    assert h.get_json("https://x") == {"ok": True} and len(calls) == 3
+    assert h.get_json("https://x") == {"ok": True}
+    assert calls == [False, True, True]  # after an SSL handshake failure it retries with the TLS 1.2 fallback
 
 
 def test_rerun_clears_failed_step(researched):
