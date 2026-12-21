@@ -134,6 +134,28 @@ def write_setup(run, outdir: Path) -> list[Path]:
             p = outdir / "ras_side_stream_inflows.csv"
             p.write_text(src.read_text())
             files.append(p)
+
+    # 5. downstream locations as RAS Mapper reference points, and the screening corridor they were found in
+    locs = run.project.downstream
+    if locs:
+        feats = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [s.longitude, s.latitude]},
+                  "properties": {"name": s.name, "kind": s.kind, "river_mile": s.river_mile, "count": s.count,
+                                 "population": s.population, "note": s.note}} for s in locs]
+        p = outdir / "ras_downstream_locations.geojson"
+        p.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, indent=1))
+        files.append(p)
+    ev = run.evidence()
+    fl = ev.get("downstream.screening_flood") if ev is not None else []
+    if fl and fl[-1].value and fl[-1].value.get("sections"):
+        from ..research.downstream import corridor_polygon
+
+        f = fl[-1]
+        p = outdir / "screening_corridor.geojson"
+        p.write_text(json.dumps({"type": "FeatureCollection", "features": [{
+            "type": "Feature", "geometry": corridor_polygon(f.value),
+            "properties": {"what": "OpenEAP screening corridor (not an inundation map)", "q_cfs": f.value["q_cfs"],
+                           "method": f.method}}]}, indent=1))
+        files.append(p)
     return files
 
 

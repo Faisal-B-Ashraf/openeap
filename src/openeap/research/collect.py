@@ -19,7 +19,7 @@ from .evidence import EvidenceLog
 from .terrain import analyze_crest, flow_direction
 
 # bump when the collected facts change meaning or new steps are added; the guided setup refreshes older logs
-COLLECTOR_VERSION = 5
+COLLECTOR_VERSION = 6
 
 # every fact the lidar step writes, including keys from earlier versions (removed on refresh)
 LIDAR_KEYS = {"dam.lidar_crest_check", "dam.crest_elev_navd88_ft", "dam.toe_surface_navd88_ft", "dam.crest_above_toe_ft",
@@ -381,6 +381,80 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                method=f"total drainage area of the last mainstem flowline within {reach_mi:g} mi")
 
     step("Side streams below the dam (NHDPlus)", side_streams)
+
+    # ---- downstream locations: crossings, buildings, critical facilities --------------------
+    def locations():
+        from . import downstream as DS
+
+        line = state.get("flowline")
+        if not line:
+            raise ValueError("needs the NHDPlus flow path below the dam")
+        if not (d.height_ft and (d.max_storage_acft or d.normal_storage_acft)):
+            raise ValueError("needs the dam height and storage (NID) for the screening breach peak")
+        q, ref = DS.screening_peak_cfs(float(d.height_ft), float(d.max_storage_acft or d.normal_storage_acft))
+        z = S.dep_sampler(http)
+        flood = DS.screening_flood(z, line, lon, lat, q, reach_mi)
+        secs = flood["sections"]
+        open_ = sum(1 for x in secs if not x["bounded"])
+        ev.add(key="downstream.screening_flood", value=flood, units="ft NAVD88, cfs", origin="derived",
+               source="USGS 3DEP lidar cross sections; breach peak-flow regression", url=f"{S.DEP}/getSamples",
+               method=(f"{len(secs)} lidar sections across the NHDPlus flow path (every 0.25 mi to RM 3, then 0.5 mi, "
+                       f"{2 * DS.HALF_WIDTH_FT:,.0f} ft wide); Manning normal depth for {q:,.0f} cfs ({ref}, pool at "
+                       f"the top of dam, maximum storage, not attenuated), n = {DS.MANNING_N}, slope of the lidar low "
+                       "points over 2 mi. Lidar sees water surfaces, not the channel below them. A screening corridor "
+                       "for finding places, wider and deeper than the breach flood; HEC-RAS decides which of them flood"),
+               note=(f"water {min(x['depth_ft'] for x in secs):.0f} to {max(x['depth_ft'] for x in secs):.0f} ft deep"
+                     + (f"; at {open_} sections the water reaches the end of the {2 * DS.HALF_WIDTH_FT:,.0f} ft section"
+                        if open_ else "")))
+        cor = DS.Corridor(flood, line, lon, lat)
+        found: list[dict] = []
+        errors = []
+        try:
+            xs = DS.crossings(http, line, lon, lat, reach_mi)
+            try:
+                xs = sorted(xs + DS.bridges(http, cor, flood, xs), key=lambda c: c["river_mile"])
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"bridges: {type(e).__name__}: {e}")
+            ev.add(key="downstream.road_crossings", value=xs, origin="derived",
+                   source="U.S. Census Bureau TIGER/Line roads and railroads (TIGERweb); FHWA National Bridge "
+                          "Inventory (BTS NTAD)", url=f"{DS.TIGER}",
+                   method="public roads and railroads that cross the NHDPlus flow path below the dam, with the NBI "
+                          "bridge at each crossing",
+                   note=f"{len(xs)} crossings")
+            found += xs
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"road crossings: {type(e).__name__}: {e}")
+        try:
+            fac = DS.facilities(http, cor, flood, z)
+            ev.add(key="downstream.critical_facilities", value=fac, origin="derived",
+                   source="USGS National Structures Dataset (The National Map)", url=DS.NSD,
+                   method="schools, hospitals, fire/EMS, police, prisons, post offices, town halls, courthouses, "
+                          "campgrounds and railroad stations inside the screening corridor",
+                   note=f"{len(fac)} facilities")
+            found += fac
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"critical facilities: {type(e).__name__}: {e}")
+        try:
+            bl = DS.buildings(http, cor, flood, z)
+            groups = DS.group_buildings(bl)
+            ev.add(key="downstream.buildings", value=groups, origin="derived",
+                   source="FEMA USA Structures (ORNL / FEMA Geospatial Response Office)", url=DS.USA_STRUCTURES,
+                   method=("buildings inside the screening corridor whose ground (3DEP bare earth at the building) is "
+                           f"below its water surface, grouped by {DS.BIN_MI:g} mi and bank, with the population estimate"),
+                   note=f"{len(bl)} buildings in {len(groups)} groups")
+            found += groups
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"buildings: {type(e).__name__}: {e}")
+        found = DS.unique_names(sorted(found, key=lambda x: x["river_mile"]))
+        ev.add(key="downstream.locations", value=found, origin="derived",
+               source="Census TIGER/Line, FEMA USA Structures, USGS National Structures Dataset, in a 3DEP screening "
+                      "corridor", url=DS.USA_STRUCTURES,
+               method="road and rail crossings, critical facilities and building groups below the dam, by river mile",
+               note=f"{len(found)} locations" + (f"; not found: {'; '.join(errors)}" if errors else ""))
+        if errors:
+            raise RuntimeError("; ".join(errors))
+
+    step("Downstream locations (roads, buildings, facilities)", locations)
     # a fact this run wrote again replaces the earlier run's, even if its source or URL changed since; facts from
     # steps that failed this time, and the web agent's and the engineer's facts, stay
     fresh = {(f.key, f.origin) for f in ev.facts if id(f) not in earlier and f.origin in ("official_api", "derived")}

@@ -73,12 +73,13 @@ def test_new_from_nid_records_sources_and_asks_only_for_real_gaps(tmp_path):
     assert st["hydrology.pmp_source"].status == "will_compute"
     assert st["hydrology.atlas14_csv"].status == "will_fetch"
     assert st["dam.stage_storage"].status == "will_compute"
-    assert st["contacts"].blocks and st["downstream"].blocks
+    assert st["contacts"].blocks
+    assert st["downstream"].status == "will_fetch" and not st["downstream"].ask  # research finds them
     assert d.get("dam.dam_type") == "earthen" and "dam type Earth" in d.sources["dam.dam_type"]  # NID code 8
     assert st["dam.dam_type"].status == "done"
     asked = [s.req.path for s in E.assess(d) if s.ask]
-    # without research: the lag (needs length and slope), downstream, contacts and HEC-RAS results
-    assert asked == ["hydrology.lag_hr", "downstream", "contacts", "ras_results_dir"]
+    # without research: the lag (needs length and slope), contacts and HEC-RAS results
+    assert asked == ["hydrology.lag_hr", "contacts", "ras_results_dir"]
     assert "Look up official sources" in st["hydrology.lag_hr"].message
     ready = E.readiness(E.assess(d))
     assert ready["research"] == [] and ready["intake"] == []
@@ -106,6 +107,11 @@ def _official_facts(d, **over):
         ev.add(key="hydrology.curve_number", value=vals["cn"], source="MRLC NLCD 2021 + NRCS SSURGO", url="https://www.mrlc.gov",
                origin="derived", method="TR-55 Table 2-2 at 150 points")
     ev.add(key="watershed.downstream_dams", value=[{"name": "Lake Frank Dam"}], source="USGS NLDI", url=nldi, origin="derived")
+    ev.add(key="downstream.locations", origin="derived", url="https://tigerweb.geo.census.gov",
+           source="Census TIGER/Line, FEMA USA Structures, USGS National Structures Dataset, in a 3DEP screening corridor",
+           value=[{"name": "Main St crossing", "kind": "road crossing", "latitude": 39.10, "longitude": -77.12, "river_mile": 0.8},
+                  {"name": "Buildings RM 1-1.5 left bank", "kind": "buildings", "latitude": 39.09, "longitude": -77.11,
+                   "river_mile": 1.2, "count": 14, "population": 35, "note": "14 buildings: 14 residential"}])
     ev.save()
     return ev
 
@@ -125,7 +131,10 @@ def test_autofill_takes_official_values_without_asking(tmp_path):
     assert st["dam.drainage_area_sqmi"].status == "conflict"  # NID 12.8 vs the USGS basin 11.0: a real judgment call
     assert st["dam.height_ft"].status == "done"  # lidar never offers a dam height
     asked = [s.req.path for s in E.assess(d) if s.ask]
-    assert asked == ["dam.drainage_area_sqmi", "downstream", "contacts", "ras_results_dir"]
+    assert asked == ["dam.drainage_area_sqmi", "contacts", "ras_results_dir"]
+    ds = st["downstream"]  # found by research, filled in without asking
+    assert ds.status == "done" and "filled in automatically" in ds.source and len(ds.value) == 2
+    assert d.get("downstream")[1]["count"] == 14 and "Census TIGER" in ds.source
     assert E.autofill(d) == []  # idempotent
 
 
@@ -414,4 +423,4 @@ def test_web_ui_guided_setup_renders(tmp_path, monkeypatch):
     at.button(key="save-hydrology.lag_hr").click().run()
     assert not at.exception
     assert yaml.safe_load(d.path.read_text())["hydrology"]["lag_hr"] == 1.5
-    assert any("Downstream locations" in s.value for s in at.subheader)  # moves on; the PMP is read from HMR-51, not asked
+    assert any("Notification contacts" in s.value for s in at.subheader)  # moves on; PMP and downstream are not asked

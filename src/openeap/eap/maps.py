@@ -36,9 +36,13 @@ def draw(project, scenario_id: str, label: str, geojson: dict | None, path: Path
     for s in project.downstream:
         xs.append(s.longitude)
         ys.append(s.latitude)
-        ax.plot(s.longitude, s.latitude, "s", color="#2d3748", ms=5)
-        txt = s.name
         r = (structure_results or {}).get(s.name)
+        if s.kind == "buildings" and not r:  # groups of buildings: a dot sized by the count, no label
+            ax.plot(s.longitude, s.latitude, "o", color="#744210", ms=3 + min((s.count or 1) ** 0.5, 9), alpha=0.7)
+            continue
+        mark = {"road crossing": "|", "railroad crossing": "+"}.get(s.kind, "s")
+        ax.plot(s.longitude, s.latitude, mark, color="#2d3748", ms=7 if mark != "s" else 5, mew=2)
+        txt = s.name
         if r:
             txt += f"\n  depth {r.get('max_depth_ft', 0):.1f} ft, arrival {r.get('arrival_hr', 0):.2f} hr"
         ax.annotate(txt, (s.longitude, s.latitude), xytext=(6, 4), textcoords="offset points", fontsize=7)

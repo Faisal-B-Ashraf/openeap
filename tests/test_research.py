@@ -112,7 +112,48 @@ class FakeHttp(S.Http):
                  "geometry": {"paths": [[[LON - 0.001, LAT - 0.04], [LON, LAT - 0.04], [LON + 0.001, LAT - 0.04]]]}}]}
         if "/NFHL/MapServer/28/" in url:
             return {"features": [{"attributes": {"FLD_ZONE": "AE", "ZONE_SUBTY": None}}]}
+        if url.startswith("https://services2.arcgis.com/FiaPA4ga0iQKduv3/"):  # FEMA USA Structures, every chunk
+            return {"features": [self.building(*b) for b in self.buildings]}
+        if url.startswith("https://carto.nationalmap.gov/arcgis/rest/services/structures/MapServer/58/"):
+            return {"features": [{"attributes": {"objectid": 1, "permanent_identifier": "s1", "name": "Valley Elementary",
+                                                 "fcode": 73003, "address": "1 School Rd", "city": "Testville"},
+                                  "geometry": {"x": LON + 0.0003, "y": LAT - 0.025}}]}
+        if url.startswith("https://carto.nationalmap.gov/arcgis/rest/services/structures/MapServer/49/"):
+            return {"features": [{"attributes": {"objectid": 2, "permanent_identifier": "h1", "name": "Hilltop Hospital",
+                                                 "fcode": 80012}, "geometry": {"x": LON + 0.012, "y": LAT - 0.025}}]}
+        if url.startswith("https://carto.nationalmap.gov/arcgis/rest/services/structures/MapServer/"):
+            return {"features": []}
+        if url.startswith("https://services.arcgis.com/xOi1kZaI0eWDREZv/"):  # National Bridge Inventory
+            return {"features": [
+                {"attributes": {"STRUCTURE_NUMBER_008": "B1", "FACILITY_CARRIED_007": "MILL RD", "FEATURES_DESC_006A": "TEST CREEK",
+                                "YEAR_BUILT_027": 1931, "ADT_029": 4200, "SERVICE_UND_042B": "5"},
+                 "geometry": {"x": LON + 0.0001, "y": LAT - 0.01}},
+                {"attributes": {"STRUCTURE_NUMBER_008": "B2", "FACILITY_CARRIED_007": "CREEK LN", "FEATURES_DESC_006A": "TEST CREEK",
+                                "YEAR_BUILT_027": 1960, "ADT_029": 300, "SERVICE_UND_042B": "5"},
+                 "geometry": {"x": LON, "y": LAT - 0.02}},
+                {"attributes": {"STRUCTURE_NUMBER_008": "B3", "FACILITY_CARRIED_007": "I-99", "FEATURES_DESC_006A": "MILL RD",
+                                "SERVICE_UND_042B": "1"}, "geometry": {"x": LON, "y": LAT - 0.035}}]}
         raise AssertionError(url)
+
+    # FEMA USA Structures: (id, east offset deg, lat, occupancy, people). Two on the valley floor, one high on the
+    # valley wall, one beyond the corridor
+    buildings = [(1, 0.0004, LAT - 0.012, "Residential", 3), (2, -0.0004, LAT - 0.013, "Commercial", 9),
+                 (3, 0.008, LAT - 0.012, "Residential", 2), (4, 0.02, LAT - 0.012, "Residential", 2)]
+
+    @staticmethod
+    def building(oid, east, lat, occ, pop):
+        return {"attributes": {"OBJECTID": oid, "BUILD_ID": oid, "OCC_CLS": occ, "PRIM_OCC": None, "PROP_ADDR": None,
+                               "PROP_CITY": None, "LATITUDE": lat, "LONGITUDE": LON + east, "L_ADJ_ELEV": None,
+                               "POP_MEDIAN": pop}}
+
+    def tiger(self, url):
+        """Census TIGERweb: a local road and a driveway crossing the creek, and a railroad."""
+        def line(name, mtfcc, lat):
+            return {"attributes": {"NAME": name, "MTFCC": mtfcc},
+                    "geometry": {"paths": [[[LON - 0.01, lat], [LON + 0.01, lat]]]}}
+        layer = int(url.split("/MapServer/")[1].split("/")[0])
+        return {8: [line("Mill Rd", "S1400", LAT - 0.01), line("", "S1740", LAT - 0.015)],
+                9: [line("Test Railway", "R1011", LAT - 0.03)]}.get(layer, [])
 
     @staticmethod
     def nhd(cql):
@@ -133,6 +174,9 @@ class FakeHttp(S.Http):
                 line(459, "Big River", 1250.0, 999, LAT - 0.03, QE_MA=900.0)]  # larger than the creek: receiving river
 
     def post_json(self, url, data):
+        if url.startswith("https://tigerweb.geo.census.gov/"):
+            assert data["geometryType"] == "esriGeometryPolyline"
+            return {"features": self.tiger(url)}
         pts = json.loads(data["geometry"])["points"]
         return {"samples": [{"locationId": i, "value": dem_ft(x, y) * 0.3048} for i, (x, y) in enumerate(pts)]}
 
@@ -216,6 +260,65 @@ def test_collect_records_cited_facts(researched):
     assert "curve_number" not in side["Unnamed tributary"]
     ids = {p.field for p in ev.proposals}
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
+
+
+def test_downstream_locations_are_found_in_a_screening_corridor(researched):
+    run, ev = researched
+    flood = ev.first("downstream.screening_flood")
+    secs = flood["sections"]
+    # USBR (1982) is the largest regression for a 50 ft dam: 19.1 hw^1.85 (m, m3/s)
+    assert flood["q_cfs"] == pytest.approx(19.1 * (50 * 0.3048) ** 1.85 / 0.3048 ** 3, rel=0.01)
+    # 300 ft valley floor with 1:4 walls, n 0.08, slope 0.0005: about 47 ft deep and 690 ft wide below the dam (the
+    # synthetic bed rises downstream while the walls stay, so the floor widens and the water gets shallower)
+    assert secs[0]["depth_ft"] == pytest.approx(47.4, abs=1.0) and secs[0]["left_ft"] == pytest.approx(344, abs=10)
+    assert all(35 < x["depth_ft"] < 50 and x["bounded"] for x in secs), secs
+    assert all(330 < x["left_ft"] < 420 and x["left_ft"] == x["right_ft"] for x in secs)
+    assert secs[0]["river_mile"] == pytest.approx(0.1, abs=0.02) and secs[1]["river_mile"] - secs[0]["river_mile"] == pytest.approx(0.25, abs=0.01)
+    locs = {x["name"]: x for x in ev.first("downstream.locations")}
+    mill = locs["Mill Rd crossing"]
+    assert mill["kind"] == "road crossing" and mill["river_mile"] == pytest.approx(0.69, abs=0.03)
+    assert "NBI bridge B1" in mill["note"] and "built 1931" in mill["note"]
+    assert locs["CREEK LN bridge"]["kind"] == "road crossing"  # NBI bridge where TIGER has no crossing
+    assert locs["Test Railway rail crossing"]["kind"] == "railroad crossing"
+    assert not any("I-99" in n for n in locs)  # a bridge over a road, not the creek
+    assert not any("Unnamed road" in n for n in locs)  # driveways are not listed
+    school = locs["Valley Elementary"]
+    assert school["kind"] == "school" and "1 School Rd" in school["note"]
+    assert "Hilltop Hospital" not in locs  # 3,000 ft up the valley wall
+    groups = [x for x in locs.values() if x["kind"] == "buildings"]
+    assert len(groups) == 2 and sum(g["count"] for g in groups) == 2  # one each bank; the hillside and far ones are out
+    assert {g["name"] for g in groups} == {"Buildings RM 0.5-1 left bank", "Buildings RM 0.5-1 right bank"}
+    left = next(g for g in groups if "left" in g["name"])  # east of a south-flowing creek is its left bank
+    right = next(g for g in groups if "right" in g["name"])
+    assert left["population"] == 3 and "residential" in left["note"] and "under the screening water surface" in left["note"]
+    assert right["population"] == 9 and "commercial" in right["note"]
+    rms = [x["river_mile"] for x in ev.first("downstream.locations")]
+    assert rms == sorted(rms)
+
+
+def test_downstream_locations_fill_the_project_and_go_to_hec_ras(researched):
+    from openeap.guide import engine as E
+    from openeap.hec import ras
+
+    run, ev = researched
+    d = E.Draft.load(Path(run.project.root) / "project.yaml")
+    assert not d.get("downstream") or d.get("downstream")[0]["name"] == "Town"
+    d.data["downstream"] = None
+    d.sources.pop("downstream", None)
+    E.autofill(d)
+    st = {s.req.path: s for s in E.assess(d)}
+    assert st["downstream"].status == "done" and "filled in automatically" in st["downstream"].source
+    d.save()
+    p = Project.load(Path(run.project.root) / "project.yaml")
+    assert any(s.kind == "buildings" and s.count == 1 for s in p.downstream)
+    r = Run(p, run.outdir, offline=True)
+    from openeap.pipeline import stage_intake
+    c = next(c for c in stage_intake(r).checks if c.id == "intake.downstream_structures")
+    assert c.status == Status.SIGNOFF and "screening" in c.message
+    files = [f.name for f in ras.write_setup(r, r.outdir / "hec")]
+    assert "ras_downstream_locations.geojson" in files and "screening_corridor.geojson" in files
+    pts = json.loads((r.outdir / "hec" / "ras_downstream_locations.geojson").read_text())
+    assert {f["properties"]["name"] for f in pts["features"]} == {s.name for s in p.downstream}
 
 
 def test_rerun_replaces_the_collectors_facts_even_when_their_source_changed(researched):

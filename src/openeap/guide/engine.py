@@ -291,6 +291,8 @@ def _fact_suggestions(req: Requirement, draft: Draft, ev) -> list[Suggestion]:
                 v = round(v + (offset or 0.0), 2)
             elif isinstance(v, str) and req.kind in ("text", "choice"):
                 pass
+            elif isinstance(v, list) and req.kind == "list" and v and all(isinstance(x, dict) for x in v):
+                pass
             else:
                 continue
             out.append(Suggestion(req.path, v, f.source, f.url, f.quote or "", f.method, f.origin))
@@ -327,6 +329,8 @@ def assess_item(req: Requirement, draft: Draft, ev=None) -> ItemState:
             return ItemState(req, "assumed", value, src, need,
                              f"OpenEAP filled this in ({src[8:].strip()}). Replace it if you have better data.", sugg)
         off = [s for s in sugg if not _agrees(req, s.value, value)]
+        if off and req.kind == "list":  # the engineer's own list stands; research's list stays in the evidence log
+            off = []
         if off and not _is_auto(src) and not draft.sources.get(req.path + "#reviewed"):
             s = off[0]
             return ItemState(req, "conflict", value, src, need,

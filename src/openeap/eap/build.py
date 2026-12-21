@@ -86,13 +86,13 @@ def default_sections(run) -> dict[str, list[Block]]:
     ]
     for o in d.outlets:
         rows.append([f"Outlet: {o.name}", f"crest {o.crest_elev_ft:.1f} ft, length {o.length_ft:.0f} ft"])
-    ds_rows = [[s.name, s.kind, _fmt(s.river_mile, 2)] for s in p.downstream]
+    ds_rows = [[s.name, s.kind, _fmt(s.river_mile, 2), s.note or ""] for s in p.downstream]
     out["project"] = [
         ("p", f"{d.name} is a {d.hazard_class.value.lower()} hazard {d.dam_type.replace('_', ' ')} dam on {d.river or 'an unnamed stream'}."),
         ("table", ["Item", "Value"], rows),
         ("h3", "Downstream area"),
         ("p", "Locations used to report flood-wave arrival times and depths (Section 7):"),
-        ("table", ["Location", "Type", "River mile below dam"], ds_rows or [["None listed", "", ""]]),
+        ("table", ["Location", "Type", "River mile below dam", "Notes"], ds_rows or [["None listed", "", "", ""]]),
     ]
 
     # 4 response process

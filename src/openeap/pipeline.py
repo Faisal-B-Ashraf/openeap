@@ -392,7 +392,22 @@ def stage_intake(run: Run) -> GateReport:
             value=";".join(reviewed or []))
     if not p.downstream:
         rep.add("intake.downstream_structures", "intake", Status.WARN,
-                "No downstream structures listed. Add roads, homes and facilities to report arrival times and depths.")
+                "No downstream locations listed. Look up official sources finds road and rail crossings, buildings and "
+                "critical facilities below the dam; or add them yourself.")
+    elif (p.input_sources or {}).get("downstream", "").startswith("research:"):
+        kinds: dict[str, int] = {}
+        for s in p.downstream:
+            kinds[s.kind] = kinds.get(s.kind, 0) + (s.count or 1 if s.kind == "buildings" else 1)
+        people = sum(s.population or 0 for s in p.downstream)
+        rep.add("intake.downstream_structures", "intake", Status.SIGNOFF,
+                f"{len(p.downstream)} downstream locations found from official data in a screening flood corridor: "
+                + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items(), key=lambda kv: -kv[1]))
+                + (f" (about {people:,} people in the buildings)" if people else "")
+                + ". Review them on a map and add what public data misses (campgrounds in use, new homes, recreation "
+                "areas, businesses with many people). The corridor is a screening one, wider than the breach flood; "
+                "the HEC-RAS inundation boundary decides which of these flood.",
+                "Census TIGER/Line; FEMA USA Structures; USGS National Structures Dataset; FHWA NBI",
+                value=len(p.downstream))
     else:
         rep.add("intake.downstream_structures", "intake", Status.PASS, f"{len(p.downstream)} downstream locations listed.")
     run.reports["intake"] = rep

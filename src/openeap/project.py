@@ -92,6 +92,9 @@ class DownstreamStructure(BaseModel):
     latitude: float
     longitude: float
     river_mile: Optional[float] = None
+    count: Optional[int] = Field(default=None, description="buildings in a group")
+    population: Optional[int] = Field(default=None, description="estimated people (FEMA USA Structures POP_MEDIAN)")
+    note: Optional[str] = None
 
 
 class Contact(BaseModel):

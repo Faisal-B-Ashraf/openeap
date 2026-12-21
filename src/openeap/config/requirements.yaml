@@ -435,9 +435,10 @@ items:
     need: required
     used_by: [hydraulics, eap]
     why: The EAP reports flood arrival time, peak time and depth at each one, and they set who must be notified.
-    get: Aerial imagery, county parcel and 911 address data, the FEMA flood map. List road crossings, homes and critical facilities.
+    get: Research finds them in a screening flood corridor below the dam (USGS 3DEP lidar sections, the breach peak at normal depth). Road and rail crossings from Census TIGER/Line with the National Bridge Inventory bridge, buildings from FEMA USA Structures (grouped by half mile and bank, with population), critical facilities from the USGS National Structures Dataset. Add what public data misses (campgrounds in use, new homes, recreation areas).
     files: [downstream]
-    fallback: {kind: none, flagged_by: intake.downstream_structures}
+    facts: [downstream.locations]
+    fallback: {kind: fetch, text: "Look up official sources finds the road and rail crossings, buildings and critical facilities below the dam."}
 
   - path: downstream_dams_reviewed
     group: Downstream

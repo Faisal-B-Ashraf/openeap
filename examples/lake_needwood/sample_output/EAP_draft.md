@@ -52,12 +52,12 @@ Lake Needwood Dam is a high hazard earthen dam on Rock Creek.
 
 Locations used to report flood-wave arrival times and depths (Section 7):
 
-| Location | Type | River mile below dam |
-|---|---|---|
-| Road crossing A | road | 1.00 |
-| Residential area B | residential | 2.20 |
-| Road crossing C | road | 3.40 |
-| Park facility D | public facility | 4.60 |
+| Location | Type | River mile below dam | Notes |
+|---|---|---|---|
+| Road crossing A | road | 1.00 |  |
+| Residential area B | residential | 2.20 |  |
+| Road crossing C | road | 3.40 |  |
+| Park facility D | public facility | 4.60 |  |
 
 ## 4. Response Process
 
@@ -248,7 +248,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-21 | Initial draft (OpenEAP 0.5.0) | OpenEAP demo |
+| 0 | 2026-12-21 | Initial draft (OpenEAP 0.6.0) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 

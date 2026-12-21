@@ -41,7 +41,7 @@ Facts live in `research/facts.json`. Each has a source, a link, a retrieval date
 | `intake.outlet.*` | WARN / FAIL | Spillway data that were assumed or back-calculated; crest outside streambed-to-crest |
 | `intake.spillway_vs_nid` | WARN | Modeled spillway capacity at the crest vs the NID max discharge |
 | `intake.downstream_dams` | SIGNOFF | Which nearby NID dams are actually downstream needs a map review |
-| `intake.downstream_structures` | WARN | No downstream locations to report arrival times for |
+| `intake.downstream_structures` | WARN / SIGNOFF / PASS | None listed; found automatically in the screening corridor (review them on a map and add what public data misses); or listed by the engineer |
 
 ## Hydrology
 
