@@ -128,7 +128,7 @@
         "id": "hydrology.pmp_caveat_1",
         "stage": "hydrology",
         "status": "WARN",
-        "message": "The dam is in a stippled region of the HMR-51 maps (Sec 1.4.2): terrain effects were not evaluated there and the report says the estimates might be deficient. Check for a state or site-specific PMP study.",
+        "message": "The dam is at the edge of a stippled region of the HMR-51 maps (Sec 1.4.2, terrain effects not evaluated, estimates might be deficient). Look at the printed figure and decide whether the caveat applies.",
         "reference": "NOAA HMR-51 (1978)",
         "value": null,
         "expected": ""
@@ -194,6 +194,15 @@
         "message": "The SDF (PMF) overtops the dam by 2.82 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping.",
         "reference": "",
         "value": 2.82,
+        "expected": ""
+      },
+      {
+        "id": "hydrology.side_streams",
+        "stage": "hydrology",
+        "status": "INFO",
+        "message": "Side streams below the dam were not identified (Look up official sources finds them from NHDPlus). Add their inflows in HEC-RAS yourself.",
+        "reference": "",
+        "value": null,
         "expected": ""
       }
     ]

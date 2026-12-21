@@ -175,7 +175,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 | hydrology.sdf_requirement | SIGNOFF | Spillway design flood for a High hazard dam under profile 'fema_p94': PMF. Profile is a default; confirm against the governing regulation. | approve by Test Engineer, PE 2026-12-21 |
 | hydrology.atlas14_monotonic | PASS | Atlas 14 depths increase with duration and recurrence interval |  |
 | hydrology.curve_number | PASS | Curve number = 75 : within the typical range |  |
-| hydrology.pmp_caveat_1 | WARN | The dam is in a stippled region of the HMR-51 maps (Sec 1.4.2): terrain effects were not evaluated there and the report says the estimates might be deficient. C | approve by Test Engineer, PE 2026-12-21 |
+| hydrology.pmp_caveat_1 | WARN | The dam is at the edge of a stippled region of the HMR-51 maps (Sec 1.4.2, terrain effects not evaluated, estimates might be deficient). Look at the printed fig | approve by Test Engineer, PE 2026-12-21 |
 | hydrology.pmp_vs_atlas14 | PASS | PMP / 1000-yr 24-hr rainfall = 2.53 : within the typical range |  |
 | hydrology.pmp_source | SIGNOFF | Confirm PMP depth 34.7 in from: NOAA HMR-51 (1978), 24-hr all-season PMP: Fig 20 (10 sq mi, report p. 50) and Fig 25 (200 sq mi, report p. 55) read at the dam,  | approve by Test Engineer, PE 2026-12-21 |
 | hydrology.uh_volume | PASS | Discretized SCS unit hydrograph holds 1.002 in before normalization (0.2% error). |  |
@@ -183,6 +183,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 | hydrology.mass_balance | PASS | Routing volume balance error -0.000% (inflow - outflow - change in storage). |  |
 | hydrology.attenuation | PASS | Peak outflow 39,631 cfs <= peak inflow 42,655 cfs. |  |
 | hydrology.overtopping | WARN | The SDF (PMF) overtops the dam by 2.82 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping. | approve by Test Engineer, PE 2026-12-21 |
+| hydrology.side_streams | INFO | Side streams below the dam were not identified (Look up official sources finds them from NHDPlus). Add their inflows in HEC-RAS yourself. |  |
 | breach.sunny_day.froehlich_2008.width | WARN | Sunny-day (fair weather) piping failure at normal pool / froehlich_2008: average breach width / dam height = 1.23 : below the typical range (>= 2.0) | approve by Test Engineer, PE 2026-12-21 |
 | breach.sunny_day.froehlich_2008.z | PASS | froehlich_2008: breach side slope (H:1V) = 0.7 : within the typical range |  |
 | breach.sunny_day.froehlich_2008.tf | PASS | froehlich_2008: breach formation time = 0.243 hr: within the typical range |  |
@@ -243,7 +244,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-21 | Initial draft (OpenEAP 0.4.0) | OpenEAP demo |
+| 0 | 2026-12-21 | Initial draft (OpenEAP 0.5.0) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 
