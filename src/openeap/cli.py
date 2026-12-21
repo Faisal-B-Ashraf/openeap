@@ -253,7 +253,10 @@ def ui(port):
     import subprocess
 
     app = Path(__file__).with_name("webui.py")
-    sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(port)]))
+    click.echo(f"OpenEAP is starting at http://localhost:{port}")
+    # headless: no first-run email prompt (it exits when there is no keyboard); no usage statistics sent
+    sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(port),
+                              "--server.headless", "true", "--browser.gatherUsageStats", "false"]))
 
 
 if __name__ == "__main__":
