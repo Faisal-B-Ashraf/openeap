@@ -43,7 +43,21 @@ def test_small_basins_use_the_10_sq_mi_map_and_larger_ones_interpolate_on_log_sc
 def test_stippled_appalachians_are_flagged():
     est = pmp.hmr51_24hr(42.2, -73.7, 5.0)  # Hudson valley, inside the stippled band on the HMR-51 maps
     assert est.stippled and any("Sec 1.4.2" in c for c in est.caveats())
-    assert not pmp.hmr51_24hr(33.0, -90.0, 5.0).stippled  # Mississippi, far from the stippled regions
+    edge = pmp.hmr51_24hr(39.114, -77.1295, 12.8)  # Lake Needwood: just east of the dots, read on the printed maps
+    assert not edge.stippled and edge.stipple_edge and any("edge of a stippled region" in c for c in edge.caveats())
+    far = pmp.hmr51_24hr(33.0, -90.0, 5.0)  # Mississippi, far from the stippled regions
+    assert not far.stippled and not far.stipple_edge
+
+
+def test_grid_matches_an_engineers_read_of_the_printed_maps():
+    """Read by eye on the 300 dpi scans (PDF pages 58 and 63), placing each dam on the printed graticule and
+    interpolating between the isohyets either side; good to about 0.2 in."""
+    reads = {(39.114, -77.1295): {10.0: 35.5, 200.0: 26.7},  # Lake Needwood, MD (blind)
+             (42.1647222, -73.7183333): {10.0: 31.2, 200.0: 22.8}}  # Churchtown, NY (Fig 25 blind)
+    for (lat, lon), want in reads.items():
+        got, _, _ = pmp.at_point(lat, lon)
+        for area, v in want.items():
+            assert got[area] == pytest.approx(v, abs=0.25), (lat, lon, area)
 
 
 def test_outside_hmr51():

@@ -42,6 +42,7 @@ class PMPEstimate:
     figures: list[int]
     by_area_in: dict[float, float]
     stippled: bool = False
+    stipple_edge: bool = False
     beyond: bool = False
     notes: list[str] = field(default_factory=list)
 
@@ -62,6 +63,10 @@ class PMPEstimate:
             out.append("The dam is in a stippled region of the HMR-51 maps (Sec 1.4.2): terrain effects were not "
                        "evaluated there and the report says the estimates might be deficient. Check for a state or "
                        "site-specific PMP study.")
+        elif self.stipple_edge:
+            out.append("The dam is at the edge of a stippled region of the HMR-51 maps (Sec 1.4.2, terrain effects not "
+                       "evaluated, estimates might be deficient). Look at the printed figure and decide whether the "
+                       "caveat applies.")
         if self.beyond:
             out.append("The dam lies beyond the last isohyet on one of the maps used; the value of the nearest "
                        "isohyet is held. Read the printed map to confirm.")
@@ -89,8 +94,9 @@ def _grid():
     return lons, lats, depth, beyond, stip
 
 
-def at_point(lat: float, lon: float) -> tuple[dict[float, float], int, bool]:
-    """Depths on the six 24-hr maps at a point, the 'beyond' bit mask and the stippled flag."""
+def at_point(lat: float, lon: float) -> tuple[dict[float, float], int, float]:
+    """Depths on the six 24-hr maps at a point, the 'beyond' bit mask, and the stippled share (0 to 1, bilinear
+    weight of the surrounding grid points that are stippled: 0.5 or more is inside, less is at the edge)."""
     if lon < WEST_LIMIT:
         raise OutsideHMR51(f"{lon:.3f} is west of the 105th meridian: HMR-51 does not apply. Use HMR-55A, HMR-57, "
                            "HMR-59 or the state's PMP study.")
@@ -113,7 +119,8 @@ def at_point(lat: float, lon: float) -> tuple[dict[float, float], int, bool]:
     mask = 0
     for r, c in used:
         mask |= int(beyond[r, c])
-    return out, mask, any(stip[r, c] for r, c in used)
+    share = float(sum(wt for (r, c), wt in zip(cells, w) if stip[r, c]))
+    return out, mask, round(share, 3)
 
 
 def hmr51_24hr(lat: float, lon: float, area_sqmi: float) -> PMPEstimate:
@@ -122,7 +129,7 @@ def hmr51_24hr(lat: float, lon: float, area_sqmi: float) -> PMPEstimate:
         raise OutsideHMR51("drainage area is needed to read the PMP")
     if area_sqmi > AREAS[-1]:
         raise OutsideHMR51(f"drainage area {area_sqmi:g} sq mi exceeds 20,000 sq mi, the largest HMR-51 storm area")
-    by_area, mask, stippled = at_point(lat, lon)
+    by_area, mask, share = at_point(lat, lon)
     notes = []
     if area_sqmi <= AREAS[0]:
         used = AREAS[0]
@@ -139,4 +146,5 @@ def hmr51_24hr(lat: float, lon: float, area_sqmi: float) -> PMPEstimate:
         depth = math.exp(math.log(d0) + t * (math.log(d1) - math.log(d0)))
         figs, idx = [FIGURES[a0][0], FIGURES[a1][0]], [k - 1, k]
     beyond = any(mask & (1 << n) for n in idx)
-    return PMPEstimate(round(depth, 1), float(area_sqmi), float(used), figs, by_area, bool(stippled), bool(beyond), notes)
+    return PMPEstimate(round(depth, 1), float(area_sqmi), float(used), figs, by_area, share >= 0.5, 0.0 < share < 0.5,
+                       bool(beyond), notes)

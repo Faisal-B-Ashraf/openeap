@@ -48,6 +48,11 @@ Source PDF: https://www.weather.gov/media/owp/hdsc_documents/PMP/HMR51.pdf (100 
 * At every grid point that is not beyond an isohyet (5,429 points), the depth decreases from the 10 sq mi map
   to the 20,000 sq mi map, as it must.
 * Rebuilding Fig 25 from the committed fits and values reproduces the bundled grid byte for byte.
+* An engineer's read of the printed maps, made without the grid (placing the dam on the printed graticule and
+  interpolating between the isohyets either side), agrees to 0.2 in: Lake Needwood, MD 35.5 / 26.7 in
+  (grid 35.48 / 26.70) on Figs 20 / 25; Churchtown, NY 22.8 in on Fig 25 (grid 22.81) and 31.2 in on Fig 20
+  (grid 31.01; that read was not blind). The same read placed Lake Needwood just east of the stippled dots,
+  which the lookup reports as the edge of a stippled region (`tests/test_pmp.py`).
 * `tests/test_pmp.py` checks the lookup, the area interpolation, the flags and the domain limits.
 
 ## How OpenEAP uses it
