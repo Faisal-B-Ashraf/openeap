@@ -14,11 +14,12 @@ from urllib.parse import urlencode
 from ..data import nid as nid_api
 from . import landcover as LC
 from . import sources as S
+from . import tributaries as TR
 from .evidence import EvidenceLog
 from .terrain import analyze_crest, flow_direction
 
 # bump when the collected facts change meaning or new steps are added; the guided setup refreshes older logs
-COLLECTOR_VERSION = 4
+COLLECTOR_VERSION = 5
 
 # every fact the lidar step writes, including keys from earlier versions (removed on refresh)
 LIDAR_KEYS = {"dam.lidar_crest_check", "dam.crest_elev_navd88_ft", "dam.toe_surface_navd88_ft", "dam.crest_above_toe_ft",
@@ -132,6 +133,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         fl.sort(key=lambda f: 0 if f["properties"].get("nhdplus_comid") == c["comid"] else 1)
         line = S.flowline_coords(fl)
         state["flowline"] = line
+        state["dm_comids"] = [int(f["properties"]["nhdplus_comid"]) for f in fl if f["properties"].get("nhdplus_comid")]
         ev.add(key="watershed.downstream_flowline", value=[[round(x, 6), round(y, 6)] for x, y in line],
                source="USGS NLDI", url=f"{S.NLDI}/comid/{c['comid']}/navigation/DM/flowlines?distance={km:.0f}",
                method=f"NHDPlus downstream mainstem, {reach_mi:g} mi")
@@ -351,6 +353,32 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                    url=f"{S.NFHL}/28/query", method="effective flood zone at each listed downstream location")
 
     step("FEMA flood zone at downstream locations", zones)
+
+    # ---- side streams below the dam ------------------------------------------------
+    def side_streams():
+        line = state.get("flowline") or []
+        found = TR.find_side_streams(http, state.get("dm_comids") or [], line, lon, lat)
+        streams = found["side_streams"]
+        for t in TR.modeled(streams):
+            try:
+                t.update(TR.basin_inputs(http, t["comid"]))
+            except Exception as e:  # keep the stream listed; the hydrology gate says it was not modeled
+                t["error"] = f"{type(e).__name__}: {e}"
+        total = sum(t["drainage_area_sqmi"] for t in streams)
+        ev.add(key="downstream.side_streams", value=streams, units="sq mi, river miles below the dam",
+               source="USGS NHDPlus V2 (WaterData GeoServer, NLDI), 3DEP lidar, MRLC NLCD, NRCS SSURGO",
+               url=f"{TR.WFS}?typeNames={TR.LAYER}", origin="derived",
+               method=(f"flowlines draining into the {reach_mi:g}-mi NHDPlus mainstem below the dam (dnhydroseq), with "
+                       "total drainage area, GNIS name and EROM mean annual flow; for side streams of "
+                       f"{TR.MIN_SQMI:g} to {TR.MAX_STORM_SQMI:g} sq mi (largest {TR.MAX_MODELED}) the NHDPlus basin, upstream "
+                       "mainstem length, 3DEP land slope and NLCD/SSURGO curve number, as for the dam's watershed"),
+               note=(f"{len(streams)} side streams, {total:.1f} sq mi in all; the mainstem drains "
+                     f"{found['reach_end_area_sqmi']:.1f} sq mi at the end of the reach"))
+        ev.add(key="downstream.reach_end_area_sqmi", value=found["reach_end_area_sqmi"], units="sq mi",
+               source="USGS NHDPlus V2 (WaterData GeoServer)", url=f"{TR.WFS}?typeNames={TR.LAYER}", origin="derived",
+               method=f"total drainage area of the last mainstem flowline within {reach_mi:g} mi")
+
+    step("Side streams below the dam (NHDPlus)", side_streams)
     ev.collector = COLLECTOR_VERSION
     ev.note("official-source collection finished")
     return ev

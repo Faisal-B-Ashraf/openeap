@@ -15,6 +15,7 @@ from openeap import net
 from openeap.cli import main
 from openeap.gates import Status
 from openeap.pipeline import Run, stage_research
+import openeap.project as P
 from openeap.project import Project
 from openeap.research import sources as S
 from openeap.research.agent import ResearchAgent
@@ -80,8 +81,11 @@ class FakeHttp(S.Http):
         self.seen.append(url)
         if url.endswith("/comid/position"):
             return {"features": [{"properties": {"identifier": "123"}, "geometry": {"type": "LineString", "coordinates": self.flow[:2]}}]}
-        if "/navigation/DM/flowlines" in url:
-            return {"features": [{"properties": {"nhdplus_comid": 123}, "geometry": {"type": "LineString", "coordinates": self.flow}}]}
+        if "/navigation/DM/flowlines" in url:  # two NHDPlus flowlines; a large river joins at the second
+            return {"features": [{"properties": {"nhdplus_comid": 123}, "geometry": {"type": "LineString", "coordinates": self.flow[:3]}},
+                                 {"properties": {"nhdplus_comid": 124}, "geometry": {"type": "LineString", "coordinates": self.flow[2:]}}]}
+        if url.startswith("https://api.water.usgs.gov/geoserver/"):
+            return {"features": self.wfs(params["cql_filter"])}
         if "/navigation/DM/ref_dams" in url:
             return {"features": [
                 {"properties": {"name": "Test Dam", "identifier": "1"}, "geometry": {"type": "Point", "coordinates": [LON, LAT]}},
@@ -108,6 +112,23 @@ class FakeHttp(S.Http):
         if "/NFHL/MapServer/28/" in url:
             return {"features": [{"attributes": {"FLD_ZONE": "AE", "ZONE_SUBTY": None}}]}
         raise AssertionError(url)
+
+    @staticmethod
+    def wfs(cql):
+        """USGS WaterData NHDPlus flowlines: the mainstem, then the flowlines draining into it."""
+        def line(comid, name, sqkm, dn, mouth_lat, east=0.02, **kw):
+            return {"type": "Feature", "properties": {"COMID": comid, "GNIS_NAME": name, "TotDASqKm": sqkm, "DnHydroseq": dn,
+                                                      "Hydroseq": comid * 10, "Divergence": 0, **kw},
+                    "geometry": {"type": "LineString", "coordinates": [[LON + east, mouth_lat], [LON + 0.0003, mouth_lat]]}}
+        if cql.startswith("comid IN"):
+            assert cql == "comid IN (123,124)", cql
+            return [{"properties": {"comid": 123, "hydroseq": 1000, "dnhydroseq": 999, "totdasqkm": 30.0}},
+                    {"properties": {"comid": 124, "hydroseq": 999, "dnhydroseq": 998, "totdasqkm": 1300.0}}]
+        assert cql == "dnhydroseq IN (1000,999)", cql
+        return [line(456, "Mill Brook", 5.18, 1000, LAT - 0.015, QE_MA=3.2),  # 2.0 sq mi, joins about 1 mi below the dam
+                line(457, "Upper Inlet", 3.0, 1000, LAT + 0.0008),  # joins above the dam: a reservoir inflow, not listed
+                line(458, None, 0.1, 1000, LAT - 0.018),  # 0.04 sq mi: listed, too small to model
+                line(459, "Big River", 1250.0, 999, LAT - 0.03, QE_MA=900.0)]  # larger than the creek: receiving river
 
     def post_json(self, url, data):
         pts = json.loads(data["geometry"])["points"]
@@ -180,9 +201,41 @@ def test_collect_records_cited_facts(researched):
     assert ev.first("hydrology.watershed_slope_pct") > 0
     assert ev.first("hydrology.curve_number") == 77.0  # forest on a B/D soil (dual group as D): TR-55 woods, good, D
     assert ev.first("watershed.land_cover_pct") == {"Deciduous forest": 100.0} and ev.first("watershed.soil_group_pct") == {"D": 100.0}
-    assert ev.first("dam.lidar_crest_check") == "resolved at the NID point" and ev.collector >= 4
+    assert ev.first("dam.lidar_crest_check") == "resolved at the NID point" and ev.collector >= 5
+    side = {t["name"]: t for t in ev.first("downstream.side_streams")}
+    assert list(side) == ["Mill Brook", "Unnamed tributary", "Big River"]  # downstream order; the inlet above the dam is left out
+    mill = side["Mill Brook"]
+    assert mill["drainage_area_sqmi"] == 2.0 and mill["mean_flow_cfs"] == 3.2 and 0.9 < mill["river_mile"] < 1.1
+    assert mill["curve_number"] == 77.0 and mill["hydraulic_length_ft"] > 0 and mill["watershed_slope_pct"] > 0
+    assert side["Big River"]["receiving_river"] and "curve_number" not in side["Big River"]
+    assert "curve_number" not in side["Unnamed tributary"]
     ids = {p.field for p in ev.proposals}
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
+
+
+def test_side_streams_get_the_design_storm_and_the_receiving_river_is_flagged(researched):
+    from openeap.data import atlas14
+    from openeap.hec import ras
+    from openeap.pipeline import stage_hydrology
+
+    run, ev = researched
+    run.cache["ddf"] = atlas14.parse_csv((Path(__file__).parents[1] / "examples" / "lake_needwood" / "inputs" /
+                                          "atlas14_39.114_-77.1295.csv").read_text())
+    run.project.hydrology.lag_hr = 1.0
+    run.project.dam.outlets = [P.Outlet(name="spillway", crest_elev_ft=30.0, length_ft=60.0)]
+    rep = stage_hydrology(run)
+    by = {c.id: c for c in rep.checks}
+    assert by["hydrology.side_streams"].status == Status.SIGNOFF and "Mill Brook" in by["hydrology.side_streams"].message
+    assert by["hydrology.receiving_river.459"].status == Status.WARN and "Big River" in by["hydrology.receiving_river.459"].message
+    assert "Unnamed tributary" in by["hydrology.side_streams_not_modeled"].message
+    mill = next(r for r in run.record.get("side_streams") if r["name"] == "Mill Brook")
+    assert mill["peak_cfs"] > 0 and mill["lag_hr"] > 0
+    files = ras.write_setup(run, run.outdir / "hec")
+    names = [f.name for f in files]
+    assert "ras_side_streams.md" in names and "ras_side_stream_inflows.csv" in names
+    head = (run.outdir / "hec" / "ras_side_stream_inflows.csv").read_text().splitlines()[0]
+    assert head.startswith("time_hr,Mill Brook (RM ")
+    assert "| Big River |" in (run.outdir / "hec" / "ras_side_streams.md").read_text()
 
 
 def test_research_gate_findings(researched):

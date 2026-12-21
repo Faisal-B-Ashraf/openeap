@@ -539,8 +539,83 @@ def stage_hydrology(run: Run) -> GateReport:
                 f"The SDF passes with {-over:.2f} ft of freeboard; the hydrologic breach is modeled as piping at peak pool.",
                 value=round(-over, 2))
     _write_hydrograph(run.outdir / "sdf_routing.csv", rr)
+    _side_streams(run, rep, info, dt)
     run.reports["hydrology"] = rep
     return rep
+
+
+def _side_streams(run: Run, rep: GateReport, info: dict, dt: float) -> None:
+    """Coincident inflows from the side streams below the dam: the dam's design storm over each side-stream
+    basin at the same time, scaled by the same ratio (PMF fraction or percentage of the frequency flood)."""
+    from .hydrology import Hyetograph, runoff_hydrograph, scs_excess, scs_lag_hr, scs_unit_hydrograph
+    from .research import tributaries as TR
+
+    rec, ev = run.record, run.evidence()
+    facts = ev.get("downstream.side_streams") if ev is not None else []
+    if not facts:
+        rep.add("hydrology.side_streams", "hydrology", Status.INFO,
+                "Side streams below the dam were not identified (Look up official sources finds them from NHDPlus). "
+                "Add their inflows in HEC-RAS yourself.")
+        return
+    streams = facts[-1].value or []
+    if not streams:
+        rep.add("hydrology.side_streams", "hydrology", Status.PASS,
+                "No side streams join the mainstem in the reach searched below the dam (NHDPlus).")
+        return
+    storm = Hyetograph(dt, np.asarray(info["storm_increments_in"], float), info["storm"])
+    ratio = float(info["flow_ratio"])
+    want = {t["comid"] for t in TR.modeled(streams)}
+    rows, hydro, skipped = [], {}, []
+    for t in streams:
+        row = {k: t.get(k) for k in ("name", "comid", "river_mile", "drainage_area_sqmi", "receiving_river", "mean_flow_cfs",
+                                     "curve_number", "hydraulic_length_ft", "watershed_slope_pct")}
+        L, cn, slope = t.get("hydraulic_length_ft"), t.get("curve_number"), t.get("watershed_slope_pct")
+        if t["comid"] in want and L and cn and slope:
+            lag = scs_lag_hr(float(L), float(cn), float(slope))
+            uh = scs_unit_hydrograph(float(t["drainage_area_sqmi"]), lag, dt)
+            q = runoff_hydrograph(scs_excess(storm, float(cn)), uh) * ratio
+            row.update(lag_hr=round(lag, 2), peak_cfs=round(float(q.max())), time_to_peak_hr=round(float(q.argmax() * dt), 2))
+            hydro[f"{t['name']} (RM {t['river_mile']:g})"] = q
+        elif not t.get("receiving_river"):
+            why = ("under 0.1 sq mi" if t["drainage_area_sqmi"] < TR.MIN_SQMI else t.get("error") or
+                   ("over 100 sq mi" if t["drainage_area_sqmi"] > TR.MAX_STORM_SQMI else "basin data missing"))
+            skipped.append(f"{t['name']} at RM {t['river_mile']:g} ({t['drainage_area_sqmi']:g} sq mi, {why})")
+        rows.append(row)
+    run.cache["side_streams"] = {"rows": rows, "hydrographs": hydro, "dt_hr": dt}
+    path = run.outdir / "side_stream_inflows.csv"
+    if hydro:
+        n = max(len(q) for q in hydro.values())
+        with open(path, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["time_hr"] + [f"{k} cfs" for k in hydro])
+            for i in range(n):
+                w.writerow([f"{i * dt:.4f}"] + [f"{q[i]:.1f}" if i < len(q) else "0.0" for q in hydro.values()])
+    elif path.exists():
+        path.unlink()
+    rec.put("side_streams", rows, "", "NHDPlus side streams; coincident design storm, SCS CN, SCS lag and unit hydrograph",
+            "NRCS NEH 630 Ch. 10, 15, 16")
+    if hydro:
+        big = max((r for r in rows if r.get("peak_cfs")), key=lambda r: r["peak_cfs"])
+        total = sum(float(q.max()) for q in hydro.values())
+        rep.add("hydrology.side_streams", "hydrology", Status.SIGNOFF,
+                f"{len(hydro)} side streams below the dam get the design storm ({info['storm']}) at the same time as the "
+                f"dam's watershed, scaled like the dam's flood (x{ratio:g}): a coincident, uniform storm, conservative for "
+                f"basins larger than the dam's. Largest: {big['name']} at RM {big['river_mile']:g}, "
+                f"{big['drainage_area_sqmi']:g} sq mi, peak {big['peak_cfs']:,} cfs. Sum of their peaks {total:,.0f} cfs. "
+                "Enter them in HEC-RAS as lateral inflow hydrographs (hec/ras_side_streams.md, ras_side_stream_inflows.csv).",
+                "FEMA P-946 (2013); NRCS NEH 630", value=len(hydro))
+    for r in rows:
+        if r.get("receiving_river"):
+            mf = f" Its mean annual flow is about {r['mean_flow_cfs']:,.0f} cfs (NHDPlus EROM)." if r.get("mean_flow_cfs") else ""
+            rep.add(f"hydrology.receiving_river.{r['comid']}", "hydrology", Status.WARN,
+                    f"The dam's stream joins {r['name']} ({r['drainage_area_sqmi']:,.1f} sq mi, larger than the stream it "
+                    f"receives) at RM {r['river_mile']:g}. Its flow and backwater govern below the confluence, and OpenEAP "
+                    "does not run the dam's storm over a basin that size. Set its flow in HEC-RAS: a coincident flood by "
+                    f"the state's guidance for the breach during the design flood, a normal flow for the sunny-day case.{mf}",
+                    "FEMA P-946", value=r["drainage_area_sqmi"])
+    if skipped:
+        rep.add("hydrology.side_streams_not_modeled", "hydrology", Status.INFO,
+                "Listed but not given a storm: " + "; ".join(skipped) + ".")
 
 
 def _write_hydrograph(path: Path, rr) -> None:
