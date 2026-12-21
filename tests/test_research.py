@@ -370,6 +370,7 @@ def test_nlcd_wcs_text_grid_parses_and_reads_points():
     # woods B 55, woods D 77, open space with no soil group (D) 80, water 98; the point without land cover is skipped
     assert c.cn == round((55 + 77 + 80 + 98) / 4, 1) and c.points == 4 and c.skipped == 1
     assert round(c.assumed_soil_pct) == 33 and "no SSURGO soil group" in c.summary()
+    assert "dual soil groups C/D 33% are taken as D (undrained" in c.summary()
 
 
 def test_crest_search_moves_off_a_hillside_nid_point():

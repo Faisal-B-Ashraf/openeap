@@ -148,21 +148,31 @@ class CompositeCN:
     soil_group_pct: dict[str, float]
     assumed_soil_pct: float  # share of land points with no SSURGO soil group (given `missing_soil_group`)
     skipped: int  # points with no land cover (outside NLCD coverage)
+    dual_pct: dict[str, float] = None  # type: ignore[assignment]  # share of land points in each dual group (A/D ...)
 
     def summary(self) -> str:
         lc = ", ".join(f"{k} {v:.0f}%" for k, v in sorted(self.land_cover_pct.items(), key=lambda kv: -kv[1]) if v >= 1)
         sg = ", ".join(f"{k} {v:.0f}%" for k, v in self.soil_group_pct.items() if v >= 1)
         miss = cn_table().get("missing_soil_group", "D")
         extra = f"; {self.assumed_soil_pct:.0f}% of land points had no SSURGO soil group and use {miss}" if self.assumed_soil_pct >= 1 else ""
+        dual = ", ".join(f"{k} {v:.0f}%" for k, v in sorted((self.dual_pct or {}).items()) if v >= 1)
+        if dual:
+            how = "D (undrained, the NRCS rule for land that is not artificially drained)" if _dual_mode() == "undrained" \
+                else "their drained group"
+            extra += f"; dual soil groups {dual} are taken as {how}"
         return f"land cover {lc}; soil groups {sg}{extra}"
+
+
+def _dual_mode() -> str:
+    return str(cn_table().get("dual_soil_groups", "undrained"))
 
 
 def _group(hsg: Optional[str], missing: str) -> tuple[str, bool]:
     if not hsg:
         return missing, True
     h = hsg.upper().replace(" ", "")
-    if "/" in h:  # dual group: undrained condition
-        return h.split("/")[-1], False
+    if "/" in h:  # dual group A/D, B/D, C/D: first letter drained, second undrained (NRCS NEH 630 Ch. 7)
+        return (h.split("/")[-1] if _dual_mode() == "undrained" else h.split("/")[0]), False
     return (h if h in HSG else missing), h not in HSG
 
 
@@ -170,7 +180,7 @@ def composite_cn(classes: list[Optional[int]], groups: list[Optional[str]]) -> C
     t = cn_table()
     missing = t.get("missing_soil_group", "D")
     table = {int(k): v for k, v in t["classes"].items()}
-    cns, lc, sg = [], Counter(), Counter()
+    cns, lc, sg, dual = [], Counter(), Counter(), Counter()
     assumed = skipped = land = 0
     for cl, hsg in zip(classes, groups):
         if cl is None or cl not in table:
@@ -181,6 +191,8 @@ def composite_cn(classes: list[Optional[int]], groups: list[Optional[str]]) -> C
         if cl not in (11, 12):
             land += 1
             sg[g] += 1
+            if hsg and "/" in hsg:
+                dual[hsg.upper().replace(" ", "")] += 1
             assumed += was_missing
         cns.append(table[cl]["cn"][HSG.index(g)])
     if not cns:
@@ -190,4 +202,5 @@ def composite_cn(classes: list[Optional[int]], groups: list[Optional[str]]) -> C
         cn=round(sum(cns) / n, 1), points=n,
         land_cover_pct={k: 100.0 * v / n for k, v in lc.items()},
         soil_group_pct={k: 100.0 * sg[k] / max(land, 1) for k in HSG if sg[k]},
-        assumed_soil_pct=100.0 * assumed / max(land, 1), skipped=skipped)
+        assumed_soil_pct=100.0 * assumed / max(land, 1), skipped=skipped,
+        dual_pct={k: 100.0 * v / max(land, 1) for k, v in dual.items()})

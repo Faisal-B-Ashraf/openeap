@@ -3,10 +3,13 @@
 # compute an area-weighted curve number for the basin. Engineers can edit these values; the
 # TR-55 cover each class was matched to is listed so the choice can be reviewed.
 #
-# Soil groups: dual groups (A/D, B/D, C/D) use D (the undrained condition, TR-55 guidance).
+# Soil groups: SSURGO gives dual groups (A/D, B/D, C/D) to wet soils; the first letter applies when
+# the soil is artificially drained, the second (D) when it is not (NRCS NEH 630 Ch. 7). `undrained`
+# uses D, right for forest and most natural land; set `drained` for tiled farmland or drained sites.
 # Points with no soil group in SSURGO (urban land, pits, water) use `missing_soil_group`.
 
 source: "NRCS TR-55, Urban Hydrology for Small Watersheds (1986), Table 2-2"
+dual_soil_groups: undrained
 missing_soil_group: D
 classes:
   11: {name: Open water, tr55: "rain on water runs off directly (treated as impervious, 98)", cn: [98, 98, 98, 98]}
