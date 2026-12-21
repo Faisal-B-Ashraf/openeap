@@ -293,8 +293,11 @@ items:
     need: recommended
     used_by: [hydrology]
     why: How much of the design rainfall becomes runoff.
-    get: NRCS TR-55 Table 2-2 with land cover (NLCD) and hydrologic soil group (NRCS Web Soil Survey), area-weighted.
-    fallback: {kind: default, value: 75, text: "CN 75 (a mixed suburban watershed). Replace it with an area-weighted CN."}
+    get: Research computes it from MRLC NLCD land cover and NRCS SSURGO soil groups with TR-55 Table 2-2, area-weighted
+      over the NHDPlus basin. A calibrated HEC-HMS model governs if you have one.
+    facts: [hydrology.curve_number]
+    tolerance: 3
+    fallback: {kind: default, value: 75, text: "CN 75 (a mixed suburban watershed), used only until research computes the area-weighted CN."}
 
   - path: hydrology.hydraulic_length_ft
     group: Watershed and rainfall

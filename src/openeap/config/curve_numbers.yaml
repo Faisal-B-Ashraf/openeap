@@ -1,0 +1,28 @@
+# SCS runoff curve numbers (antecedent runoff condition II) for NLCD land cover classes by
+# hydrologic soil group, from NRCS TR-55 (1986) Table 2-2a, 2-2b and 2-2c. Used by research to
+# compute an area-weighted curve number for the basin. Engineers can edit these values; the
+# TR-55 cover each class was matched to is listed so the choice can be reviewed.
+#
+# Soil groups: dual groups (A/D, B/D, C/D) use D (the undrained condition, TR-55 guidance).
+# Points with no soil group in SSURGO (urban land, pits, water) use `missing_soil_group`.
+
+source: "NRCS TR-55, Urban Hydrology for Small Watersheds (1986), Table 2-2"
+missing_soil_group: D
+classes:
+  11: {name: Open water, tr55: "rain on water runs off directly (treated as impervious, 98)", cn: [98, 98, 98, 98]}
+  12: {name: Perennial ice/snow, tr55: "impervious (98)", cn: [98, 98, 98, 98]}
+  21: {name: "Developed, open space", tr55: "open space, good condition (grass cover > 75%)", cn: [39, 61, 74, 80]}
+  22: {name: "Developed, low intensity", tr55: "residential 1/4 acre lots (38% impervious)", cn: [61, 75, 83, 87]}
+  23: {name: "Developed, medium intensity", tr55: "residential 1/8 acre or less, town houses (65% impervious)", cn: [77, 85, 90, 92]}
+  24: {name: "Developed, high intensity", tr55: "commercial and business (85% impervious)", cn: [89, 92, 94, 95]}
+  31: {name: Barren land, tr55: "newly graded areas (pervious, no vegetation)", cn: [77, 86, 91, 94]}
+  41: {name: Deciduous forest, tr55: "woods, good condition", cn: [30, 55, 70, 77]}
+  42: {name: Evergreen forest, tr55: "woods, good condition", cn: [30, 55, 70, 77]}
+  43: {name: Mixed forest, tr55: "woods, good condition", cn: [30, 55, 70, 77]}
+  51: {name: Dwarf scrub, tr55: "brush (brush-weed-grass mixture), good condition", cn: [30, 48, 65, 73]}
+  52: {name: Shrub/scrub, tr55: "brush (brush-weed-grass mixture), good condition", cn: [30, 48, 65, 73]}
+  71: {name: Grassland/herbaceous, tr55: "meadow (continuous grass, protected from grazing)", cn: [30, 58, 71, 78]}
+  81: {name: Pasture/hay, tr55: "pasture, grassland or range, fair condition", cn: [49, 69, 79, 84]}
+  82: {name: Cultivated crops, tr55: "row crops, straight row, good condition", cn: [67, 78, 85, 89]}
+  90: {name: Woody wetlands, tr55: "woods, good condition, soil group D (wetland soils are poorly drained)", cn: [77, 77, 77, 77]}
+  95: {name: Emergent herbaceous wetlands, tr55: "meadow, soil group D (wetland soils are poorly drained)", cn: [78, 78, 78, 78]}

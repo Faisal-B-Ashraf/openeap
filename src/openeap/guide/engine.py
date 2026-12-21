@@ -3,16 +3,21 @@ and records where every input came from.
 
 It needs no AI. For each input in the catalog it decides one of:
 
-    done          provided, with a recorded source
-    confirm       OpenEAP filled it in (a default, or a value with no recorded source); confirm or replace
-    conflict      an official source disagrees with the value you have
-    suggested     not provided, but research found it in an official source
-    missing       not provided and nothing can stand in for it
-    pending       not provided; OpenEAP can assume a value, which you confirm once
-    assumed       you accepted OpenEAP's assumption
+    done          provided, with a recorded source (you, a file, NID, or research that filled it in
+                  automatically from an official service)
+    assumed       OpenEAP stands in a documented default or screening value; the gate report flags it
     will_compute  OpenEAP calculates it from other inputs
     will_fetch    OpenEAP downloads it from an official source on the first run
+    conflict      two sources disagree (e.g. NID and the USGS basin); you decide which governs
+    suggested     a source that is not an official service (a document, the AI helper, the web
+                  research agent) offers a value; you confirm it
+    confirm       a value with no recorded source; say where it came from
+    missing       not provided, and nothing official can supply or stand in for it
     not_needed    not needed for this dam (e.g. PMP for a low hazard dam)
+
+Only conflict, suggested, confirm and missing are asked. Everything an official service can
+supply is filled in by `autofill` (recorded with its source and "filled in automatically"), and
+every default is applied without a question; both stay visible and can be replaced.
 
 The web UI, the terminal `openeap setup` and the optional AI helper all drive this engine.
 """
@@ -29,10 +34,12 @@ import yaml
 from .catalog import Catalog, Requirement, load_catalog
 
 _MISSING = object()
-ASK = ("missing", "pending", "confirm", "conflict", "suggested")
+ASK = ("missing", "confirm", "conflict", "suggested")
+AUTO = "filled in automatically"
+OFFICIAL_ORIGINS = ("official_api", "derived")  # facts from official services (not the web agent or a document)
 STAGE_ORDER = ["research", "intake", "hydrology", "breach", "hydraulics", "eap"]
 ICONS = {"done": "✅", "assumed": "🟡", "will_compute": "🧮", "will_fetch": "🌐", "confirm": "❔", "conflict": "⚠️",
-         "suggested": "💡", "missing": "❌", "pending": "❔", "not_needed": "➖"}
+         "suggested": "💡", "missing": "❌", "not_needed": "➖"}
 
 
 def today() -> str:
@@ -121,6 +128,7 @@ class Draft:
         if "dam_type" in data["dam"] and words.get("dam type"):
             d.sources["dam.dam_type"] = (f"nid: National Inventory of Dams {nid_id}, dam type {words['dam type']} "
                                          f"(NID code table d_dam_type) ({today()})")
+        data["hydrology"].pop("hazard_profile", None)  # applied (and recorded) as a default by autofill
         if data["dam"].get("outlets"):
             d.sources["dam.outlets"] = "default: " + data["dam"]["outlets"][0]["source"] + " (screening only)"
         d.sources["dam.streambed_elev_ft"] = "default: local datum with streambed = 0 ft"
@@ -188,6 +196,11 @@ class Suggestion:
     url: str = ""
     quote: str = ""
     note: str = ""
+    origin: str = ""
+
+    @property
+    def official(self) -> bool:
+        return self.origin in OFFICIAL_ORIGINS
 
     def source_text(self) -> str:
         bits = [self.source]
@@ -248,8 +261,12 @@ def _fact_suggestions(req: Requirement, draft: Draft, ev) -> list[Suggestion]:
                 pass
             else:
                 continue
-            out.append(Suggestion(req.path, v, f.source, f.url, f.quote or "", f.method))
+            out.append(Suggestion(req.path, v, f.source, f.url, f.quote or "", f.method, f.origin))
     return out
+
+
+def _is_auto(src: str) -> bool:
+    return AUTO in (src or "")
 
 
 def _agrees(req: Requirement, a: Any, b: Any) -> bool:
@@ -275,10 +292,10 @@ def assess_item(req: Requirement, draft: Draft, ev=None) -> ItemState:
 
     if value is not None:
         if src.startswith("default:"):
-            return ItemState(req, "confirm", value, src, need,
-                             f"OpenEAP filled this in ({src[8:].strip()}). Keep it or replace it.", sugg)
+            return ItemState(req, "assumed", value, src, need,
+                             f"OpenEAP filled this in ({src[8:].strip()}). Replace it if you have better data.", sugg)
         off = [s for s in sugg if not _agrees(req, s.value, value)]
-        if off and not draft.sources.get(req.path + "#reviewed"):
+        if off and not _is_auto(src) and not draft.sources.get(req.path + "#reviewed"):
             s = off[0]
             return ItemState(req, "conflict", value, src, need,
                              f"You have {_fmt(value)}; {s.source} gives {_fmt(s.value)}. Decide which one governs.", sugg)
@@ -288,27 +305,134 @@ def assess_item(req: Requirement, draft: Draft, ev=None) -> ItemState:
             return ItemState(req, "assumed", value, src, need, src[8:].strip(), sugg)
         return ItemState(req, "done", value, src, need, src, sugg)
 
-    if src.startswith("assumed:"):
-        return ItemState(req, "assumed", None, src, need, src[8:].strip(), sugg)
+    if src.startswith("assumed:") and not (sugg and _is_auto(src)):
+        return ItemState(req, "assumed", None, src, need, _explain(req, draft, ev, src[8:].strip()), sugg)
     if sugg:
         s = sugg[0]
         return ItemState(req, "suggested", None, src, need, f"{s.source} gives {_fmt(s.value)}. Use it?", sugg)
     if fb.kind == "compute":
         lacking = [p for p in fb.requires if draft.get(p) is None]
         if not lacking:
-            return ItemState(req, "will_compute", None, src, need, fb.text, sugg)
+            return ItemState(req, "will_compute", None, src, need, _preview(req, draft) or fb.text, sugg)
+        names = " and ".join(_label(p).lower() for p in lacking)
         return ItemState(req, "missing", None, src, need,
-                         f"Enter it, or provide {', '.join(lacking)} and OpenEAP will compute it. {fb.text}", sugg)
+                         f"Enter it, or give OpenEAP the {names} and it computes this. Look up official sources measures "
+                         f"both from USGS data. {fb.text}", sugg)
     if fb.kind == "fetch":
         return ItemState(req, "will_fetch", None, src, need, fb.text, sugg)
     if fb.kind in ("default", "assume"):
-        if need == "optional":
-            return ItemState(req, "assumed", None, src, need, fb.text, sugg)
-        return ItemState(req, "pending", None, src, need, f"If you don't have it: {fb.text}", sugg)
+        return ItemState(req, "assumed", None, src, need, _explain(req, draft, ev, fb.text), sugg)
     msg = "Needed before OpenEAP can run." if need == "required" else "Not provided."
     if fb.text:
         msg += " " + fb.text
-    return ItemState(req, "missing", None, src, need, msg, sugg)
+    return ItemState(req, "missing", None, src, need, _explain(req, draft, ev, msg), sugg)
+
+
+def _label(path: str) -> str:
+    try:
+        return load_catalog().get(path).label
+    except KeyError:
+        return path
+
+
+def _preview(req: Requirement, draft: Draft) -> str:
+    """Show the computed value where it is cheap to compute, so 'will compute' is not a black box."""
+    if req.path == "hydrology.lag_hr":
+        from ..hydrology import scs_lag_hr
+
+        L, S = draft.get("hydrology.hydraulic_length_ft"), draft.get("hydrology.watershed_slope_pct")
+        cn = draft.get("hydrology.curve_number") or 75.0
+        try:
+            lag = scs_lag_hr(float(L), float(cn), float(S))
+        except (TypeError, ValueError, ZeroDivisionError):
+            return ""
+        return (f"OpenEAP computes {lag:.2f} hr ({lag * 60:.0f} min) with the SCS lag equation from the hydraulic length "
+                f"({_fmt(float(L))} ft), land slope ({_fmt(float(S))}%) and CN {_fmt(float(cn))} (NRCS NEH 630 Ch. 15).")
+    return ""
+
+
+def _explain(req: Requirement, draft: Draft, ev, text: str) -> str:
+    """Say why an assumption stands where research could not supply the value."""
+    if req.path == "datum_offset_ft" and ev is not None:
+        chk = ev.first("dam.lidar_crest_check")
+        if isinstance(chk, str) and chk.startswith("not resolved"):
+            return (f"{text} Lidar did not find a dry dam crest near the NID point ({chk[len('not resolved: '):]}), so the "
+                    "NAVD88 tie could not be made automatically. Enter the offset from record drawings if you have them.")
+        if chk is None:
+            return f"{text} Look up official sources (or refresh research) to tie the datum through the lidar crest."
+    if req.path == "hydrology.pmp_24hr_in":
+        area, state = draft.get("dam.drainage_area_sqmi"), draft.get("dam.state")
+        where = f" for this dam ({_fmt(float(area))} sq mi" + (f", {state})" if state else ")") if area else ""
+        lon = draft.get("dam.longitude")
+        report = ("HMR-51 (all-season PMP, east of the 105th meridian)" if lon is None or lon > -105 else
+                  "HMR-55A, 57 or 59 (western states)")
+        return (f"{text} No official service publishes PMP depths as data yet (NOAA's modernized PMP is not expected "
+                f"before 2027), so this is the one hydrology number OpenEAP cannot look up. Read the 24-hour PMP{where} "
+                f"from {report}: take the depth at the dam on the 10 sq mi map (and the next larger area map for bigger "
+                f"basins, interpolating on log scales). If your state has a site-specific PMP study, it governs. "
+                f"Put the report and figure in the source box; the hydrology gate checks it against the 1000-year rainfall.")
+    return text
+
+
+# =============================================================================
+# Automatic fill from official sources and defaults
+# =============================================================================
+
+
+def autofill(draft: Draft, catalog: Optional[Catalog] = None, ev=None) -> list[str]:
+    """Fill every input that an official service supplies, and apply every default, without asking.
+
+    * An empty input (or one OpenEAP filled in earlier, or a default) takes the value from research
+      facts that come from official services (NID, USGS NLDI, 3DEP, NRCS, MRLC, FEMA), when those
+      sources agree with each other. The source is recorded with "filled in automatically".
+    * Values from you, a file, a document or NID are never replaced; a disagreeing official value
+      shows up as a conflict instead.
+    * An empty input with a default or an assumption gets it, recorded as "assumed: ...".
+    Returns one line per change, for the page to show.
+    """
+    cat = catalog or load_catalog()
+    ev = ev if ev is not None else draft.evidence()
+    changes: list[str] = []
+    for req in cat.items:
+        if _effective_need(req, draft) == "not_needed":
+            continue
+        path, fb = req.path, req.fallback
+        value = draft.get(path, keep_empty_list=req.kind == "textlist")
+        src = draft.sources.get(path, "")
+        replaceable = (value is None and (not src or _is_auto(src))) or (
+            value is not None and (src.startswith("default:") or _is_auto(src)))
+        sugg = _fact_suggestions(req, draft, ev)
+        official = [s for s in sugg if s.official]
+        if replaceable and official:
+            first = official[0]
+            if all(_agrees(req, s.value, first.value) for s in official):
+                try:
+                    v = coerce(req, first.value)
+                except ValueError:
+                    continue
+                if value is None or not src.startswith("research:") or value != v:  # automatic values follow the research
+                    draft.record(path, v, f"research: {first.source_text()} ({AUTO} {today()})")
+                    changes.append(f"{req.label}: {_fmt(v)}{(' ' + req.units) if req.units and req.units != '%' else req.units} "
+                                   f"from {first.source}")
+            continue
+        if replaceable and value is not None and src.startswith("research:") and _is_auto(src) and not official:
+            draft.record(path, None, "")  # research no longer supports it (e.g. after a refresh)
+            draft.sources.pop(path, None)
+            changes.append(f"{req.label}: cleared; refreshed research no longer supplies it")
+            value, src = None, ""
+        if path == "hydrology.pmp_source" and value is None and not src:
+            ps = draft.sources.get("hydrology.pmp_24hr_in", "")
+            given = ps.split(":", 1)[-1].rsplit(" (", 1)[0].strip() if ps.startswith(("user:", "file:", "document:")) else ""
+            if given and given != "entered in guided setup":
+                draft.record(path, given, "copied from the source given with the PMP depth")
+                changes.append(f"{req.label}: {given}")
+            continue
+        if fb.kind in ("default", "assume") and req.need != "required" and not src:
+            if value is None and not sugg:  # a value offered by a document or the web agent is asked, not assumed
+                draft.record(path, fb.value, f"assumed: {fb.text} ({AUTO} {today()})")
+            elif fb.value is not None and _agrees(req, value, fb.value):
+                draft.sources[path] = f"assumed: {fb.text} ({AUTO} {today()})"  # a template default, now documented
+    return changes
 
 
 def assess(draft: Draft, catalog: Optional[Catalog] = None) -> list[ItemState]:

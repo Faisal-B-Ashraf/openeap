@@ -150,7 +150,7 @@ def stage_research(run: Run) -> GateReport:
     chk = ev.first("dam.lidar_crest_check")
     if isinstance(chk, str) and chk.startswith("not resolved"):
         rep.add("research.lidar_crest", "research", Status.WARN,
-                "Lidar did not find the dam crest at the NID point (" + chk[len("not resolved: "):] + "). Crest, crest low "
+                "Lidar did not find the dam crest near the NID point (" + chk[len("not resolved: "):] + "). Crest, crest low "
                 "point and datum offset are not available from lidar; check the NID coordinates against aerial imagery "
                 "and use record drawings or a survey.", ev.get("dam.lidar_crest_check")[0].url, chk)
     cat = ev.first("dam.crest_above_toe_ft")
@@ -168,6 +168,25 @@ def stage_research(run: Run) -> GateReport:
                     f"Lidar shows the crest {cat:.1f} ft above the lowest surface downstream ({toe[0].note if toe else ''}). "
                     f"Lidar cannot see the streambed under water or the foundation, so this is only a lower bound; it is "
                     f"consistent with the project's {d.height_ft:g} ft height.", f.url)
+
+    # inputs the guided setup filled in automatically from official services: reviewed here, not asked in setup
+    review = {"datum_offset_ft": Status.SIGNOFF, "dam.normal_pool_elev_ft": Status.SIGNOFF,
+              "hydrology.curve_number": Status.SIGNOFF}
+    for key, src in sorted(p.input_sources.items()):
+        if "#" in key or "filled in automatically" not in src:
+            continue
+        val = p.model_dump()
+        for part in key.split("."):
+            val = val.get(part) if isinstance(val, dict) else None
+        if src.startswith("research:"):
+            where = src[9:].split(" (filled in automatically")[0].strip()
+            rep.add(f"research.auto.{key}", "research", review.get(key, Status.INFO),
+                    f"{key} = {val} was filled in automatically from official data ({where}). "
+                    + ("Confirm it, or replace it with record drawings, a survey or a calibrated model." if key in review else ""),
+                    value=val)
+        elif src.startswith("assumed:") and key in review:
+            rep.add(f"research.auto.{key}", "research", Status.SIGNOFF,
+                    f"{key} is a default ({src[8:].strip()}). Confirm it or replace it.", value=val)
 
     if d.normal_pool_elev_ft is None:
         run.reservoir()  # derives the normal pool from the storage curve, as intake does

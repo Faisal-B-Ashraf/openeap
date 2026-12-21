@@ -3,6 +3,7 @@ the research agent's provenance rules (fake client), FEMA validation and apply-r
 
 import json
 import math
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import numpy as np
@@ -111,6 +112,33 @@ class FakeHttp(S.Http):
         pts = json.loads(data["geometry"])["points"]
         return {"samples": [{"locationId": i, "value": dem_ft(x, y) * 0.3048} for i, (x, y) in enumerate(pts)]}
 
+    def get_text(self, url, params=None):
+        """MRLC WCS text grid: deciduous forest (41) everywhere, 0.001 degree pixels."""
+        self.seen.append(url)
+        assert url.startswith("https://www.mrlc.gov/geoserver/ows")
+        p = dict(params)
+        sub = [v for k, v in params if k == "subset"]
+        y0, y1 = map(float, sub[0][4:-1].split(","))
+        x0, x1 = map(float, sub[1][5:-1].split(","))
+        a, c = 0.001, -0.001
+        b, d = -180.0, 90.0
+        col0, col1 = round((x0 - b) / a), round((x1 - b) / a)
+        row0, row1 = round((y1 - d) / c), round((y0 - d) / c)
+        assert p["coverageId"].startswith("mrlc_download__NLCD")
+        head = (f"Grid range: GeneralGridEnvelope[{col0}..{col1}, {row0}..{row1}]\nGrid to world: PARAM_MT[\"Affine\", \n"
+                f'  PARAMETER["elt_0_0", {a}], \n  PARAMETER["elt_0_2", {b}], \n  PARAMETER["elt_1_1", {c}], \n'
+                f'  PARAMETER["elt_1_2", {d}]]\nContents:\nBand 0:\n')
+        return head + "\n".join(" ".join(["41"] * (col1 - col0 + 1)) for _ in range(row1 - row0 + 1)) + "\n"
+
+    def post_body(self, url, payload):
+        """NRCS Soil Data Access: one map unit everywhere; its main component is B/D (dual group, so D)."""
+        self.seen.append(url)
+        q = payload["query"]
+        if "SDA_Get_Mukey" in q:
+            n = q.count("SDA_Get_Mukey")
+            return {"Table": [["id", "mukey"]] + [[str(i), "1001"] for i in range(n)]}
+        return {"Table": [["mukey", "comppct_r", "hydgrp"], ["1001", "60", "B/D"], ["1001", "30", "C"], ["1001", "10", None]]}
+
 
 def make_project(tmp_path, **dam):
     d = dict(nid_id="XX00001", name="Test Dam", latitude=LAT, longitude=LON, river="Test Creek", year_completed=1960,
@@ -149,6 +177,9 @@ def test_collect_records_cited_facts(researched):
     assert area == pytest.approx(5.0, rel=0.05)
     assert ev.first("hydrology.hydraulic_length_ft") == pytest.approx(0.029 * 111_320 / 0.3048, rel=0.02)
     assert ev.first("hydrology.watershed_slope_pct") > 0
+    assert ev.first("hydrology.curve_number") == 77.0  # forest on a B/D soil (dual group as D): TR-55 woods, good, D
+    assert ev.first("watershed.land_cover_pct") == {"Deciduous forest": 100.0} and ev.first("watershed.soil_group_pct") == {"D": 100.0}
+    assert ev.first("dam.lidar_crest_check") == "resolved at the NID point" and ev.collector >= 4
     ids = {p.field for p in ev.proposals}
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
 
@@ -325,3 +356,40 @@ def test_research_agent_provenance_rules(tmp_path):
     assert tools["web_search"]["type"] == "web_search_20260318" and tools["web_fetch"]["type"] == "web_fetch_20260318"
     rep = stage_research(run)
     assert any(c.id == "research.web_facts" and c.status == Status.SIGNOFF for c in rep.checks)
+
+
+def test_nlcd_wcs_text_grid_parses_and_reads_points():
+    from openeap.research.landcover import composite_cn, parse_wcs_text
+
+    g = parse_wcs_text((Path(__file__).parent / "data" / "nlcd_wcs_sample.txt").read_text(encoding="iso-8859-1"))
+    assert (g.col0, g.row0, len(g.rows), len(g.rows[0])) == (136593, 45353, 42, 35)
+    assert g.at(-77.14233807, 39.13136604) is None  # top-left pixel is 0 (no data)
+    assert g.at(-77.12784551, 39.13136604 + 6 * -0.00030639811) == 21  # row 7, last column
+    assert g.at(-77.0, 39.0) is None  # outside the grid
+    c = composite_cn([41, 41, 21, 11, None], ["B", "C/D", None, None, "B"])
+    # woods B 55, woods D 77, open space with no soil group (D) 80, water 98; the point without land cover is skipped
+    assert c.cn == round((55 + 77 + 80 + 98) / 4, 1) and c.points == 4 and c.skipped == 1
+    assert round(c.assumed_soil_pct) == 33 and "no SSURGO soil group" in c.summary()
+
+
+def test_crest_search_moves_off_a_hillside_nid_point():
+    """NID coordinates on the abutment hillside: the crest is found by stepping along the dam axis."""
+    from openeap.research.collect import crest_candidates
+    from openeap.research.terrain import analyze_crest, flow_direction
+
+    def z(pts):
+        out = []
+        for x, y in pts:
+            ex, ey = local_ft(x, y)
+            out.append(360.0 + 0.05 * ey if abs(ex) > 250 else dem_ft(x, y))  # a hillside rising north beyond the dam end
+        return out
+
+    flow_line = [(LON, LAT + 0.001), (LON, LAT - 0.005), (LON, LAT - 0.02)]
+    flow = flow_direction(flow_line, LON, LAT)
+    nid_lon = LON + 300 * 0.3048 / (111_320 * math.cos(math.radians(LAT)))  # 300 ft east of the valley center
+    assert not analyze_crest(z, nid_lon, LAT, flow, 400.0).resolved
+    cands = crest_candidates(flow_line, nid_lon, LAT, flow)
+    assert 0 < len(cands) <= 20
+    found = next(c for c in cands if analyze_crest(z, c[0], c[1], flow, 400.0).resolved)
+    assert "dam axis" in found[3]
+    assert analyze_crest(z, found[0], found[1], flow, 400.0).crest_elev_ft == pytest.approx(350, abs=0.5)

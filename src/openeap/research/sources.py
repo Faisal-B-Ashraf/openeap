@@ -5,6 +5,10 @@
       mainstem (geoconnex reference dams), USGS gages, upstream basin polygon.
   USGS 3DEP elevation ImageServer        https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer
       Bare-earth lidar samples (meters, NAVD88), batch multipoint.
+  MRLC NLCD land cover (WCS)             https://www.mrlc.gov/geoserver/ows
+      30 m National Land Cover Database classes over the basin (research/landcover.py).
+  NRCS Soil Data Access                  https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest
+      SSURGO map units and hydrologic soil groups at points in the basin.
   FEMA National Flood Hazard Layer       https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer
       Effective study at the dam, FIRM panel and date, lettered cross sections with
       the regulatory 1% water-surface elevation, flood zone at downstream locations.
@@ -90,6 +94,17 @@ class Http:
 
     def post_json(self, url: str, data: dict) -> Any:
         r = self._send("POST", url, data=data)
+        self.seen.append(url)
+        return r.json()
+
+    def get_text(self, url: str, params: Optional[dict] = None) -> str:
+        r = self._send("GET", url, params=params)
+        self.seen.append(r.url)
+        return r.text
+
+    def post_body(self, url: str, payload: dict) -> Any:
+        """POST a JSON body (NRCS Soil Data Access) and return the JSON answer."""
+        r = self._send("POST", url, json=payload)
         self.seen.append(url)
         return r.json()
 

@@ -11,25 +11,54 @@ edit (add a state-specific input, tighten a range, change a fallback).
 
 ## How it decides what to ask
 
-For each input in the catalog, OpenEAP works out a status:
+The rule: **OpenEAP never asks for what open data can supply or compute.** It asks only where a human
+decision or a document is genuinely needed.
+
+1. **Filled in automatically.** When research has run (from the page, `openeap setup`, or `openeap research`),
+   every empty input that an official service supplies is filled in and recorded with its source and
+   "filled in automatically": hydraulic length (USGS NLDI), land slope (USGS 3DEP), the area-weighted curve
+   number (MRLC NLCD 2021 land cover + NRCS SSURGO soil groups, TR-55 Table 2-2), the datum offset to NAVD88
+   (lidar crest tied to the top of dam), the normal pool (lidar pool on the flight date), dams downstream
+   (NLDI). Automatic values follow the research when it is refreshed. Values you, a file, a document or NID
+   provided are never replaced.
+2. **Computed or downloaded.** Lag time (SCS lag equation, shown with its value), the storage curve, the
+   sunny-day pool, NOAA Atlas 14 rainfall.
+3. **Defaults applied without a question.** Spillway design flood rule (FEMA P-94), starting pool (normal),
+   failure modes, the NID back-calculated spillway, CN 75 until research computes the CN. Each is shown as 🟡
+   and recorded as `assumed: ...`.
+4. **Reviewed in the gate, not in setup.** Every automatic or assumed input that matters (datum offset, normal
+   pool, curve number, the screening spillway) appears in the gate report as a sign-off or warning
+   (`research.auto.*`, `intake.outlet.*`), where the PE reviews it once with everything else.
+5. **Asked.** Only: a conflict between sources (e.g. NID drainage area vs the USGS basin), a value offered by a
+   document or the web research agent (to confirm), and inputs no public service has: the PMP depth (published
+   only as maps, see below), downstream locations, notification contacts and your HEC-RAS results. A required
+   one blocks the run until it is in; the page says which stage would stop.
 
 | Status | Meaning | Asked? |
 |---|---|---|
-| ✅ done | Provided, with a recorded source | No |
-| 💡 suggested | Not provided, but the official-source research found it | Yes: use it, type another value, or skip |
-| ⚠️ conflict | An official source disagrees with your value (beyond a tolerance) | Yes: choose which governs |
-| ❔ confirm | OpenEAP filled it in (a default, or a value with no recorded source) | Yes: keep or replace |
-| ❔ pending | Not provided; OpenEAP can assume a value you confirm once | Yes |
-| ❌ missing | Not provided and nothing can stand in for it | Yes; a required one blocks the run |
-| 🟡 assumed | You accepted OpenEAP's assumption; the gate report flags it | No |
+| ✅ done | Provided, with a recorded source (you, a file, NID, or filled in automatically) | No |
+| 🟡 assumed | A documented default or screening value; the gate report flags it | No |
 | 🧮 will compute | OpenEAP calculates it from other inputs | No |
 | 🌐 will fetch | OpenEAP downloads it from an official source on the first run | No |
+| ⚠️ conflict | Two sources disagree beyond a tolerance | Yes: choose which governs |
+| 💡 suggested | A document, the AI helper or the web research agent offers a value | Yes: confirm it |
+| ❔ confirm | A value with no recorded source | Yes: say where it came from |
+| ❌ missing | Not provided, and nothing public can supply or stand in for it | Yes; a required one blocks the run |
 
-Required and recommended inputs are asked in order (dam, reservoir, spillways, watershed and rainfall,
-breach, downstream, contacts, hydraulic results, cover page). The page shows which stage the pipeline
-would stop at and what is still blocking it.
+Any value can still be changed under **All inputs**. Research written by an older OpenEAP version is
+refreshed automatically the first time the page opens it (when the services can be reached).
 
-## For each input, four ways to answer
+**Why the PMP is still asked.** No official service publishes PMP depths as data: HMR-51/52 (east of the
+105th meridian) and HMR-55A/57/59 are maps in reports, state site-specific studies are reports or state
+tools, and NOAA's modernized PMP is not expected before 2027. The card says which report applies and how
+to read it for the drainage area; the hydrology gate checks the value against the Atlas 14 1000-year rainfall.
+
+**When the datum offset stays assumed.** The offset is tied through the dry dam crest. If lidar cannot find
+a crest near the NID point (it also searches along the dam axis and the NHDPlus flow line, since NID points
+are often on an abutment or the outlet), the offset is left out, the FEMA profile comparison is skipped, and
+the research gate says why. Enter it from record drawings if you have them.
+
+## When it does ask: four ways to answer
 
 1. **From official sources**: values the research found (NID, USGS NLDI, 3DEP lidar, FEMA NFHL), each
    with its link. Lidar only offers what it can see: dry ground and water surfaces. It never offers a dam height
@@ -49,8 +78,7 @@ would stop at and what is still blocking it.
    | HEC-RAS results (zip) | Checks the OpenEAP results format, saves it in `ras_results/` |
 
 4. **I don't have it**: shows exactly what OpenEAP will assume, calculate or download instead, and
-   which gate check will flag it, e.g. "CN 75, flagged in the hydrology gate", or "lag time from the
-   SCS lag equation using the hydraulic length (USGS NLDI) and land slope (3DEP lidar)".
+   which gate check will flag it.
 
 Every answer is saved in `project.yaml` under `input_sources`, and the draft EAP lists them in Appendix E.
 

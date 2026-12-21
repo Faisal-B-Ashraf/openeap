@@ -8,6 +8,7 @@ Two pages:
 
 from __future__ import annotations
 
+import copy
 import os
 from pathlib import Path
 
@@ -194,6 +195,8 @@ def question_card(draft: E.Draft, q: E.ItemState) -> None:
                 st.error(f"Nothing can stand in for this. {fb.text}".strip())
                 if r.get:
                     st.write(f"How to get it: {r.get}")
+            elif fb.kind == "compute" and any(draft.get(x) is None for x in fb.requires):
+                st.warning(q.message)
             else:
                 verb = {"default": "OpenEAP will use", "assume": "OpenEAP will assume", "compute": "OpenEAP will calculate it",
                         "fetch": "OpenEAP will download it"}[fb.kind]
@@ -208,6 +211,43 @@ def question_card(draft: E.Draft, q: E.ItemState) -> None:
             ss.skipped.append(r.path)
             ss.focus = None
             st.rerun()
+
+
+def _online(timeout: float = 5.0) -> bool:
+    if os.environ.get("OPENEAP_OFFLINE"):
+        return False
+    try:
+        import requests
+
+        requests.head("https://nid.sec.usace.army.mil/", timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
+def refresh_if_old(draft: E.Draft) -> None:
+    """Research logs written by an older OpenEAP miss newer steps (or used the lidar differently):
+    refresh them once per session, if the official services can be reached."""
+    from openeap.research.collect import COLLECTOR_VERSION
+
+    ev = draft.evidence()
+    key = f"refreshed:{draft.path}"
+    if ev is None or ev.collector >= COLLECTOR_VERSION or ss.get(key):
+        return
+    ss[key] = True
+    if not _online():
+        flash("This research was gathered by an older OpenEAP version. Click Refresh research when you are online.", "warning")
+        return
+    from openeap.guide.lookup import run_research
+
+    msgs: list[str] = []
+    with st.spinner("This research was gathered by an older OpenEAP version; refreshing it from NID, USGS, 3DEP, "
+                    "NRCS, MRLC and FEMA"):
+        try:
+            run_research(draft, printer=msgs.append)
+            flash("Research refreshed automatically:\n" + "\n".join(msgs), "info")
+        except Exception as e:
+            flash(f"Automatic research refresh failed: {e}", "error")
 
 
 def done(draft: E.Draft, msg: str) -> None:
@@ -300,6 +340,15 @@ def setup_page(path: Path) -> None:
         return
     draft = E.Draft.load(path)
     cat = load_catalog()
+    refresh_if_old(draft)
+    before = copy.deepcopy(draft.data)
+    filled = E.autofill(draft, cat)
+    if draft.data != before:
+        draft.save()
+    if filled:
+        flash("Filled in automatically from official sources (each recorded with its source; change any of them "
+              "under All inputs):\n" + "\n".join(f"- {x}" for x in filled), "info")
+        st.rerun()
     states = E.assess(draft, cat)
     n, m = E.progress(states)
     st.progress(n / max(m, 1), text=f"{n} of {m} required and recommended inputs settled")

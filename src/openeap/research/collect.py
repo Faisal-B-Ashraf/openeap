@@ -12,9 +12,13 @@ from typing import Callable, Optional
 from urllib.parse import urlencode
 
 from ..data import nid as nid_api
+from . import landcover as LC
 from . import sources as S
 from .evidence import EvidenceLog
 from .terrain import analyze_crest, flow_direction
+
+# bump when the collected facts change meaning or new steps are added; the guided setup refreshes older logs
+COLLECTOR_VERSION = 4
 
 # every fact the lidar step writes, including keys from earlier versions (removed on refresh)
 LIDAR_KEYS = {"dam.lidar_crest_check", "dam.crest_elev_navd88_ft", "dam.toe_surface_navd88_ft", "dam.crest_above_toe_ft",
@@ -32,6 +36,49 @@ def _self_dam(f: dict, lon: float, lat: float, name: str) -> bool:
             return True
     nm = (f["properties"].get("name") or "").lower()
     return bool(name) and name.lower().replace(" dam", "") in nm
+
+
+def crest_candidates(flowline: list[tuple[float, float]], lon: float, lat: float, flow: tuple[float, float],
+                     max_ft: float = 1500.0, limit: int = 20) -> list[tuple[float, float, float, str]]:
+    """Other places to look for the dam crest when the NID point is not on it (NID coordinates are often
+    on an abutment, at the outlet or at the owner's address). First along the dam axis from the NID point,
+    then along the NHDPlus flow line (which runs through the dam), then beside the flow line along the
+    axis (to reach a dry section next to an overflow spillway). Returns (lon, lat, ft from NID, where)."""
+    from .terrain import _offset
+
+    fx, fy = flow
+    m_lon = 111_320.0 * math.cos(math.radians(lat))
+
+    def dist(x, y):
+        return math.hypot((x - lon) * m_lon, (y - lat) * 111_320.0) / 0.3048
+
+    out: list[tuple[float, float, float, str]] = []
+    for a in (100, -100, 200, -200, 300, -300):
+        x, y = _offset(lon, lat, -fy * a, fx * a)
+        out.append((x, y, abs(a), f"{abs(a)} ft along the dam axis from the NID point"))
+    on_line: list[tuple[float, float]] = []
+    for (x0, y0), (x1, y1) in zip(flowline, flowline[1:]):
+        seg = math.hypot((x1 - x0) * m_lon, (y1 - y0) * 111_320.0) / 0.3048
+        n = max(1, int(seg // 100))
+        for k in range(n):
+            x, y = x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n
+            if dist(x, y) <= max_ft:
+                on_line.append((x, y))
+    on_line.sort(key=lambda q: dist(*q))
+    picked: list[tuple[float, float]] = []
+    for q in on_line:
+        if all(math.hypot((q[0] - r[0]) * m_lon, (q[1] - r[1]) * 111_320.0) / 0.3048 >= 90 for r in picked):
+            picked.append(q)
+        if len(picked) >= 6:
+            break
+    for x, y in picked:
+        out.append((x, y, dist(x, y), f"on the NHDPlus flow line {dist(x, y):.0f} ft from the NID point"))
+    for x, y in picked[:3]:
+        for a in (150, -150):
+            xx, yy = _offset(x, y, -fy * a, fx * a)
+            out.append((xx, yy, dist(xx, yy), f"{abs(a)} ft along the dam axis from the flow line, "
+                                               f"{dist(xx, yy):.0f} ft from the NID point"))
+    return out[:limit]
 
 
 def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: float = 15.0,
@@ -169,6 +216,31 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
 
     step("Watershed length and land slope (for the lag time)", length_slope)
 
+    # ---- curve number from land cover and soils --------------------------------
+    def curve_number():
+        geom = state.get("basin")
+        if not geom:
+            raise ValueError("needs the NHDPlus basin")
+        pts = S.grid_in_polygon(geom, 150)
+        classes = LC.nlcd_at(http, pts)
+        groups = LC.soil_groups_at(http, pts)
+        c = LC.composite_cn(classes, groups)
+        src = f"MRLC {LC.NLCD_NAME} land cover + NRCS SSURGO soil groups, TR-55 Table 2-2"
+        ev.add(key="hydrology.curve_number", value=c.cn, source=src, url=f"{LC.MRLC_WCS}?coverageId={LC.NLCD_COVERAGE}",
+               origin="derived",
+               method=f"area-weighted SCS curve number (ARC II) at {c.points} grid points in the NHDPlus basin: the TR-55 "
+                      "Table 2-2 value for the NLCD class and the SSURGO hydrologic soil group at each point (dominant "
+                      "soil group of the map unit; dual groups use D, undrained). Table in config/curve_numbers.yaml",
+               note=c.summary())
+        ev.add(key="watershed.land_cover_pct", value={k: round(v, 1) for k, v in c.land_cover_pct.items()}, units="%",
+               source=f"MRLC {LC.NLCD_NAME}", url=f"{LC.MRLC_WCS}?coverageId={LC.NLCD_COVERAGE}", origin="derived",
+               method=f"share of {c.points} grid points in the NHDPlus basin")
+        ev.add(key="watershed.soil_group_pct", value={k: round(v, 1) for k, v in c.soil_group_pct.items()}, units="%",
+               source="NRCS SSURGO via Soil Data Access", url=LC.SDA, origin="derived",
+               method="share of the land grid points by hydrologic soil group (dominant condition, dual groups as D)")
+
+    step("Curve number from land cover and soils (MRLC NLCD, NRCS SSURGO)", curve_number)
+
     # ---- 3DEP crest / streambed / water surface ------------------------------
     def lidar():
         line = state.get("flowline")
@@ -177,22 +249,32 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         z = S.dep_sampler(http)
         flow = flow_direction(line, lon, lat)
         ca = analyze_crest(z, lon, lat, flow, d.crest_length_ft)
+        where = "at the NID point"
+        first_problems = list(ca.problems)
+        if not ca.resolved:
+            for clon, clat, _, how in crest_candidates(line, lon, lat, flow):
+                c2 = analyze_crest(z, clon, clat, flow, d.crest_length_ft)
+                if c2.resolved:
+                    ca, where = c2, how
+                    break
         state["crest"] = ca
         url = f"{S.DEP}/getSamples"
         src = "USGS 3DEP lidar (bare earth)"
         ev.facts = [f for f in ev.facts if not (f.source == src and f.key in LIDAR_KEYS)]  # refresh, drop old keys
-        ev.add(key="dam.lidar_crest_check", value="resolved" if ca.resolved else "not resolved: " + "; ".join(ca.problems),
+        ev.add(key="dam.lidar_crest_check", value=("resolved " + where) if ca.resolved else
+               "not resolved: " + "; ".join(first_problems) + " (also searched along the dam axis and the flow line)",
                source=src, url=url, origin="derived",
-               method="self-check of the valley profile at the NID point (crest must be a high point above the toe, "
-                      "the reservoir and the line across the valley)")
+               method="self-check of the valley profile (crest must be a high point above the toe, the reservoir and the "
+                      "line across the valley); tried the NID point first, then nearby points along the dam axis and the "
+                      "NHDPlus flow line")
         if ca.water_surface_ft is not None:
             ev.add(key="reservoir.water_surface_navd88_ft", value=round(ca.water_surface_ft, 1), units="ft NAVD88", source=src,
                    url=url, origin="derived", method="flat lidar return upstream of the dam (the pool on the lidar date)")
         if not ca.resolved:
             return
-        meth = "screening: highest point of the valley profile within 250 ft of the NID point"
+        meth = "screening: highest point of the valley profile within 250 ft of the point where the dam was found"
         ev.add(key="dam.crest_elev_navd88_ft", value=round(ca.crest_elev_ft, 1), units="ft NAVD88", source=src, url=url,
-               origin="derived", method=meth, note=f"at {ca.crest_lat:.5f}, {ca.crest_lon:.5f}")
+               origin="derived", method=meth, note=f"at {ca.crest_lat:.5f}, {ca.crest_lon:.5f}, {where}")
         toe = "the tailwater WATER SURFACE (flat returns; the streambed is below it)" if ca.toe_is_water else \
               "ground or water at the toe (lidar does not see below water)"
         ev.add(key="dam.toe_surface_navd88_ft", value=round(ca.toe_elev_ft, 1), units="ft NAVD88", source=src, url=url,
@@ -269,6 +351,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                    url=f"{S.NFHL}/28/query", method="effective flood zone at each listed downstream location")
 
     step("FEMA flood zone at downstream locations", zones)
+    ev.collector = COLLECTOR_VERSION
     ev.note("official-source collection finished")
     return ev
 

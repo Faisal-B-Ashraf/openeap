@@ -57,25 +57,110 @@ def test_catalog_paths_exist_in_project_schema():
 # ----------------------------------------------------------------------------- engine
 
 
-def test_new_from_nid_records_sources_and_asks_for_the_rest(tmp_path):
+def test_new_from_nid_records_sources_and_asks_only_for_real_gaps(tmp_path):
     d = nid_draft(tmp_path)
     assert d.sources["dam.height_ft"].startswith("nid: National Inventory of Dams MD00046")
+    E.autofill(d)
     st = by_path(E.assess(d))
     assert st["dam.height_ft"].status == "done"
-    assert st["dam.outlets"].status == "confirm"            # back-calculated from NID: the engineer confirms
-    assert st["hydrology.curve_number"].status == "pending"  # OpenEAP can assume CN 75, the engineer says so
+    assert st["dam.outlets"].status == "assumed" and not st["dam.outlets"].ask  # NID back-calculation, flagged in the gate
+    cn = st["hydrology.curve_number"]
+    assert cn.status == "assumed" and cn.value == 75 and not cn.ask and "filled in automatically" in cn.source
+    assert st["hydrology.hazard_profile"].status == "assumed" and d.get("hydrology.hazard_profile") == "fema_p94"
+    assert st["hydrology.starting_pool"].status == "assumed" and st["datum_offset_ft"].status == "assumed"
     assert st["hydrology.pmp_24hr_in"].status == "missing" and st["hydrology.pmp_24hr_in"].blocks  # high hazard
     assert st["hydrology.atlas14_csv"].status == "will_fetch"
     assert st["dam.stage_storage"].status == "will_compute"
     assert st["contacts"].blocks and st["downstream"].blocks
     assert d.get("dam.dam_type") == "earthen" and "dam type Earth" in d.sources["dam.dam_type"]  # NID code 8
     assert st["dam.dam_type"].status == "done"
-    q = E.next_question(E.assess(d))
-    assert q.req.path == "datum_offset_ft"
+    asked = [s.req.path for s in E.assess(d) if s.ask]
+    # without research: the lag (needs length and slope), the PMP, downstream, contacts and HEC-RAS results
+    assert asked == ["hydrology.lag_hr", "hydrology.pmp_24hr_in", "hydrology.pmp_source", "downstream", "contacts",
+                     "ras_results_dir"]
+    assert "Look up official sources" in st["hydrology.lag_hr"].message
     ready = E.readiness(E.assess(d))
     assert ready["research"] == [] and ready["intake"] == []
     assert "hydrology.pmp_24hr_in" in [s.req.path for s in ready["hydrology"]]
     assert "contacts" in [s.req.path for s in ready["eap"]]
+
+
+def _official_facts(d, **over):
+    ev = EvidenceLog.load(d.root / "research" / "facts.json")
+    url = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
+    nldi = "https://api.water.usgs.gov/nldi"
+    vals = {"length": 7880.0, "slope": 13.8, "offset": 300.6, "pool": 23.9, "cn": 68.0, **over}
+    ev.add(key="dam.drainage_area_sqmi", value=11.0, units="sq mi", source="USGS NLDI basin", url=nldi, origin="derived")
+    ev.add(key="hydrology.hydraulic_length_ft", value=vals["length"], units="ft", source="USGS NLDI", url=nldi, origin="derived")
+    ev.add(key="hydrology.watershed_slope_pct", value=vals["slope"], units="%", source="USGS 3DEP lidar (bare earth)", url=url,
+           origin="derived")
+    ev.add(key="dam.lidar_crest_check", value="resolved at the NID point", source="USGS 3DEP lidar (bare earth)", url=url,
+           origin="derived")
+    if vals["offset"] is not None:
+        ev.add(key="project.datum_offset_ft", value=vals["offset"], units="ft", source="USGS 3DEP lidar (bare earth)", url=url,
+               origin="derived", method="lidar crest minus the project top of dam")
+        ev.add(key="reservoir.water_surface_project_datum_ft", value=vals["pool"], units="ft",
+               source="USGS 3DEP lidar (bare earth)", url=url, origin="derived")
+    if vals["cn"] is not None:
+        ev.add(key="hydrology.curve_number", value=vals["cn"], source="MRLC NLCD 2021 + NRCS SSURGO", url="https://www.mrlc.gov",
+               origin="derived", method="TR-55 Table 2-2 at 150 points")
+    ev.add(key="watershed.downstream_dams", value=[{"name": "Lake Frank Dam"}], source="USGS NLDI", url=nldi, origin="derived")
+    ev.save()
+    return ev
+
+
+def test_autofill_takes_official_values_without_asking(tmp_path):
+    d = nid_draft(tmp_path)
+    _official_facts(d)
+    changes = E.autofill(d)
+    assert any(c.startswith("Hydraulic length of the watershed: 7,880 ft") for c in changes), changes
+    st = by_path(E.assess(d))
+    for path, v in (("hydrology.hydraulic_length_ft", 7880.0), ("hydrology.watershed_slope_pct", 13.8),
+                    ("datum_offset_ft", 300.6), ("dam.normal_pool_elev_ft", 23.9), ("hydrology.curve_number", 68.0)):
+        assert st[path].status == "done" and st[path].value == v and "filled in automatically" in st[path].source, path
+    assert d.get("downstream_dams_reviewed") == ["Lake Frank Dam"]
+    lag = st["hydrology.lag_hr"]
+    assert lag.status == "will_compute" and " hr (" in lag.message and "CN 68" in lag.message
+    assert st["dam.drainage_area_sqmi"].status == "conflict"  # NID 12.8 vs the USGS basin 11.0: a real judgment call
+    assert st["dam.height_ft"].status == "done"  # lidar never offers a dam height
+    asked = [s.req.path for s in E.assess(d) if s.ask]
+    assert asked == ["dam.drainage_area_sqmi", "hydrology.pmp_24hr_in", "hydrology.pmp_source", "downstream", "contacts",
+                     "ras_results_dir"]
+    assert E.autofill(d) == []  # idempotent
+
+
+def test_autofill_follows_refreshed_research_but_never_overrides_the_engineer(tmp_path):
+    d = nid_draft(tmp_path)
+    _official_facts(d)
+    E.autofill(d)
+    cat = load_catalog()
+    E.set_value(d, cat.get("hydrology.watershed_slope_pct"), "10")  # the engineer's own value
+    _official_facts(d, length=8200.0, slope=14.5, offset=None, cn=None)  # refresh: lidar crest no longer resolved
+    ev = EvidenceLog.load(d.root / "research" / "facts.json")
+    ev.facts = [f for f in ev.facts if f.key not in ("project.datum_offset_ft", "reservoir.water_surface_project_datum_ft",
+                                                     "hydrology.curve_number", "dam.lidar_crest_check")]
+    ev.add(key="dam.lidar_crest_check", value="not resolved: the highest point is at the edge of the search window",
+           source="USGS 3DEP lidar (bare earth)", url="https://elevation.nationalmap.gov", origin="derived")
+    ev.save()
+    E.autofill(d)
+    st = by_path(E.assess(d))
+    assert st["hydrology.hydraulic_length_ft"].value == 8200.0  # automatic values follow the research
+    assert st["hydrology.watershed_slope_pct"].value == 10.0 and st["hydrology.watershed_slope_pct"].status == "done"
+    off = st["datum_offset_ft"]
+    assert off.status == "assumed" and d.get("datum_offset_ft") is None and "did not find a dry dam crest" in off.message
+    assert st["hydrology.curve_number"].value == 75 and st["hydrology.curve_number"].status == "assumed"
+    assert not off.ask and not st["dam.normal_pool_elev_ft"].ask
+
+
+def test_web_agent_values_are_offered_not_filled(tmp_path):
+    d = nid_draft(tmp_path)
+    ev = EvidenceLog.load(d.root / "research" / "facts.json")
+    ev.add(key="hydrology.hydraulic_length_ft", value=9000.0, units="ft", source="state report found on the web",
+           url="https://example.org/report.pdf", origin="web", quote="hydraulic length of 9,000 feet")
+    ev.save()
+    E.autofill(d)
+    s = by_path(E.assess(d))["hydrology.hydraulic_length_ft"]
+    assert s.status == "suggested" and s.ask and d.get("hydrology.hydraulic_length_ft") is None
 
 
 def test_old_lidar_height_is_dropped(tmp_path):
@@ -119,30 +204,7 @@ def test_fallback_and_validation(tmp_path):
         E.accept_fallback(d, cat.get("contacts"))
     assert E.set_value(d, cat.get("dam.hazard_class"), "significant") == "Significant"
     s = by_path(E.assess(d))["hydrology.lag_hr"]
-    assert s.status == "missing" and "hydrology.hydraulic_length_ft" in s.message
-
-
-def test_research_facts_become_suggestions_and_conflicts(tmp_path):
-    d = nid_draft(tmp_path)
-    ev = EvidenceLog.load(d.root / "research" / "facts.json")
-    url = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
-    ev.add(key="dam.drainage_area_sqmi", value=11.0, units="sq mi", source="USGS NLDI basin", url="https://api.water.usgs.gov/nldi", origin="derived")
-    ev.add(key="reservoir.water_surface_project_datum_ft", value=23.9, units="ft", source="USGS 3DEP lidar (bare earth)", url=url, origin="derived")
-    ev.add(key="hydrology.hydraulic_length_ft", value=30000.0, units="ft", source="USGS NLDI", url="https://api.water.usgs.gov/nldi", origin="derived")
-    ev.add(key="hydrology.watershed_slope_pct", value=6.5, units="%", source="USGS 3DEP lidar (bare earth)", url=url, origin="derived")
-    ev.save()
-    st = by_path(E.assess(d))
-    assert st["dam.drainage_area_sqmi"].status == "conflict"  # NID 12.8 vs NHDPlus basin 11.0 (beyond 5%)
-    assert st["dam.height_ft"].status == "done"  # lidar never offers a dam height
-    assert st["dam.normal_pool_elev_ft"].status == "suggested" and st["dam.normal_pool_elev_ft"].suggestions[0].value == 23.9
-    cat = load_catalog()
-    E.accept_suggestion(d, cat.get("hydrology.hydraulic_length_ft"), st["hydrology.hydraulic_length_ft"].suggestions[0])
-    E.accept_suggestion(d, cat.get("hydrology.watershed_slope_pct"), st["hydrology.watershed_slope_pct"].suggestions[0])
-    E.keep_value(d, cat.get("dam.drainage_area_sqmi"), "NID value kept")
-    st = by_path(E.assess(d))
-    assert st["dam.drainage_area_sqmi"].status == "done"
-    assert st["hydrology.lag_hr"].status == "will_compute"  # SCS lag from the researched length and slope
-    assert d.sources["hydrology.hydraulic_length_ft"].startswith("research: USGS NLDI")
+    assert s.status == "missing" and "hydraulic length of the watershed" in s.message
 
 
 def test_completed_draft_validates_and_runs(tmp_path):
@@ -324,8 +386,8 @@ def test_claude_provider_uses_structured_output():
 
 def test_setup_command_walks_through_and_saves(tmp_path):
     proj = tmp_path / "newdam" / "project.yaml"
-    # hazard class: enter High; dam type: go with the assumption (earthen); dam height: enter 40; then quit
-    answers = "e\nHigh\na\ne\n40\nq\n"
+    # hazard class: enter High; dam height: enter 40; then quit (the dam type default is applied without a question)
+    answers = "e\nHigh\ne\n40\nq\n"
     res = CliRunner().invoke(main, ["setup", str(proj), "--name", "Test Dam", "--lat", "39.0", "--lon", "-77.0",
                                     "--no-research"], input=answers)
     assert res.exit_code == 0, res.output
@@ -345,8 +407,11 @@ def test_web_ui_guided_setup_renders(tmp_path, monkeypatch):
     at = AppTest.from_file(str(Path(P.__file__).with_name("webui.py")), default_timeout=60).run()
     assert not at.exception, at.exception
     assert any("Guided setup" in h.value for h in at.header)
-    assert any("Offset from the project datum" in s.value for s in at.subheader)
-    at.button(key="fb-datum_offset_ft").click().run()
+    assert any("Watershed lag time" in s.value for s in at.subheader)  # defaults were applied, not asked
+    src = yaml.safe_load(d.path.read_text())["input_sources"]
+    assert src["datum_offset_ft"].startswith("assumed:") and src["hydrology.curve_number"].startswith("assumed:")
+    at.text_input(key="in-hydrology.lag_hr").input("1.5")
+    at.button(key="save-hydrology.lag_hr").click().run()
     assert not at.exception
-    assert yaml.safe_load(d.path.read_text())["input_sources"]["datum_offset_ft"].startswith("assumed:")
-    assert any("Spillways" in s.value for s in at.subheader)  # moves on to the next question
+    assert yaml.safe_load(d.path.read_text())["hydrology"]["lag_hr"] == 1.5
+    assert any("PMP" in s.value for s in at.subheader)  # moves on to the next question

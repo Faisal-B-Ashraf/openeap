@@ -111,8 +111,15 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
             click.secho(f"Research failed: {e}", fg="yellow")
 
     cat = load_catalog()
+    filled = E.autofill(draft, cat)
+    if filled:
+        click.secho("Filled in automatically from official sources:", bold=True)
+        for line in filled:
+            click.echo(f"  ✓ {line}")
+    draft.save()
     skipped: list[str] = []
     while True:
+        E.autofill(draft, cat)  # an answer can make more of it computable (e.g. the PMP source)
         states = E.assess(draft, cat)
         q = E.next_question(states, tuple(skipped))
         if q is None:

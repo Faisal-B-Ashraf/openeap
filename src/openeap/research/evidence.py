@@ -48,6 +48,7 @@ class EvidenceLog(BaseModel):
     facts: list[Fact] = Field(default_factory=list)
     proposals: list[Proposal] = Field(default_factory=list)
     log: list[str] = Field(default_factory=list)
+    collector: int = 0  # research.collect.COLLECTOR_VERSION that wrote the official facts (0 = older than v0.3.3)
     path: Optional[str] = Field(default=None, exclude=True)
 
     def add(self, **kw) -> Fact:
