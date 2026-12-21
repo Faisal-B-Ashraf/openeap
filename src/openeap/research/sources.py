@@ -24,46 +24,31 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 import requests
-import requests.adapters
+
+from .. import net
 
 NLDI = "https://api.water.usgs.gov/nldi/linked-data"
 DEP = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer"
 NFHL = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer"
-UA = {"User-Agent": "OpenEAP (open-source dam EAP tool)"}
-
-
-class _CompatAdapter(requests.adapters.HTTPAdapter):
-    """TLS 1.2 with legacy server connect, certificate checks still on. Some government ArcGIS
-    front ends drop OpenSSL 3 / TLS 1.3 handshakes from Python (SSLError UNEXPECTED_EOF) while
-    browsers and Windows connect fine."""
-
-    def init_poolmanager(self, *args, **kwargs):
-        import ssl
-
-        ctx = ssl.create_default_context()
-        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-        ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
-        kwargs["ssl_context"] = ctx
-        return super().init_poolmanager(*args, **kwargs)
+UA = net.UA
 
 
 class Http:
     """JSON over HTTPS with one kept-alive session per run, retries for transient failures
-    (timeouts, 5xx), and a TLS 1.2 fallback after an SSL handshake failure."""
+    (timeouts, 5xx), and the SSL fallbacks of openeap.net (OS trust store for an untrusted
+    certificate, TLS 1.2 for a dropped handshake)."""
 
     def __init__(self, timeout: float = 60.0, retries: int = 3, backoff_s: float = 2.0):
         self.timeout, self.retries, self.backoff_s = timeout, retries, backoff_s
         self.seen: list[str] = []
-        self.session = requests.Session()
-        self.session.headers.update(UA)
-        self.compat: Optional[requests.Session] = None
+        self.session = net.session()
+        self.fallbacks: dict[str, requests.Session] = {}
 
-    def _compat_session(self) -> requests.Session:
-        if self.compat is None:
-            self.compat = requests.Session()
-            self.compat.headers.update(UA)
-            self.compat.mount("https://", _CompatAdapter())
-        return self.compat
+    def _fallback(self, e: Exception) -> requests.Session:
+        kind = net.fallback_for(e)
+        if kind not in self.fallbacks:
+            self.fallbacks[kind] = net.session(kind)
+        return self.fallbacks[kind]
 
     def _send(self, method: str, url: str, **kw) -> requests.Response:
         import time
@@ -80,7 +65,7 @@ class Http:
                     return r
             except requests.exceptions.SSLError as e:
                 last = e
-                sess = self._compat_session()  # retry this host with the TLS 1.2 fallback
+                sess = self._fallback(e)  # retry with the OS trust store or TLS 1.2
             except (requests.ConnectionError, requests.Timeout) as e:
                 last = e
             if attempt < self.retries:

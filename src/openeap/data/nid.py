@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any, Optional
 
-import requests
+from .. import net
 
 BASE = "https://nid.sec.usace.army.mil/api"
 TIMEOUT = 30
@@ -37,8 +37,7 @@ OPENEAP_DAM_TYPE = {"Earth": "earthen", "Rockfill": "rockfill", "Gravity": "conc
 
 def fetch_domain(name: str) -> dict[int, str]:
     """A live NID code table, e.g. fetch_domain('d_dam_type') -> {8: 'Earth', ...}."""
-    r = requests.get(f"{DOMAINS_URL}/{name}", timeout=TIMEOUT)
-    r.raise_for_status()
+    r = net.get(f"{DOMAINS_URL}/{name}", timeout=TIMEOUT)
     return {int(v["id"]): v["value"] for v in r.json()["values"]}
 
 
@@ -78,8 +77,7 @@ def fetch_inventory(nid_id: str, cache_dir: Optional[Path] = None) -> dict[str, 
         cached = Path(cache_dir) / f"nid_{nid_id}.json"
         if cached.exists():
             return json.loads(cached.read_text())
-    r = requests.get(f"{BASE}/dams/{nid_id}/inventory", timeout=TIMEOUT)
-    r.raise_for_status()
+    r = net.get(f"{BASE}/dams/{nid_id}/inventory", timeout=TIMEOUT)
     data = r.json()
     if cache_dir:
         Path(cache_dir).mkdir(parents=True, exist_ok=True)
@@ -89,8 +87,7 @@ def fetch_inventory(nid_id: str, cache_dir: Optional[Path] = None) -> dict[str, 
 
 def query_nearby(lat: float, lon: float, radius_mi: float = 10.0) -> list[dict[str, Any]]:
     props = "nidId,name,damHeight,nidStorage,riverName,county,state,latitude,longitude"
-    r = requests.get(f"{BASE}/query", params={"nr": f"{lon},{lat},{radius_mi}", "addProps": props}, timeout=TIMEOUT)
-    r.raise_for_status()
+    r = net.get(f"{BASE}/query", params={"nr": f"{lon},{lat},{radius_mi}", "addProps": props}, timeout=TIMEOUT)
     return r.json()
 
 

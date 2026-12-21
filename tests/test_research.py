@@ -11,6 +11,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from openeap import net
 from openeap.cli import main
 from openeap.gates import Status
 from openeap.pipeline import Run, stage_research
@@ -240,7 +241,7 @@ def test_http_retries_transient_errors(monkeypatch):
         def json(self): return {"ok": True}
 
     def fake(self, method, url, **kw):
-        calls.append(any(isinstance(a, S._CompatAdapter) for a in self.adapters.values()))
+        calls.append(any(isinstance(a, net.CompatAdapter) for a in self.adapters.values()))
         if len(calls) < 3:
             raise requests.exceptions.SSLError("EOF occurred in violation of protocol")
         return R()
@@ -249,6 +250,33 @@ def test_http_retries_transient_errors(monkeypatch):
     h = S.Http(retries=3, backoff_s=0)
     assert h.get_json("https://x") == {"ok": True}
     assert calls == [False, True, True]  # after an SSL handshake failure it retries with the TLS 1.2 fallback
+
+
+def test_untrusted_certificate_retries_with_the_os_trust_store(monkeypatch):
+    """A company proxy root that is in Windows but not in certifi: retry with the OS trust store."""
+    import requests
+    calls = []
+
+    class R:
+        status_code, url, text = 200, "https://hdsc.nws.noaa.gov/x", "ok"
+        def raise_for_status(self): pass
+        def json(self): return {"ok": True}
+
+    def fake(self, method, url, **kw):
+        calls.append(any(isinstance(a, net.OSTrustAdapter) for a in self.adapters.values()))
+        if not calls[-1]:
+            raise requests.exceptions.SSLError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                                               "unable to get local issuer certificate")
+        return R()
+
+    monkeypatch.setattr(requests.Session, "request", fake)
+    net._sessions.clear()
+    assert net.get("https://hdsc.nws.noaa.gov/x").text == "ok"
+    assert calls == [False, True]
+    calls.clear()
+    assert S.Http(retries=2, backoff_s=0).get_json("https://x") == {"ok": True}
+    assert calls == [False, True]
+    net._sessions.clear()
 
 
 def test_rerun_clears_failed_step(researched):

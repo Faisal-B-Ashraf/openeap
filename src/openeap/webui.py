@@ -216,11 +216,13 @@ def question_card(draft: E.Draft, q: E.ItemState) -> None:
 def _online(timeout: float = 5.0) -> bool:
     if os.environ.get("OPENEAP_OFFLINE"):
         return False
-    try:
-        import requests
+    import requests
 
+    try:
         requests.head("https://nid.sec.usace.army.mil/", timeout=timeout)
         return True
+    except requests.exceptions.SSLError:
+        return True  # the server answered; the research client retries with the OS trust store or TLS 1.2
     except Exception:
         return False
 

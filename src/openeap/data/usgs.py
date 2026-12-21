@@ -8,14 +8,13 @@ from __future__ import annotations
 
 from typing import Optional
 
-import requests
+from .. import net
 
 URL = "https://epqs.nationalmap.gov/v1/json"
 
 
 def point_elevation_ft(lat: float, lon: float) -> Optional[float]:
-    r = requests.get(URL, params={"x": lon, "y": lat, "units": "Feet", "wkid": 4326, "includeDate": "false"}, timeout=30)
-    r.raise_for_status()
+    r = net.get(URL, params={"x": lon, "y": lat, "units": "Feet", "wkid": 4326, "includeDate": "false"}, timeout=30)
     v = r.json().get("value")
     try:
         v = float(v)
