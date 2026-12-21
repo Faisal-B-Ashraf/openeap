@@ -2,7 +2,7 @@
 
 **An open-source, validation-first agent that researches a dam in official sources and drafts its Emergency Action Plan (EAP) in FEMA P-64 format, with a pass/fail gate at every stage and a Professional Engineer's sign-off on every judgment call.**
 
-OpenEAP starts where an EAP really starts: finding out what is known about the dam. A Claude research agent searches official sources (NID, USGS, FEMA flood maps, state dam safety records, inspection reports, design documents, reservoir surveys, PMP studies) and records every fact with its link and a verbatim quote it actually read. Where those facts disagree with each other or with the project inputs (dam height, drainage area, normal pool, a low spot on the crest, dams upstream or downstream), the research gate puts both values in front of the engineer.
+OpenEAP starts where an EAP really starts: finding out what is known about the dam. One command queries the official public data services directly from the dam's location: the National Inventory of Dams, USGS NLDI (flow path, drainage area, dams upstream and downstream, gages), USGS 3DEP lidar (crest, streambed, pool, low spots on the crest) and the FEMA National Flood Hazard Layer (effective study, 1% water-surface profile, flood zones). An optional Claude research agent goes further, into documents that have no API (state dam safety records, inspection reports, design documents, reservoir surveys, PMP studies), and records each fact with its link and a verbatim quote it actually read. Where the facts disagree with each other or with the project inputs, the research gate puts both values in front of the engineer.
 
 It then pulls rainfall from NOAA Atlas 14, sizes the spillway design flood for the hazard class, computes breach parameters with four published methods, writes the HEC-HMS and HEC-RAS setup sheets, checks the HEC-RAS results you bring back, and assembles a draft EAP with notification flowcharts and inundation maps. A Claude agent drives the process and writes the plain-language parts. It cannot approve anything, and it cannot put a number in the EAP that is not in the calculation record.
 
@@ -88,7 +88,19 @@ Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in
 | Sunny-day breach at normal pool | avg width 80 ft, tf 0.24 hr, peak 8,305 cfs | WARN: width/height 1.23 below the typical 2 to 4; methods disagree 5.6x on time |
 | Hydraulics | synthetic | WARN: synthetic data, cannot be used for an EAP |
 
-Run `pytest` to reproduce: 36 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam, cascade dams, FEMA cross sections, the agent's citation rules), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, the full example, and the agent loop (with a fake client).
+**Live research on the real dam** (`openeap research`, official sources only, no API key, December 2026; the log is in [`examples/lake_needwood/research/facts.json`](examples/lake_needwood/research/facts.json), 33 cited facts):
+
+| Finding | Source | Gate |
+|---|---|---|
+| Drainage area 12.76 sq mi vs 12.8 in NID | USGS NLDI basin (NHDPlus) | PASS |
+| Dam height 62.9 ft (crest 365.6, streambed 302.7 ft NAVD88) vs 65 ft in NID | USGS 3DEP lidar | PASS (within 5 ft) |
+| Pool on the lidar date 21.9 ft above the streambed; the assumed storage curve implies 11.5 ft | USGS 3DEP lidar | WARN, with a proposed update for the engineer |
+| Crest low point 7.9 ft below the crest, 150 ft off the valley centerline (likely the spillway) | USGS 3DEP lidar | WARN: confirm with a crest survey |
+| No dams upstream or downstream on the mainstem | USGS NLDI | PASS |
+| Effective FEMA study 24031C, FIRM panel 24031C0332D (2006), 121 lettered cross sections with 1% WSELs | FEMA NFHL | PASS; the hydraulics gate checks the 100-yr run against them |
+| No reservoir survey since 1965; no PMP study recorded | (searched) | WARN: for the engineer, or for `--agent` to look for |
+
+Run `pytest` to reproduce: 40 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam, cascade dams, FEMA cross sections, the agent's citation rules), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, the full example, and the agent loop (with a fake client).
 
 ## Repository layout
 
