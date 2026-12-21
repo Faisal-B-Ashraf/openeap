@@ -361,6 +361,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         line = state.get("flowline") or []
         found = TR.find_side_streams(http, state.get("dm_comids") or [], line, lon, lat)
         streams = found["side_streams"]
+        state["mainstem_names"] = found.get("mainstem_names") or []
         for t in TR.modeled(streams):
             try:
                 t.update(TR.basin_inputs(http, t["comid"]))
@@ -401,9 +402,14 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         if streams:
             from ..data import atlas14
 
-            side, side_basis = DS.side_stream_flood_peaks(
-                streams, d, project.hydrology.hazard_profile,
-                ddf_loader=lambda: atlas14.fetch(d.latitude, d.longitude))
+            def ddf():  # the hydrology stage's Atlas 14 table: the project's file, else NOAA PFDS
+                path = project.path(project.hydrology.atlas14_csv)
+                if path and path.exists():
+                    return atlas14.parse_csv(path.read_text())
+                return atlas14.parse_csv(http.get_text(atlas14.URL, {"lat": d.latitude, "lon": d.longitude, "data": "depth",
+                                                                     "units": "english", "series": "pds"}))
+
+            side, side_basis, _ = DS.flood_day_side_flows(project, streams, ddf_loader=ddf)
             side = [t for t in side if t["river_mile"] <= reach_mi]
         z = S.dep_sampler(http)
         flood = DS.screening_flood(z, line, lon, lat, {k: v[0] for k, v in regs.items()}, reach_mi, volume_acft=vol,
@@ -420,7 +426,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                        "largest routed peak governs at each section"
                        + (f", on top of the NID maximum discharge ({base:,.0f} cfs, the spillway's outflow with the "
                           "pool at the top of dam)" if base else "")
-                       + (f", plus {len(side)} side streams' design-flood peaks below their confluences "
+                       + (f", plus the inflow of {len(side)} side streams below their confluences "
                           f"({side_basis})" if side else (f" ({side_basis})" if side_basis else ""))
                        + ". This is the flood-day (pool at the top of dam) envelope, which covers the sunny-day "
                        "breach"
@@ -439,7 +445,8 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         try:
             xs = DS.crossings(http, line, lon, lat, reach_mi)
             try:
-                xs = sorted(xs + DS.bridges(http, cor, flood, xs, d.river), key=lambda c: c["river_mile"])
+                xs = sorted(xs + DS.bridges(http, cor, flood, xs, [d.river] + list(state.get("mainstem_names") or [])),
+                            key=lambda c: c["river_mile"])
             except Exception as e:  # noqa: BLE001
                 errors.append(f"bridges: {type(e).__name__}: {e}")
             ev.add(key="downstream.road_crossings", value=xs, origin="derived",

@@ -76,7 +76,9 @@ Research lists the roads, buildings and critical facilities the breach flood cou
 data, and uses them for the EAP table, the maps and the HEC-RAS reference points. Nothing is asked.
 
 1. **Screening corridor.** USGS 3DEP lidar sections cross the NHDPlus flow path every 0.25 mi to river mile 3,
-   then every 0.5 mi, 8,000 ft wide, starting at RM 0.2 (past the dam's toe and spillway outlet). Sections
+   then every 0.5 mi, 8,000 ft wide, starting at RM 0.2 (past the dam's toe and spillway outlet). Each section
+   is square to the channel's general direction over half a mile, so it crosses the valley rather than a
+   single meander. Sections
    whose lowest point sits more than 10 ft above their neighbours (on a terrace or road fill, not the channel)
    are left out and their neighbours span the gap. "Neighbours" means the line through the two sections on
    each side, so a steep reach is not mistaken for a terrace, and the first section is always kept.
@@ -84,15 +86,17 @@ data, and uses them for the EAP table, the maps and the HEC-RAS reference points
    1982, pool at the top of dam) becomes a triangular hydrograph holding the reservoir volume, routed reach by
    reach down the valley (modified Puls, storage from the lidar sections). The largest routed peak governs at
    each section. The NID maximum discharge (the spillway's outflow with the pool at the top of dam) is added
-   everywhere, and below each side stream's confluence its peak in the dam's spillway design flood (the same
-   storm rule as the hydrology stage: HMR-51 PMP for the combined area at the confluence, or the Atlas 14 depth;
-   SCS Type II, CN runoff, SCS unit hydrograph; peaks added, not routed). This is the flood-day envelope, which
-   covers the sunny-day breach.
+   everywhere, and below each side stream's confluence its inflow in the dam's spillway design flood: the
+   hydrology stage's own side-stream hydrographs (HMR-51 PMP for the combined area at the confluence, or the
+   Atlas 14 depth; CN runoff, SCS lag and unit hydrograph), summed in time with the others that join above,
+   since one storm makes them peak at different times. This is the flood-day envelope, which covers the
+   sunny-day breach.
 3. **Water surface.** Manning normal depth at each section (n = 0.08, slope of the lidar low points over 2 mi).
-   The corridor reaches 200 ft past the water's edge. It is drawn as one valid polygon (the union of the
-   strips between sections, so it does not cross itself on bends), and the same polygon decides what is inside.
+   The corridor reaches 200 ft past the water's edge. It is one valid polygon (the area between each pair of
+   sections, joined with the channel), and the same polygon decides what is inside.
 4. **What is listed.** Road and rail crossings of the flow path (Census TIGER/Line; driveways left out), each
-   with its National Bridge Inventory bridge when the NBI record carries the same road over the same stream;
+   with its National Bridge Inventory bridge when the NBI record carries the same road over the same stream
+   (the NID river or any NHDPlus name along the flow path, which can change at a confluence);
    NBI bridges over the mainstem that TIGER misses (bridges over side streams and tributaries are left out); FEMA USA Structures buildings with
    ground (3DEP) at or below the screening water surface plus 1 ft, grouped by half mile and bank with
    occupancy and population; USGS National Structures Dataset schools, hospitals, fire, EMS, police,

@@ -172,8 +172,8 @@ class FakeHttp(S.Http):
                     "geometry": {"type": "LineString", "coordinates": [[LON + east, mouth_lat], [LON + 0.0003, mouth_lat]]}}
         if cql.startswith("comid IN"):
             assert cql == "comid IN (123,124)", cql
-            return [{"properties": {"comid": 123, "hydroseq": 1000, "dnhydroseq": 999, "totdasqkm": 30.0}},
-                    {"properties": {"comid": 124, "hydroseq": 999, "dnhydroseq": 998, "totdasqkm": 1300.0}}]
+            return [{"properties": {"comid": 123, "hydroseq": 1000, "dnhydroseq": 999, "totdasqkm": 30.0, "gnis_name": "Test Creek"}},
+                    {"properties": {"comid": 124, "hydroseq": 999, "dnhydroseq": 998, "totdasqkm": 1300.0, "gnis_name": "Big River"}}]
         assert cql == "dnhydroseq IN (1000,999)", cql
         return [line(456, "Mill Brook", 5.18, 1000, LAT - 0.015, QE_MA=3.2),  # 2.0 sq mi, joins about 1 mi below the dam
                 line(457, "Upper Inlet", 3.0, 1000, LAT + 0.0008),  # joins above the dam: a reservoir inflow, not listed
@@ -189,8 +189,10 @@ class FakeHttp(S.Http):
         return {"samples": [{"locationId": i, "value": dem_ft(x, y) * 0.3048} for i, (x, y) in enumerate(pts)]}
 
     def get_text(self, url, params=None):
-        """MRLC WCS text grid: deciduous forest (41) everywhere, 0.001 degree pixels."""
+        """MRLC WCS text grid: deciduous forest (41) everywhere, 0.001 degree pixels; NOAA PFDS Atlas 14 table."""
         self.seen.append(url)
+        if url.startswith("https://hdsc.nws.noaa.gov/"):
+            return (Path(__file__).parents[1] / "examples" / "lake_needwood" / "inputs" / "atlas14_39.114_-77.1295.csv").read_text()
         assert url.startswith("https://www.mrlc.gov/geoserver/ows")
         p = dict(params)
         sub = [v for k, v in params if k == "subset"]
@@ -290,9 +292,10 @@ def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     # flood day: the side streams' PMF peaks join below their confluences (Big River, 482 sq mi, is not modeled)
     side = {t["name"]: t for t in flood["side_flows"]}
     assert set(side) == {"Mill Brook", "Middle Creek"} and side["Mill Brook"]["river_mile"] == pytest.approx(1.04, abs=0.05)
-    for x in secs:
-        joined = sum(t["peak_cfs"] for t in side.values() if t["river_mile"] <= x["river_mile"])
-        assert x["side_cfs"] == joined and x["q_cfs"] == pytest.approx(x["breach_cfs"] + joined, abs=1)
+    for x in secs:  # their hydrographs summed in time: no more than the sum of the peaks, no less than the largest
+        joined = [t["peak_cfs"] for t in side.values() if t["river_mile"] <= x["river_mile"]]
+        assert (max(joined) - 1 if joined else 0) <= x["side_cfs"] <= sum(joined) + 1
+        assert x["q_cfs"] == pytest.approx(x["breach_cfs"] + x["side_cfs"], abs=1)
     above = [x for x in secs if x["river_mile"] < 1.0]  # above the first confluence: the breach alone
     assert all(20 < x["depth_ft"] < 50 and x["bounded"] for x in above), above
     assert all(320 < x["left_ft"] < 420 and x["left_ft"] == x["right_ft"] for x in above)
@@ -401,6 +404,9 @@ def test_side_streams_get_the_design_storm_and_the_receiving_river_is_flagged(re
     rows = {r["name"]: r for r in run.record.get("side_streams")}
     mill, mid = rows["Mill Brook"], rows["Middle Creek"]
     assert mill["peak_cfs"] > 0 and mill["lag_hr"] > 0
+    # the flood-day screening corridor used the same inflows: one stream, one number
+    side = {t["name"]: t for t in ev.first("downstream.screening_flood")["side_flows"]}
+    assert {k: v["peak_cfs"] for k, v in side.items()} == {k: rows[k]["peak_cfs"] for k in side} and len(side) == 2
     # one storm over the dam's watershed and the side stream: the PMP for the combined area at the confluence
     p_dam = run.record.get("pmp.p24_in")
     from openeap import pmp
@@ -726,5 +732,22 @@ def test_bridges_are_matched_to_the_mainstem_by_name():
     assert over_mainstem("MILL CREEK", "Rock Creek") is False  # "creek" alone is no match
     assert over_mainstem("TRIB TO KINDERHOOK CREEK", "Trib. Kinderhook Creek") is True
     assert over_mainstem("WATERWAY", "Rock Creek") is None
+    # below the confluence the flow path carries the other stream's name (NHDPlus GNIS names along the reach)
+    assert over_mainstem("CLAVERACK CREEK", ["Taghkanic Creek", "Claverack Creek"]) is True
     assert same_road("I-495 / Capital Beltway", "IS 495 CAPITAL BELTWAY") and same_road("Co Rd 12 / Bells Pond Rd", "BELLS POND ROAD")
     assert not same_road("Garrett Park Rd", "BEACH DRIVE")
+
+
+def test_side_stream_hydrographs_are_summed_in_time_not_by_peak():
+    from openeap.research import downstream as DS
+
+    t = np.arange(100)
+    early = list(np.interp(t, [0, 10, 30], [0, 10_000, 0]))  # peaks at step 10
+    late = list(np.interp(t, [0, 30, 40, 60], [0, 0, 10_000, 0]))  # rises after the first is over
+    side = [{"name": "a", "river_mile": 0.3, "peak_cfs": 10_000, "hydrograph_cfs": early},
+            {"name": "b", "river_mile": 0.6, "peak_cfs": 10_000, "hydrograph_cfs": late}]
+    fl = DS.screening_flood(sampler, [[LON, LAT], [LON, LAT - 0.04]], LON, LAT, 50_000.0, reach_mi=1.0,
+                            volume_acft=3000, side_flows=side)
+    by = {x["river_mile"]: x["side_cfs"] for x in fl["sections"]}
+    assert by[0.2] == 0 and by[0.45] == 10_000 and by[0.7] == pytest.approx(10_000, abs=1)  # not 20,000
+    assert "hydrograph_cfs" not in fl["side_flows"][0]

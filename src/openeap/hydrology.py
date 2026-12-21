@@ -347,10 +347,8 @@ def route(res: Reservoir, inflow_cfs: np.ndarray, dt_hr: float, start_elev: floa
     return RoutingResult(t, np.asarray(inflow_cfs, float), O, H, S, float(err))
 
 
-def design_inflow(dam: Dam, hyd, ddf: Optional[DDF], req: SDFRequirement) -> tuple[np.ndarray, dict]:
-    """Return (inflow hydrograph cfs at hyd.timestep_min, info dict)."""
-    dt = hyd.timestep_min / 60.0
-    info: dict = {"requirement": req.label}
+def design_storm(hyd, ddf: Optional[DDF], req: SDFRequirement, dt: float) -> tuple[Hyetograph, float]:
+    """The spillway design storm and the flow ratio applied to its runoff (the hydrology stage's rule)."""
     if req.kind == "ari":
         ari = int(req.value)
         if ddf is None:
@@ -369,6 +367,14 @@ def design_inflow(dam: Dam, hyd, ddf: Optional[DDF], req: SDFRequirement) -> tup
         else:
             storm = scs_storm(hyd.pmp_24hr_in, dt, "III" if hyd.storm_method == "scs_type_iii" else "II")
         ratio = req.flow_ratio
+    return storm, ratio
+
+
+def design_inflow(dam: Dam, hyd, ddf: Optional[DDF], req: SDFRequirement) -> tuple[np.ndarray, dict]:
+    """Return (inflow hydrograph cfs at hyd.timestep_min, info dict)."""
+    dt = hyd.timestep_min / 60.0
+    info: dict = {"requirement": req.label}
+    storm, ratio = design_storm(hyd, ddf, req, dt)
     lag = hyd.lag_hr
     if lag is None:
         if hyd.hydraulic_length_ft and hyd.watershed_slope_pct:

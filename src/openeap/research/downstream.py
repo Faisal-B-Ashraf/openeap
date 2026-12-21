@@ -44,6 +44,7 @@ HALF_WIDTH_FT = 4000.0
 STEP_FT = 100.0
 MIN_SLOPE = 0.0005
 FIRST_RM = 0.2  # first section, past the dam's toe and spillway outlet
+VALLEY_HALF_FT = 1320.0  # sections cross the valley: square to the channel's chord over +-0.25 mi, not its meanders
 EDGE_MARGIN_FT = 200.0  # buildings this far past a section edge still count (edges are interpolated)
 EDGE_TOL_FT = 1.0  # and ground up to 1 ft above the screening water surface (listed as at the edge)
 BIN_MI = 0.5
@@ -90,10 +91,10 @@ def project(points_xy: np.ndarray, line_xy: np.ndarray, sta: np.ndarray) -> tupl
     return out_s, out_o
 
 
-def _point_at(line_xy: np.ndarray, sta: np.ndarray, s: float) -> tuple[np.ndarray, np.ndarray]:
-    """Point and unit downstream direction at station s (direction over +-300 ft)."""
+def _point_at(line_xy: np.ndarray, sta: np.ndarray, s: float, half: float = 300.0) -> tuple[np.ndarray, np.ndarray]:
+    """Point and unit downstream direction at station s (direction of the chord over +-half ft)."""
     x, y = np.interp(s, sta, line_xy[:, 0]), np.interp(s, sta, line_xy[:, 1])
-    s0, s1 = max(s - 300.0, 0.0), min(s + 300.0, sta[-1])
+    s0, s1 = max(s - half, 0.0), min(s + half, sta[-1])
     d = np.array([np.interp(s1, sta, line_xy[:, 0]) - np.interp(s0, sta, line_xy[:, 0]),
                   np.interp(s1, sta, line_xy[:, 1]) - np.interp(s0, sta, line_xy[:, 1])])
     n = np.hypot(*d)
@@ -102,49 +103,45 @@ def _point_at(line_xy: np.ndarray, sta: np.ndarray, s: float) -> tuple[np.ndarra
 
 # ------------------------------------------------------------------ screening flood
 
-def side_stream_flood_peaks(streams: list[dict], dam, hazard_profile: str = "fema_p94",
-                            ddf_loader: Optional[Callable] = None, dt_hr: float = 5 / 60) -> tuple[list[dict], str]:
-    """Each modeled side stream's peak in the dam's spillway design flood, for the flood-day corridor: the
-    hydrology stage's storm rule (PMF-based: HMR-51 24-hr PMP for the combined area at the confluence, read
-    there; frequency-based: the Atlas 14 24-hr point depth), SCS Type II distribution, CN runoff, SCS lag and
-    unit hydrograph, times the rule's flow ratio. Returns (rows, basis)."""
+def flood_day_side_flows(project, streams: list[dict], ddf_loader: Optional[Callable] = None) -> tuple[list[dict], str, float]:
+    """The side streams' inflow hydrographs in the dam's spillway design flood, for the flood-day corridor: the
+    same storm, rule and function as the hydrology stage (side_inflows.coincident_inflows), so a stream has one
+    number. Returns (rows with hydrograph_cfs, basis, dt_hr)."""
     from .. import pmp as pmp_maps
-    from ..hydrology import runoff_hydrograph, scs_excess, scs_lag_hr, scs_storm, scs_unit_hydrograph, sdf_requirement
-    from . import tributaries as TR
+    from ..hydrology import design_storm, sdf_requirement
+    from ..side_inflows import coincident_inflows
 
-    req = sdf_requirement(dam.hazard_class, hazard_profile, dam)
+    d, h = project.dam, project.hydrology
+    req = sdf_requirement(d.hazard_class, h.hazard_profile, d)
     pmf = req.kind == "pmf_fraction"
-    p_point = None
-    if not pmf:
+    if pmf and h.pmp_24hr_in is None:
+        try:
+            m = pmp_maps.hmr51_24hr(d.latitude, d.longitude, d.drainage_area_sqmi)
+        except pmp_maps.OutsideHMR51:
+            return [], "side streams not added: HMR-51 does not cover the dam (enter the PMP)", 0.0
+        h = h.model_copy(update={"pmp_24hr_in": m.depth_in, "pmp_source": m.source})
+    try:
         ddf = ddf_loader() if ddf_loader else None
-        if ddf is None:
-            return [], "side streams not added: the frequency storm needs NOAA Atlas 14, which did not load"
-        p_point = ddf.depth(int(req.value), 24.0)
-    rows = []
-    for t in TR.modeled(streams):
-        L, cn, slope = t.get("hydraulic_length_ft"), t.get("curve_number"), t.get("watershed_slope_pct")
-        if not (L and cn and slope):
-            continue
-        a = float(t["drainage_area_sqmi"])
-        if pmf:
-            lon, lat = (t.get("mouth") or [dam.longitude, dam.latitude])[:2]
-            area = float(t.get("mainstem_area_above_sqmi") or dam.drainage_area_sqmi or 0.0) + a
-            try:
-                depth = pmp_maps.hmr51_24hr(float(lat), float(lon), area).depth_in
-            except pmp_maps.OutsideHMR51:
-                return [], "side streams not added: HMR-51 does not cover the confluences (enter them in HEC-RAS)"
-        else:
-            depth = p_point
-        lag = scs_lag_hr(float(L), float(cn), float(slope))
-        q = runoff_hydrograph(scs_excess(scs_storm(depth, dt_hr, "II"), float(cn)),
-                              scs_unit_hydrograph(a, lag, dt_hr)) * req.flow_ratio
-        rows.append({"name": t["name"], "river_mile": float(t["river_mile"]), "drainage_area_sqmi": a,
-                     "storm_in": round(depth, 1), "peak_cfs": round(float(q.max()))})
-    basis = (f"{req.label}: " + ("HMR-51 24-hr PMP for the combined area at each confluence" if pmf else
-                                  f"Atlas 14 {int(req.value)}-yr 24-hr point depth")
-             + ", SCS Type II, CN runoff, SCS unit hydrograph; peaks added below each confluence (not routed, "
-             "an upper bound)")
-    return rows, basis
+    except Exception:
+        ddf = None
+    dt = h.timestep_min / 60.0
+    try:
+        storm, ratio = design_storm(h, ddf, req, dt)
+    except ValueError as e:
+        return [], f"side streams not added: {e}", dt
+    rows, hydro, _ = coincident_inflows(streams, d, storm.incr_in, storm.label, storm.total_in, ratio, pmf, dt)
+    out = []
+    for r in rows:
+        q = hydro.get(f"{r['name']} (RM {r['river_mile']:g})")
+        if q is not None:
+            out.append({"name": r["name"], "river_mile": float(r["river_mile"]), "drainage_area_sqmi": r["drainage_area_sqmi"],
+                        "storm_in": r["storm_in"], "peak_cfs": r["peak_cfs"], "time_to_peak_hr": r["time_to_peak_hr"],
+                        "hydrograph_cfs": [float(v) for v in q]})
+    basis = (f"{req.label}, {storm.label}; each side stream's inflow hydrograph from the hydrology stage's method "
+             "(HMR-51 PMP for the combined area at its confluence, or the Atlas 14 depth; CN runoff, SCS lag and unit "
+             "hydrograph), summed in time with the others that join above each section (one storm, so they peak at "
+             "different times) and taken at its peak")
+    return out, basis, dt
 
 
 def screening_peaks(height_ft: float, storage_acft: float) -> dict[str, tuple[float, str]]:
@@ -272,7 +269,7 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
     offs = np.arange(-HALF_WIDTH_FT, HALF_WIDTH_FT + 1, STEP_FT)
     pts, frames = [], []
     for s in rms:
-        c, d = _point_at(lxy, sta, s)
+        c, d = _point_at(lxy, sta, s, VALLEY_HALF_FT)
         left = np.array([-d[1], d[0]])  # left bank looking downstream
         frames.append((c, left))
         pts += [tuple(p) for p in fr.lonlat(c + offs[:, None] * left)]
@@ -336,9 +333,25 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
                 peaks[k], gov[k] = v, name
     sections = []
     side_flows = side_flows or []
+    n_t = max((len(t.get("hydrograph_cfs") or []) for t in side_flows), default=0)
+
+    def side_at(rm: float) -> float:
+        """The side streams that join above: their hydrographs summed in time, at the peak of the sum (peaks
+        summed when no hydrographs are given)."""
+        joined = [t for t in side_flows if t["river_mile"] <= rm]
+        if not joined:
+            return 0.0
+        if n_t and all(t.get("hydrograph_cfs") for t in joined):
+            tot = np.zeros(n_t)
+            for t in joined:
+                q = np.asarray(t["hydrograph_cfs"], float)
+                tot[:len(q)] += q
+            return float(tot.max())
+        return sum(float(t["peak_cfs"]) for t in joined)
+
     for (s, z, ich, (c, left), moved), so, qb, g in zip(raw, secs_obj, peaks, gov):
         rm = (s - s0) / FT_PER_MI
-        side = sum(float(t["peak_cfs"]) for t in side_flows if t["river_mile"] <= rm)
+        side = side_at(rm)
         qk = float(qb) + base_cfs + side
         r = so.at(qk)
         lpt, rpt = fr.lonlat([c + r["left_ft"] * left, c - r["right_ft"] * left])
@@ -348,42 +361,53 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
                          "channel_searched_wider": moved,
                          "left_edge": [round(float(v), 6) for v in lpt], "right_edge": [round(float(v), 6) for v in rpt]})
     flood = {"q_cfs": round(max(qs.values())), "peaks_cfs": {k: round(v) for k, v in qs.items()},
-             "base_cfs": round(base_cfs), "side_flows": side_flows, "volume_acft": volume_acft, "manning_n": MANNING_N,
+             "base_cfs": round(base_cfs),
+             "side_flows": [{k: v for k, v in t.items() if k != "hydrograph_cfs"} for t in side_flows],
+             "volume_acft": volume_acft, "manning_n": MANNING_N,
              "half_width_ft": HALF_WIDTH_FT, "routing": routing, "sections_dropped": dropped, "sections": sections}
-    flood["outline"] = _outline(lxy, sta, s0, sections, fr)
-    flood["polygon"] = _polygon(flood["outline"])
+    flood["polygon"] = _corridor(lxy, sta, s0, sections, fr)
+    flood["outline"] = _exterior(flood["polygon"])
     return flood
 
 
-def _outline(lxy: np.ndarray, sta: np.ndarray, s0: float, sections: list[dict], fr: Frame,
-             margin_ft: float = EDGE_MARGIN_FT) -> list[list[float]]:
-    """The corridor as the flow line offset left and right by the interpolated edges (plus the margin the
-    building test allows), every 200 ft: it follows the meanders the way the point test does."""
-    ss = np.array([x["station_ft"] for x in sections]) + s0
-    out_l, out_r = [], []
-    for s in np.arange(s0, ss[-1] + 1.0, 200.0):  # from the dam; above the first section its edges carry up
-        c, d = _point_at(lxy, sta, float(s))
-        left = np.array([-d[1], d[0]])
-        out_l.append(c + (np.interp(s, ss, [x["left_ft"] for x in sections]) + margin_ft) * left)
-        out_r.append(c - (np.interp(s, ss, [x["right_ft"] for x in sections]) + margin_ft) * left)
-    ring = fr.lonlat(np.array(out_l + out_r[::-1]))
-    return [[round(float(x), 6), round(float(y), 6)] for x, y in ring]
-
-
-def _polygon(ring: list[list[float]]) -> dict:
-    """A valid (Multi)Polygon from the offset outline: the union of the strips between consecutive stations, so
-    loops where an offset is larger than a bend's radius fold into the area instead of crossing it."""
-    from shapely.geometry import Polygon, mapping
+def _corridor(lxy: np.ndarray, sta: np.ndarray, s0: float, sections: list[dict], fr: Frame,
+              margin_ft: float = EDGE_MARGIN_FT) -> dict:
+    """The corridor as one valid (Multi)Polygon: the area between each pair of consecutive sections (the convex
+    hull of their wetted widths plus the margin), from the dam (the first section's widths carried up), joined
+    with the channel itself. Sections cross the valley, so on meanders the corridor follows the valley rather
+    than swinging with each bend."""
+    import shapely
+    from shapely.geometry import LineString, MultiPoint, mapping
     from shapely.ops import unary_union
 
-    n = len(ring) // 2
-    left, right = ring[:n], ring[n:][::-1]
-    quads = []
-    for i in range(n - 1):
-        q = Polygon([left[i], left[i + 1], right[i + 1], right[i]])
-        quads.append(q if q.is_valid else q.buffer(0))
-    g = unary_union([q for q in quads if not q.is_empty]).buffer(0)
-    return json.loads(json.dumps(mapping(g)))
+    xy = lambda p: fr.xy([p])[0]  # noqa: E731
+    first = sections[0]
+    c, d = _point_at(lxy, sta, s0, VALLEY_HALF_FT)
+    left = np.array([-d[1], d[0]])
+    segs = [(c + (first["left_ft"] + margin_ft) * left, c - (first["right_ft"] + margin_ft) * left)]
+    for x in sections:
+        cl, cr = xy(x["left_edge"]), xy(x["right_edge"])
+        u = cl - cr
+        n = np.hypot(*u)
+        u = u / n if n > 0 else left
+        segs.append((cl + margin_ft * u, cr - margin_ft * u))
+    parts = [MultiPoint([a1, b1, a2, b2]).convex_hull for (a1, b1), (a2, b2) in zip(segs, segs[1:])]
+    s_end = s0 + sections[-1]["station_ft"]
+    ss = np.concatenate([[s0], sta[(sta > s0) & (sta < s_end)], [s_end]])
+    chan = np.column_stack([np.interp(ss, sta, lxy[:, 0]), np.interp(ss, sta, lxy[:, 1])])
+    parts.append(LineString(chan).buffer(margin_ft, cap_style="flat"))
+    g = unary_union(parts).buffer(0)
+    g = shapely.transform(g, lambda a: fr.lonlat(a))
+    return json.loads(json.dumps(mapping(shapely.set_precision(g, 1e-6))))
+
+
+def _exterior(poly: dict) -> list[list[float]]:
+    """The outer ring of the corridor (its largest part), for drawing."""
+    from shapely.geometry import shape
+
+    g = shape(poly)
+    g = max(getattr(g, "geoms", [g]), key=lambda p: p.area)
+    return [[round(float(x), 6), round(float(y), 6)] for x, y in g.exterior.coords]
 
 
 def corridor_polygon(flood: dict) -> dict:
@@ -444,17 +468,23 @@ class Corridor:
 
     def bbox_chunks(self, per: int = 2, pad_ft: float = 300.0, flood: Optional[dict] = None) -> list[tuple]:
         """Query boxes that together cover the corridor: about `per` quarter miles of it each."""
-        ring = (flood or {}).get("outline")
-        if ring:
-            n = len(ring) // 2
-            sides = [ring[:n], ring[n:][::-1]]
-            step = max(1, int(per * 0.25 * FT_PER_MI / 200.0))
-            groups = [[p for side in sides for p in side[k:k + step + 1]] for k in range(0, n, step)]
-        else:
-            secs = (flood or {}).get("sections", [])
-            groups = [[p for x in secs[k:k + per + 1] for p in (x["left_edge"], x["right_edge"])]
-                      for k in range(0, max(len(secs) - 1, 1), per)]
         px, py = pad_ft / self.fr.kx, pad_ft / self.fr.ky
+        if self.poly is not None:  # square tiles about `per` quarter miles on a side that touch the corridor
+            from shapely.geometry import box
+
+            tx, ty = per * 0.5 * FT_PER_MI / self.fr.kx, per * 0.5 * FT_PER_MI / self.fr.ky
+            x0, y0, x1, y1 = self.poly.bounds
+            out = []
+            for i in range(int(np.ceil((x1 - x0) / tx)) or 1):
+                for j in range(int(np.ceil((y1 - y0) / ty)) or 1):
+                    part = self.poly.intersection(box(x0 + i * tx, y0 + j * ty, x0 + (i + 1) * tx, y0 + (j + 1) * ty))
+                    if not part.is_empty:
+                        a, b, c, d = part.bounds
+                        out.append((a - px, b - py, c + px, d + py))
+            return out
+        secs = (flood or {}).get("sections", [])
+        groups = [[p for x in secs[k:k + per + 1] for p in (x["left_edge"], x["right_edge"])]
+                  for k in range(0, max(len(secs) - 1, 1), per)]
         return [(min(p[0] for p in g) - px, min(p[1] for p in g) - py, max(p[0] for p in g) + px, max(p[1] for p in g) + py)
                 for g in groups if g]
 
@@ -679,12 +709,16 @@ def _stream_words(text: str) -> set:
     return {t for t in re.findall(r"[A-Z]+", (text or "").upper()) if t not in _STREAM_WORDS and len(t) > 1}
 
 
-def over_mainstem(over: str, river: Optional[str]) -> Optional[bool]:
-    """True when the bridge crosses the mainstem, False when it crosses another stream, None when unsure."""
+def over_mainstem(over: str, river) -> Optional[bool]:
+    """True when the bridge crosses the mainstem, False when it crosses another stream, None when unsure. river
+    is the stream's name or every name the flow path carries (NID river and NHDPlus GNIS names along the reach:
+    below a confluence the flow path can take the other stream's name)."""
+    names = [river] if isinstance(river, str) or river is None else list(river)
+    names = [n for n in names if n]
     o = (over or "").upper()
-    if "TRIB" in o and "TRIB" not in (river or "").upper():
+    if "TRIB" in o and not any("TRIB" in n.upper() for n in names):
         return False  # a tributary of the river, not the river
-    rw, ow = _stream_words(river or ""), _stream_words(o)
+    rw, ow = set().union(*(_stream_words(n) for n in names)) if names else set(), _stream_words(o)
     if not rw or not ow:
         return None
     return bool(rw & ow)
@@ -696,7 +730,7 @@ def same_road(a: str, b: str) -> bool:
     return bool(na & nb) or bool(wa & wb)
 
 
-def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict], river: Optional[str] = None) -> list[dict]:
+def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict], river=None) -> list[dict]:
     """National Bridge Inventory bridges over the waterway: added to the matching road crossing, or listed on their
     own when they are on the flow path and TIGER has no crossing there."""
     out = []

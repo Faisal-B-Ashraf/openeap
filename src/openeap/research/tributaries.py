@@ -111,7 +111,8 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
     out.sort(key=lambda t: t["river_mile"])
     last = max(main, key=lambda p: float(p.get("totdasqkm") or 0.0))
     end_da = float(last.get("totdasqkm") or 0.0) * SQKM_TO_SQMI
-    return {"side_streams": out, "reach_end_area_sqmi": round(end_da, 2)}
+    names = sorted({(p.get("gnis_name") or "").strip() for p in main} - {""})
+    return {"side_streams": out, "reach_end_area_sqmi": round(end_da, 2), "mainstem_names": names}
 
 
 def basin_inputs(http: S.Http, comid: int, n_points: int = 120) -> dict[str, Any]:

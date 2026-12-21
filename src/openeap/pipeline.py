@@ -576,9 +576,7 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
     gets the HMR-51 depth for the combined area at its confluence (smaller than the dam's own, since PMP falls
     with area), read at the confluence. A frequency-based storm keeps the Atlas 14 point depth (no areal
     reduction: conservative up to the 100 sq mi limit)."""
-    from .hydrology import Hyetograph, runoff_hydrograph, scs_excess, scs_lag_hr, scs_unit_hydrograph
-    from .research import sources as S
-    from .research import tributaries as TR
+    from .side_inflows import coincident_inflows
 
     rec, ev, d = run.record, run.evidence(), run.project.dam
     facts = ev.get("downstream.side_streams") if ev is not None else []
@@ -592,58 +590,10 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
         rep.add("hydrology.side_streams", "hydrology", Status.PASS,
                 "No side streams join the mainstem in the reach searched below the dam (NHDPlus).")
         return
-    base = np.asarray(info["storm_increments_in"], float)
     ratio = float(info["flow_ratio"])
     pmf = req.kind == "pmf_fraction"
-    p_dam = None
-    if pmf:
-        try:
-            p_dam = pmp_maps.hmr51_24hr(d.latitude, d.longitude, d.drainage_area_sqmi).depth_in
-        except pmp_maps.OutsideHMR51:
-            p_dam = None
-
-    def storm_for(t: dict) -> tuple[Hyetograph, float, Optional[float], str]:
-        """The side stream's share of the design storm: (hyetograph, 24-hr depth, storm area, how)."""
-        total = float(info["rain_in"])
-        if not pmf:
-            return (Hyetograph(dt, base, info["storm"]), total, None,
-                    "the dam's Atlas 14 storm, point depth (no areal reduction)")
-        above = t.get("mainstem_area_above_sqmi") or d.drainage_area_sqmi
-        area = float(above) + float(t["drainage_area_sqmi"])
-        lon, lat = (t.get("mouth") or [d.longitude, d.latitude])[:2]
-        try:
-            p_here = pmp_maps.hmr51_24hr(float(lat), float(lon), area).depth_in
-        except pmp_maps.OutsideHMR51:
-            p_here = None
-        if p_dam is None or p_here is None:
-            return (Hyetograph(dt, base, info["storm"]), total, area,
-                    "the dam's PMP depth (HMR-51 does not cover the confluence)")
-        f = p_here / p_dam
-        return (Hyetograph(dt, base * f, f"PMP {total * f:.1f} in for {area:,.0f} sq mi at the confluence"),
-                total * f, area, f"HMR-51 at the confluence for {area:,.0f} sq mi (dam's watershed and this stream)")
-
-    want = {t["comid"] for t in TR.modeled(streams)}
-    rows, hydro, skipped = [], {}, []
-    for t in streams:
-        row = {k: t.get(k) for k in ("name", "comid", "river_mile", "drainage_area_sqmi", "receiving_river", "mean_flow_cfs",
-                                     "curve_number", "hydraulic_length_ft", "watershed_slope_pct")}
-        L, cn, slope = t.get("hydraulic_length_ft"), t.get("curve_number"), t.get("watershed_slope_pct")
-        if t["comid"] in want and L and cn and slope:
-            storm, depth, area, how = storm_for(t)
-            lag = scs_lag_hr(float(L), float(cn), float(slope))
-            uh = scs_unit_hydrograph(float(t["drainage_area_sqmi"]), lag, dt)
-            q = runoff_hydrograph(scs_excess(storm, float(cn)), uh) * ratio
-            a = float(t["drainage_area_sqmi"])
-            row.update(lag_hr=round(lag, 2), storm_in=round(depth, 1), storm_area_sqmi=round(area, 1) if area else None,
-                       storm_basis=how, peak_cfs=round(float(q.max())), time_to_peak_hr=round(float(q.argmax() * dt), 2),
-                       peak_cfs_per_sqmi=round(float(q.max()) / a), neh_length_ft=round(S.neh_flow_length_ft(a), -1))
-            hydro[f"{t['name']} (RM {t['river_mile']:g})"] = q
-        elif not (t.get("receiving_river") and t["drainage_area_sqmi"] > TR.MAX_STORM_SQMI):
-            why = ("under 0.1 sq mi" if t["drainage_area_sqmi"] < TR.MIN_SQMI else t.get("error") or
-                   ("over 100 sq mi" if t["drainage_area_sqmi"] > TR.MAX_STORM_SQMI else
-                    "not among the largest 12" if t["comid"] not in want else "basin data missing"))
-            skipped.append(f"{t['name']} at RM {t['river_mile']:g} ({t['drainage_area_sqmi']:g} sq mi, {why})")
-        rows.append(row)
+    rows, hydro, skipped = coincident_inflows(streams, d, info["storm_increments_in"], info["storm"], info["rain_in"],
+                                              ratio, pmf, dt)
     run.cache["side_streams"] = {"rows": rows, "hydrographs": hydro, "dt_hr": dt}
     path = run.outdir / "side_stream_inflows.csv"
     if hydro:
