@@ -1,5 +1,5 @@
 {
-  "created": "2026-12-21T18:31:31+00:00",
+  "created": "2026-12-21T20:19:35+00:00",
   "values": {
     "dam.name": {
       "value": "Lake Needwood Dam",
@@ -916,10 +916,40 @@
       "method": "geodesic area of the NHDPlus upstream basin at the dam reach (reach outlet, may slightly exceed the dam)",
       "reference": "https://api.water.usgs.gov/nldi/linked-data/comid/22337357/basin?f=json"
     },
+    "research.hydrology.hydraulic_length_ft.usgs": {
+      "value": 37070.0,
+      "units": "ft",
+      "method": "length of the NHDPlus upstream mainstem from the dam reach to its headwater end; the SCS hydraulic length runs on to the divide, so this is slightly short (shorter lag, higher peak)",
+      "reference": "https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/UM/flowlines?distance=1000"
+    },
+    "research.hydrology.watershed_slope_pct.usgs": {
+      "value": 7.7,
+      "units": "%",
+      "method": "mean land slope at 173 grid points in the NHDPlus basin (30 m differences)",
+      "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
+    },
+    "research.reservoir.water_surface_navd88_ft.usgs": {
+      "value": 324.5,
+      "units": "ft NAVD88",
+      "method": "flat lidar return upstream of the dam (the pool on the lidar date)",
+      "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
+    },
     "research.dam.crest_elev_navd88_ft.usgs": {
       "value": 365.6,
       "units": "ft NAVD88",
-      "method": "screening: highest point of the valley profile near the NID point; lowest bed within 600 ft downstream",
+      "method": "screening: highest point of the valley profile within 250 ft of the NID point",
+      "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
+    },
+    "research.dam.toe_surface_navd88_ft.usgs": {
+      "value": 302.7,
+      "units": "ft NAVD88",
+      "method": "lowest lidar return 50 to 600 ft downstream of the crest",
+      "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
+    },
+    "research.dam.crest_above_toe_ft.usgs": {
+      "value": 62.9,
+      "units": "ft",
+      "method": "lidar crest minus the lowest lidar return downstream",
       "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
     },
     "research.dam.crest_low_point_navd88_ft.usgs": {
@@ -928,10 +958,16 @@
       "method": "lowest point across the valley within the middle 80% of the NID crest length",
       "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
     },
-    "research.reservoir.water_surface_navd88_ft.usgs": {
-      "value": 324.5,
-      "units": "ft NAVD88",
-      "method": "flat lidar return upstream of the crest (pool on the lidar date)",
+    "research.project.datum_offset_ft.usgs": {
+      "value": 300.6,
+      "units": "ft",
+      "method": "lidar crest (365.6 ft NAVD88) minus the project top of dam (65 ft); the crest is dry and measurable, the streambed under water is not",
+      "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
+    },
+    "research.reservoir.water_surface_project_datum_ft.usgs": {
+      "value": 23.9,
+      "units": "ft",
+      "method": "lidar pool (NAVD88) moved to the project datum with the crest-based offset",
       "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples"
     }
   }

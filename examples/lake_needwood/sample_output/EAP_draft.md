@@ -230,15 +230,19 @@ Full inputs, intermediate values and references are in calc_record.json.
 | hydraulics.incremental_consequence | PASS | Largest incremental depth at a listed structure is 10.3 ft. |  |
 | hydraulics.fema_validation | WARN | FEMA has an effective 1% profile on this reach (121 lettered cross sections) but no 100-yr no-breach run was imported. Add scenario 'q100_no_breach' to validate | approve by Test Engineer, PE 2026-12-21 |
 | hydraulics.model_review | SIGNOFF | Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters. | approve by Test Engineer, PE 2026-12-21 |
-| research.provenance | PASS | All 29 facts have a source link and retrieval date. |  |
+| research.provenance | PASS | All 42 facts have a source link and retrieval date. |  |
 | research.drainage_area | PASS | Drainage area: project value 12.8 sq mi agrees with 12.8 (USACE National Inventory of Dams); 12.76 (USGS NLDI basin). |  |
 | research.height | PASS | Dam height: project value 65.0 ft agrees with 65.0 (USACE National Inventory of Dams). |  |
+| research.height_lower_bound | PASS | Lidar shows the crest 62.9 ft above the lowest surface downstream (ground or water at the toe (lidar does not see below water)). Lidar cannot see the streambed  |  |
+| research.normal_pool | WARN | Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest: project uses 11.5 ft, but 23.9 ft (USGS 3DEP  | approve by Test Engineer, PE 2026-12-21 |
 | research.crest_low_point | WARN | Lidar crest profile: lowest point 357.7 ft NAVD88 is 7.9 ft below the crest at the valley centerline (365.6 ft), +150 ft from the valley centerline (a spillway  | approve by Test Engineer, PE 2026-12-21 |
 | research.upstream_dams | PASS | No dams found upstream on the mainstem (USGS NLDI). |  |
 | research.downstream_dams | PASS | Dams on the downstream flow path (USGS NLDI): none |  |
 | research.fema_study | PASS | FEMA effective study 24031C, FIRM panel 24031C0332D effective 2006-09-29; 121 lettered cross sections with 1% water-surface elevations on the flow path. The hyd |  |
 | research.storage_survey | WARN | No stage-storage table and no reservoir survey found for a dam completed in 1965. Sediment may have reduced storage; consider a bathymetric survey or the latest | approve by Test Engineer, PE 2026-12-21 |
 | research.pmp_study | INFO | No state or site-specific PMP study recorded. OpenEAP reads HMR-51 at the dam (the hydrology gate shows the depth and figures); a state or site-specific study,  |  |
+| research.update.datum_offset_ft | SIGNOFF | Proposed project update: datum_offset_ft = 300.6. The lidar crest tied to the project top of dam gives the NAVD88 offset; needed to compare with FEMA. Approve,  | approve by Test Engineer, PE 2026-12-21 |
+| research.update.dam.normal_pool_elev_ft | SIGNOFF | Proposed project update: dam.normal_pool_elev_ft = 23.9. Pool on the lidar date (23.9 ft on the project datum, tied through the dam crest) differs from the norm | approve by Test Engineer, PE 2026-12-21 |
 
 ### Appendix C: Revision record
 
@@ -270,6 +274,12 @@ Full inputs, intermediate values and references are in calc_record.json.
 | dam.nid_max_discharge_cfs | 25652.0 cfs | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
 | dam.year_completed | 1965 | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
 | dam.hazard_class | High | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
+| dam.dam_type | earthen | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
+| nid.dam_type | Earth | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
+| nid.core | Earth | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
+| nid.foundation | Rock | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
+| nid.spillway_type | Uncontrolled | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
+| nid.purposes | Recreation; Flood Risk Reduction | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
 | nid.designerNames | URS Consultants (2007 repair);USDA NRCS;USDA SCS (1965 orig design) | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
 | nid.eapLastRevDate | 2024-04-30T12:00:00.000Z | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
 | nid.inspectionDate | 2024-06-20T12:00:00.000Z | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
@@ -283,10 +293,17 @@ Full inputs, intermediate values and references are in calc_record.json.
 | watershed.upstream_dams | 0 items | USGS NLDI / geoconnex reference dams | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/UM/ref_dams?distance | 2026-12-21 |
 | watershed.downstream_gages | 25 items | USGS NLDI / NWIS | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/nwissite?distance | 2026-12-21 |
 | dam.drainage_area_sqmi | 12.76 sq mi | USGS NLDI basin | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/basin?f=json | 2026-12-21 |
+| hydrology.hydraulic_length_ft | 37070.0 ft | USGS NLDI | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/UM/flowlines?distanc | 2026-12-21 |
+| hydrology.watershed_slope_pct | 7.7 % | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
+| dam.lidar_crest_check | resolved | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
+| reservoir.water_surface_navd88_ft | 324.5 ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
 | dam.crest_elev_navd88_ft | 365.6 ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
+| dam.toe_surface_navd88_ft | 302.7 ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
+| dam.crest_above_toe_ft | 62.9 ft | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
 | dam.crest_low_point_navd88_ft | 357.7 ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
 | dam.crest_profile | 36 items ft, ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| reservoir.water_surface_navd88_ft | 324.5 ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
+| project.datum_offset_ft | 300.6 ft | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
+| reservoir.water_surface_project_datum_ft | 23.9 ft | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
 | fema.effective_study | study_id: 24031C, firm_panel: 24031C0332D, panel_effective: 2006-09-29 | FEMA National Flood Hazard Layer | https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/3/query?geometry=-77.1 | 2026-12-21 |
 | fema.lettered_xs | 121 items ft | FEMA National Flood Hazard Layer (S_XS) | https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/14/query | 2026-12-21 |
 | downstream.fema_zones | 4 items | FEMA National Flood Hazard Layer (S_FLD_HAZ_AR) | https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28/query | 2026-12-21 |

@@ -638,7 +638,7 @@
         "id": "research.provenance",
         "stage": "research",
         "status": "PASS",
-        "message": "All 29 facts have a source link and retrieval date.",
+        "message": "All 42 facts have a source link and retrieval date.",
         "reference": "",
         "value": null,
         "expected": ""
@@ -659,6 +659,24 @@
         "message": "Dam height: project value 65.0 ft agrees with 65.0 (USACE National Inventory of Dams).",
         "reference": "",
         "value": null,
+        "expected": ""
+      },
+      {
+        "id": "research.height_lower_bound",
+        "stage": "research",
+        "status": "PASS",
+        "message": "Lidar shows the crest 62.9 ft above the lowest surface downstream (ground or water at the toe (lidar does not see below water)). Lidar cannot see the streambed under water or the foundation, so this is only a lower bound; it is consistent with the project's 65 ft height.",
+        "reference": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+        "value": null,
+        "expected": ""
+      },
+      {
+        "id": "research.normal_pool",
+        "stage": "research",
+        "status": "WARN",
+        "message": "Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest: project uses 11.5 ft, but 23.9 ft (USGS 3DEP lidar (bare earth), https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples). Tolerance 3 ft. Decide which value governs.",
+        "reference": "",
+        "value": "11.537806492874175:23.9",
         "expected": ""
       },
       {
@@ -713,6 +731,24 @@
         "message": "No state or site-specific PMP study recorded. OpenEAP reads HMR-51 at the dam (the hydrology gate shows the depth and figures); a state or site-specific study, where one exists, governs.",
         "reference": "",
         "value": null,
+        "expected": ""
+      },
+      {
+        "id": "research.update.datum_offset_ft",
+        "stage": "research",
+        "status": "SIGNOFF",
+        "message": "Proposed project update: datum_offset_ft = 300.6. The lidar crest tied to the project top of dam gives the NAVD88 offset; needed to compare with FEMA. Approve, then run `openeap apply-research`.",
+        "reference": "",
+        "value": 300.6,
+        "expected": ""
+      },
+      {
+        "id": "research.update.dam.normal_pool_elev_ft",
+        "stage": "research",
+        "status": "SIGNOFF",
+        "message": "Proposed project update: dam.normal_pool_elev_ft = 23.9. Pool on the lidar date (23.9 ft on the project datum, tied through the dam crest) differs from the normal pool implied by the storage curve (11.5 ft) by more than 3 ft; confirm the normal pool and the stage-storage curve (record drawings or a bathymetric survey). Approve, then run `openeap apply-research`.",
+        "reference": "",
+        "value": 23.9,
         "expected": ""
       }
     ]

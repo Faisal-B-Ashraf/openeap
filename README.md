@@ -95,7 +95,7 @@ Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in
 | Sunny-day breach at normal pool | avg width 80 ft, tf 0.24 hr, peak 8,305 cfs | WARN: width/height 1.23 below the typical 2 to 4; methods disagree 5.6x on time |
 | Hydraulics | synthetic | WARN: synthetic data, cannot be used for an EAP |
 
-**Live research on the real dam** (`openeap research`, official sources only, no API key, December 2026; the log is in [`examples/lake_needwood/research/facts.json`](examples/lake_needwood/research/facts.json), 33 cited facts):
+**Live research on the real dam** (`openeap research`, official sources only, no API key, December 2026; the log is in [`examples/lake_needwood/research/facts.json`](examples/lake_needwood/research/facts.json), 42 cited facts):
 
 | Finding | Source | Gate |
 |---|---|---|
