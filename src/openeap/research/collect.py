@@ -87,6 +87,8 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     http = http or S.Http()
     d = project.dam
     lon, lat = d.longitude, d.latitude
+    before = list(ev.facts)  # held so that their ids are not reused by new facts
+    earlier = {id(f) for f in before}
 
     def step(name, fn):
         try:
@@ -191,7 +193,8 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
             ext = (f" plus {fx['extension_ft']:,.0f} ft from the channel head on to the basin divide (the lag equation's "
                    "flow length runs from the divide; NEH 630 Ch. 15)") if fx["extension_ft"] else (
                    "; the SCS hydraulic length runs on to the divide, so this is short (shorter lag, higher peak)")
-            ev.add(key="hydrology.hydraulic_length_ft", value=L, units="ft", source="USGS NLDI",
+            ev.add(key="hydrology.hydraulic_length_ft", value=L, units="ft",
+                   source="USGS NLDI upstream mainstem" + (" and basin (extension to the divide)" if fx["extension_ft"] else ""),
                    url=f"{S.NLDI}/comid/{comid}/navigation/UM/flowlines?distance=1000", origin="derived",
                    method=f"NHDPlus upstream mainstem from the dam reach to its channel head ({fx['channel_ft']:,.0f} ft){ext}")
         geom = state.get("basin")
@@ -378,6 +381,10 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                method=f"total drainage area of the last mainstem flowline within {reach_mi:g} mi")
 
     step("Side streams below the dam (NHDPlus)", side_streams)
+    # a fact this run wrote again replaces the earlier run's, even if its source or URL changed since; facts from
+    # steps that failed this time, and the web agent's and the engineer's facts, stay
+    fresh = {(f.key, f.origin) for f in ev.facts if id(f) not in earlier and f.origin in ("official_api", "derived")}
+    ev.facts = [f for f in ev.facts if id(f) not in earlier or (f.key, f.origin) not in fresh]
     ev.collector = COLLECTOR_VERSION
     ev.note("official-source collection finished")
     return ev

@@ -218,6 +218,18 @@ def test_collect_records_cited_facts(researched):
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
 
 
+def test_rerun_replaces_the_collectors_facts_even_when_their_source_changed(researched):
+    run, ev = researched
+    old = ev.get("downstream.side_streams")[0]
+    old.source, old.url = "USGS NHDPlus V2 (WaterData GeoServer, NLDI)", "https://api.water.usgs.gov/geoserver/wmadata/ows"
+    ev.add(key="dam.owner", value="County", source="county web page", url="https://example.org/dam", origin="web")
+    collect(run.project, ev, FakeHttp(), printer=lambda s: None)
+    side = ev.get("downstream.side_streams")
+    assert len(side) == 1 and "Geospatial Fabric" in side[0].source  # the stale fact is gone
+    assert ev.first("dam.owner") == "County"  # the web agent's facts stay
+    assert len(ev.get("hydrology.hydraulic_length_ft")) == 1
+
+
 def test_flow_length_runs_on_from_the_channel_head_to_the_divide():
     """Two NHDPlus flowlines digitized downstream in a 1 x 1 mile basin; the channel head is 0.2 mi below the divide."""
     deg = 5280 * 0.3048 / 111_320  # one mile of latitude
