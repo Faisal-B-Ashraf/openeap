@@ -1,0 +1,3263 @@
+{
+  "facts": [
+    {
+      "key": "dam.height_ft",
+      "value": 65.0,
+      "units": "ft",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.crest_length_ft",
+      "value": 426.0,
+      "units": "ft",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.max_storage_acft",
+      "value": 7023.0,
+      "units": "ac-ft",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.normal_storage_acft",
+      "value": 600.0,
+      "units": "ac-ft",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.surface_area_acres",
+      "value": 74.0,
+      "units": "acres",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.drainage_area_sqmi",
+      "value": 12.8,
+      "units": "sq mi",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.nid_max_discharge_cfs",
+      "value": 25652.0,
+      "units": "cfs",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.year_completed",
+      "value": 1965,
+      "units": "",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.hazard_class",
+      "value": "High",
+      "units": "",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "nid.designerNames",
+      "value": "URS Consultants (2007 repair);USDA NRCS;USDA SCS (1965 orig design)",
+      "units": "",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "nid.eapLastRevDate",
+      "value": "2024-04-30T12:00:00.000Z",
+      "units": "",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "nid.inspectionDate",
+      "value": "2024-06-20T12:00:00.000Z",
+      "units": "",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "nid.conditionAssessDetail",
+      "value": "FAIR",
+      "units": "",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "nid.stateRegulatoryAgency",
+      "value": "Maryland Dam Safety",
+      "units": "",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "nid.spillwayWidth",
+      "value": 180,
+      "units": "",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "nid.dataUpdated",
+      "value": "2026-10-06T19:30:46.000Z",
+      "units": "",
+      "source": "USACE National Inventory of Dams",
+      "url": "https://nid.sec.usace.army.mil/api/dams/MD00046/inventory",
+      "retrieved": "2026-12-21T15:25:13+00:00",
+      "origin": "official_api",
+      "method": "NID inventory field",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "watershed.nhdplus_comid",
+      "value": 22337357,
+      "units": "",
+      "source": "USGS NLDI",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/position?f=json&coords=POINT%28-77.1295+39.114%29",
+      "retrieved": "2026-12-21T15:25:14+00:00",
+      "origin": "official_api",
+      "method": "NHDPlus reach at dam point",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "watershed.downstream_flowline",
+      "value": [
+        [
+          -77.129515,
+          39.114308
+        ],
+        [
+          -77.129721,
+          39.113667
+        ],
+        [
+          -77.130044,
+          39.112546
+        ],
+        [
+          -77.129897,
+          39.11186
+        ],
+        [
+          -77.129133,
+          39.111379
+        ],
+        [
+          -77.128693,
+          39.110853
+        ],
+        [
+          -77.128634,
+          39.110396
+        ],
+        [
+          -77.128516,
+          39.11035
+        ],
+        [
+          -77.12834,
+          39.110007
+        ],
+        [
+          -77.127371,
+          39.108543
+        ],
+        [
+          -77.12649,
+          39.10765
+        ],
+        [
+          -77.125462,
+          39.106918
+        ],
+        [
+          -77.12511,
+          39.106506
+        ],
+        [
+          -77.125051,
+          39.106232
+        ],
+        [
+          -77.124963,
+          39.106163
+        ],
+        [
+          -77.124963,
+          39.105729
+        ],
+        [
+          -77.12508,
+          39.105637
+        ],
+        [
+          -77.125051,
+          39.105385
+        ],
+        [
+          -77.125403,
+          39.104539
+        ],
+        [
+          -77.12552,
+          39.103464
+        ],
+        [
+          -77.125315,
+          39.10264
+        ],
+        [
+          -77.124698,
+          39.101908
+        ],
+        [
+          -77.124404,
+          39.101519
+        ],
+        [
+          -77.123876,
+          39.101336
+        ],
+        [
+          -77.123024,
+          39.101359
+        ],
+        [
+          -77.121498,
+          39.101885
+        ],
+        [
+          -77.120705,
+          39.101931
+        ],
+        [
+          -77.119912,
+          39.10161
+        ],
+        [
+          -77.118444,
+          39.100375
+        ],
+        [
+          -77.118268,
+          39.099826
+        ],
+        [
+          -77.118238,
+          39.098888
+        ],
+        [
+          -77.118767,
+          39.096142
+        ],
+        [
+          -77.118826,
+          39.096051
+        ],
+        [
+          -77.118972,
+          39.095319
+        ],
+        [
+          -77.11862,
+          39.094701
+        ],
+        [
+          -77.117798,
+          39.094198
+        ],
+        [
+          -77.117299,
+          39.09374
+        ],
+        [
+          -77.116594,
+          39.092756
+        ],
+        [
+          -77.116653,
+          39.092665
+        ],
+        [
+          -77.116095,
+          39.091955
+        ],
+        [
+          -77.115831,
+          39.091177
+        ],
+        [
+          -77.115714,
+          39.090926
+        ],
+        [
+          -77.115743,
+          39.090697
+        ],
+        [
+          -77.115596,
+          39.090674
+        ],
+        [
+          -77.115303,
+          39.090285
+        ],
+        [
+          -77.11495,
+          39.089919
+        ],
+        [
+          -77.114246,
+          39.089667
+        ],
+        [
+          -77.113835,
+          39.089233
+        ],
+        [
+          -77.113864,
+          39.087997
+        ],
+        [
+          -77.113747,
+          39.0877
+        ],
+        [
+          -77.113248,
+          39.087174
+        ],
+        [
+          -77.113189,
+          39.086853
+        ],
+        [
+          -77.113512,
+          39.086098
+        ],
+        [
+          -77.113424,
+          39.085549
+        ],
+        [
+          -77.113101,
+          39.085091
+        ],
+        [
+          -77.11272,
+          39.084977
+        ],
+        [
+          -77.111369,
+          39.084817
+        ],
+        [
+          -77.110929,
+          39.084611
+        ],
+        [
+          -77.10999,
+          39.083902
+        ],
+        [
+          -77.109285,
+          39.083581
+        ],
+        [
+          -77.108728,
+          39.083169
+        ],
+        [
+          -77.108434,
+          39.082689
+        ],
+        [
+          -77.107847,
+          39.08095
+        ],
+        [
+          -77.107759,
+          39.080881
+        ],
+        [
+          -77.107583,
+          39.079966
+        ],
+        [
+          -77.107495,
+          39.079943
+        ],
+        [
+          -77.107437,
+          39.079394
+        ],
+        [
+          -77.106997,
+          39.07777
+        ],
+        [
+          -77.106909,
+          39.077724
+        ],
+        [
+          -77.106967,
+          39.077449
+        ],
+        [
+          -77.106498,
+          39.07642
+        ],
+        [
+          -77.10641,
+          39.076374
+        ],
+        [
+          -77.105911,
+          39.075001
+        ],
+        [
+          -77.105794,
+          39.073651
+        ],
+        [
+          -77.105882,
+          39.073262
+        ],
+        [
+          -77.106058,
+          39.072873
+        ],
+        [
+          -77.106587,
+          39.072507
+        ],
+        [
+          -77.107086,
+          39.072416
+        ],
+        [
+          -77.107262,
+          39.072484
+        ],
+        [
+          -77.108113,
+          39.073446
+        ],
+        [
+          -77.10867,
+          39.073674
+        ],
+        [
+          -77.108993,
+          39.073514
+        ],
+        [
+          -77.10914,
+          39.073285
+        ],
+        [
+          -77.109111,
+          39.072324
+        ],
+        [
+          -77.109023,
+          39.072141
+        ],
+        [
+          -77.109082,
+          39.071478
+        ],
+        [
+          -77.108701,
+          39.06951
+        ],
+        [
+          -77.108466,
+          39.069213
+        ],
+        [
+          -77.108143,
+          39.069053
+        ],
+        [
+          -77.107791,
+          39.069053
+        ],
+        [
+          -77.106441,
+          39.069258
+        ],
+        [
+          -77.106206,
+          39.069098
+        ],
+        [
+          -77.106147,
+          39.068869
+        ],
+        [
+          -77.10647,
+          39.06832
+        ],
+        [
+          -77.106382,
+          39.067863
+        ],
+        [
+          -77.105942,
+          39.067314
+        ],
+        [
+          -77.105267,
+          39.066856
+        ],
+        [
+          -77.1038,
+          39.065391
+        ],
+        [
+          -77.103184,
+          39.065002
+        ],
+        [
+          -77.10245,
+          39.064796
+        ],
+        [
+          -77.102039,
+          39.064774
+        ],
+        [
+          -77.101687,
+          39.064819
+        ],
+        [
+          -77.100719,
+          39.065368
+        ],
+        [
+          -77.100308,
+          39.065345
+        ],
+        [
+          -77.099868,
+          39.065162
+        ],
+        [
+          -77.099486,
+          39.064773
+        ],
+        [
+          -77.099193,
+          39.063286
+        ],
+        [
+          -77.098577,
+          39.062553
+        ],
+        [
+          -77.096817,
+          39.061043
+        ],
+        [
+          -77.093032,
+          39.058342
+        ],
+        [
+          -77.092827,
+          39.058022
+        ],
+        [
+          -77.093091,
+          39.057633
+        ],
+        [
+          -77.093209,
+          39.05729
+        ],
+        [
+          -77.09315,
+          39.057061
+        ],
+        [
+          -77.092857,
+          39.056809
+        ],
+        [
+          -77.092534,
+          39.056237
+        ],
+        [
+          -77.0923,
+          39.05562
+        ],
+        [
+          -77.091214,
+          39.054681
+        ],
+        [
+          -77.091009,
+          39.053835
+        ],
+        [
+          -77.091127,
+          39.053606
+        ],
+        [
+          -77.090893,
+          39.052485
+        ],
+        [
+          -77.090717,
+          39.052164
+        ],
+        [
+          -77.090687,
+          39.051981
+        ],
+        [
+          -77.090131,
+          39.050517
+        ],
+        [
+          -77.090043,
+          39.049167
+        ],
+        [
+          -77.090631,
+          39.048092
+        ],
+        [
+          -77.090748,
+          39.047451
+        ],
+        [
+          -77.090631,
+          39.046971
+        ],
+        [
+          -77.090309,
+          39.045964
+        ],
+        [
+          -77.090221,
+          39.045918
+        ],
+        [
+          -77.089722,
+          39.044728
+        ],
+        [
+          -77.089605,
+          39.043882
+        ],
+        [
+          -77.089576,
+          39.04315
+        ],
+        [
+          -77.089372,
+          39.041937
+        ],
+        [
+          -77.089284,
+          39.041891
+        ],
+        [
+          -77.089284,
+          39.041754
+        ],
+        [
+          -77.089196,
+          39.041708
+        ],
+        [
+          -77.08902,
+          39.040793
+        ],
+        [
+          -77.088639,
+          39.039809
+        ],
+        [
+          -77.088405,
+          39.03942
+        ],
+        [
+          -77.087848,
+          39.038573
+        ],
+        [
+          -77.086704,
+          39.037452
+        ],
+        [
+          -77.086206,
+          39.036857
+        ],
+        [
+          -77.085942,
+          39.036239
+        ],
+        [
+          -77.084916,
+          39.035255
+        ],
+        [
+          -77.084564,
+          39.034614
+        ],
+        [
+          -77.084623,
+          39.033859
+        ],
+        [
+          -77.084799,
+          39.033356
+        ],
+        [
+          -77.085328,
+          39.032646
+        ],
+        [
+          -77.085973,
+          39.032281
+        ],
+        [
+          -77.08703,
+          39.031434
+        ],
+        [
+          -77.087646,
+          39.030496
+        ],
+        [
+          -77.087764,
+          39.030108
+        ],
+        [
+          -77.087735,
+          39.029421
+        ],
+        [
+          -77.08797,
+          39.028735
+        ],
+        [
+          -77.088703,
+          39.028163
+        ],
+        [
+          -77.090933,
+          39.027249
+        ],
+        [
+          -77.091608,
+          39.026814
+        ],
+        [
+          -77.091872,
+          39.026494
+        ],
+        [
+          -77.093427,
+          39.025327
+        ],
+        [
+          -77.094073,
+          39.025076
+        ],
+        [
+          -77.094601,
+          39.024939
+        ],
+        [
+          -77.095392,
+          39.024962
+        ],
+        [
+          -77.095803,
+          39.025122
+        ],
+        [
+          -77.096918,
+          39.025305
+        ],
+        [
+          -77.097563,
+          39.025237
+        ],
+        [
+          -77.098238,
+          39.024962
+        ],
+        [
+          -77.098736,
+          39.024505
+        ],
+        [
+          -77.099822,
+          39.023132
+        ],
+        [
+          -77.100526,
+          39.0224
+        ],
+        [
+          -77.10079,
+          39.021989
+        ],
+        [
+          -77.100732,
+          39.0216
+        ],
+        [
+          -77.100527,
+          39.021119
+        ],
+        [
+          -77.099031,
+          39.019632
+        ],
+        [
+          -77.098005,
+          39.01803
+        ],
+        [
+          -77.097419,
+          39.017137
+        ],
+        [
+          -77.096481,
+          39.016451
+        ],
+        [
+          -77.095895,
+          39.016108
+        ],
+        [
+          -77.094897,
+          39.016016
+        ],
+        [
+          -77.094487,
+          39.015833
+        ],
+        [
+          -77.093666,
+          39.015054
+        ],
+        [
+          -77.092962,
+          39.014848
+        ],
+        [
+          -77.092523,
+          39.014528
+        ],
+        [
+          -77.092493,
+          39.01423
+        ],
+        [
+          -77.092611,
+          39.013842
+        ],
+        [
+          -77.092846,
+          39.013155
+        ],
+        [
+          -77.092641,
+          39.012789
+        ],
+        [
+          -77.092054,
+          39.012217
+        ],
+        [
+          -77.091585,
+          39.011897
+        ],
+        [
+          -77.089533,
+          39.011118
+        ],
+        [
+          -77.088096,
+          39.0105
+        ],
+        [
+          -77.087715,
+          39.010225
+        ],
+        [
+          -77.086777,
+          39.009195
+        ],
+        [
+          -77.085018,
+          39.007936
+        ],
+        [
+          -77.084227,
+          39.00757
+        ],
+        [
+          -77.083816,
+          39.007547
+        ],
+        [
+          -77.083406,
+          39.007982
+        ],
+        [
+          -77.083083,
+          39.008164
+        ],
+        [
+          -77.082672,
+          39.008118
+        ],
+        [
+          -77.082116,
+          39.007432
+        ],
+        [
+          -77.081324,
+          39.006882
+        ],
+        [
+          -77.08106,
+          39.006608
+        ],
+        [
+          -77.080562,
+          39.00647
+        ],
+        [
+          -77.079799,
+          39.006585
+        ],
+        [
+          -77.078773,
+          39.007225
+        ],
+        [
+          -77.078479,
+          39.007705
+        ],
+        [
+          -77.078156,
+          39.008025
+        ],
+        [
+          -77.077628,
+          39.008368
+        ],
+        [
+          -77.077042,
+          39.008574
+        ],
+        [
+          -77.075751,
+          39.008619
+        ],
+        [
+          -77.074989,
+          39.008504
+        ],
+        [
+          -77.073171,
+          39.007977
+        ],
+        [
+          -77.07191,
+          39.007565
+        ],
+        [
+          -77.069916,
+          39.007313
+        ],
+        [
+          -77.068097,
+          39.007609
+        ],
+        [
+          -77.067686,
+          39.008044
+        ],
+        [
+          -77.066513,
+          39.009736
+        ],
+        [
+          -77.065486,
+          39.010834
+        ],
+        [
+          -77.064752,
+          39.011291
+        ],
+        [
+          -77.064195,
+          39.011382
+        ],
+        [
+          -77.063521,
+          39.010993
+        ],
+        [
+          -77.06273,
+          39.010261
+        ],
+        [
+          -77.062378,
+          39.00978
+        ],
+        [
+          -77.062173,
+          39.009048
+        ],
+        [
+          -77.062056,
+          39.007377
+        ],
+        [
+          -77.06188,
+          39.006828
+        ],
+        [
+          -77.061645,
+          39.006462
+        ],
+        [
+          -77.060092,
+          39.005157
+        ],
+        [
+          -77.059183,
+          39.004081
+        ],
+        [
+          -77.05892,
+          39.003692
+        ],
+        [
+          -77.058803,
+          39.00296
+        ],
+        [
+          -77.058862,
+          39.002662
+        ],
+        [
+          -77.059185,
+          39.002159
+        ],
+        [
+          -77.060006,
+          39.001542
+        ],
+        [
+          -77.061179,
+          39.000925
+        ],
+        [
+          -77.061825,
+          39.000422
+        ],
+        [
+          -77.062001,
+          39.000126
+        ],
+        [
+          -77.062764,
+          38.998971
+        ],
+        [
+          -77.062822,
+          38.998239
+        ],
+        [
+          -77.062705,
+          38.997461
+        ],
+        [
+          -77.062645,
+          38.996111
+        ],
+        [
+          -77.062528,
+          38.995837
+        ],
+        [
+          -77.062528,
+          38.995471
+        ],
+        [
+          -77.062704,
+          38.995082
+        ],
+        [
+          -77.063056,
+          38.994853
+        ],
+        [
+          -77.063115,
+          38.994373
+        ],
+        [
+          -77.062353,
+          38.993526
+        ],
+        [
+          -77.061709,
+          38.992107
+        ],
+        [
+          -77.061621,
+          38.991626
+        ],
+        [
+          -77.061827,
+          38.991283
+        ],
+        [
+          -77.062443,
+          38.990963
+        ],
+        [
+          -77.062472,
+          38.990826
+        ],
+        [
+          -77.062296,
+          38.99062
+        ],
+        [
+          -77.062297,
+          38.990277
+        ],
+        [
+          -77.062532,
+          38.989773
+        ],
+        [
+          -77.062708,
+          38.989179
+        ],
+        [
+          -77.06265,
+          38.987646
+        ],
+        [
+          -77.061801,
+          38.986204
+        ],
+        [
+          -77.061479,
+          38.986044
+        ],
+        [
+          -77.06101,
+          38.98602
+        ],
+        [
+          -77.060687,
+          38.986089
+        ],
+        [
+          -77.060101,
+          38.986615
+        ],
+        [
+          -77.059573,
+          38.986775
+        ],
+        [
+          -77.058899,
+          38.986958
+        ],
+        [
+          -77.058605,
+          38.986866
+        ],
+        [
+          -77.058195,
+          38.986385
+        ],
+        [
+          -77.05799,
+          38.986271
+        ],
+        [
+          -77.057521,
+          38.986293
+        ],
+        [
+          -77.056788,
+          38.98659
+        ],
+        [
+          -77.055644,
+          38.987231
+        ],
+        [
+          -77.054647,
+          38.987665
+        ],
+        [
+          -77.053885,
+          38.987802
+        ],
+        [
+          -77.053328,
+          38.987527
+        ],
+        [
+          -77.052068,
+          38.986519
+        ],
+        [
+          -77.051277,
+          38.98629
+        ],
+        [
+          -77.05028,
+          38.986221
+        ],
+        [
+          -77.049343,
+          38.985694
+        ],
+        [
+          -77.048112,
+          38.985442
+        ],
+        [
+          -77.047145,
+          38.984869
+        ],
+        [
+          -77.045709,
+          38.984228
+        ],
+        [
+          -77.044771,
+          38.984044
+        ],
+        [
+          -77.04269,
+          38.98402
+        ],
+        [
+          -77.042279,
+          38.983951
+        ],
+        [
+          -77.041606,
+          38.983379
+        ],
+        [
+          -77.040287,
+          38.982646
+        ],
+        [
+          -77.040229,
+          38.981891
+        ],
+        [
+          -77.040406,
+          38.98125
+        ],
+        [
+          -77.040641,
+          38.980976
+        ],
+        [
+          -77.041286,
+          38.980587
+        ],
+        [
+          -77.041902,
+          38.980107
+        ],
+        [
+          -77.042401,
+          38.980016
+        ],
+        [
+          -77.043367,
+          38.980405
+        ],
+        [
+          -77.043836,
+          38.980429
+        ],
+        [
+          -77.044159,
+          38.98036
+        ],
+        [
+          -77.044452,
+          38.980086
+        ],
+        [
+          -77.044511,
+          38.97972
+        ],
+        [
+          -77.044307,
+          38.979193
+        ],
+        [
+          -77.044219,
+          38.979193
+        ],
+        [
+          -77.044248,
+          38.978919
+        ],
+        [
+          -77.043663,
+          38.978415
+        ],
+        [
+          -77.042637,
+          38.978048
+        ],
+        [
+          -77.04129,
+          38.977064
+        ],
+        [
+          -77.04044,
+          38.976651
+        ],
+        [
+          -77.040206,
+          38.976468
+        ],
+        [
+          -77.040001,
+          38.976033
+        ],
+        [
+          -77.039973,
+          38.975164
+        ],
+        [
+          -77.03971,
+          38.974248
+        ],
+        [
+          -77.039652,
+          38.973699
+        ],
+        [
+          -77.039975,
+          38.972967
+        ],
+        [
+          -77.040269,
+          38.971846
+        ],
+        [
+          -77.040416,
+          38.971435
+        ],
+        [
+          -77.040944,
+          38.971115
+        ],
+        [
+          -77.04156,
+          38.970978
+        ],
+        [
+          -77.043904,
+          38.970933
+        ],
+        [
+          -77.04411,
+          38.970773
+        ],
+        [
+          -77.044873,
+          38.970042
+        ],
+        [
+          -77.045284,
+          38.968806
+        ],
+        [
+          -77.046193,
+          38.968029
+        ],
+        [
+          -77.046692,
+          38.967251
+        ],
+        [
+          -77.046957,
+          38.966817
+        ],
+        [
+          -77.047104,
+          38.966108
+        ],
+        [
+          -77.04772,
+          38.965055
+        ],
+        [
+          -77.047662,
+          38.964506
+        ],
+        [
+          -77.047487,
+          38.964232
+        ],
+        [
+          -77.047077,
+          38.963705
+        ],
+        [
+          -77.045788,
+          38.962675
+        ],
+        [
+          -77.043797,
+          38.961461
+        ],
+        [
+          -77.04368,
+          38.961301
+        ],
+        [
+          -77.042245,
+          38.96027
+        ],
+        [
+          -77.040897,
+          38.959537
+        ],
+        [
+          -77.040956,
+          38.959148
+        ],
+        [
+          -77.041133,
+          38.958759
+        ],
+        [
+          -77.042218,
+          38.957891
+        ],
+        [
+          -77.042423,
+          38.957502
+        ],
+        [
+          -77.04263,
+          38.956061
+        ],
+        [
+          -77.042338,
+          38.954779
+        ],
+        [
+          -77.042514,
+          38.954436
+        ],
+        [
+          -77.04445,
+          38.952584
+        ],
+        [
+          -77.044744,
+          38.952241
+        ],
+        [
+          -77.044832,
+          38.951554
+        ],
+        [
+          -77.045038,
+          38.95112
+        ],
+        [
+          -77.045419,
+          38.950823
+        ],
+        [
+          -77.046592,
+          38.95016
+        ],
+        [
+          -77.04709,
+          38.949657
+        ],
+        [
+          -77.047208,
+          38.949451
+        ],
+        [
+          -77.047267,
+          38.948353
+        ],
+        [
+          -77.046916,
+          38.948078
+        ],
+        [
+          -77.046184,
+          38.947734
+        ],
+        [
+          -77.045686,
+          38.947665
+        ],
+        [
+          -77.045011,
+          38.948191
+        ],
+        [
+          -77.044455,
+          38.948259
+        ],
+        [
+          -77.044162,
+          38.948145
+        ],
+        [
+          -77.044133,
+          38.947962
+        ],
+        [
+          -77.044426,
+          38.947298
+        ],
+        [
+          -77.045834,
+          38.945446
+        ],
+        [
+          -77.046274,
+          38.945263
+        ],
+        [
+          -77.047856,
+          38.945218
+        ],
+        [
+          -77.048267,
+          38.944647
+        ],
+        [
+          -77.049147,
+          38.944098
+        ],
+        [
+          -77.049498,
+          38.943984
+        ]
+      ],
+      "units": "",
+      "source": "USGS NLDI",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/flowlines?distance=24",
+      "retrieved": "2026-12-21T15:25:14+00:00",
+      "origin": "official_api",
+      "method": "NHDPlus downstream mainstem, 15 mi",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "watershed.downstream_dams",
+      "value": [],
+      "units": "",
+      "source": "USGS NLDI / geoconnex reference dams",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/ref_dams?distance=24",
+      "retrieved": "2026-12-21T15:25:15+00:00",
+      "origin": "official_api",
+      "method": "dams on the downstream mainstem within 24 km",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "watershed.upstream_dams",
+      "value": [],
+      "units": "",
+      "source": "USGS NLDI / geoconnex reference dams",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/UM/ref_dams?distance=80",
+      "retrieved": "2026-12-21T15:25:15+00:00",
+      "origin": "official_api",
+      "method": "dams on the upstream mainstem within 80 km",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "watershed.downstream_gages",
+      "value": [
+        {
+          "id": "USGS-01647970",
+          "name": "ROCK CREEK NEAR BEACH DRIVE AT KENSINGTON, MD",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01647970"
+        },
+        {
+          "id": "USGS-01648010",
+          "name": "Rock Creek at Joyce Rd Washington, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01648010"
+        },
+        {
+          "id": "USGS-01647994",
+          "name": "ROCK CREEK AT MD/DC BOUNDRY AT WASHINGTON DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01647994"
+        },
+        {
+          "id": "USGS-01648005",
+          "name": "PINEHURST BRANCH AT BEACH DRIVE, WASHINGTON, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01648005"
+        },
+        {
+          "id": "USGS-0164800550",
+          "name": "Rock Creek trib near Bingham Dr at Washington DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-0164800550"
+        },
+        {
+          "id": "USGS-01648006",
+          "name": "ROCK CREEK TRIBUTARY AT GOLF COURSE WASHINGTON, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01648006"
+        },
+        {
+          "id": "USGS-01648011",
+          "name": "Luzon Branch above Rock Creek at Washington DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01648011"
+        },
+        {
+          "id": "USGS-385730077023001",
+          "name": "MAINTENANCE POND, WASHINGTON, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385730077023001"
+        },
+        {
+          "id": "USGS-385755077023001",
+          "name": "FAIRWAY18, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385755077023001"
+        },
+        {
+          "id": "USGS-385759077024301",
+          "name": "GOLF COURSE I, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385759077024301"
+        },
+        {
+          "id": "USGS-385817077021301",
+          "name": "WHITTIER, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385817077021301"
+        },
+        {
+          "id": "USGS-385841077023501",
+          "name": "RILEY SPRINGS, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385841077023501"
+        },
+        {
+          "id": "USGS-385906077025801",
+          "name": "WEIR POND A, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385906077025801"
+        },
+        {
+          "id": "USGS-385907077024901",
+          "name": "PARKSIDE, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385907077024901"
+        },
+        {
+          "id": "USGS-01648000",
+          "name": "ROCK CREEK AT SHERRILL DRIVE WASHINGTON, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01648000"
+        },
+        {
+          "id": "USGS-0164799789",
+          "name": "FENWICK BRANCH ABOVE ROCK CREEK AT WASHINGTON DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-0164799789"
+        },
+        {
+          "id": "USGS-0164799790",
+          "name": "STORM SEWER FL TO ROCK CR BL FENWICK BR WASH DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-0164799790"
+        },
+        {
+          "id": "USGS-01647998",
+          "name": "ROCK CREEK BELOW WEST BEACH DRIVE WASHINGTON, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01647998"
+        },
+        {
+          "id": "USGS-01648001",
+          "name": "Whittier Run above Rock Creek at Washington DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01648001"
+        },
+        {
+          "id": "USGS-385725077023801",
+          "name": "PICNIC 21, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385725077023801"
+        },
+        {
+          "id": "USGS-385846077021601",
+          "name": "16TH STREET, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385846077021601"
+        },
+        {
+          "id": "USGS-385901077030101",
+          "name": "DEERPRINT RUN, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385901077030101"
+        },
+        {
+          "id": "USGS-385903077024101",
+          "name": "WEST BEECH, DC",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-385903077024101"
+        },
+        {
+          "id": "USGS-01647975",
+          "name": "ROCK CREEK AT BEACH DRIVE NEAR KENSINGTON, MD",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01647975"
+        },
+        {
+          "id": "USGS-01647976",
+          "name": "ROCK CREEK AT CEDAR LANE NEAR KENSINGTON, MD",
+          "uri": "https://waterdata.usgs.gov/monitoring-location/USGS-01647976"
+        }
+      ],
+      "units": "",
+      "source": "USGS NLDI / NWIS",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/nwissite?distance=24",
+      "retrieved": "2026-12-21T15:25:16+00:00",
+      "origin": "official_api",
+      "method": "USGS streamgages downstream (calibration / validation)",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.drainage_area_sqmi",
+      "value": 12.76,
+      "units": "sq mi",
+      "source": "USGS NLDI basin",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/22337357/basin?f=json",
+      "retrieved": "2026-12-21T15:25:17+00:00",
+      "origin": "derived",
+      "method": "geodesic area of the NHDPlus upstream basin at the dam reach (reach outlet, may slightly exceed the dam)",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.crest_elev_navd88_ft",
+      "value": 365.6,
+      "units": "ft NAVD88",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-21T15:25:18+00:00",
+      "origin": "derived",
+      "method": "screening: highest point of the valley profile near the NID point; lowest bed within 600 ft downstream",
+      "quote": "",
+      "note": "at 39.11407, -77.12948"
+    },
+    {
+      "key": "dam.streambed_navd88_ft",
+      "value": 302.7,
+      "units": "ft NAVD88",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-21T15:25:18+00:00",
+      "origin": "derived",
+      "method": "screening: highest point of the valley profile near the NID point; lowest bed within 600 ft downstream",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.height_ft",
+      "value": 62.9,
+      "units": "ft",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-21T15:25:18+00:00",
+      "origin": "derived",
+      "method": "lidar crest minus lidar streambed",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.crest_low_point_navd88_ft",
+      "value": 357.7,
+      "units": "ft NAVD88",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-21T15:25:18+00:00",
+      "origin": "derived",
+      "method": "lowest point across the valley within the middle 80% of the NID crest length",
+      "quote": "",
+      "note": "+150 ft from the valley centerline (a spillway or a low spot)"
+    },
+    {
+      "key": "dam.crest_profile",
+      "value": [
+        [
+          -213,
+          357.5
+        ],
+        [
+          -200,
+          356.5
+        ],
+        [
+          -188,
+          356.4
+        ],
+        [
+          -176,
+          357.3
+        ],
+        [
+          -163,
+          358.1
+        ],
+        [
+          -150,
+          359.3
+        ],
+        [
+          -138,
+          359.9
+        ],
+        [
+          -126,
+          360.9
+        ],
+        [
+          -113,
+          362.0
+        ],
+        [
+          -100,
+          362.8
+        ],
+        [
+          -88,
+          363.8
+        ],
+        [
+          -76,
+          364.4
+        ],
+        [
+          -63,
+          365.0
+        ],
+        [
+          -50,
+          365.2
+        ],
+        [
+          -38,
+          365.5
+        ],
+        [
+          -26,
+          365.6
+        ],
+        [
+          -13,
+          365.7
+        ],
+        [
+          0,
+          365.6
+        ],
+        [
+          12,
+          365.6
+        ],
+        [
+          24,
+          365.4
+        ],
+        [
+          37,
+          365.1
+        ],
+        [
+          50,
+          364.4
+        ],
+        [
+          62,
+          363.4
+        ],
+        [
+          74,
+          362.7
+        ],
+        [
+          87,
+          361.7
+        ],
+        [
+          100,
+          360.6
+        ],
+        [
+          112,
+          359.8
+        ],
+        [
+          124,
+          359.2
+        ],
+        [
+          137,
+          358.3
+        ],
+        [
+          150,
+          357.7
+        ],
+        [
+          162,
+          360.1
+        ],
+        [
+          174,
+          363.5
+        ],
+        [
+          187,
+          365.5
+        ],
+        [
+          200,
+          366.8
+        ],
+        [
+          212,
+          366.6
+        ],
+        [
+          224,
+          366.1
+        ]
+      ],
+      "units": "ft, ft NAVD88",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-21T15:25:18+00:00",
+      "origin": "derived",
+      "method": "cross-valley profile through the crest",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "reservoir.water_surface_navd88_ft",
+      "value": 324.5,
+      "units": "ft NAVD88",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-21T15:25:18+00:00",
+      "origin": "derived",
+      "method": "flat lidar return upstream of the crest (pool on the lidar date)",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "reservoir.pool_above_streambed_ft",
+      "value": 21.9,
+      "units": "ft",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-21T15:25:18+00:00",
+      "origin": "derived",
+      "method": "lidar water surface minus lidar streambed",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "project.datum_offset_ft",
+      "value": 302.7,
+      "units": "ft",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-21T15:25:18+00:00",
+      "origin": "derived",
+      "method": "NAVD88 = project datum + offset, from lidar streambed vs project streambed elevation",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "fema.effective_study",
+      "value": {
+        "study_id": "24031C",
+        "firm_panel": "24031C0332D",
+        "panel_effective": "2006-09-29"
+      },
+      "units": "",
+      "source": "FEMA National Flood Hazard Layer",
+      "url": "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/3/query?geometry=-77.1295,39.114",
+      "retrieved": "2026-12-21T15:25:26+00:00",
+      "origin": "official_api",
+      "method": "NFHL availability and FIRM panel at the dam",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "fema.lettered_xs",
+      "value": [
+        {
+          "xs": "CZ",
+          "stream": "ROCK CREEK",
+          "river_mile": 0.072,
+          "wsel_1pct_ft": 306.3,
+          "datum": "NAVD88",
+          "stream_stn": 130420.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CY",
+          "stream": "ROCK CREEK",
+          "river_mile": 0.125,
+          "wsel_1pct_ft": 305.5,
+          "datum": "NAVD88",
+          "stream_stn": 130190.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CX",
+          "stream": "ROCK CREEK",
+          "river_mile": 0.376,
+          "wsel_1pct_ft": 295.7,
+          "datum": "NAVD88",
+          "stream_stn": 128660.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CW",
+          "stream": "ROCK CREEK",
+          "river_mile": 0.549,
+          "wsel_1pct_ft": 292.9,
+          "datum": "NAVD88",
+          "stream_stn": 127685.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CV",
+          "stream": "ROCK CREEK",
+          "river_mile": 0.699,
+          "wsel_1pct_ft": 288.8,
+          "datum": "NAVD88",
+          "stream_stn": 126900.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CU",
+          "stream": "ROCK CREEK",
+          "river_mile": 0.844,
+          "wsel_1pct_ft": 284.2,
+          "datum": "NAVD88",
+          "stream_stn": 126045.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CS",
+          "stream": "ROCK CREEK",
+          "river_mile": 0.976,
+          "wsel_1pct_ft": 279.5,
+          "datum": "NAVD88",
+          "stream_stn": 125180.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CT",
+          "stream": "ROCK CREEK",
+          "river_mile": 1.003,
+          "wsel_1pct_ft": 280.8,
+          "datum": "NAVD88",
+          "stream_stn": 125290.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CR",
+          "stream": "ROCK CREEK",
+          "river_mile": 1.222,
+          "wsel_1pct_ft": 278.2,
+          "datum": "NAVD88",
+          "stream_stn": 124185.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CQ",
+          "stream": "ROCK CREEK",
+          "river_mile": 1.231,
+          "wsel_1pct_ft": 278.1,
+          "datum": "NAVD88",
+          "stream_stn": 124030.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CP",
+          "stream": "ROCK CREEK",
+          "river_mile": 1.389,
+          "wsel_1pct_ft": 277.3,
+          "datum": "NAVD88",
+          "stream_stn": 123110.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CO",
+          "stream": "ROCK CREEK",
+          "river_mile": 1.617,
+          "wsel_1pct_ft": 275.3,
+          "datum": "NAVD88",
+          "stream_stn": 121860.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CN",
+          "stream": "ROCK CREEK",
+          "river_mile": 1.793,
+          "wsel_1pct_ft": 274.9,
+          "datum": "NAVD88",
+          "stream_stn": 120935.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CM",
+          "stream": "ROCK CREEK",
+          "river_mile": 1.825,
+          "wsel_1pct_ft": 274.5,
+          "datum": "NAVD88",
+          "stream_stn": 120715.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CL",
+          "stream": "ROCK CREEK",
+          "river_mile": 1.886,
+          "wsel_1pct_ft": 274.3,
+          "datum": "NAVD88",
+          "stream_stn": 120480.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CK",
+          "stream": "ROCK CREEK",
+          "river_mile": 1.904,
+          "wsel_1pct_ft": 274.3,
+          "datum": "NAVD88",
+          "stream_stn": 120360.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CJ",
+          "stream": "ROCK CREEK",
+          "river_mile": 2.025,
+          "wsel_1pct_ft": 273.3,
+          "datum": "NAVD88",
+          "stream_stn": 118460.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CI",
+          "stream": "ROCK CREEK",
+          "river_mile": 2.038,
+          "wsel_1pct_ft": 271.8,
+          "datum": "NAVD88",
+          "stream_stn": 118340.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CH",
+          "stream": "ROCK CREEK",
+          "river_mile": 2.426,
+          "wsel_1pct_ft": 269.3,
+          "datum": "NAVD88",
+          "stream_stn": 116603.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CG",
+          "stream": "ROCK CREEK",
+          "river_mile": 2.727,
+          "wsel_1pct_ft": 268.0,
+          "datum": "NAVD88",
+          "stream_stn": 115330.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CF",
+          "stream": "ROCK CREEK",
+          "river_mile": 2.892,
+          "wsel_1pct_ft": 267.0,
+          "datum": "NAVD88",
+          "stream_stn": 114155.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CE",
+          "stream": "ROCK CREEK",
+          "river_mile": 3.069,
+          "wsel_1pct_ft": 265.8,
+          "datum": "NAVD88",
+          "stream_stn": 113300.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CD",
+          "stream": "ROCK CREEK",
+          "river_mile": 3.228,
+          "wsel_1pct_ft": 264.9,
+          "datum": "NAVD88",
+          "stream_stn": 112450.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CC",
+          "stream": "ROCK CREEK",
+          "river_mile": 3.472,
+          "wsel_1pct_ft": 262.5,
+          "datum": "NAVD88",
+          "stream_stn": 111125.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CB",
+          "stream": "ROCK CREEK",
+          "river_mile": 3.865,
+          "wsel_1pct_ft": 259.3,
+          "datum": "NAVD88",
+          "stream_stn": 108755.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "CA",
+          "stream": "ROCK CREEK",
+          "river_mile": 3.933,
+          "wsel_1pct_ft": 257.9,
+          "datum": "NAVD88",
+          "stream_stn": 108550.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BZ",
+          "stream": "ROCK CREEK",
+          "river_mile": 4.207,
+          "wsel_1pct_ft": 256.2,
+          "datum": "NAVD88",
+          "stream_stn": 107160.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BY",
+          "stream": "ROCK CREEK",
+          "river_mile": 4.381,
+          "wsel_1pct_ft": 255.2,
+          "datum": "NAVD88",
+          "stream_stn": 106300.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BX",
+          "stream": "ROCK CREEK",
+          "river_mile": 4.582,
+          "wsel_1pct_ft": 253.6,
+          "datum": "NAVD88",
+          "stream_stn": 105230.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BW",
+          "stream": "ROCK CREEK",
+          "river_mile": 4.593,
+          "wsel_1pct_ft": 253.5,
+          "datum": "NAVD88",
+          "stream_stn": 105130.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BV",
+          "stream": "ROCK CREEK",
+          "river_mile": 4.732,
+          "wsel_1pct_ft": 253.3,
+          "datum": "NAVD88",
+          "stream_stn": 104820.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BU",
+          "stream": "ROCK CREEK",
+          "river_mile": 4.868,
+          "wsel_1pct_ft": 251.9,
+          "datum": "NAVD88",
+          "stream_stn": 103120.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BT",
+          "stream": "ROCK CREEK",
+          "river_mile": 4.919,
+          "wsel_1pct_ft": 251.6,
+          "datum": "NAVD88",
+          "stream_stn": 102980.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BS",
+          "stream": "ROCK CREEK",
+          "river_mile": 4.954,
+          "wsel_1pct_ft": 251.4,
+          "datum": "NAVD88",
+          "stream_stn": 102675.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BR",
+          "stream": "ROCK CREEK",
+          "river_mile": 5.161,
+          "wsel_1pct_ft": 250.7,
+          "datum": "NAVD88",
+          "stream_stn": 101650.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BQ",
+          "stream": "ROCK CREEK",
+          "river_mile": 5.245,
+          "wsel_1pct_ft": 250.3,
+          "datum": "NAVD88",
+          "stream_stn": 101080.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BP",
+          "stream": "ROCK CREEK",
+          "river_mile": 5.46,
+          "wsel_1pct_ft": 249.0,
+          "datum": "NAVD88",
+          "stream_stn": 99725.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BO",
+          "stream": "ROCK CREEK",
+          "river_mile": 5.96,
+          "wsel_1pct_ft": 247.3,
+          "datum": "NAVD88",
+          "stream_stn": 98090.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BN",
+          "stream": "ROCK CREEK",
+          "river_mile": 5.974,
+          "wsel_1pct_ft": 246.6,
+          "datum": "NAVD88",
+          "stream_stn": 97900.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BM",
+          "stream": "ROCK CREEK",
+          "river_mile": 6.062,
+          "wsel_1pct_ft": 245.4,
+          "datum": "NAVD88",
+          "stream_stn": 96975.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BL",
+          "stream": "ROCK CREEK",
+          "river_mile": 6.077,
+          "wsel_1pct_ft": 245.2,
+          "datum": "NAVD88",
+          "stream_stn": 96868.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BK",
+          "stream": "ROCK CREEK",
+          "river_mile": 6.163,
+          "wsel_1pct_ft": 244.5,
+          "datum": "NAVD88",
+          "stream_stn": 96025.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BJ",
+          "stream": "ROCK CREEK",
+          "river_mile": 6.463,
+          "wsel_1pct_ft": 243.7,
+          "datum": "NAVD88",
+          "stream_stn": 94235.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BI",
+          "stream": "ROCK CREEK",
+          "river_mile": 6.638,
+          "wsel_1pct_ft": 242.7,
+          "datum": "NAVD88",
+          "stream_stn": 93230.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BH",
+          "stream": "ROCK CREEK",
+          "river_mile": 6.687,
+          "wsel_1pct_ft": 242.5,
+          "datum": "NAVD88",
+          "stream_stn": 93100.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BG",
+          "stream": "ROCK CREEK",
+          "river_mile": 6.78,
+          "wsel_1pct_ft": 242.2,
+          "datum": "NAVD88",
+          "stream_stn": 92550.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BF",
+          "stream": "ROCK CREEK",
+          "river_mile": 6.839,
+          "wsel_1pct_ft": 241.9,
+          "datum": "NAVD88",
+          "stream_stn": 92205.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BE",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.11,
+          "wsel_1pct_ft": 241.2,
+          "datum": "NAVD88",
+          "stream_stn": 90840.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BD",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.191,
+          "wsel_1pct_ft": 241.0,
+          "datum": "NAVD88",
+          "stream_stn": 90340.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BC",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.247,
+          "wsel_1pct_ft": 239.6,
+          "datum": "NAVD88",
+          "stream_stn": 89940.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BB",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.34,
+          "wsel_1pct_ft": 232.9,
+          "datum": "NAVD88",
+          "stream_stn": 89395.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "BA",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.424,
+          "wsel_1pct_ft": 231.9,
+          "datum": "NAVD88",
+          "stream_stn": 88860.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AZ",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.451,
+          "wsel_1pct_ft": 230.5,
+          "datum": "NAVD88",
+          "stream_stn": 88730.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AY",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.533,
+          "wsel_1pct_ft": 229.2,
+          "datum": "NAVD88",
+          "stream_stn": 88195.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AX",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.689,
+          "wsel_1pct_ft": 227.3,
+          "datum": "NAVD88",
+          "stream_stn": 87415.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AW",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.848,
+          "wsel_1pct_ft": 226.3,
+          "datum": "NAVD88",
+          "stream_stn": 86510.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AV",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.857,
+          "wsel_1pct_ft": 225.8,
+          "datum": "NAVD88",
+          "stream_stn": 86308.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AU",
+          "stream": "ROCK CREEK",
+          "river_mile": 7.868,
+          "wsel_1pct_ft": 225.7,
+          "datum": "NAVD88",
+          "stream_stn": 86260.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AT",
+          "stream": "ROCK CREEK",
+          "river_mile": 8.178,
+          "wsel_1pct_ft": 225.5,
+          "datum": "NAVD88",
+          "stream_stn": 85930.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AS",
+          "stream": "ROCK CREEK",
+          "river_mile": 8.302,
+          "wsel_1pct_ft": 223.3,
+          "datum": "NAVD88",
+          "stream_stn": 83525.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AR",
+          "stream": "ROCK CREEK",
+          "river_mile": 8.457,
+          "wsel_1pct_ft": 222.9,
+          "datum": "NAVD88",
+          "stream_stn": 82440.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AQ",
+          "stream": "ROCK CREEK",
+          "river_mile": 8.664,
+          "wsel_1pct_ft": 222.5,
+          "datum": "NAVD88",
+          "stream_stn": 81120.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AP",
+          "stream": "ROCK CREEK",
+          "river_mile": 8.689,
+          "wsel_1pct_ft": 222.2,
+          "datum": "NAVD88",
+          "stream_stn": 80990.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AO",
+          "stream": "ROCK CREEK",
+          "river_mile": 8.731,
+          "wsel_1pct_ft": 221.9,
+          "datum": "NAVD88",
+          "stream_stn": 80615.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AN",
+          "stream": "ROCK CREEK",
+          "river_mile": 8.958,
+          "wsel_1pct_ft": 220.4,
+          "datum": "NAVD88",
+          "stream_stn": 79172.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AM",
+          "stream": "ROCK CREEK",
+          "river_mile": 9.169,
+          "wsel_1pct_ft": 218.8,
+          "datum": "NAVD88",
+          "stream_stn": 77980.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AL",
+          "stream": "ROCK CREEK",
+          "river_mile": 9.448,
+          "wsel_1pct_ft": 214.5,
+          "datum": "NAVD88",
+          "stream_stn": 76005.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AK",
+          "stream": "ROCK CREEK",
+          "river_mile": 9.512,
+          "wsel_1pct_ft": 214.2,
+          "datum": "NAVD88",
+          "stream_stn": 75860.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AJ",
+          "stream": "ROCK CREEK",
+          "river_mile": 9.632,
+          "wsel_1pct_ft": 213.2,
+          "datum": "NAVD88",
+          "stream_stn": 75220.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AI",
+          "stream": "ROCK CREEK",
+          "river_mile": 9.843,
+          "wsel_1pct_ft": 211.1,
+          "datum": "NAVD88",
+          "stream_stn": 74120.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AH",
+          "stream": "ROCK CREEK",
+          "river_mile": 10.002,
+          "wsel_1pct_ft": 210.1,
+          "datum": "NAVD88",
+          "stream_stn": 72535.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AG",
+          "stream": "ROCK CREEK",
+          "river_mile": 10.275,
+          "wsel_1pct_ft": 209.3,
+          "datum": "NAVD88",
+          "stream_stn": 71115.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AF",
+          "stream": "ROCK CREEK",
+          "river_mile": 10.313,
+          "wsel_1pct_ft": 208.7,
+          "datum": "NAVD88",
+          "stream_stn": 70890.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AE",
+          "stream": "ROCK CREEK",
+          "river_mile": 10.385,
+          "wsel_1pct_ft": 208.7,
+          "datum": "NAVD88",
+          "stream_stn": 70800.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AD",
+          "stream": "ROCK CREEK",
+          "river_mile": 10.449,
+          "wsel_1pct_ft": 207.8,
+          "datum": "NAVD88",
+          "stream_stn": 69875.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AC",
+          "stream": "ROCK CREEK",
+          "river_mile": 10.643,
+          "wsel_1pct_ft": 206.8,
+          "datum": "NAVD88",
+          "stream_stn": 68540.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AB",
+          "stream": "ROCK CREEK",
+          "river_mile": 10.683,
+          "wsel_1pct_ft": 206.7,
+          "datum": "NAVD88",
+          "stream_stn": 68398.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AA",
+          "stream": "ROCK CREEK",
+          "river_mile": 10.715,
+          "wsel_1pct_ft": 206.6,
+          "datum": "NAVD88",
+          "stream_stn": 68255.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "Z",
+          "stream": "ROCK CREEK",
+          "river_mile": 10.876,
+          "wsel_1pct_ft": 206.1,
+          "datum": "NAVD88",
+          "stream_stn": 67340.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "Y",
+          "stream": "ROCK CREEK",
+          "river_mile": 11.139,
+          "wsel_1pct_ft": 204.9,
+          "datum": "NAVD88",
+          "stream_stn": 66010.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "X",
+          "stream": "ROCK CREEK",
+          "river_mile": 11.442,
+          "wsel_1pct_ft": 203.6,
+          "datum": "NAVD88",
+          "stream_stn": 64875.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "W",
+          "stream": "ROCK CREEK",
+          "river_mile": 11.469,
+          "wsel_1pct_ft": 203.4,
+          "datum": "NAVD88",
+          "stream_stn": 64613.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "V",
+          "stream": "ROCK CREEK",
+          "river_mile": 11.499,
+          "wsel_1pct_ft": 202.9,
+          "datum": "NAVD88",
+          "stream_stn": 64444.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "U",
+          "stream": "ROCK CREEK",
+          "river_mile": 11.513,
+          "wsel_1pct_ft": 202.7,
+          "datum": "NAVD88",
+          "stream_stn": 64300.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "T",
+          "stream": "ROCK CREEK",
+          "river_mile": 11.556,
+          "wsel_1pct_ft": 202.1,
+          "datum": "NAVD88",
+          "stream_stn": 63600.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "S",
+          "stream": "ROCK CREEK",
+          "river_mile": 11.579,
+          "wsel_1pct_ft": 201.8,
+          "datum": "NAVD88",
+          "stream_stn": 63520.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "R",
+          "stream": "ROCK CREEK",
+          "river_mile": 11.809,
+          "wsel_1pct_ft": 199.1,
+          "datum": "NAVD88",
+          "stream_stn": 61980.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "Q",
+          "stream": "ROCK CREEK",
+          "river_mile": 12.216,
+          "wsel_1pct_ft": 194.6,
+          "datum": "NAVD88",
+          "stream_stn": 59425.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "P",
+          "stream": "ROCK CREEK",
+          "river_mile": 12.428,
+          "wsel_1pct_ft": 191.0,
+          "datum": "NAVD88",
+          "stream_stn": 58000.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "O",
+          "stream": "ROCK CREEK",
+          "river_mile": 12.482,
+          "wsel_1pct_ft": 189.3,
+          "datum": "NAVD88",
+          "stream_stn": 57830.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "N",
+          "stream": "ROCK CREEK",
+          "river_mile": 12.677,
+          "wsel_1pct_ft": 187.8,
+          "datum": "NAVD88",
+          "stream_stn": 56715.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "L",
+          "stream": "ROCK CREEK",
+          "river_mile": 12.77,
+          "wsel_1pct_ft": 186.0,
+          "datum": "NAVD88",
+          "stream_stn": 55898.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "M",
+          "stream": "ROCK CREEK",
+          "river_mile": 12.782,
+          "wsel_1pct_ft": 186.5,
+          "datum": "NAVD88",
+          "stream_stn": 56090.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "K",
+          "stream": "ROCK CREEK",
+          "river_mile": 12.81,
+          "wsel_1pct_ft": 184.6,
+          "datum": "NAVD88",
+          "stream_stn": 55808.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "J",
+          "stream": "ROCK CREEK",
+          "river_mile": 12.859,
+          "wsel_1pct_ft": 184.3,
+          "datum": "NAVD88",
+          "stream_stn": 55680.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "I",
+          "stream": "ROCK CREEK",
+          "river_mile": 12.967,
+          "wsel_1pct_ft": 183.8,
+          "datum": "NAVD88",
+          "stream_stn": 55190.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "H",
+          "stream": "ROCK CREEK",
+          "river_mile": 13.088,
+          "wsel_1pct_ft": 182.9,
+          "datum": "NAVD88",
+          "stream_stn": 54350.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "G",
+          "stream": "ROCK CREEK",
+          "river_mile": 13.275,
+          "wsel_1pct_ft": 181.8,
+          "datum": "NAVD88",
+          "stream_stn": 53245.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "F",
+          "stream": "ROCK CREEK",
+          "river_mile": 13.275,
+          "wsel_1pct_ft": 181.7,
+          "datum": "NAVD88",
+          "stream_stn": 53145.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "D",
+          "stream": "ROCK CREEK",
+          "river_mile": 13.375,
+          "wsel_1pct_ft": 181.5,
+          "datum": "NAVD88",
+          "stream_stn": 52618.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "E",
+          "stream": "ROCK CREEK",
+          "river_mile": 13.441,
+          "wsel_1pct_ft": 181.6,
+          "datum": "NAVD88",
+          "stream_stn": 52718.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "B",
+          "stream": "ROCK CREEK",
+          "river_mile": 13.527,
+          "wsel_1pct_ft": 180.2,
+          "datum": "NAVD88",
+          "stream_stn": 51010.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "C",
+          "stream": "ROCK CREEK",
+          "river_mile": 13.622,
+          "wsel_1pct_ft": 180.5,
+          "datum": "NAVD88",
+          "stream_stn": 51110.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "A",
+          "stream": "ROCK CREEK",
+          "river_mile": 13.909,
+          "wsel_1pct_ft": 177.9,
+          "datum": "NAVD88",
+          "stream_stn": 49500.0,
+          "source_cit": "24031C_FIS1"
+        },
+        {
+          "xs": "AG",
+          "stream": "ROCK CREEK",
+          "river_mile": 14.266,
+          "wsel_1pct_ft": 178.87,
+          "datum": "NAVD88",
+          "stream_stn": 9.2906,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "AF",
+          "stream": "ROCK CREEK",
+          "river_mile": 14.489,
+          "wsel_1pct_ft": 177.86,
+          "datum": "NAVD88",
+          "stream_stn": 9.069,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "AE",
+          "stream": "ROCK CREEK",
+          "river_mile": 14.913,
+          "wsel_1pct_ft": 171.27,
+          "datum": "NAVD88",
+          "stream_stn": 8.3176,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "AD",
+          "stream": "ROCK CREEK",
+          "river_mile": 15.642,
+          "wsel_1pct_ft": 168.45,
+          "datum": "NAVD88",
+          "stream_stn": 7.826,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "AC",
+          "stream": "ROCK CREEK",
+          "river_mile": 16.041,
+          "wsel_1pct_ft": 164.17,
+          "datum": "NAVD88",
+          "stream_stn": 7.4389,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "AB",
+          "stream": "ROCK CREEK",
+          "river_mile": 16.227,
+          "wsel_1pct_ft": 162.71,
+          "datum": "NAVD88",
+          "stream_stn": 7.2231,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "AA",
+          "stream": "ROCK CREEK",
+          "river_mile": 16.353,
+          "wsel_1pct_ft": 162.17,
+          "datum": "NAVD88",
+          "stream_stn": 7.0914,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "Z",
+          "stream": "ROCK CREEK",
+          "river_mile": 16.87,
+          "wsel_1pct_ft": 152.18,
+          "datum": "NAVD88",
+          "stream_stn": 6.5903,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "Y",
+          "stream": "ROCK CREEK",
+          "river_mile": 17.052,
+          "wsel_1pct_ft": 136.94,
+          "datum": "NAVD88",
+          "stream_stn": 6.3738,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "X",
+          "stream": "ROCK CREEK",
+          "river_mile": 17.274,
+          "wsel_1pct_ft": 119.36,
+          "datum": "NAVD88",
+          "stream_stn": 6.1608,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "W",
+          "stream": "ROCK CREEK",
+          "river_mile": 17.493,
+          "wsel_1pct_ft": 103.25,
+          "datum": "NAVD88",
+          "stream_stn": 5.9305,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "V",
+          "stream": "ROCK CREEK",
+          "river_mile": 17.736,
+          "wsel_1pct_ft": 94.28,
+          "datum": "NAVD88",
+          "stream_stn": 5.6833,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "U",
+          "stream": "ROCK CREEK",
+          "river_mile": 18.006,
+          "wsel_1pct_ft": 90.67,
+          "datum": "NAVD88",
+          "stream_stn": 5.4267,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "T",
+          "stream": "ROCK CREEK",
+          "river_mile": 18.216,
+          "wsel_1pct_ft": 83.45,
+          "datum": "NAVD88",
+          "stream_stn": 5.1908,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "S",
+          "stream": "ROCK CREEK",
+          "river_mile": 18.471,
+          "wsel_1pct_ft": 75.73,
+          "datum": "NAVD88",
+          "stream_stn": 4.9128,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "R",
+          "stream": "ROCK CREEK",
+          "river_mile": 18.52,
+          "wsel_1pct_ft": 75.93,
+          "datum": "NAVD88",
+          "stream_stn": 4.8568,
+          "source_cit": "110001_STUDY1"
+        },
+        {
+          "xs": "Q",
+          "stream": "ROCK CREEK",
+          "river_mile": 18.52,
+          "wsel_1pct_ft": 69.13,
+          "datum": "NAVD88",
+          "stream_stn": 4.5549,
+          "source_cit": "110001_STUDY1"
+        }
+      ],
+      "units": "ft",
+      "source": "FEMA National Flood Hazard Layer (S_XS)",
+      "url": "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/14/query",
+      "retrieved": "2026-12-21T15:25:26+00:00",
+      "origin": "official_api",
+      "method": "regulatory 1%-annual-chance WSEL at lettered cross sections on the dam's flow path",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "downstream.fema_zones",
+      "value": [
+        {
+          "location": "Road crossing A",
+          "zone": "X",
+          "subtype": "AREA OF MINIMAL FLOOD HAZARD"
+        },
+        {
+          "location": "Residential area B",
+          "zone": "X",
+          "subtype": "AREA OF MINIMAL FLOOD HAZARD"
+        },
+        {
+          "location": "Road crossing C",
+          "zone": "AE",
+          "subtype": null
+        },
+        {
+          "location": "Park facility D",
+          "zone": "X",
+          "subtype": "AREA OF MINIMAL FLOOD HAZARD"
+        }
+      ],
+      "units": "",
+      "source": "FEMA National Flood Hazard Layer (S_FLD_HAZ_AR)",
+      "url": "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28/query",
+      "retrieved": "2026-12-21T15:25:28+00:00",
+      "origin": "official_api",
+      "method": "effective flood zone at each listed downstream location",
+      "quote": "",
+      "note": ""
+    }
+  ],
+  "proposals": [
+    {
+      "id": "research.update.datum_offset_ft",
+      "field": "datum_offset_ft",
+      "value": 302.7,
+      "reason": "Lidar streambed gives the NAVD88 offset of the project datum; needed to compare with FEMA.",
+      "fact_keys": [
+        "project.datum_offset_ft"
+      ],
+      "proposed_by": "openeap"
+    },
+    {
+      "id": "research.update.dam.normal_pool_elev_ft",
+      "field": "dam.normal_pool_elev_ft",
+      "value": 21.9,
+      "reason": "Pool on the lidar date (21.9 ft above the streambed) differs from the normal pool implied by the storage curve (11.5 ft) by more than 3 ft; confirm the normal pool and the stage-storage curve (record drawings or a bathymetric survey).",
+      "fact_keys": [
+        "reservoir.water_surface_navd88_ft",
+        "dam.streambed_navd88_ft"
+      ],
+      "proposed_by": "openeap"
+    }
+  ],
+  "log": [
+    "2026-12-21T15:17:17+00:00 FEMA flood zone at downstream locations failed: SSLError: HTTPSConnectionPool(host='hazards.fema.gov', port=443): Max retries exceeded with url: /arcgis/rest/services/public/NFHL/MapServer/28/query?outFields=%2A&returnGeometry=false&f=json&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&geometry=-77.108%2C39.07&geometryType=esriGeometryPoint (Caused by SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1010)')))",
+    "2026-12-21T15:17:17+00:00 official-source collection finished",
+    "2026-12-21T15:25:13+00:00 NID inventory ok",
+    "2026-12-21T15:25:14+00:00 USGS NLDI flow path ok",
+    "2026-12-21T15:25:15+00:00 Dams on the mainstem (up/downstream) ok",
+    "2026-12-21T15:25:16+00:00 USGS gages downstream ok",
+    "2026-12-21T15:25:17+00:00 Drainage area from NHDPlus basin ok",
+    "2026-12-21T15:25:18+00:00 3DEP lidar crest, streambed and pool ok",
+    "2026-12-21T15:25:26+00:00 FEMA effective study and 1% profile ok",
+    "2026-12-21T15:25:28+00:00 FEMA flood zone at downstream locations ok",
+    "2026-12-21T15:25:28+00:00 official-source collection finished"
+  ]
+}
