@@ -43,6 +43,7 @@ MANNING_N = 0.08
 HALF_WIDTH_FT = 4000.0
 STEP_FT = 100.0
 MIN_SLOPE = 0.0005
+FIRST_RM = 0.2  # first section, past the dam's toe and spillway outlet
 EDGE_MARGIN_FT = 200.0  # buildings this far past a section edge still count (edges are interpolated)
 EDGE_TOL_FT = 1.0  # and ground up to 1 ft above the screening water surface (listed as at the edge)
 BIN_MI = 0.5
@@ -101,14 +102,20 @@ def _point_at(line_xy: np.ndarray, sta: np.ndarray, s: float) -> tuple[np.ndarra
 
 # ------------------------------------------------------------------ screening flood
 
-def screening_peak_cfs(height_ft: float, storage_acft: float) -> tuple[float, str]:
-    """The largest of the breach peak-flow regressions, pool at the top of dam: (cfs, which one)."""
+def screening_peaks(height_ft: float, storage_acft: float) -> dict[str, tuple[float, str]]:
+    """The breach peak-flow regressions with the pool at the top of dam: {name: (cfs, reference)}."""
     from ..breach import BreachInputs, peak_flow_regressions
 
     reg = peak_flow_regressions(BreachInputs(mode="overtopping", hw_ft=height_ft, hb_ft=height_ft,
                                              vw_acft=storage_acft, crest_length_ft=max(height_ft * 5, 100.0)))
-    k = max(reg, key=lambda k: reg[k]["qp_cfs"])
-    return float(reg[k]["qp_cfs"]), reg[k]["reference"]
+    return {k: (float(v["qp_cfs"]), v["reference"]) for k, v in reg.items()}
+
+
+def screening_peak_cfs(height_ft: float, storage_acft: float) -> tuple[float, str]:
+    """The largest of the breach peak-flow regressions, pool at the top of dam: (cfs, which one)."""
+    reg = screening_peaks(height_ft, storage_acft)
+    k = max(reg, key=lambda k: reg[k][0])
+    return reg[k]
 
 
 class Section:
@@ -159,8 +166,10 @@ class Section:
 
         right, rb = edge(lo, lo - 1)  # offsets run from the right bank (-) to the left bank (+)
         left, lb = edge(hi, hi + 1)
-        return {"wse_ft": round(w, 2), "depth_ft": round(w - self.z0, 2), "left_ft": round(left, 0),
-                "right_ft": round(-right, 0), "bounded": rb and lb}
+        # the wetted run can lie wholly on one side of the NHDPlus line where the line is off the channel: the
+        # corridor then reaches from the line to the far edge
+        return {"wse_ft": round(w, 2), "depth_ft": round(w - self.z0, 2), "left_ft": round(max(left, 0.0), 0),
+                "right_ft": round(max(-right, 0.0), 0), "bounded": rb and lb}
 
 
 def normal_wse(off: np.ndarray, z: np.ndarray, ich: int, q_cfs: float, slope: float, n: float = MANNING_N) -> dict:
@@ -197,17 +206,19 @@ def route_peaks(sections: list[Section], stations_ft: list[float], q_peak: float
     return peaks, {"base_time_min": round(tb / 60.0, 1), "dt_s": round(dt, 1)}
 
 
-def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: float, q_cfs: float,
-                    reach_mi: float = 15.0, volume_acft: Optional[float] = None) -> dict[str, Any]:
+def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: float, q_cfs,
+                    reach_mi: float = 15.0, volume_acft: Optional[float] = None, base_cfs: float = 0.0) -> dict[str, Any]:
     """Lidar sections across the flow path below the dam, each with the normal-depth water surface for the
-    breach peak there (routed down the valley when the reservoir volume is known)."""
+    breach peak there. q_cfs is one peak or {name: peak}; with the reservoir volume each peak's hydrograph is
+    routed down the valley and the largest routed peak governs at each section (a high, short spike dies out
+    sooner than a lower, longer one). base_cfs is added everywhere (the dam's outflow when the breach starts)."""
     fr = Frame(dam_lon, dam_lat)
     lxy = fr.xy(line)
     sta = _stations(lxy)
     s_dam, _ = project(fr.xy([(dam_lon, dam_lat)]), lxy, sta)
     s0 = float(s_dam[0])
     end = min(sta[-1], s0 + reach_mi * FT_PER_MI)
-    rms, s = [], s0 + 0.1 * FT_PER_MI
+    rms, s = [], s0 + FIRST_RM * FT_PER_MI  # past the embankment toe, spillway channel and stilling basin
     while s < end:
         rms.append(s)
         s += (0.25 if s - s0 < 3 * FT_PER_MI else 0.5) * FT_PER_MI
@@ -233,12 +244,19 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
         raise ValueError("lidar returned too few cross sections below the dam")
     # a low point well above its neighbours' means the NHDPlus line missed the channel there: search wider
     zmin = np.array([r[1][r[2]] for r in raw])
+    dropped = []
     for k, r in enumerate(raw):
         nb = [zmin[j] for j in range(max(0, k - 2), min(len(raw), k + 3)) if j != k]
         if nb and zmin[k] > np.median(nb) + 10.0:
             w = int(1000 / STEP_FT)
             r[2] = mid - w + int(np.argmin(r[1][mid - w:mid + w + 1]))
             r[4] = True
+            if r[1][r[2]] > np.median(nb) + 10.0:  # still on a terrace: leave the section out, its neighbours span it
+                dropped.append(round((r[0] - s0) / FT_PER_MI, 2))
+                r[0] = None
+    raw = [r for r in raw if r[0] is not None]
+    if len(raw) < 2:
+        raise ValueError("lidar returned too few cross sections on the channel below the dam")
     st = np.array([r[0] for r in raw])
     zmin = np.array([r[1][r[2]] for r in raw])
     secs_obj = []
@@ -248,22 +266,34 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
         if near.sum() >= 3:
             slope = max(-np.polyfit(st[near], zmin[near], 1)[0], MIN_SLOPE)
         secs_obj.append(Section(offs, z, ich, slope))
-    routing = {}
-    if volume_acft:
-        peaks, routing = route_peaks(secs_obj, list(st), q_cfs, volume_acft)
-    else:
-        peaks = [q_cfs] * len(raw)
+    qs = q_cfs if isinstance(q_cfs, dict) else {"breach": q_cfs}
+    routing: dict[str, Any] = {}
+    peaks = np.zeros(len(raw))
+    gov = [""] * len(raw)
+    for name, q in qs.items():
+        if volume_acft:
+            pk, info = route_peaks(secs_obj, list(st), float(q), volume_acft)
+            routing[name] = {**info, "peak_cfs": round(float(q)), "last_cfs": round(pk[-1])}
+        else:
+            pk = [float(q)] * len(raw)
+        for k, v in enumerate(pk):
+            if v > peaks[k]:
+                peaks[k], gov[k] = v, name
     sections = []
-    for (s, z, ich, (c, left), moved), so, qk in zip(raw, secs_obj, peaks):
+    for (s, z, ich, (c, left), moved), so, qk, g in zip(raw, secs_obj, peaks, gov):
+        qk = float(qk) + base_cfs
         r = so.at(qk)
         lpt, rpt = fr.lonlat([c + r["left_ft"] * left, c - r["right_ft"] * left])
         sections.append({"river_mile": round((s - s0) / FT_PER_MI, 2), "station_ft": round(s - s0, 1),
-                         "ground_ft": round(so.z0, 2), "slope": round(float(so.slope), 5), "q_cfs": round(qk), **r,
+                         "ground_ft": round(so.z0, 2), "slope": round(float(so.slope), 5), "q_cfs": round(qk),
+                         "governed_by": g, **r,
                          "channel_searched_wider": moved,
                          "left_edge": [round(float(v), 6) for v in lpt], "right_edge": [round(float(v), 6) for v in rpt]})
-    flood = {"q_cfs": round(q_cfs), "volume_acft": volume_acft, "manning_n": MANNING_N, "half_width_ft": HALF_WIDTH_FT,
-             "routing": routing, "sections": sections}
+    flood = {"q_cfs": round(max(qs.values())), "peaks_cfs": {k: round(v) for k, v in qs.items()},
+             "base_cfs": round(base_cfs), "volume_acft": volume_acft, "manning_n": MANNING_N,
+             "half_width_ft": HALF_WIDTH_FT, "routing": routing, "sections_dropped": dropped, "sections": sections}
     flood["outline"] = _outline(lxy, sta, s0, sections, fr)
+    flood["polygon"] = _polygon(flood["outline"])
     return flood
 
 
@@ -273,7 +303,7 @@ def _outline(lxy: np.ndarray, sta: np.ndarray, s0: float, sections: list[dict], 
     building test allows), every 200 ft: it follows the meanders the way the point test does."""
     ss = np.array([x["station_ft"] for x in sections]) + s0
     out_l, out_r = [], []
-    for s in np.arange(ss[0], ss[-1] + 1.0, 200.0):
+    for s in np.arange(s0, ss[-1] + 1.0, 200.0):  # from the dam; above the first section its edges carry up
         c, d = _point_at(lxy, sta, float(s))
         left = np.array([-d[1], d[0]])
         out_l.append(c + (np.interp(s, ss, [x["left_ft"] for x in sections]) + margin_ft) * left)
@@ -282,8 +312,26 @@ def _outline(lxy: np.ndarray, sta: np.ndarray, s0: float, sections: list[dict], 
     return [[round(float(x), 6), round(float(y), 6)] for x, y in ring]
 
 
+def _polygon(ring: list[list[float]]) -> dict:
+    """A valid (Multi)Polygon from the offset outline: the union of the strips between consecutive stations, so
+    loops where an offset is larger than a bend's radius fold into the area instead of crossing it."""
+    from shapely.geometry import Polygon, mapping
+    from shapely.ops import unary_union
+
+    n = len(ring) // 2
+    left, right = ring[:n], ring[n:][::-1]
+    quads = []
+    for i in range(n - 1):
+        q = Polygon([left[i], left[i + 1], right[i + 1], right[i]])
+        quads.append(q if q.is_valid else q.buffer(0))
+    g = unary_union([q for q in quads if not q.is_empty]).buffer(0)
+    return json.loads(json.dumps(mapping(g)))
+
+
 def corridor_polygon(flood: dict) -> dict:
     """GeoJSON polygon of the screening corridor."""
+    if flood.get("polygon"):
+        return flood["polygon"]
     if flood.get("outline"):
         ring = flood["outline"]
     else:
@@ -301,6 +349,13 @@ class Corridor:
         self.sta = _stations(self.lxy)
         self.s0 = float(project(self.fr.xy([(dam_lon, dam_lat)]), self.lxy, self.sta)[0][0])
         secs = flood["sections"]
+        self.poly = None
+        if flood.get("polygon"):
+            import shapely
+            from shapely.geometry import shape
+
+            self.poly = shape(flood["polygon"])
+            shapely.prepare(self.poly)
         self.s = np.array([x["station_ft"] for x in secs]) + self.s0
         self.wse = np.array([x["wse_ft"] for x in secs])
         self.left = np.array([x["left_ft"] for x in secs])
@@ -312,10 +367,16 @@ class Corridor:
     def test(self, lonlat, ground_ft=None, margin_ft: float = EDGE_MARGIN_FT) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """(inside, river mile, offset ft (+ left), depth of the screening water surface over the ground, ft)."""
         s, o = self.locate(lonlat)
-        inside_reach = (s >= self.s[0] - 0.1 * FT_PER_MI) & (s <= self.s[-1])
+        inside_reach = (s >= self.s0) & (s <= self.s[-1])
         wse = np.interp(s, self.s, self.wse)
-        lim = np.where(o >= 0, np.interp(s, self.s, self.left), np.interp(s, self.s, self.right)) + margin_ft
-        ok = inside_reach & (np.abs(o) <= lim)
+        if self.poly is not None and margin_ft == EDGE_MARGIN_FT:  # the drawn corridor is what decides
+            import shapely
+
+            xy = np.asarray(lonlat, float).reshape(-1, 2)
+            ok = shapely.contains_xy(self.poly, xy[:, 0], xy[:, 1]) & (s >= self.s0 - 200.0)
+        else:
+            lim = np.where(o >= 0, np.interp(s, self.s, self.left), np.interp(s, self.s, self.right)) + margin_ft
+            ok = inside_reach & (np.abs(o) <= lim)
         depth = np.full(len(s), np.nan)
         if ground_ft is not None:
             g = np.array([np.nan if v is None else v for v in ground_ft], float)
@@ -418,10 +479,12 @@ def crossings(http: S.Http, line: list, dam_lon: float, dam_lat: float, reach_mi
         elif c["road"] not in o["names"]:
             o["names"].append(c["road"])
     for o in out:
-        names = [n for n in o.pop("names") if not (len(o.get("names", [])) > 1 and n in ("Railroad", "Unnamed road"))]
+        names = o.pop("names")
         specific = [n for n in names if n not in ("Railroad", "Unnamed road")] or names
         o["name"] = " / ".join(specific) + (" rail crossing" if o["kind"] == "railroad crossing" else " crossing")
         o.pop("road", None)
+        if o["river_mile"] < 0.1:
+            o["note"] = "at the dam (within 500 ft of the NID point): probably the crest or toe road; closes in an emergency"
     return out
 
 
@@ -533,7 +596,26 @@ def facilities(http: S.Http, cor: Corridor, flood: dict, sampler: Optional[Calla
     return sorted(out, key=lambda x: x["river_mile"])
 
 
-def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict]) -> list[dict]:
+_ROAD_WORDS = {"RD", "ROAD", "ST", "STREET", "AVE", "AVENUE", "DR", "DRIVE", "LN", "LANE", "HWY", "HIGHWAY", "STATE",
+               "RTE", "ROUTE", "CO", "COUNTY", "US", "IS", "I", "SR", "MD", "NY", "PKWY", "PARKWAY", "TPKE", "BLVD", "OVER",
+               "THE", "OF", "N", "S", "E", "W", "NW", "NE", "SW", "SE", "EB", "WB", "NB", "SB", "BR", "BRIDGE", "CR", "CRK"}
+
+
+def _words(text: str) -> tuple[set, set]:
+    """(route numbers, significant words) of a road or stream name."""
+    import re
+
+    toks = re.findall(r"[A-Z]+|\d+", (text or "").upper())
+    return {t for t in toks if t.isdigit()}, {t for t in toks if not t.isdigit() and t not in _ROAD_WORDS and len(t) > 1}
+
+
+def same_road(a: str, b: str) -> bool:
+    na, wa = _words(a)
+    nb, wb = _words(b)
+    return bool(na & nb) or bool(wa & wb)
+
+
+def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict], river: Optional[str] = None) -> list[dict]:
     """National Bridge Inventory bridges over the waterway: added to the matching road crossing, or listed on their
     own when they are on the flow path and TIGER has no crossing there."""
     out = []
@@ -561,14 +643,17 @@ def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict]) ->
     for b, m, o in zip(out, rm, off):
         note = (f"NBI bridge {b['number']} carrying {b['carries']} over {b['over']}"
                 + (f", built {b['year']}" if b["year"] else "") + (f", {int(b['adt']):,} vehicles/day" if b["adt"] else ""))
-        if len(cxy):  # an NBI point can sit off the crossing on a long bridge: match within 800 ft
+        if len(cxy):  # an NBI point can sit off the crossing on a long bridge: the same road within 800 ft
             dist = np.hypot(*(cxy - cor.fr.xy([(b["lon"], b["lat"])])[0]).T)
-            j = int(dist.argmin())
-            if dist[j] <= 800.0:
+            ok = [j for j in np.argsort(dist) if dist[j] <= 800.0 and same_road(roads[j]["name"], b["carries"])]
+            if ok:
+                j = ok[0]
                 roads[j]["note"] = "; ".join(x for x in (roads[j].get("note"), note) if x)
                 continue
-        if abs(o) > 150 or m <= 0.02 or m > cor.s[-1] / FT_PER_MI or "TRIB" in b["over"].upper():
-            continue  # not on the flow path, or over a side stream
+        over = b["over"].upper()
+        on_river = (not river) or bool(_words(river)[1] & _words(over)[1])
+        if abs(o) > 150 or m <= 0.02 or m > cor.s[-1] / FT_PER_MI or "TRIB" in over or not on_river:
+            continue  # not on the flow path, or over another stream
         else:
             extra.append({"name": f"{b['carries'] or b['number']} bridge", "kind": "road crossing",
                           "river_mile": round(float(m), 2), "latitude": round(b["lat"], 6),

@@ -132,7 +132,13 @@ class FakeHttp(S.Http):
                                 "YEAR_BUILT_027": 1960, "ADT_029": 300, "SERVICE_UND_042B": "5"},
                  "geometry": {"x": LON, "y": LAT - 0.02}},
                 {"attributes": {"STRUCTURE_NUMBER_008": "B3", "FACILITY_CARRIED_007": "I-99", "FEATURES_DESC_006A": "MILL RD",
-                                "SERVICE_UND_042B": "1"}, "geometry": {"x": LON, "y": LAT - 0.035}}]}
+                                "SERVICE_UND_042B": "1"}, "geometry": {"x": LON, "y": LAT - 0.035}},
+                # over the side stream, 560 ft from the Mill Rd crossing: neither its bridge nor a row of its own
+                {"attributes": {"STRUCTURE_NUMBER_008": "B4", "FACILITY_CARRIED_007": "BROOK RD", "FEATURES_DESC_006A": "MILL BROOK",
+                                "YEAR_BUILT_027": 1950, "SERVICE_UND_042B": "5"}, "geometry": {"x": LON + 0.002, "y": LAT - 0.0103}},
+                # on the flow line but over a side stream that NHDPlus folds into the mainstem here
+                {"attributes": {"STRUCTURE_NUMBER_008": "B5", "FACILITY_CARRIED_007": "OLD MILL WAY", "FEATURES_DESC_006A": "MILL BROOK",
+                                "SERVICE_UND_042B": "5"}, "geometry": {"x": LON, "y": LAT - 0.033}}]}
         raise AssertionError(url)
 
     # FEMA USA Structures: (id, east offset deg, lat, occupancy, people). Two on the valley floor, one high on the
@@ -153,7 +159,8 @@ class FakeHttp(S.Http):
                     "geometry": {"paths": [[[LON - 0.01, lat], [LON + 0.01, lat]]]}}
         layer = int(url.split("/MapServer/")[1].split("/")[0])
         return {6: [line("State Hwy 9", "S1200", LAT - 0.01)],  # the same road under its route name
-                8: [line("Mill Rd", "S1400", LAT - 0.01), line("", "S1740", LAT - 0.015)],
+                8: [line("Mill Rd", "S1400", LAT - 0.01), line("", "S1740", LAT - 0.015),
+                    line("Dam Rd", "S1400", LAT - 0.0012)],  # along the toe of the dam
                 9: [line("Test Railway", "R1011", LAT - 0.03), line("", "R1011", LAT - 0.03)]}.get(layer, [])
 
     @staticmethod
@@ -273,12 +280,20 @@ def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     assert secs[0]["depth_ft"] == pytest.approx(47, abs=1.5) and secs[0]["left_ft"] == pytest.approx(342, abs=10)
     # the 3,000 ac-ft breach hydrograph (42 min base) is routed down the valley: the peak falls by more than half
     q = [x["q_cfs"] for x in secs]
-    assert all(a > b for a, b in zip(q, q[1:])) and q[-1] < 0.5 * q[0] and flood["routing"]["base_time_min"] == pytest.approx(41.8, abs=0.5)
+    rt = flood["routing"]
+    assert set(rt) == {"froehlich_1995a", "macdonald_1984", "usbr_1982"} and rt["usbr_1982"]["base_time_min"] == pytest.approx(41.8, abs=0.5)
+    assert all(a > b for a, b in zip(q, q[1:])) and q[-1] < 0.5 * q[0]
+    # each regression's hydrograph is routed and the largest routed peak governs: never below any one of them
+    assert q[-1] == max(r["last_cfs"] for r in rt.values()) and all(x["governed_by"] in rt for x in secs)
+    assert flood["base_cfs"] == 0 and flood["sections_dropped"] == []
     assert all(20 < x["depth_ft"] < 50 and x["bounded"] for x in secs), secs
     assert all(320 < x["left_ft"] < 420 and x["left_ft"] == x["right_ft"] for x in secs)
     ring = flood["outline"]  # the outline follows the flow line at the edges plus the 200 ft margin
     assert max(abs(x - LON) for x, _ in ring) * M_LON / 0.3048 == pytest.approx(342 + 200, abs=15)
-    assert secs[0]["river_mile"] == pytest.approx(0.1, abs=0.02) and secs[1]["river_mile"] - secs[0]["river_mile"] == pytest.approx(0.25, abs=0.01)
+    from shapely.geometry import shape
+    poly = shape(flood["polygon"])
+    assert poly.is_valid and poly.bounds[3] == pytest.approx(LAT, abs=0.0002)  # drawn from the dam down
+    assert secs[0]["river_mile"] == pytest.approx(0.2, abs=0.02) and secs[1]["river_mile"] - secs[0]["river_mile"] == pytest.approx(0.25, abs=0.01)
     locs = {x["name"]: x for x in ev.first("downstream.locations")}
     assert not any(n.startswith(("Mill Rd crossing", "State Hwy 9 crossing")) for n in locs)  # one crossing, both names
     mill = locs["State Hwy 9 / Mill Rd crossing"] if "State Hwy 9 / Mill Rd crossing" in locs else locs["Mill Rd / State Hwy 9 crossing"]
@@ -287,6 +302,8 @@ def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     assert locs["CREEK LN bridge"]["kind"] == "road crossing"  # NBI bridge where TIGER has no crossing
     assert locs["Test Railway rail crossing"]["kind"] == "railroad crossing"
     assert not any("I-99" in n for n in locs)  # a bridge over a road, not the creek
+    assert "B4" not in mill["note"] and not any(n.startswith(("BROOK RD", "OLD MILL WAY")) for n in locs)  # other streams
+    assert "at the dam" in locs["Dam Rd crossing"]["note"]
     assert not any("Unnamed road" in n for n in locs)  # driveways are not listed
     school = locs["Valley Elementary"]
     assert school["kind"] == "school" and "1 School Rd" in school["note"]
@@ -653,3 +670,23 @@ def test_crest_search_moves_off_a_hillside_nid_point():
     found = next(c for c in cands if analyze_crest(z, c[0], c[1], flow, 400.0).resolved)
     assert "dam axis" in found[3]
     assert analyze_crest(z, found[0], found[1], flow, 400.0).crest_elev_ft == pytest.approx(350, abs=0.5)
+
+
+def test_screening_flood_carries_base_flow_and_leaves_out_sections_off_the_channel():
+    from openeap.research import downstream as DS
+
+    line = [[LON, LAT], [LON, LAT - 0.04]]
+    y_bad = -1.2 * 5280
+
+    def dem(points):  # the valley, with a 1,200 ft wide fill across it at RM 1.2 (lidar of a road embankment)
+        return [dem_ft(x, y) + (40.0 if abs(local_ft(x, y)[1] - y_bad) < 40 and abs(local_ft(x, y)[0]) < 1200 else 0.0)
+                for x, y in points]
+
+    peaks = {"a": 50_000.0, "b": 100_000.0}
+    dry = DS.screening_flood(dem, line, LON, LAT, peaks, reach_mi=2.0, volume_acft=3000)
+    wet = DS.screening_flood(dem, line, LON, LAT, peaks, reach_mi=2.0, volume_acft=3000, base_cfs=2000)
+    assert dry["sections_dropped"] == [1.2] and all(abs(x["river_mile"] - 1.2) > 0.05 for x in dry["sections"])
+    for a, b in zip(dry["sections"], wet["sections"]):
+        assert b["q_cfs"] == pytest.approx(a["q_cfs"] + 2000, abs=1) and b["wse_ft"] > a["wse_ft"]
+        assert a["left_ft"] >= 0 and a["right_ft"] >= 0
+    assert wet["base_cfs"] == 2000 and dry["sections"][0]["governed_by"] == "b"

@@ -17,7 +17,7 @@ decision or a document is genuinely needed.
 1. **Filled in automatically.** When research has run (from the page, `openeap setup`, or `openeap research`),
    every empty input that an official service supplies is filled in and recorded with its source and
    "filled in automatically": the downstream locations (road and rail crossings, buildings, critical
-   facilities in a screening flood corridor; see below), hydraulic length (USGS NLDI mainstem, extended from the channel head to the divide), land slope (USGS 3DEP), the area-weighted curve
+   facilities in a screening flood corridor; see [How downstream locations are found](#how-downstream-locations-are-found)), hydraulic length (USGS NLDI mainstem, extended from the channel head to the divide), land slope (USGS 3DEP), the area-weighted curve
    number (MRLC NLCD 2021 land cover + NRCS SSURGO soil groups, TR-55 Table 2-2), the datum offset to NAVD88
    (lidar crest tied to the top of dam), the normal pool (lidar pool on the flight date), dams downstream
    (NLDI). Automatic values follow the research when it is refreshed. Values you, a file, a document or NID
@@ -69,6 +69,35 @@ west of the 105th meridian (HMR-55A/57/59).
 a crest near the NID point (it also searches along the dam axis and the NHDPlus flow line, since NID points
 are often on an abutment or the outlet), the offset is left out, the FEMA profile comparison is skipped, and
 the research gate says why. Enter it from record drawings if you have them.
+
+## How downstream locations are found
+
+Research lists the roads, buildings and critical facilities the breach flood could reach, from official open
+data, and uses them for the EAP table, the maps and the HEC-RAS reference points. Nothing is asked.
+
+1. **Screening corridor.** USGS 3DEP lidar sections cross the NHDPlus flow path every 0.25 mi to river mile 3,
+   then every 0.5 mi, 8,000 ft wide, starting at RM 0.2 (past the dam's toe and spillway outlet). Sections
+   whose lowest point sits more than 10 ft above their neighbours (on a terrace or road fill, not the channel)
+   are left out and their neighbours span the gap.
+2. **Flow.** Each breach peak-flow regression (Froehlich 1995a, MacDonald and Langridge-Monopolis 1984, USBR
+   1982, pool at the top of dam) becomes a triangular hydrograph holding the reservoir volume, routed reach by
+   reach down the valley (modified Puls, storage from the lidar sections). The largest routed peak governs at
+   each section: a tall, short spike dies out sooner than a lower, longer one. The NID maximum discharge is
+   added everywhere as base flow (a breach during a flood with the pool at the top of dam).
+3. **Water surface.** Manning normal depth at each section (n = 0.08, slope of the lidar low points over 2 mi).
+   The corridor reaches 200 ft past the water's edge. It is drawn as one valid polygon (the union of the
+   strips between sections, so it does not cross itself on bends), and the same polygon decides what is inside.
+4. **What is listed.** Road and rail crossings of the flow path (Census TIGER/Line; driveways left out), each
+   with its National Bridge Inventory bridge when the NBI record carries the same road; NBI bridges over the
+   mainstem that TIGER misses (bridges over side streams are left out); FEMA USA Structures buildings with
+   ground (3DEP) at or below the screening water surface plus 1 ft, grouped by half mile and bank with
+   occupancy and population; USGS National Structures Dataset schools, hospitals, fire, EMS, police,
+   prisons, town halls, courthouses, post offices and campgrounds. Crossings within 500 ft of the dam are
+   marked as at the dam.
+
+The corridor is a screening one, wider than the breach flood will be: it finds what to look at. The gate
+report asks the PE to review the list on a map and add what public data misses, and the HEC-RAS results
+replace the screening depths.
 
 ## When it does ask: four ways to answer
 

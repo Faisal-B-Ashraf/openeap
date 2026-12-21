@@ -391,19 +391,27 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
             raise ValueError("needs the NHDPlus flow path below the dam")
         if not (d.height_ft and (d.max_storage_acft or d.normal_storage_acft)):
             raise ValueError("needs the dam height and storage (NID) for the screening breach peak")
-        q, ref = DS.screening_peak_cfs(float(d.height_ft), float(d.max_storage_acft or d.normal_storage_acft))
-        z = S.dep_sampler(http)
         vol = float(d.max_storage_acft or d.normal_storage_acft)
-        flood = DS.screening_flood(z, line, lon, lat, q, reach_mi, volume_acft=vol)
+        regs = DS.screening_peaks(float(d.height_ft), vol)
+        q, ref = max(regs.values())
+        base = float(d.nid_max_discharge_cfs or 0.0)
+        z = S.dep_sampler(http)
+        flood = DS.screening_flood(z, line, lon, lat, {k: v[0] for k, v in regs.items()}, reach_mi, volume_acft=vol,
+                                   base_cfs=base)
         secs = flood["sections"]
         open_ = sum(1 for x in secs if not x["bounded"])
         ev.add(key="downstream.screening_flood", value=flood, units="ft NAVD88, cfs", origin="derived",
                source="USGS 3DEP lidar cross sections; breach peak-flow regression", url=f"{S.DEP}/getSamples",
-               method=(f"{len(secs)} lidar sections across the NHDPlus flow path (every 0.25 mi to RM 3, then 0.5 mi, "
-                       f"{2 * DS.HALF_WIDTH_FT:,.0f} ft wide). Breach peak {q:,.0f} cfs ({ref}, pool at the top of dam), "
-                       f"a triangular hydrograph holding the {vol:,.0f} ac-ft at the top of dam, routed down the valley "
-                       "reach by reach (modified Puls, storage from the sections); Manning normal depth for the routed "
-                       f"peak at each section, n = {DS.MANNING_N}, slope of the lidar low points over 2 mi. Lidar sees "
+               method=(f"{len(secs)} lidar sections across the NHDPlus flow path (from RM {DS.FIRST_RM:g}, every 0.25 mi to "
+                       f"RM 3, then 0.5 mi, {2 * DS.HALF_WIDTH_FT:,.0f} ft wide). Breach peaks from "
+                       + ", ".join(f"{r} ({v:,.0f} cfs)" for v, r in regs.values())
+                       + f" with the pool at the top of dam, each a triangular hydrograph holding the {vol:,.0f} ac-ft "
+                       "there, routed down the valley reach by reach (modified Puls, storage from the sections); the "
+                       "largest routed peak governs at each section"
+                       + (f", on top of the NID maximum discharge ({base:,.0f} cfs, the dam's outflow with the pool at "
+                          "the top of dam)" if base else "")
+                       + f". Manning normal depth at each section, n = {DS.MANNING_N}, slope of the lidar low points "
+                       "over 2 mi. Lidar sees "
                        "water surfaces, not the channel below them. A screening corridor for finding places, not an "
                        "inundation map; HEC-RAS decides which of them flood"),
                note=(f"peak {secs[0]['q_cfs']:,} cfs at RM {secs[0]['river_mile']:g}, {secs[-1]['q_cfs']:,} cfs at RM "
@@ -417,7 +425,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         try:
             xs = DS.crossings(http, line, lon, lat, reach_mi)
             try:
-                xs = sorted(xs + DS.bridges(http, cor, flood, xs), key=lambda c: c["river_mile"])
+                xs = sorted(xs + DS.bridges(http, cor, flood, xs, d.river), key=lambda c: c["river_mile"])
             except Exception as e:  # noqa: BLE001
                 errors.append(f"bridges: {type(e).__name__}: {e}")
             ev.add(key="downstream.road_crossings", value=xs, origin="derived",
