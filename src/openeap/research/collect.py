@@ -37,6 +37,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     def step(name, fn):
         try:
             fn()
+            ev.note(f"{name} ok")
             printer(f"  ✓ {name}")
         except Exception as e:  # keep going; record the gap
             ev.note(f"{name} failed: {type(e).__name__}: {e}")

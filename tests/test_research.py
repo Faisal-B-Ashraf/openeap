@@ -198,6 +198,14 @@ def test_http_retries_transient_errors(monkeypatch):
     assert h.get_json("https://x") == {"ok": True} and len(calls) == 3
 
 
+def test_rerun_clears_failed_step(researched):
+    run, ev = researched
+    ev.note("FEMA flood zone at downstream locations failed: SSLError: EOF")
+    assert any(c.id == "research.gaps" for c in stage_research(run).checks)
+    ev.note("FEMA flood zone at downstream locations ok")
+    assert not any(c.id == "research.gaps" for c in stage_research(run).checks)
+
+
 def test_uncited_fact_fails(tmp_path):
     p = make_project(tmp_path)
     run = Run(p, tmp_path / "out", offline=True)

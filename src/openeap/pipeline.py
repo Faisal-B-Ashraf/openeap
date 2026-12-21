@@ -112,7 +112,15 @@ def stage_research(run: Run) -> GateReport:
     rep.add("research.provenance", "research", Status.FAIL if uncited else Status.PASS,
             ("Facts without a source link and date: " + ", ".join(uncited)) if uncited else
             f"All {len(ev.facts)} facts have a source link and retrieval date.")
-    gaps = [m for m in ev.log if "failed" in m]
+    # a step counts as a gap only if its latest attempt failed (re-running research clears it)
+    latest: dict[str, str] = {}
+    for m in ev.log:
+        msg = m.split(" ", 1)[-1]
+        for tag in (" failed: ", " ok"):
+            if tag in msg and (tag == " failed: " or msg.endswith(tag)):
+                latest[msg.split(tag)[0]] = m
+                break
+    gaps = [m for m in latest.values() if " failed: " in m]
     if gaps:
         rep.add("research.gaps", "research", Status.WARN,
                 f"{len(gaps)} research step(s) failed: " + " | ".join(g.split(' ', 1)[1] for g in gaps), value=len(gaps))
