@@ -18,7 +18,6 @@ classifiers = [
   "Intended Audience :: Science/Research",
 ]
 dependencies = [
-  "anthropic>=2.23",
   "pydantic>=2.5",
   "pyyaml>=6",
   "click>=8.1",
@@ -30,8 +29,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+agent = ["anthropic>=2.23"]
 ui = ["streamlit>=1.45", "pandas"]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "anthropic>=2.23"]
 
 [project.scripts]
 openeap = "openeap.cli:main"

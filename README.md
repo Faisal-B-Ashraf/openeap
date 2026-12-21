@@ -11,6 +11,8 @@ OpenEAP takes a dam from the National Inventory of Dams, pulls rainfall from NOA
   <img src="docs/img/inundation_sdf.png" width="34%"/>
 </p>
 
+**No AI account needed for the engineering.** Calculations, gates, sign-offs, HEC setup sheets and the draft EAP all run as plain Python. The Claude agent is an optional add-on (`pip install openeap[agent]` plus your own Anthropic API key) that guides you through the stages and drafts plain-language narrative.
+
 ## Why it's built this way
 
 "The AI writes an EAP" is not something a dam safety engineer should trust. A tool that **flags every number outside the published range, and makes a named PE approve each judgment** is. So OpenEAP is a fixed pipeline with gates, not a free-form chatbot:
@@ -55,7 +57,8 @@ openeap run project.yaml --offline --through eap # build everything to see the f
 openeap init --nid MD00046 -o mydam/project.yaml   # starter project from the public NID record
 openeap run mydam/project.yaml                     # fetches NOAA Atlas 14 on first run
 
-# 3. Claude agent (drives the stages, asks you for each sign-off, writes the narrative)
+# 3. Optional Claude agent (drives the stages, asks you for each sign-off, writes the narrative)
+pip install -e ".[agent]"
 ant auth login            # or: export ANTHROPIC_API_KEY=...
 openeap agent mydam/project.yaml
 

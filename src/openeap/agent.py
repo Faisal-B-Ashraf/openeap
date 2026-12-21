@@ -17,7 +17,10 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Optional
 
-import anthropic
+try:
+    import anthropic
+except ImportError:  # optional dependency
+    anthropic = None
 
 from .eap.build import SECTIONS
 from .gates import Status
@@ -105,6 +108,8 @@ class EAPAgent:
         self.signoff_callback = signoff_callback
         self.model = model
         self.effort = effort
+        if client is None and anthropic is None:
+            raise RuntimeError("The Claude agent needs the optional 'anthropic' package: pip install 'openeap[agent]'")
         self.client = client or anthropic.Anthropic()
         self.max_turns = max_turns
         self.narrative: dict[str, str] = {}
