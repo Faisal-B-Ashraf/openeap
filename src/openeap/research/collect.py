@@ -395,9 +395,19 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         regs = DS.screening_peaks(float(d.height_ft), vol)
         q, ref = max(regs.values())
         base = float(d.nid_max_discharge_cfs or 0.0)
+        side, side_basis = [], ""
+        fs = ev.get("downstream.side_streams")
+        streams = (fs[-1].value or []) if fs else []  # this run's, when it found them
+        if streams:
+            from ..data import atlas14
+
+            side, side_basis = DS.side_stream_flood_peaks(
+                streams, d, project.hydrology.hazard_profile,
+                ddf_loader=lambda: atlas14.fetch(d.latitude, d.longitude))
+            side = [t for t in side if t["river_mile"] <= reach_mi]
         z = S.dep_sampler(http)
         flood = DS.screening_flood(z, line, lon, lat, {k: v[0] for k, v in regs.items()}, reach_mi, volume_acft=vol,
-                                   base_cfs=base)
+                                   base_cfs=base, side_flows=side)
         secs = flood["sections"]
         open_ = sum(1 for x in secs if not x["bounded"])
         ev.add(key="downstream.screening_flood", value=flood, units="ft NAVD88, cfs", origin="derived",
@@ -408,8 +418,12 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                        + f" with the pool at the top of dam, each a triangular hydrograph holding the {vol:,.0f} ac-ft "
                        "there, routed down the valley reach by reach (modified Puls, storage from the sections); the "
                        "largest routed peak governs at each section"
-                       + (f", on top of the NID maximum discharge ({base:,.0f} cfs, the dam's outflow with the pool at "
-                          "the top of dam)" if base else "")
+                       + (f", on top of the NID maximum discharge ({base:,.0f} cfs, the spillway's outflow with the "
+                          "pool at the top of dam)" if base else "")
+                       + (f", plus {len(side)} side streams' design-flood peaks below their confluences "
+                          f"({side_basis})" if side else (f" ({side_basis})" if side_basis else ""))
+                       + ". This is the flood-day (pool at the top of dam) envelope, which covers the sunny-day "
+                       "breach"
                        + f". Manning normal depth at each section, n = {DS.MANNING_N}, slope of the lidar low points "
                        "over 2 mi. Lidar sees "
                        "water surfaces, not the channel below them. A screening corridor for finding places, not an "

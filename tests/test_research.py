@@ -282,14 +282,24 @@ def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     q = [x["q_cfs"] for x in secs]
     rt = flood["routing"]
     assert set(rt) == {"froehlich_1995a", "macdonald_1984", "usbr_1982"} and rt["usbr_1982"]["base_time_min"] == pytest.approx(41.8, abs=0.5)
-    assert all(a > b for a, b in zip(q, q[1:])) and q[-1] < 0.5 * q[0]
+    qb = [x["breach_cfs"] for x in secs]
+    assert all(a > b for a, b in zip(qb, qb[1:])) and qb[-1] < 0.5 * qb[0]
     # each regression's hydrograph is routed and the largest routed peak governs: never below any one of them
-    assert q[-1] == max(r["last_cfs"] for r in rt.values()) and all(x["governed_by"] in rt for x in secs)
+    assert qb[-1] == max(r["last_cfs"] for r in rt.values()) and all(x["governed_by"] in rt for x in secs)
     assert flood["base_cfs"] == 0 and flood["sections_dropped"] == []
-    assert all(20 < x["depth_ft"] < 50 and x["bounded"] for x in secs), secs
-    assert all(320 < x["left_ft"] < 420 and x["left_ft"] == x["right_ft"] for x in secs)
+    # flood day: the side streams' PMF peaks join below their confluences (Big River, 482 sq mi, is not modeled)
+    side = {t["name"]: t for t in flood["side_flows"]}
+    assert set(side) == {"Mill Brook", "Middle Creek"} and side["Mill Brook"]["river_mile"] == pytest.approx(1.04, abs=0.05)
+    for x in secs:
+        joined = sum(t["peak_cfs"] for t in side.values() if t["river_mile"] <= x["river_mile"])
+        assert x["side_cfs"] == joined and x["q_cfs"] == pytest.approx(x["breach_cfs"] + joined, abs=1)
+    above = [x for x in secs if x["river_mile"] < 1.0]  # above the first confluence: the breach alone
+    assert all(20 < x["depth_ft"] < 50 and x["bounded"] for x in above), above
+    assert all(320 < x["left_ft"] < 420 and x["left_ft"] == x["right_ft"] for x in above)
+    assert secs[-1]["left_ft"] > above[-1]["left_ft"] and all(x["bounded"] for x in secs)
     ring = flood["outline"]  # the outline follows the flow line at the edges plus the 200 ft margin
-    assert max(abs(x - LON) for x, _ in ring) * M_LON / 0.3048 == pytest.approx(342 + 200, abs=15)
+    near = [x for x, y in ring if y > LAT - 0.004]
+    assert max(abs(x - LON) for x in near) * M_LON / 0.3048 == pytest.approx(342 + 200, abs=15)
     from shapely.geometry import shape
     poly = shape(flood["polygon"])
     assert poly.is_valid and poly.bounds[3] == pytest.approx(LAT, abs=0.0002)  # drawn from the dam down
@@ -690,3 +700,31 @@ def test_screening_flood_carries_base_flow_and_leaves_out_sections_off_the_chann
         assert b["q_cfs"] == pytest.approx(a["q_cfs"] + 2000, abs=1) and b["wse_ft"] > a["wse_ft"]
         assert a["left_ft"] >= 0 and a["right_ft"] >= 0
     assert wet["base_cfs"] == 2000 and dry["sections"][0]["governed_by"] == "b"
+
+
+def test_a_steep_reach_keeps_its_first_sections():
+    """1.5% fall: each section sits 20 ft above the next simply by being upstream, which is not a terrace."""
+    from openeap.research import downstream as DS
+
+    def steep(points):
+        out = []
+        for x, y in points:
+            fx, fy = local_ft(x, y)
+            out.append(300 - 0.015 * max(-fy, 0) + 0.25 * max(abs(fx) - 150, 0))
+        return out
+
+    fl = DS.screening_flood(steep, [[LON, LAT], [LON, LAT - 0.04]], LON, LAT, 50_000.0, reach_mi=2.0, volume_acft=3000)
+    assert fl["sections_dropped"] == [] and fl["sections"][0]["river_mile"] == pytest.approx(0.2, abs=0.01)
+    assert not any(x["channel_searched_wider"] for x in fl["sections"])
+
+
+def test_bridges_are_matched_to_the_mainstem_by_name():
+    from openeap.research.downstream import over_mainstem, same_road
+
+    assert over_mainstem("ROCK CREEK", "Rock Creek") is True
+    assert over_mainstem("ROCK CREEK TRIBUTARY", "Rock Creek") is False  # same road, other stream (Beach Dr)
+    assert over_mainstem("MILL CREEK", "Rock Creek") is False  # "creek" alone is no match
+    assert over_mainstem("TRIB TO KINDERHOOK CREEK", "Trib. Kinderhook Creek") is True
+    assert over_mainstem("WATERWAY", "Rock Creek") is None
+    assert same_road("I-495 / Capital Beltway", "IS 495 CAPITAL BELTWAY") and same_road("Co Rd 12 / Bells Pond Rd", "BELLS POND ROAD")
+    assert not same_road("Garrett Park Rd", "BEACH DRIVE")

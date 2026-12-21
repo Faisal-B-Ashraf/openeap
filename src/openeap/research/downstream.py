@@ -102,6 +102,51 @@ def _point_at(line_xy: np.ndarray, sta: np.ndarray, s: float) -> tuple[np.ndarra
 
 # ------------------------------------------------------------------ screening flood
 
+def side_stream_flood_peaks(streams: list[dict], dam, hazard_profile: str = "fema_p94",
+                            ddf_loader: Optional[Callable] = None, dt_hr: float = 5 / 60) -> tuple[list[dict], str]:
+    """Each modeled side stream's peak in the dam's spillway design flood, for the flood-day corridor: the
+    hydrology stage's storm rule (PMF-based: HMR-51 24-hr PMP for the combined area at the confluence, read
+    there; frequency-based: the Atlas 14 24-hr point depth), SCS Type II distribution, CN runoff, SCS lag and
+    unit hydrograph, times the rule's flow ratio. Returns (rows, basis)."""
+    from .. import pmp as pmp_maps
+    from ..hydrology import runoff_hydrograph, scs_excess, scs_lag_hr, scs_storm, scs_unit_hydrograph, sdf_requirement
+    from . import tributaries as TR
+
+    req = sdf_requirement(dam.hazard_class, hazard_profile, dam)
+    pmf = req.kind == "pmf_fraction"
+    p_point = None
+    if not pmf:
+        ddf = ddf_loader() if ddf_loader else None
+        if ddf is None:
+            return [], "side streams not added: the frequency storm needs NOAA Atlas 14, which did not load"
+        p_point = ddf.depth(int(req.value), 24.0)
+    rows = []
+    for t in TR.modeled(streams):
+        L, cn, slope = t.get("hydraulic_length_ft"), t.get("curve_number"), t.get("watershed_slope_pct")
+        if not (L and cn and slope):
+            continue
+        a = float(t["drainage_area_sqmi"])
+        if pmf:
+            lon, lat = (t.get("mouth") or [dam.longitude, dam.latitude])[:2]
+            area = float(t.get("mainstem_area_above_sqmi") or dam.drainage_area_sqmi or 0.0) + a
+            try:
+                depth = pmp_maps.hmr51_24hr(float(lat), float(lon), area).depth_in
+            except pmp_maps.OutsideHMR51:
+                return [], "side streams not added: HMR-51 does not cover the confluences (enter them in HEC-RAS)"
+        else:
+            depth = p_point
+        lag = scs_lag_hr(float(L), float(cn), float(slope))
+        q = runoff_hydrograph(scs_excess(scs_storm(depth, dt_hr, "II"), float(cn)),
+                              scs_unit_hydrograph(a, lag, dt_hr)) * req.flow_ratio
+        rows.append({"name": t["name"], "river_mile": float(t["river_mile"]), "drainage_area_sqmi": a,
+                     "storm_in": round(depth, 1), "peak_cfs": round(float(q.max()))})
+    basis = (f"{req.label}: " + ("HMR-51 24-hr PMP for the combined area at each confluence" if pmf else
+                                  f"Atlas 14 {int(req.value)}-yr 24-hr point depth")
+             + ", SCS Type II, CN runoff, SCS unit hydrograph; peaks added below each confluence (not routed, "
+             "an upper bound)")
+    return rows, basis
+
+
 def screening_peaks(height_ft: float, storage_acft: float) -> dict[str, tuple[float, str]]:
     """The breach peak-flow regressions with the pool at the top of dam: {name: (cfs, reference)}."""
     from ..breach import BreachInputs, peak_flow_regressions
@@ -207,11 +252,13 @@ def route_peaks(sections: list[Section], stations_ft: list[float], q_peak: float
 
 
 def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: float, q_cfs,
-                    reach_mi: float = 15.0, volume_acft: Optional[float] = None, base_cfs: float = 0.0) -> dict[str, Any]:
+                    reach_mi: float = 15.0, volume_acft: Optional[float] = None, base_cfs: float = 0.0,
+                    side_flows: Optional[list[dict]] = None) -> dict[str, Any]:
     """Lidar sections across the flow path below the dam, each with the normal-depth water surface for the
     breach peak there. q_cfs is one peak or {name: peak}; with the reservoir volume each peak's hydrograph is
-    routed down the valley and the largest routed peak governs at each section (a high, short spike dies out
-    sooner than a lower, longer one). base_cfs is added everywhere (the dam's outflow when the breach starts)."""
+    routed down the valley and the largest routed peak governs at each section. base_cfs is added everywhere
+    (the spillway's outflow when the breach starts), and each side stream's flood peak ({river_mile, peak_cfs})
+    below its confluence: the flood-day envelope, which covers the sunny-day breach."""
     fr = Frame(dam_lon, dam_lat)
     lxy = fr.xy(line)
     sta = _stations(lxy)
@@ -242,16 +289,24 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
         raw.append([s, z, ich, frames[i], False])
     if len(raw) < 2:
         raise ValueError("lidar returned too few cross sections below the dam")
-    # a low point well above its neighbours' means the NHDPlus line missed the channel there: search wider
+    # a low point well above the line through its neighbours' (the channel's own fall) means the NHDPlus line
+    # missed the channel there: search wider
     zmin = np.array([r[1][r[2]] for r in raw])
+    stn = np.array([r[0] for r in raw])
     dropped = []
     for k, r in enumerate(raw):
-        nb = [zmin[j] for j in range(max(0, k - 2), min(len(raw), k + 3)) if j != k]
-        if nb and zmin[k] > np.median(nb) + 10.0:
+        nb = [j for j in range(max(0, k - 2), min(len(raw), k + 3)) if j != k]
+        if len(nb) < 2:
+            continue
+        b, a = np.polyfit(stn[nb], zmin[nb], 1)
+        expect = a + b * stn[k]
+        if zmin[k] > expect + 10.0:
             w = int(1000 / STEP_FT)
             r[2] = mid - w + int(np.argmin(r[1][mid - w:mid + w + 1]))
             r[4] = True
-            if r[1][r[2]] > np.median(nb) + 10.0:  # still on a terrace: leave the section out, its neighbours span it
+            # still on a terrace: leave the section out and let its neighbours span it (never the first one,
+            # which sets the water surface from the dam down)
+            if k > 0 and r[1][r[2]] > expect + 10.0:
                 dropped.append(round((r[0] - s0) / FT_PER_MI, 2))
                 r[0] = None
     raw = [r for r in raw if r[0] is not None]
@@ -280,17 +335,20 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
             if v > peaks[k]:
                 peaks[k], gov[k] = v, name
     sections = []
-    for (s, z, ich, (c, left), moved), so, qk, g in zip(raw, secs_obj, peaks, gov):
-        qk = float(qk) + base_cfs
+    side_flows = side_flows or []
+    for (s, z, ich, (c, left), moved), so, qb, g in zip(raw, secs_obj, peaks, gov):
+        rm = (s - s0) / FT_PER_MI
+        side = sum(float(t["peak_cfs"]) for t in side_flows if t["river_mile"] <= rm)
+        qk = float(qb) + base_cfs + side
         r = so.at(qk)
         lpt, rpt = fr.lonlat([c + r["left_ft"] * left, c - r["right_ft"] * left])
-        sections.append({"river_mile": round((s - s0) / FT_PER_MI, 2), "station_ft": round(s - s0, 1),
+        sections.append({"river_mile": round(rm, 2), "station_ft": round(s - s0, 1),
                          "ground_ft": round(so.z0, 2), "slope": round(float(so.slope), 5), "q_cfs": round(qk),
-                         "governed_by": g, **r,
+                         "breach_cfs": round(float(qb)), "side_cfs": round(side), "governed_by": g, **r,
                          "channel_searched_wider": moved,
                          "left_edge": [round(float(v), 6) for v in lpt], "right_edge": [round(float(v), 6) for v in rpt]})
     flood = {"q_cfs": round(max(qs.values())), "peaks_cfs": {k: round(v) for k, v in qs.items()},
-             "base_cfs": round(base_cfs), "volume_acft": volume_acft, "manning_n": MANNING_N,
+             "base_cfs": round(base_cfs), "side_flows": side_flows, "volume_acft": volume_acft, "manning_n": MANNING_N,
              "half_width_ft": HALF_WIDTH_FT, "routing": routing, "sections_dropped": dropped, "sections": sections}
     flood["outline"] = _outline(lxy, sta, s0, sections, fr)
     flood["polygon"] = _polygon(flood["outline"])
@@ -609,6 +667,29 @@ def _words(text: str) -> tuple[set, set]:
     return {t for t in toks if t.isdigit()}, {t for t in toks if not t.isdigit() and t not in _ROAD_WORDS and len(t) > 1}
 
 
+_STREAM_WORDS = {"CREEK", "CRK", "CR", "RIVER", "RIV", "R", "BROOK", "BRK", "RUN", "KILL", "BRANCH", "BR", "FORK",
+                 "STREAM", "TRIB", "TRIBUTARY", "TR", "OF", "THE", "TO", "N", "S", "E", "W", "NORTH", "SOUTH",
+                 "EAST", "WEST", "LITTLE", "BIG", "MIDDLE", "UPPER", "LOWER", "OVER", "AND", "WATERWAY", "WATER",
+                 "DITCH", "DRAINAGE", "CHANNEL", "CULVERT", "FLOOD", "PLAIN", "UNNAMED", "UN", "NAMED"}
+
+
+def _stream_words(text: str) -> set:
+    import re
+
+    return {t for t in re.findall(r"[A-Z]+", (text or "").upper()) if t not in _STREAM_WORDS and len(t) > 1}
+
+
+def over_mainstem(over: str, river: Optional[str]) -> Optional[bool]:
+    """True when the bridge crosses the mainstem, False when it crosses another stream, None when unsure."""
+    o = (over or "").upper()
+    if "TRIB" in o and "TRIB" not in (river or "").upper():
+        return False  # a tributary of the river, not the river
+    rw, ow = _stream_words(river or ""), _stream_words(o)
+    if not rw or not ow:
+        return None
+    return bool(rw & ow)
+
+
 def same_road(a: str, b: str) -> bool:
     na, wa = _words(a)
     nb, wb = _words(b)
@@ -645,15 +726,18 @@ def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict], ri
                 + (f", built {b['year']}" if b["year"] else "") + (f", {int(b['adt']):,} vehicles/day" if b["adt"] else ""))
         if len(cxy):  # an NBI point can sit off the crossing on a long bridge: the same road within 800 ft
             dist = np.hypot(*(cxy - cor.fr.xy([(b["lon"], b["lat"])])[0]).T)
+        main = over_mainstem(b["over"], river)
+        if main is False:
+            continue  # over another stream: its bridge is not on the flood's path
+        if len(cxy):  # an NBI point can sit off the crossing on a long bridge: the same road within 800 ft
+            dist = np.hypot(*(cxy - cor.fr.xy([(b["lon"], b["lat"])])[0]).T)
             ok = [j for j in np.argsort(dist) if dist[j] <= 800.0 and same_road(roads[j]["name"], b["carries"])]
             if ok:
                 j = ok[0]
                 roads[j]["note"] = "; ".join(x for x in (roads[j].get("note"), note) if x)
                 continue
-        over = b["over"].upper()
-        on_river = (not river) or bool(_words(river)[1] & _words(over)[1])
-        if abs(o) > 150 or m <= 0.02 or m > cor.s[-1] / FT_PER_MI or "TRIB" in over or not on_river:
-            continue  # not on the flow path, or over another stream
+        if abs(o) > 150 or m <= 0.02 or m > cor.s[-1] / FT_PER_MI or (river and main is not True):
+            continue  # not on the flow path, or not shown to cross the mainstem
         else:
             extra.append({"name": f"{b['carries'] or b['number']} bridge", "kind": "road crossing",
                           "river_mile": round(float(m), 2), "latitude": round(b["lat"], 6),
