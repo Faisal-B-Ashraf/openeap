@@ -38,3 +38,16 @@ hydraulics:
 intake:
   source: "OpenEAP defaults; NID data dictionary"
   max_storage_check_ratio: 1.05
+
+research:
+  source: "OpenEAP defaults"
+  drainage_area_tolerance_pct: 10.0
+  height_tolerance_ft: 5.0
+  pool_tolerance_ft: 3.0
+  crest_low_spot_ft: 1.0
+  storage_curve_age_years: 30
+
+fema_validation:
+  source: "OpenEAP defaults; FEMA FIS profiles are typically reported to 0.1 ft"
+  wsel_diff_warn_ft: 1.0
+  wsel_diff_fail_ft: 3.0

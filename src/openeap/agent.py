@@ -30,7 +30,9 @@ DEFAULT_MODEL = "claude-opus-5-5"
 
 SYSTEM_PROMPT = """You are OpenEAP, an assistant to a licensed dam safety engineer preparing a draft
 Emergency Action Plan (EAP) in FEMA P-64 format. You work through fixed stages:
-intake -> hydrology -> breach -> hydraulics -> eap. Each stage ends in a validation gate.
+research -> intake -> hydrology -> breach -> hydraulics -> eap. Each stage ends in a validation gate.
+The research stage has already collected cited facts (official sources and the web); its gate
+shows where those facts disagree with the project inputs. Walk the engineer through each one.
 
 How you work:
 - Run each stage with run_stage, read its gate report, and explain the findings to the

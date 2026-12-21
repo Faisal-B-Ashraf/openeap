@@ -22,10 +22,24 @@ with st.sidebar:
     offline = st.checkbox("Offline (no web services)", value=True)
     engineer = st.text_input("Your name for sign-offs (e.g. Jane Doe, PE)")
     run_btn = st.button("Run pipeline", type="primary")
+    research_btn = st.button("Research official sources", help="NID, USGS flow path and basin, 3DEP lidar, FEMA flood maps")
 
 if not Path(path).exists():
     st.info("Enter the path to a project.yaml. `openeap init --nid <NID ID>` creates one.")
     st.stop()
+
+if research_btn:
+    from openeap.research.collect import collect, derive_proposals
+
+    p = Project.load(path)
+    r0 = Run(p, Path(p.root) / "out", offline=False)
+    with st.spinner("Querying official sources"):
+        msgs: list[str] = []
+        collect(p, r0.evidence(), printer=msgs.append)
+        derive_proposals(p, r0.evidence())
+        r0.evidence().save()
+    st.sidebar.write("\n".join(msgs))
+    run_btn = True
 
 if run_btn or "run" not in st.session_state or st.session_state.get("path") != path:
     p = Project.load(path)

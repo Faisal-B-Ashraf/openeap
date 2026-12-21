@@ -4,6 +4,27 @@ Statuses: **PASS**, **WARN** (needs a sign-off), **FAIL** (blocks the stage), **
 
 A sign-off records the value it approved. If that value changes later (new input, new method), the approval no longer counts and the item is blocking again.
 
+## Research
+
+Facts live in `research/facts.json`. Each has a source, a link, a retrieval date and either a method (official services) or a verbatim quote (web pages, checked against the text of the page Claude fetched).
+
+| Check | Status | What it catches |
+|---|---|---|
+| `research.not_run` | WARN | No research log; inputs are unverified (sign off to proceed on manual data) |
+| `research.provenance` | FAIL | A fact without a link and date |
+| `research.gaps` | WARN | An official service failed; the gap is listed |
+| `research.drainage_area` | WARN | Project drainage area vs NID and NHDPlus basin, more than 10% apart |
+| `research.height` | WARN | Project height vs NID and lidar (crest minus streambed), more than 5 ft apart |
+| `research.normal_pool` | WARN | Project normal pool vs the lidar pool (flight date), more than 3 ft apart; often a wrong storage curve |
+| `research.crest_low_point` | WARN | Lidar crest profile has a point more than 1 ft below the crest: a spillway or a low spot where overtopping starts |
+| `research.upstream_dams` | SIGNOFF | Dams upstream on the mainstem: decide on a cascade scenario |
+| `research.downstream_dams` | WARN | Dams on the downstream flow path differ from the project list |
+| `research.fema_study` | PASS / WARN | FEMA effective study and lettered cross sections found, or none (validate with gages instead) |
+| `research.storage_survey` | SIGNOFF / WARN | A reservoir survey was found (update the curve?), or none for an old dam |
+| `research.pmp_study` | WARN | No PMP study recorded for a High or Significant hazard dam |
+| `research.web_facts` | SIGNOFF | Review the facts Claude found on the web before they are used |
+| `research.update.*` | SIGNOFF | A proposed change to project.yaml; `openeap apply-research` applies approved ones |
+
 ## Intake
 
 | Check | Status when it trips | What it catches |
@@ -63,6 +84,7 @@ Range checks on methods that were not selected are reported as INFO.
 | `hydraulics.*.inundation_map` | FAIL | No inundation boundary |
 | `hydraulics.structures_covered` | WARN | Downstream locations without results |
 | `hydraulics.incremental_consequence` | WARN | 2 ft or more incremental depth at a structure for a Low hazard dam |
+| `hydraulics.fema_validation` | FAIL / WARN | 100-yr no-breach run vs FEMA effective 1% WSEL at lettered cross sections: WARN over 1 ft, FAIL over 3 ft; WARN if FEMA data exist but no 100-yr run was imported |
 | `hydraulics.model_review` | SIGNOFF | PE confirms the RAS model was reviewed |
 
 ## EAP

@@ -2,7 +2,7 @@
 
 OpenEAP does not run HEC-RAS. After you run the breach plans, export these files into one folder and set `ras_results_dir` in `project.yaml`. The hydraulics gate reads and checks them.
 
-Scenario ids: `sunny_day` (fair-weather breach), `sdf` (breach during the spillway design flood), `sdf_no_breach` (same flood, no breach; used for incremental consequences).
+Scenario ids: `sunny_day` (fair-weather breach), `sdf` (breach during the spillway design flood), `sdf_no_breach` (same flood, no breach; used for incremental consequences), and `q100_no_breach` (100-yr flood with no breach, compared with FEMA's effective 1% profile when the research stage found one; set `datum_offset_ft` so model elevations convert to NAVD88).
 
 | File | Required | Columns / content |
 |---|---|---|

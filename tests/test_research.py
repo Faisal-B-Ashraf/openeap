@@ -1,0 +1,248 @@
+"""Research stage: terrain analysis, official-source collection (fake HTTP), the research gate,
+the research agent's provenance rules (fake client), FEMA validation and apply-research."""
+
+import json
+import math
+from types import SimpleNamespace as NS
+
+import numpy as np
+import pytest
+import yaml
+from click.testing import CliRunner
+
+from openeap.cli import main
+from openeap.gates import Status
+from openeap.pipeline import Run, stage_research
+from openeap.project import Project
+from openeap.research import sources as S
+from openeap.research.agent import ResearchAgent
+from openeap.research.collect import collect, derive_proposals
+from openeap.research.evidence import EvidenceLog
+from openeap.research.terrain import analyze_crest
+
+LON, LAT = -77.0, 39.0
+M_LON = 111_320 * math.cos(math.radians(LAT))
+
+
+def local_ft(lon, lat):
+    return (lon - LON) * M_LON / 0.3048, (lat - LAT) * 111_320 / 0.3048
+
+
+def dem_ft(lon, lat):
+    """Valley draining south. Dam crest (elev 350) along y = 0 between |x| < 250 ft with a 2 ft low spot
+    at x = +60; reservoir flat at 330 upstream (y > 60); streambed 300 downstream; valley walls rise."""
+    x, y = local_ft(lon, lat)
+    walls = 300 + 0.25 * max(abs(x) - 150, 0)
+    if abs(y) <= 30:
+        crest = 350 - (2.0 if 40 <= x <= 80 else 0.0)
+        return max(crest, walls)
+    if y > 30:
+        return max(330.0, walls) if y > 60 else max(330 + (60 - y) / 30 * 20, walls)
+    return max(300.0 + 0.002 * (-y), walls) if y < -60 else max(300 + (y + 60) / 30 * 50, walls)
+
+
+def sampler(points):
+    return [dem_ft(x, y) for x, y in points]
+
+
+def test_crest_analysis_on_synthetic_dam():
+    ca = analyze_crest(sampler, LON, LAT, (0.0, -1.0), crest_length_ft=400)
+    assert ca.crest_elev_ft == pytest.approx(350, abs=0.5)
+    assert ca.streambed_elev_ft == pytest.approx(300, abs=1.5)
+    assert ca.water_surface_ft == pytest.approx(330, abs=0.2)
+    assert ca.crest_low_ft == pytest.approx(348, abs=0.2)
+    assert 30 <= abs(ca.crest_low_offset_ft) <= 90
+
+
+class FakeHttp(S.Http):
+    def __init__(self):
+        super().__init__()
+        self.flow = [[LON, LAT + 0.001], [LON, LAT - 0.005], [LON, LAT - 0.02], [LON, LAT - 0.04]]
+
+    def get_json(self, url, params=None):
+        self.seen.append(url)
+        if url.endswith("/comid/position"):
+            return {"features": [{"properties": {"identifier": "123"}, "geometry": {"type": "LineString", "coordinates": self.flow[:2]}}]}
+        if "/navigation/DM/flowlines" in url:
+            return {"features": [{"properties": {"nhdplus_comid": 123}, "geometry": {"type": "LineString", "coordinates": self.flow}}]}
+        if "/navigation/DM/ref_dams" in url:
+            return {"features": [
+                {"properties": {"name": "Test Dam", "identifier": "1"}, "geometry": {"type": "Point", "coordinates": [LON, LAT]}},
+                {"properties": {"name": "Lower Dam", "identifier": "2", "uri": "u"}, "geometry": {"type": "Point", "coordinates": [LON, LAT - 0.03]}}]}
+        if "/navigation/UM/ref_dams" in url:
+            return {"features": [{"properties": {"name": "Upper Dam", "identifier": "3"}, "geometry": {"type": "Point", "coordinates": [LON, LAT + 0.05]}}]}
+        if "/nwissite" in url:
+            return {"features": [{"properties": {"identifier": "USGS-1", "name": "Gage"}}]}
+        if url.endswith("/basin"):
+            d = 0.0323  # square about 2.23 mi on a side, ~5.0 sq mi
+            return {"features": [{"geometry": {"type": "Polygon", "coordinates": [[[LON, LAT], [LON + d / math.cos(math.radians(LAT)), LAT], [LON + d / math.cos(math.radians(LAT)), LAT + d], [LON, LAT + d], [LON, LAT]]]}}]}
+        if "/NFHL/MapServer/0/" in url:
+            return {"features": [{"attributes": {"STUDY_ID": "99999C"}}]}
+        if "/NFHL/MapServer/3/" in url:
+            return {"features": [{"attributes": {"FIRM_PAN": "99999C0100D", "EFF_DATE": 1159488000000}}]}
+        if "/NFHL/MapServer/14/" in url:
+            return {"features": [
+                {"attributes": {"XS_LTR": "B", "WTR_NM": "TEST CREEK", "WSEL_REG": 312.0, "V_DATUM": "NAVD88", "STREAM_STN": 5000},
+                 "geometry": {"paths": [[[LON - 0.001, LAT - 0.02], [LON, LAT - 0.02], [LON + 0.001, LAT - 0.02]]]}},
+                {"attributes": {"XS_LTR": "A", "WTR_NM": "TEST CREEK", "WSEL_REG": 305.0, "V_DATUM": "NAVD88", "STREAM_STN": 1000},
+                 "geometry": {"paths": [[[LON - 0.001, LAT - 0.04], [LON, LAT - 0.04], [LON + 0.001, LAT - 0.04]]]}}]}
+        if "/NFHL/MapServer/28/" in url:
+            return {"features": [{"attributes": {"FLD_ZONE": "AE", "ZONE_SUBTY": None}}]}
+        raise AssertionError(url)
+
+    def post_json(self, url, data):
+        pts = json.loads(data["geometry"])["points"]
+        return {"samples": [{"locationId": i, "value": dem_ft(x, y) * 0.3048} for i, (x, y) in enumerate(pts)]}
+
+
+def make_project(tmp_path, **dam):
+    d = dict(nid_id="XX00001", name="Test Dam", latitude=LAT, longitude=LON, river="Test Creek", year_completed=1960,
+             hazard_class="High", height_ft=50, crest_length_ft=400, normal_storage_acft=300, max_storage_acft=3000,
+             surface_area_acres=50, drainage_area_sqmi=5.0, normal_pool_elev_ft=30.0)
+    d.update(dam)
+    data = {"project": {"name": "t"}, "dam": d, "downstream": [{"name": "Town", "latitude": LAT - 0.03, "longitude": LON}]}
+    (tmp_path / "project.yaml").write_text(yaml.safe_dump(data))
+    return Project.load(tmp_path / "project.yaml")
+
+
+@pytest.fixture
+def researched(tmp_path, monkeypatch):
+    from openeap.data import nid
+    monkeypatch.setattr(nid, "fetch_inventory", lambda i, c=None: {"nidId": i, "damHeight": 50, "drainageArea": 5.0, "hazardId": 4})
+    p = make_project(tmp_path, normal_pool_elev_ft=20.0)
+    run = Run(p, tmp_path / "out", offline=True)
+    ev = run.evidence()
+    collect(p, ev, FakeHttp(), printer=lambda s: None)
+    derive_proposals(p, ev)
+    ev.save()
+    return run, ev
+
+
+def test_collect_records_cited_facts(researched):
+    run, ev = researched
+    assert not [m for m in ev.log if "failed" in m], ev.log
+    assert all(f.cited for f in ev.facts)
+    assert ev.first("dam.crest_elev_navd88_ft") == pytest.approx(350, abs=0.5)
+    assert ev.first("project.datum_offset_ft") == pytest.approx(300, abs=1.5)
+    assert [x["name"] for x in ev.first("watershed.downstream_dams")] == ["Lower Dam"]
+    assert [x["name"] for x in ev.first("watershed.upstream_dams")] == ["Upper Dam"]
+    xs = ev.first("fema.lettered_xs")
+    assert [x["xs"] for x in xs] == ["B", "A"] and xs[0]["river_mile"] < xs[1]["river_mile"]
+    area = [f.value for f in ev.get("dam.drainage_area_sqmi") if f.origin == "derived"][0]
+    assert area == pytest.approx(5.0, rel=0.05)
+    ids = {p.field for p in ev.proposals}
+    assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
+
+
+def test_research_gate_findings(researched):
+    run, ev = researched
+    rep = stage_research(run)
+    by = {c.id: c for c in rep.checks}
+    assert by["research.provenance"].status == Status.PASS
+    assert by["research.normal_pool"].status == Status.WARN  # project 20 ft vs lidar ~30 ft
+    assert by["research.crest_low_point"].status == Status.WARN  # 2 ft low spot
+    assert by["research.upstream_dams"].status == Status.SIGNOFF
+    assert by["research.downstream_dams"].status == Status.WARN
+    assert by["research.fema_study"].status == Status.PASS
+    assert by["research.storage_survey"].status == Status.WARN  # 1960 dam, no survey
+    assert by["research.update.dam.normal_pool_elev_ft"].status == Status.SIGNOFF
+    assert not rep.is_open(run.signoffs)
+
+
+def test_uncited_fact_fails(tmp_path):
+    p = make_project(tmp_path)
+    run = Run(p, tmp_path / "out", offline=True)
+    ev = run.evidence()
+    ev.add(key="dam.height_ft", value=51, source="somewhere", url="not a link")
+    rep = stage_research(run)
+    assert any(c.id == "research.provenance" and c.status == Status.FAIL for c in rep.checks)
+
+
+def test_apply_research_applies_only_approved(researched):
+    run, ev = researched
+    proj = run.project.root + "/project.yaml"
+    rep = stage_research(run)
+    c = next(c for c in rep.checks if c.id == "research.update.datum_offset_ft")
+    run.signoffs.record(c.id, "approve", "Test PE", value=c.value)
+    res = CliRunner().invoke(main, ["apply-research", proj])
+    assert res.exit_code == 0, res.output
+    data = yaml.safe_load(open(proj))
+    assert data["datum_offset_ft"] == pytest.approx(300, abs=1.5)
+    assert data["dam"]["normal_pool_elev_ft"] == 20.0  # not approved, unchanged
+
+
+def test_fema_validation(researched, tmp_path):
+    from openeap.hec.ras import RasResults
+    from openeap.gates import GateReport
+    from openeap.pipeline import _fema_validation
+
+    run, ev = researched
+    run.project.datum_offset_ft = 300.0
+    xs = ev.first("fema.lettered_xs")
+    rows = [{"river_mile": rm, "peak_wse_ft": 12.0 - 7.0 * rm / xs[-1]["river_mile"] * 1.0} for rm in np.linspace(0, xs[-1]["river_mile"] + 0.1, 6)]
+    # build a profile that hits the FEMA WSELs exactly (312 at B, 305 at A)
+    b, a = xs[0], xs[1]
+    for r in rows:
+        r["peak_wse_ft"] = float(np.interp(r["river_mile"], [b["river_mile"], a["river_mile"]], [12.0, 5.0],
+                                           left=12.0 + 0.1, right=5.0 - 0.1))
+    R = RasResults({}, {"q100_no_breach": rows})
+    rep = GateReport("hydraulics")
+    _fema_validation(run, rep, R)
+    assert rep.checks[-1].status == Status.PASS, rep.checks[-1].message
+    for r in rows:
+        r["peak_wse_ft"] += 4.0
+    rep = GateReport("hydraulics")
+    _fema_validation(run, rep, R)
+    assert rep.checks[-1].status == Status.FAIL
+    rep = GateReport("hydraulics")
+    _fema_validation(run, rep, RasResults({}, {}))
+    assert rep.checks[-1].status == Status.WARN and "q100_no_breach" in rep.checks[-1].message
+
+
+class FakeMessages:
+    def __init__(self, script):
+        self.script, self.calls = script, []
+
+    def create(self, **kw):
+        self.calls.append(dict(kw, messages=list(kw["messages"])))
+        return self.script[len(self.calls) - 1]
+
+
+def tu(i, name, inp):
+    return NS(type="tool_use", id=f"t{i}", name=name, input=inp)
+
+
+def test_research_agent_provenance_rules(tmp_path):
+    p = make_project(tmp_path)
+    run = Run(p, tmp_path / "out", offline=True)
+    page = "Test Dam ... The emergency spillway crest is at elevation 341.5 feet NGVD. ..."
+    fetch = NS(type="web_fetch_tool_result", content=NS(type="web_fetch_result", url="https://state.gov/dam.pdf",
+                                                         content=NS(source=NS(data=page))))
+    script = [
+        NS(stop_reason="tool_use", content=[fetch, tu(1, "record_fact", dict(key="spillway.emergency_crest_elev_ft", value=341.5, units="ft NGVD29",
+                                                                              source="State report", url="https://state.gov/dam.pdf",
+                                                                              quote="emergency spillway crest is at elevation 341.5 feet"))]),
+        NS(stop_reason="tool_use", content=[tu(2, "record_fact", dict(key="dam.height_ft", value=99, units="ft", source="x",
+                                                                       url="https://never-opened.example/x", quote="99 ft"))]),
+        NS(stop_reason="tool_use", content=[tu(3, "record_fact", dict(key="dam.height_ft", value=99, units="ft", source="x",
+                                                                       url="https://state.gov/dam.pdf", quote="height is 99 ft"))]),
+        NS(stop_reason="tool_use", content=[tu(4, "propose_update", dict(field="dam.height_ft", value=99, reason="r", fact_keys=["dam.height_ft"]))]),
+        NS(stop_reason="tool_use", content=[tu(5, "propose_update", dict(field="contacts", value=[], reason="r", fact_keys=["spillway.emergency_crest_elev_ft"]))]),
+        NS(stop_reason="end_turn", content=[NS(type="text", text="Done.")]),
+    ]
+    fm = FakeMessages(script)
+    ag = ResearchAgent(run, client=NS(beta=NS(messages=fm)))
+    assert ag.run(printer=lambda s: None) == "Done."
+    res = [json.loads(fm.calls[i]["messages"][-1]["content"][0]["content"]) for i in range(1, 6)]
+    assert res[0]["accepted"] is True
+    assert res[1]["accepted"] is False and "not opened" in res[1]["reason"]
+    assert res[2]["accepted"] is False and "quote" in res[2]["reason"]
+    assert res[3]["accepted"] is False  # no recorded dam.height_ft fact
+    assert res[4]["accepted"] is False  # field not allowed
+    ev = EvidenceLog.load(tmp_path / "research" / "facts.json")
+    f = ev.get("spillway.emergency_crest_elev_ft")[0]
+    assert f.origin == "web" and f.value == 341.5
+    tools = {t["name"]: t for t in fm.calls[0]["tools"]}
+    assert tools["web_search"]["type"] == "web_search_20260318" and tools["web_fetch"]["type"] == "web_fetch_20260318"
+    rep = stage_research(run)
+    assert any(c.id == "research.web_facts" and c.status == Status.SIGNOFF for c in rep.checks)

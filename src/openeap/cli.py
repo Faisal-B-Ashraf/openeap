@@ -157,16 +157,75 @@ def signoff(project, check_id, engineer, reject, note, value):
 @click.option("--offline", is_flag=True)
 @click.option("--model", default="claude-opus-5-5", show_default=True)
 @click.option("--effort", default="high", type=click.Choice(["low", "medium", "high", "xhigh", "max"]), show_default=True)
-@click.option("--auto-approve-none", is_flag=True, hidden=True)
-def agent(project, outdir, offline, model, effort, auto_approve_none):
+@click.option("--skip-research", is_flag=True, help="do not run the research agent first")
+def agent(project, outdir, offline, model, effort, skip_research):
     """Run the Claude agent: it drives the stages, explains findings, asks you for sign-offs,
     and writes the EAP narrative under the number-provenance check."""
     from .agent import EAPAgent, cli_signoff_prompt
 
     r = _make_run(project, outdir, offline)
+    if not r.evidence().facts and not offline and not skip_research:
+        from .research.agent import ResearchAgent
+
+        click.secho("Stage 0: research (official sources and web search)", bold=True)
+        click.echo(ResearchAgent(r, model=model, effort=effort).run(printer=click.echo))
     ag = EAPAgent(r, signoff_callback=cli_signoff_prompt, model=model, effort=effort)
     final = ag.run(printer=lambda s: click.echo(s))
     click.echo("\n" + final)
+
+
+@main.command()
+@click.argument("project", type=click.Path(exists=True))
+@click.option("--agent", "use_agent", is_flag=True, help="also let Claude search the web (needs openeap[agent] and an API key)")
+@click.option("--model", default="claude-opus-5-5", show_default=True)
+@click.option("--effort", default="high", type=click.Choice(["low", "medium", "high", "xhigh", "max"]), show_default=True)
+def research(project, use_agent, model, effort):
+    """Stage 0: collect cited facts from official sources (and the web with --agent)."""
+    from .research.collect import collect, derive_proposals
+
+    r = _make_run(project, None, offline=False)
+    ev = r.evidence()
+    if use_agent:
+        from .research.agent import ResearchAgent
+
+        final = ResearchAgent(r, model=model, effort=effort).run(printer=click.echo)
+        click.echo("\n" + final)
+    else:
+        click.echo("Collecting from official sources:")
+        collect(r.project, ev, printer=click.echo)
+        derive_proposals(r.project, ev)
+        ev.save()
+    click.echo(f"\n{len(ev.facts)} facts, {len(ev.proposals)} proposed updates -> {ev.path}")
+    from .pipeline import stage_research
+
+    _print_report(stage_research(r), r.signoffs, verbose=True)
+
+
+@main.command("apply-research")
+@click.argument("project", type=click.Path(exists=True))
+def apply_research(project):
+    """Apply proposed project updates that an engineer approved in the research gate."""
+    import shutil
+
+    from .research.evidence import set_dotted
+
+    r = _make_run(project, None, offline=True)
+    ev = r.evidence()
+    data = yaml.safe_load(Path(project).read_text())
+    applied = []
+    for pr in ev.proposals:
+        v = pr.value if not isinstance(pr.value, list) else ";".join(map(str, pr.value))
+        if r.signoffs.approved(pr.id, v):
+            set_dotted(data, pr.field, pr.value)
+            applied.append(f"{pr.field} = {pr.value}")
+    if not applied:
+        click.echo("No approved proposals to apply.")
+        return
+    shutil.copy(project, str(project) + ".bak")
+    Path(project).write_text(yaml.safe_dump(data, sort_keys=False))
+    click.echo(f"Applied (backup at {project}.bak):")
+    for a in applied:
+        click.echo(f"  {a}")
 
 
 @main.command()

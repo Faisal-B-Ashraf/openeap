@@ -124,7 +124,7 @@ def default_sections(run) -> dict[str, list[Block]]:
         ("table", ["Condition", "Level 1 (non-failure)", "Level 2 (potential failure)", "Level 3 (imminent failure)"], level_rows),
         ("h3", "Step 2: Notification and communication"),
         ("p", "Make notifications in the order shown on the flowchart for the assigned level (Section 1). For Level 3, "
-              "call 911 first. Record every call on the contact log (Appendix E). Use plain language: name the dam, the "
+              "call 911 first. Record every call on the contact log (Appendix F). Use plain language: name the dam, the "
               "emergency level, what was observed, and the time."),
         ("h3", "Step 3: Emergency actions"),
         ("p", "Emergency management authorities decide on warnings and evacuation. The dam owner takes actions to "
@@ -202,10 +202,24 @@ def default_sections(run) -> dict[str, list[Block]]:
         ("table", ["Revision", "Date", "Description", "By"], [["0", date.today().isoformat(), f"Initial draft (OpenEAP {__version__})", p.project.prepared_by]]),
         ("h3", "Appendix D: Distribution list and resources"),
         ("table", ["Holder", "Organization", "Copies"], [[c.role, c.organization, "1"] for c in p.contacts]),
-        ("h3", "Appendix E: Contact log"),
+        ("h3", "Appendix E: Research sources"),
+        ("table", ["Fact", "Value", "Source", "Link", "Retrieved"], _source_rows(run) or [["No research log", "", "", "", ""]]),
+        ("h3", "Appendix F: Contact log"),
         ("table", ["Date/time", "Person contacted", "Organization", "Message", "Called by"], [["", "", "", "", ""]] * 6),
     ]
     return out
+
+
+def _source_rows(run) -> list[list]:
+    rows = []
+    for f in run.evidence().facts:
+        v = f.value
+        if isinstance(v, list):
+            v = f"{len(v)} items"
+        elif isinstance(v, dict):
+            v = ", ".join(f"{k}: {x}" for k, x in v.items())
+        rows.append([f.key, f"{v} {f.units}".strip()[:80], f.source, f.url[:90], f.retrieved[:10]])
+    return rows
 
 
 def _all_known_numbers(run) -> list[float]:
@@ -365,7 +379,7 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
         rep.add(f"eap.map.{sid}", "eap", Status.PASS if ok else Status.FAIL,
                 f"Inundation map for '{sid}' " + ("rendered from imported boundary." if ok else "has no inundation boundary."))
     # upstream gates must be open for the EAP to be final
-    for st in ("intake", "hydrology", "breach", "hydraulics"):
+    for st in ("research", "intake", "hydrology", "breach", "hydraulics"):
         r = run.reports.get(st)
         if not r or not r.is_open(run.signoffs):
             rep.add(f"eap.upstream.{st}", "eap", Status.FAIL, f"The {st} gate is not open; the EAP is built on unapproved inputs.")

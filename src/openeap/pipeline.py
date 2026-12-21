@@ -1,6 +1,6 @@
 """The OpenEAP pipeline: fixed stages, each closed by a validation gate.
 
-    intake -> hydrology -> breach -> hydraulics -> eap
+    research -> intake -> hydrology -> breach -> hydraulics -> eap
 
 Each stage reads the project and the calculation record, adds computed values with
 their method and reference, and returns a GateReport. The next stage starts only
@@ -23,7 +23,7 @@ from .gates import GateReport, SignoffLog, Status, load_limits, range_check
 from .hydrology import Reservoir, design_inflow, route, sdf_requirement
 from .project import CalcRecord, HazardClass, Project
 
-STAGES = ["intake", "hydrology", "breach", "hydraulics", "eap"]
+STAGES = ["research", "intake", "hydrology", "breach", "hydraulics", "eap"]
 
 
 @dataclass
@@ -63,6 +63,14 @@ class Run:
         self.cache["ddf"] = ddf
         return ddf
 
+    def evidence(self):
+        from .research.evidence import EvidenceLog
+
+        if "evidence" not in self.cache:
+            root = Path(self.project.root or ".")
+            self.cache["evidence"] = EvidenceLog.load(root / self.project.research_dir / "facts.json")
+        return self.cache["evidence"]
+
     def save(self) -> None:
         self.record.save(self.outdir / "calc_record.json")
         (self.outdir / "gate_report.json").write_text(
@@ -73,6 +81,141 @@ class Run:
         r = self.reports.get(stage)
         return bool(r and r.is_open(self.signoffs))
 
+
+
+# =============================================================================
+# Stage 0: research (facts from official sources and the web, each cited)
+# =============================================================================
+
+
+def _fact_line(f) -> str:
+    v = f.value if not isinstance(f.value, float) else f"{f.value:,.1f}"
+    return f"{v} {f.units} ({f.source}, {f.url})".replace("  ", " ")
+
+
+def stage_research(run: Run) -> GateReport:
+    from datetime import date
+
+    p, d = run.project, run.project.dam
+    rep = GateReport("research")
+    rec, L = run.record, run.limits.get("research", {})
+    ev = run.evidence()
+    if not ev.facts:
+        rep.add("research.not_run", "research", Status.WARN,
+                "No research log. Every input in project.yaml is unverified. Run `openeap research` (official sources) "
+                "or `openeap research --agent` (official sources plus a web search by Claude), or sign off to proceed "
+                "with manually entered data.", value="manual")
+        run.reports["research"] = rep
+        return rep
+
+    uncited = [f.key for f in ev.facts if not f.cited]
+    rep.add("research.provenance", "research", Status.FAIL if uncited else Status.PASS,
+            ("Facts without a source link and date: " + ", ".join(uncited)) if uncited else
+            f"All {len(ev.facts)} facts have a source link and retrieval date.")
+    gaps = [m for m in ev.log if "failed" in m]
+    if gaps:
+        rep.add("research.gaps", "research", Status.WARN,
+                f"{len(gaps)} research step(s) failed: " + " | ".join(g.split(' ', 1)[1] for g in gaps), value=len(gaps))
+
+    def compare(cid, key, proj_val, tol, label, units, pct=False):
+        fs = [f for f in ev.get(key) if isinstance(f.value, (int, float))]
+        if not fs or proj_val is None:
+            return
+        bad = []
+        for f in fs:
+            diff = (abs(f.value - proj_val) / max(abs(proj_val), 1e-9) * 100) if pct else abs(f.value - proj_val)
+            if diff > tol:
+                bad.append(f)
+        if bad:
+            rep.add(cid, "research", Status.WARN,
+                    f"{label}: project uses {proj_val:,.1f} {units}, but " + "; ".join(_fact_line(f) for f in bad)
+                    + f". Tolerance {tol:g}{'%' if pct else ' ' + units}. Decide which value governs.",
+                    value=f"{proj_val}:" + ",".join(str(f.value) for f in bad))
+        else:
+            rep.add(cid, "research", Status.PASS,
+                    f"{label}: project value {proj_val:,.1f} {units} agrees with " + "; ".join(f"{f.value} ({f.source})" for f in fs) + ".")
+
+    compare("research.drainage_area", "dam.drainage_area_sqmi", d.drainage_area_sqmi, L.get("drainage_area_tolerance_pct", 10), "Drainage area", "sq mi", pct=True)
+    compare("research.height", "dam.height_ft", d.height_ft, L.get("height_tolerance_ft", 5), "Dam height", "ft")
+    if d.normal_pool_elev_ft is not None:
+        compare("research.normal_pool", "reservoir.pool_above_streambed_ft", d.normal_pool_elev_ft - d.streambed_elev_ft,
+                L.get("pool_tolerance_ft", 3), "Normal pool depth above streambed (lidar shows the pool on the flight date)", "ft")
+
+    crest, low = ev.first("dam.crest_elev_navd88_ft"), ev.first("dam.crest_low_point_navd88_ft")
+    if crest is not None and low is not None:
+        dz = crest - low
+        f = ev.get("dam.crest_low_point_navd88_ft")[0]
+        rep.add("research.crest_low_point", "research", Status.WARN if dz > L.get("crest_low_spot_ft", 1.0) else Status.PASS,
+                f"Lidar crest profile: lowest point {low:.1f} ft NAVD88 is {dz:.1f} ft below the crest at the valley centerline "
+                f"({crest:.1f} ft), {f.note}. " + ("Overtopping would start there; confirm with a crest survey and use the low "
+                                                    "point as the overtopping elevation if it is not the spillway." if dz > 1 else ""),
+                f.url, round(dz, 1))
+
+    up = ev.first("watershed.upstream_dams")
+    if up is not None:
+        if up:
+            rep.add("research.upstream_dams", "research", Status.SIGNOFF,
+                    "Dams upstream on the mainstem: " + ", ".join(x.get("name") or str(x.get("id")) for x in up)
+                    + ". Decide whether a cascade failure scenario is needed.", ev.get("watershed.upstream_dams")[0].url,
+                    ";".join(sorted(x.get("name") or "" for x in up)))
+        else:
+            rep.add("research.upstream_dams", "research", Status.PASS, "No dams found upstream on the mainstem (USGS NLDI).")
+    dn = ev.first("watershed.downstream_dams")
+    if dn is not None:
+        names = sorted(x.get("name") or "" for x in dn)
+        reviewed = sorted(p.downstream_dams_reviewed or [])
+        same = names == reviewed
+        rep.add("research.downstream_dams", "research", Status.PASS if same else Status.WARN,
+                "Dams on the downstream flow path (USGS NLDI): " + (", ".join(f"{x.get('name')} (RM {x.get('river_mile', '?')})" for x in dn) or "none")
+                + ("" if same else f". Project lists: {', '.join(reviewed) or 'none'}."), ev.get("watershed.downstream_dams")[0].url,
+                ";".join(names))
+
+    st = ev.first("fema.effective_study", "missing")
+    xs = ev.first("fema.lettered_xs") or []
+    if st == "missing":
+        pass
+    elif st is None:
+        rep.add("research.fema_study", "research", Status.WARN,
+                "No FEMA effective flood study at the dam (NFHL). Validate the hydraulic model with gages or high-water marks instead.")
+    else:
+        rep.add("research.fema_study", "research", Status.PASS,
+                f"FEMA effective study {st.get('study_id')}, FIRM panel {st.get('firm_panel')} effective {st.get('panel_effective')}; "
+                f"{len(xs)} lettered cross sections with 1% water-surface elevations on the flow path. The hydraulics gate compares "
+                "your 100-yr no-breach run against them. The effective HEC-RAS model can be requested from FEMA (Engineering Library).",
+                ev.get("fema.effective_study")[0].url, len(xs))
+
+    surveys = ev.get("reservoir.storage_survey")
+    if surveys:
+        rep.add("research.storage_survey", "research", Status.SIGNOFF,
+                "Reservoir survey found: " + "; ".join(_fact_line(f) for f in surveys)
+                + ". Decide whether to update the stage-storage curve from it.", value=";".join(str(f.value) for f in surveys))
+    elif not d.stage_storage and d.year_completed and date.today().year - d.year_completed > L.get("storage_curve_age_years", 30):
+        rep.add("research.storage_survey", "research", Status.WARN,
+                f"No stage-storage table and no reservoir survey found for a dam completed in {d.year_completed}. Sediment may "
+                "have reduced storage; consider a bathymetric survey or the latest owner/state survey.", value=d.year_completed)
+
+    if d.hazard_class.value in ("High", "Significant"):
+        pmp = ev.get("hydrology.pmp_study")
+        rep.add("research.pmp_study", "research", Status.PASS if pmp else Status.WARN,
+                ("PMP study: " + "; ".join(_fact_line(f) for f in pmp)) if pmp else
+                "No applicable PMP study recorded (HMR-51/52 or a state site-specific study).")
+
+    web = [f for f in ev.facts if f.origin == "web"]
+    if web:
+        rep.add("research.web_facts", "research", Status.SIGNOFF,
+                f"Review {len(web)} fact(s) found on the web before they are used: "
+                + "; ".join(f"{f.key} = {f.value} [{f.url}]" for f in web),
+                value=";".join(f"{f.key}={f.value}" for f in web))
+    for pr in ev.proposals:
+        rep.add(pr.id, "research", Status.SIGNOFF,
+                f"Proposed project update: {pr.field} = {pr.value}. {pr.reason} Approve, then run `openeap apply-research`.",
+                value=pr.value if not isinstance(pr.value, list) else ";".join(map(str, pr.value)))
+
+    for f in ev.facts:
+        if isinstance(f.value, (int, float)) and not isinstance(f.value, bool):
+            rec.put(f"research.{f.key}.{f.source.split(' ')[0].lower()}", f.value, f.units, f.method, f.url)
+    run.reports["research"] = rep
+    return rep
 
 # =============================================================================
 # Stage 1: intake
@@ -532,7 +675,7 @@ def stage_hydraulics(run: Run) -> GateReport:
                 rep.add(f"hydraulics.{sid}.volume", "hydraulics", Status.PASS if ratio <= 1.05 else Status.FAIL,
                         f"{sid}: breach outflow volume {vol:,.0f} ac-ft vs available {avail + inflow_vol:,.0f} ac-ft "
                         f"(storage plus inflow), ratio {ratio:.2f}.", value=round(ratio, 3), expected="<= 1.05")
-        if sid != "sdf_no_breach" and sid not in R.inundation:
+        if sid in ("sunny_day", "sdf") and sid not in R.inundation:
             rep.add(f"hydraulics.{sid}.inundation_map", "hydraulics", Status.FAIL,
                     f"No inundation boundary for '{sid}' (expected inundation_{sid}.geojson exported from RAS Mapper).")
     # structures
@@ -563,11 +706,57 @@ def stage_hydraulics(run: Run) -> GateReport:
                 f"Largest incremental depth at a listed structure is {worst:.1f} ft"
                 + (f"; with a Low hazard class this suggests the classification should be revisited" if flag else "."),
                 "FEMA P-333; FEMA P-94 incremental consequence", round(worst, 2))
+    _fema_validation(run, rep, R)
     rep.add("hydraulics.model_review", "hydraulics", Status.SIGNOFF,
             "Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters.",
             value=meta.get("software", "unknown"))
     run.reports["hydraulics"] = rep
     return rep
+
+
+def _fema_validation(run: Run, rep: GateReport, R) -> None:
+    """Compare the 100-yr no-breach HEC-RAS run with FEMA's effective 1% profile."""
+    ev = run.evidence()
+    xs = [x for x in (ev.first("fema.lettered_xs") or []) if x.get("wsel_1pct_ft") is not None]
+    if not xs:
+        return
+    L = run.limits.get("fema_validation", {"wsel_diff_warn_ft": 1.0, "wsel_diff_fail_ft": 3.0})
+    src = ev.get("fema.lettered_xs")[0].url
+    rows = R.scenarios.get("q100_no_breach")
+    if not rows:
+        rep.add("hydraulics.fema_validation", "hydraulics", Status.WARN,
+                f"FEMA has an effective 1% profile on this reach ({len(xs)} lettered cross sections) but no 100-yr no-breach "
+                "run was imported. Add scenario 'q100_no_breach' to validate the model's terrain, roughness and geometry.",
+                src, len(xs))
+        return
+    off = run.project.datum_offset_ft if run.project.datum_offset_ft is not None else ev.first("project.datum_offset_ft")
+    if off is None:
+        rep.add("hydraulics.fema_validation", "hydraulics", Status.WARN,
+                "Cannot compare with FEMA: the NAVD88 offset of the project datum is unknown (set datum_offset_ft).")
+        return
+    rows = sorted(rows, key=lambda r: r["river_mile"])
+    rm = np.array([r["river_mile"] for r in rows])
+    wse = np.array([r["peak_wse_ft"] for r in rows]) + off
+    comp = []
+    for x in xs:
+        if rm[0] <= x["river_mile"] <= rm[-1]:
+            model = float(np.interp(x["river_mile"], rm, wse))
+            comp.append({"xs": x["xs"], "river_mile": x["river_mile"], "fema_ft": x["wsel_1pct_ft"],
+                         "model_ft": round(model, 2), "diff_ft": round(model - x["wsel_1pct_ft"], 2)})
+    if not comp:
+        rep.add("hydraulics.fema_validation", "hydraulics", Status.WARN,
+                "No FEMA lettered cross section falls inside the modeled reach; extend the model or check river miles.")
+        return
+    run.record.put("ras.fema_comparison", comp, "ft NAVD88", "q100_no_breach vs FEMA effective 1% WSEL", src)
+    worst = max(comp, key=lambda c: abs(c["diff_ft"]))
+    mean = float(np.mean([c["diff_ft"] for c in comp]))
+    a = abs(worst["diff_ft"])
+    stt = Status.FAIL if a > L["wsel_diff_fail_ft"] else Status.WARN if a > L["wsel_diff_warn_ft"] else Status.PASS
+    rep.add("hydraulics.fema_validation", "hydraulics", stt,
+            f"100-yr no-breach run vs FEMA effective 1% profile at {len(comp)} lettered cross sections: mean difference "
+            f"{mean:+.2f} ft, largest {worst['diff_ft']:+.2f} ft at XS {worst['xs']} (RM {worst['river_mile']}). "
+            + ("" if stt == Status.PASS else "Check terrain datum, Manning's n, structures and flow before using the model for breach runs."),
+            src, round(a, 2), f"<= {L['wsel_diff_warn_ft']} ft")
 
 
 # =============================================================================
@@ -585,6 +774,7 @@ def stage_eap(run: Run, narrative: Optional[dict[str, str]] = None) -> GateRepor
 
 
 STAGE_FUNCS = {
+    "research": stage_research,
     "intake": stage_intake,
     "hydrology": stage_hydrology,
     "breach": stage_breach,

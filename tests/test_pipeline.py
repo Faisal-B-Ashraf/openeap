@@ -4,7 +4,8 @@ import sys
 import yaml
 
 from openeap.gates import Status
-from openeap.pipeline import Run, run_all, stage_breach, stage_hydraulics, stage_hydrology, stage_intake, stage_eap
+from openeap.pipeline import (Run, run_all, stage_breach, stage_eap, stage_hydraulics, stage_hydrology, stage_intake,
+                              stage_research)
 from openeap.project import Project
 
 
@@ -15,8 +16,8 @@ def _run(example, **kw):
 def test_pipeline_stops_at_first_closed_gate(example):
     r = _run(example)
     reps = run_all(r)
-    assert [x.stage for x in reps] == ["intake"]  # hazard class needs a PE sign-off
-    assert any(c.id == "intake.hazard_class" and c.status == Status.SIGNOFF for c in reps[0].checks)
+    assert [x.stage for x in reps] == ["research"]  # no research log: needs a sign-off to proceed on manual data
+    assert any(c.id == "research.not_run" and c.status == Status.WARN for c in reps[0].checks)
 
 
 def test_full_example_with_signoffs(example):
@@ -30,7 +31,8 @@ def test_full_example_with_signoffs(example):
     rep = stage_hydraulics(r)
     assert not rep.failures, [c.message for c in rep.failures]
     # approve everything as a test engineer
-    for st in ("intake", "hydrology", "breach", "hydraulics"):
+    stage_research(r)
+    for st in ("research", "intake", "hydrology", "breach", "hydraulics"):
         for c in r.reports[st].needs_signoff():
             r.signoffs.record(c.id, "approve", "Test Engineer, PE", "test", c.value)
         assert r.reports[st].is_open(r.signoffs)

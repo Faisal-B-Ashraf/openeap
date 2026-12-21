@@ -1,0 +1,228 @@
+"""Collect facts about a dam from official services (no LLM).
+
+Each step is independent: a failed service is logged and the rest still run, so a partial
+research log is still useful. The Claude research agent builds on this log with what it
+finds on the web (state records, inspection reports, surveys, PMP studies, FEMA models).
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Callable, Optional
+from urllib.parse import urlencode
+
+from ..data import nid as nid_api
+from . import sources as S
+from .evidence import EvidenceLog
+from .terrain import analyze_crest, flow_direction
+
+
+def _self_dam(f: dict, lon: float, lat: float, name: str) -> bool:
+    g = f.get("geometry") or {}
+    c = g.get("coordinates") if g.get("type") == "Point" else None
+    if c:
+        m_lon = 111_320 * math.cos(math.radians(lat))
+        if math.hypot((c[0] - lon) * m_lon, (c[1] - lat) * 111_320) < 400:
+            return True
+    nm = (f["properties"].get("name") or "").lower()
+    return bool(name) and name.lower().replace(" dam", "") in nm
+
+
+def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: float = 15.0,
+            printer: Callable[[str], None] = print) -> EvidenceLog:
+    http = http or S.Http()
+    d = project.dam
+    lon, lat = d.longitude, d.latitude
+
+    def step(name, fn):
+        try:
+            fn()
+            printer(f"  ✓ {name}")
+        except Exception as e:  # keep going; record the gap
+            ev.note(f"{name} failed: {type(e).__name__}: {e}")
+            printer(f"  ✗ {name}: {type(e).__name__}: {e}")
+
+    # ---- NID ---------------------------------------------------------------
+    def nid():
+        if not d.nid_id:
+            raise ValueError("no NID id in project")
+        inv = nid_api.fetch_inventory(d.nid_id)
+        url = f"{nid_api.BASE}/dams/{d.nid_id}/inventory"
+        src = "USACE National Inventory of Dams"
+        f = nid_api.to_dam_fields(inv)
+        for k, u in (("height_ft", "ft"), ("crest_length_ft", "ft"), ("max_storage_acft", "ac-ft"),
+                     ("normal_storage_acft", "ac-ft"), ("surface_area_acres", "acres"), ("drainage_area_sqmi", "sq mi"),
+                     ("nid_max_discharge_cfs", "cfs"), ("year_completed", ""), ("hazard_class", "")):
+            if k in f:
+                ev.add(key=f"dam.{k}", value=f[k], units=u, source=src, url=url, method="NID inventory field")
+        for k in ("designerNames", "eapLastRevDate", "inspectionDate", "conditionAssessDetail", "stateRegulatoryAgency",
+                  "spillwayWidth", "dataUpdated"):
+            if inv.get(k) not in (None, ""):
+                ev.add(key=f"nid.{k}", value=inv[k], source=src, url=url, method="NID inventory field")
+
+    step("NID inventory", nid)
+
+    # ---- NLDI: reach, flow path, dams, gages, basin -------------------------
+    state: dict = {}
+
+    def reach():
+        c = S.nldi_comid(http, lon, lat)
+        state["comid"] = c["comid"]
+        url = f"{S.NLDI}/comid/position?" + urlencode({"f": "json", "coords": f"POINT({lon} {lat})"})
+        ev.add(key="watershed.nhdplus_comid", value=c["comid"], source="USGS NLDI", url=url, method="NHDPlus reach at dam point")
+        km = reach_mi * 1.609344
+        fl = S.nldi_navigate(http, c["comid"], "DM", "flowlines", km)
+        fl.sort(key=lambda f: 0 if f["properties"].get("nhdplus_comid") == c["comid"] else 1)
+        line = S.flowline_coords(fl)
+        state["flowline"] = line
+        ev.add(key="watershed.downstream_flowline", value=[[round(x, 6), round(y, 6)] for x, y in line],
+               source="USGS NLDI", url=f"{S.NLDI}/comid/{c['comid']}/navigation/DM/flowlines?distance={km:.0f}",
+               method=f"NHDPlus downstream mainstem, {reach_mi:g} mi")
+
+    step("USGS NLDI flow path", reach)
+
+    def dams():
+        comid = state["comid"]
+        km = reach_mi * 1.609344
+        line = state.get("flowline") or []
+        for mode, key, dist in (("DM", "watershed.downstream_dams", km), ("UM", "watershed.upstream_dams", 80.0)):
+            fs = [f for f in S.nldi_navigate(http, comid, mode, "ref_dams", dist) if not _self_dam(f, lon, lat, d.name)]
+            items = []
+            for f in fs:
+                p = f["properties"]
+                it = {"name": p.get("name"), "id": p.get("identifier"), "uri": p.get("uri")}
+                g = f.get("geometry") or {}
+                if mode == "DM" and line and g.get("type") == "Point":
+                    it["river_mile"] = round(S.miles_along(line, *g["coordinates"][:2])[0], 2)
+                items.append(it)
+            ev.add(key=key, value=items, source="USGS NLDI / geoconnex reference dams",
+                   url=f"{S.NLDI}/comid/{comid}/navigation/{mode}/ref_dams?distance={dist:.0f}",
+                   method=f"dams on the {'downstream' if mode == 'DM' else 'upstream'} mainstem within {dist:.0f} km")
+
+    step("Dams on the mainstem (up/downstream)", dams)
+
+    def gages():
+        comid = state["comid"]
+        fs = S.nldi_navigate(http, comid, "DM", "nwissite", reach_mi * 1.609344)
+        ev.add(key="watershed.downstream_gages",
+               value=[{"id": f["properties"].get("identifier"), "name": f["properties"].get("name"), "uri": f["properties"].get("uri")} for f in fs],
+               source="USGS NLDI / NWIS", url=f"{S.NLDI}/comid/{comid}/navigation/DM/nwissite?distance={reach_mi * 1.609344:.0f}",
+               method="USGS streamgages downstream (calibration / validation)")
+
+    step("USGS gages downstream", gages)
+
+    def basin():
+        comid = state["comid"]
+        b = S.nldi_basin(http, comid)
+        a = S.geodesic_area_sqmi(b["features"][0]["geometry"])
+        ev.add(key="dam.drainage_area_sqmi", value=round(a, 2), units="sq mi", source="USGS NLDI basin",
+               url=f"{S.NLDI}/comid/{comid}/basin?f=json", origin="derived",
+               method="geodesic area of the NHDPlus upstream basin at the dam reach (reach outlet, may slightly exceed the dam)")
+
+    step("Drainage area from NHDPlus basin", basin)
+
+    # ---- 3DEP crest / streambed / water surface ------------------------------
+    def lidar():
+        line = state.get("flowline")
+        if not line:
+            raise ValueError("needs the NLDI flow path for flow direction")
+        z = S.dep_sampler(http)
+        flow = flow_direction(line, lon, lat)
+        ca = analyze_crest(z, lon, lat, flow, d.crest_length_ft)
+        state["crest"] = ca
+        url = f"{S.DEP}/getSamples"
+        src = "USGS 3DEP lidar (bare earth)"
+        meth = "screening: highest point of the valley profile near the NID point; lowest bed within 600 ft downstream"
+        ev.add(key="dam.crest_elev_navd88_ft", value=round(ca.crest_elev_ft, 1), units="ft NAVD88", source=src, url=url,
+               origin="derived", method=meth, note=f"at {ca.crest_lat:.5f}, {ca.crest_lon:.5f}")
+        ev.add(key="dam.streambed_navd88_ft", value=round(ca.streambed_elev_ft, 1), units="ft NAVD88", source=src, url=url,
+               origin="derived", method=meth)
+        ev.add(key="dam.height_ft", value=round(ca.height_ft, 1), units="ft", source=src, url=url, origin="derived",
+               method="lidar crest minus lidar streambed")
+        ev.add(key="dam.crest_low_point_navd88_ft", value=round(ca.crest_low_ft, 1), units="ft NAVD88", source=src, url=url,
+               origin="derived", method="lowest point across the valley within the middle 80% of the NID crest length",
+               note=f"{ca.crest_low_offset_ft:+.0f} ft from the valley centerline (a spillway or a low spot)")
+        ev.add(key="dam.crest_profile", value=[[round(a), round(b, 1)] for a, b in ca.crest_profile], units="ft, ft NAVD88",
+               source=src, url=url, origin="derived", method="cross-valley profile through the crest")
+        if ca.water_surface_ft is not None:
+            ev.add(key="reservoir.water_surface_navd88_ft", value=round(ca.water_surface_ft, 1), units="ft NAVD88", source=src,
+                   url=url, origin="derived", method="flat lidar return upstream of the crest (pool on the lidar date)")
+            ev.add(key="reservoir.pool_above_streambed_ft", value=round(ca.water_surface_ft - ca.streambed_elev_ft, 1), units="ft",
+                   source=src, url=url, origin="derived", method="lidar water surface minus lidar streambed")
+        ev.add(key="project.datum_offset_ft", value=round(ca.streambed_elev_ft - d.streambed_elev_ft, 1), units="ft",
+               source=src, url=url, origin="derived",
+               method="NAVD88 = project datum + offset, from lidar streambed vs project streambed elevation")
+
+    step("3DEP lidar crest, streambed and pool", lidar)
+
+    # ---- FEMA NFHL ------------------------------------------------------------
+    def fema():
+        av = S.nfhl_point(http, 0, lon, lat)
+        pan = S.nfhl_point(http, 3, lon, lat)
+        base = f"{S.NFHL}"
+        if not av:
+            ev.add(key="fema.effective_study", value=None, source="FEMA NFHL", url=f"{base}/0", method="no NFHL coverage at dam")
+            return
+        a = av[0]["attributes"]
+        p = pan[0]["attributes"] if pan else {}
+        ev.add(key="fema.effective_study", value={"study_id": a.get("STUDY_ID") or a.get("DFIRM_ID"), "firm_panel": p.get("FIRM_PAN"),
+                                                   "panel_effective": S.epoch_ms_to_date(p.get("EFF_DATE"))},
+               source="FEMA National Flood Hazard Layer", url=f"{base}/3/query?geometry={lon},{lat}", method="NFHL availability and FIRM panel at the dam")
+        line = state.get("flowline") or []
+        if not line:
+            return
+        xs_, ys_ = [x for x, _ in line], [y for _, y in line]
+        bbox = (min(xs_) - 0.01, min(ys_) - 0.01, max(xs_) + 0.01, max(ys_) + 0.01)
+        feats = S.nfhl_cross_sections(http, bbox, d.river)
+        rows = []
+        for f in feats:
+            at = f["attributes"]
+            paths = (f.get("geometry") or {}).get("paths") or []
+            if not paths or at.get("WSEL_REG") in (None, -9999, -8888):
+                continue
+            pts = paths[0]
+            mx, my = pts[len(pts) // 2][:2] if len(pts) > 2 else ((pts[0][0] + pts[-1][0]) / 2, (pts[0][1] + pts[-1][1]) / 2)
+            rm, off = S.miles_along(line, mx, my)
+            if off > 2000:  # not on our flow path
+                continue
+            rows.append({"xs": at.get("XS_LTR"), "stream": at.get("WTR_NM"), "river_mile": round(rm, 3),
+                         "wsel_1pct_ft": at.get("WSEL_REG"), "datum": at.get("V_DATUM"), "stream_stn": at.get("STREAM_STN"),
+                         "source_cit": at.get("SOURCE_CIT")})
+        rows.sort(key=lambda r: r["river_mile"])
+        ev.add(key="fema.lettered_xs", value=rows, units="ft", source="FEMA National Flood Hazard Layer (S_XS)",
+               url=f"{base}/14/query", method="regulatory 1%-annual-chance WSEL at lettered cross sections on the dam's flow path")
+
+    step("FEMA effective study and 1% profile", fema)
+
+    def zones():
+        out = []
+        for s in project.downstream:
+            fz = S.nfhl_point(http, 28, s.longitude, s.latitude)
+            z = fz[0]["attributes"] if fz else {}
+            out.append({"location": s.name, "zone": z.get("FLD_ZONE"), "subtype": z.get("ZONE_SUBTY")})
+        if out:
+            ev.add(key="downstream.fema_zones", value=out, source="FEMA National Flood Hazard Layer (S_FLD_HAZ_AR)",
+                   url=f"{S.NFHL}/28/query", method="effective flood zone at each listed downstream location")
+
+    step("FEMA flood zone at downstream locations", zones)
+    ev.note("official-source collection finished")
+    return ev
+
+
+def derive_proposals(project, ev: EvidenceLog) -> None:
+    """Turn strong official-source facts into proposed project updates (applied only after sign-off)."""
+    d = project.dam
+    off = ev.first("project.datum_offset_ft")
+    if off is not None and project.datum_offset_ft is None:
+        ev.propose("datum_offset_ft", off, "Lidar streambed gives the NAVD88 offset of the project datum; needed to compare with FEMA.",
+                   ["project.datum_offset_ft"])
+    pool = ev.first("reservoir.pool_above_streambed_ft")
+    if pool is not None and d.normal_pool_elev_ft is not None and abs(pool + d.streambed_elev_ft - d.normal_pool_elev_ft) > 3.0:
+        ev.propose("dam.normal_pool_elev_ft", round(d.streambed_elev_ft + pool, 1),
+                   "Pool on the lidar date differs from the project normal pool by more than 3 ft; confirm the normal pool "
+                   "and the stage-storage curve (record drawings or a bathymetric survey).",
+                   ["reservoir.water_surface_navd88_ft", "dam.streambed_navd88_ft"])
+    dd = ev.first("watershed.downstream_dams")
+    if dd is not None and sorted(x.get("name") or "" for x in dd) != sorted(project.downstream_dams_reviewed or []):
+        ev.propose("downstream_dams_reviewed", [x.get("name") for x in dd],
+                   "Dams found on the downstream mainstem by USGS NLDI.", ["watershed.downstream_dams"])

@@ -1,0 +1,100 @@
+"""Evidence log: every researched fact carries its source URL, the retrieval date, and the
+method or verbatim quote that supports it. Proposed changes to the project file are kept
+separate and only applied after an engineer signs them off."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+Origin = Literal["official_api", "web", "derived", "user"]
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Fact(BaseModel):
+    key: str
+    value: Any
+    units: str = ""
+    source: str
+    url: str
+    retrieved: str = Field(default_factory=now)
+    origin: Origin = "official_api"
+    method: str = ""
+    quote: str = ""
+    note: str = ""
+
+    @property
+    def cited(self) -> bool:
+        return self.url.startswith(("http://", "https://")) and bool(self.retrieved)
+
+
+class Proposal(BaseModel):
+    id: str
+    field: str  # dotted path in project.yaml, e.g. "dam.normal_pool_elev_ft"
+    value: Any
+    reason: str
+    fact_keys: list[str] = Field(default_factory=list)
+    proposed_by: str = "openeap"
+
+
+class EvidenceLog(BaseModel):
+    facts: list[Fact] = Field(default_factory=list)
+    proposals: list[Proposal] = Field(default_factory=list)
+    log: list[str] = Field(default_factory=list)
+    path: Optional[str] = Field(default=None, exclude=True)
+
+    def add(self, **kw) -> Fact:
+        f = Fact(**kw)
+        # replace an identical key+source fact (re-runs refresh, not duplicate)
+        self.facts = [x for x in self.facts if not (x.key == f.key and x.source == f.source and x.origin == f.origin)]
+        self.facts.append(f)
+        return f
+
+    def note(self, msg: str) -> None:
+        self.log.append(f"{now()} {msg}")
+
+    def get(self, key: str) -> list[Fact]:
+        return [f for f in self.facts if f.key == key]
+
+    def first(self, key: str, default: Any = None) -> Any:
+        fs = self.get(key)
+        return fs[0].value if fs else default
+
+    def propose(self, field: str, value: Any, reason: str, fact_keys: list[str], by: str = "openeap") -> Proposal:
+        pid = f"research.update.{field}"
+        self.proposals = [p for p in self.proposals if p.id != pid]
+        p = Proposal(id=pid, field=field, value=value, reason=reason, fact_keys=fact_keys, proposed_by=by)
+        self.proposals.append(p)
+        return p
+
+    def save(self, path: Optional[str | Path] = None) -> Path:
+        p = Path(path or self.path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(self.model_dump(), indent=2, default=str))
+        self.path = str(p)
+        return p
+
+    @classmethod
+    def load(cls, path: str | Path) -> "EvidenceLog":
+        p = Path(path)
+        if not p.exists():
+            e = cls()
+        else:
+            e = cls.model_validate_json(p.read_text())
+        e.path = str(p)
+        return e
+
+
+def set_dotted(data: dict, field: str, value: Any) -> None:
+    cur = data
+    parts = field.split(".")
+    for k in parts[:-1]:
+        cur = cur.setdefault(k, {})
+    cur[parts[-1]] = value

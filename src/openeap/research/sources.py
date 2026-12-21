@@ -1,0 +1,180 @@
+"""Official public data services used by the research stage.
+
+  USGS NLDI (Network-Linked Data Index)  https://api.water.usgs.gov/nldi/
+      NHDPlus reach at the dam, downstream flow path, dams up/downstream on the
+      mainstem (geoconnex reference dams), USGS gages, upstream basin polygon.
+  USGS 3DEP elevation ImageServer        https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer
+      Bare-earth lidar samples (meters, NAVD88), batch multipoint.
+  FEMA National Flood Hazard Layer       https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer
+      Effective study at the dam, FIRM panel and date, lettered cross sections with
+      the regulatory 1% water-surface elevation, flood zone at downstream locations.
+
+All HTTP goes through a `Http` object so tests (and offline runs) can inject responses.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from datetime import datetime, timezone
+from typing import Any, Callable, Optional
+
+import requests
+
+NLDI = "https://api.water.usgs.gov/nldi/linked-data"
+DEP = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer"
+NFHL = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer"
+UA = {"User-Agent": "OpenEAP (open-source dam EAP tool)"}
+
+
+class Http:
+    def __init__(self, timeout: float = 60.0):
+        self.timeout = timeout
+        self.seen: list[str] = []
+
+    def get_json(self, url: str, params: Optional[dict] = None) -> Any:
+        r = requests.get(url, params=params, timeout=self.timeout, headers=UA)
+        r.raise_for_status()
+        self.seen.append(r.url)
+        return r.json()
+
+    def post_json(self, url: str, data: dict) -> Any:
+        r = requests.post(url, data=data, timeout=self.timeout, headers=UA)
+        r.raise_for_status()
+        self.seen.append(url)
+        return r.json()
+
+
+# --------------------------------------------------------------------------- NLDI
+
+
+def nldi_comid(http: Http, lon: float, lat: float) -> dict:
+    d = http.get_json(f"{NLDI}/comid/position", {"f": "json", "coords": f"POINT({lon} {lat})"})
+    f = d["features"][0]
+    return {"comid": int(f["properties"]["identifier"]), "geometry": f["geometry"]}
+
+
+def nldi_navigate(http: Http, comid: int, mode: str, source: str, distance_km: float) -> list[dict]:
+    d = http.get_json(f"{NLDI}/comid/{comid}/navigation/{mode}/{source}", {"distance": distance_km, "f": "json"})
+    return d.get("features", [])
+
+
+def nldi_basin(http: Http, comid: int) -> dict:
+    return http.get_json(f"{NLDI}/comid/{comid}/basin", {"f": "json"})
+
+
+def flowline_coords(features: list[dict]) -> list[tuple[float, float]]:
+    """Chain downstream flowline segments into one polyline starting at the dam reach."""
+    segs = []
+    for f in features:
+        g = f["geometry"]
+        lines = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]
+        for ln in lines:
+            segs.append([tuple(p[:2]) for p in ln])
+    if not segs:
+        return []
+    out = list(segs.pop(0))
+    while segs:
+        end = out[-1]
+        j = min(range(len(segs)), key=lambda k: _d2(end, segs[k][0]))
+        out.extend(segs.pop(j)[1:])
+    return out
+
+
+def _d2(a, b) -> float:
+    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2
+
+
+def geodesic_area_sqmi(geom: dict) -> float:
+    R = 6_371_008.8
+
+    def ring_area(ring):
+        a = 0.0
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
+            a += math.radians(x2 - x1) * (2 + math.sin(math.radians(y1)) + math.sin(math.radians(y2)))
+        return abs(a * R * R / 2.0)
+
+    polys = [geom["coordinates"]] if geom["type"] == "Polygon" else geom["coordinates"]
+    m2 = sum(ring_area(p[0]) - sum(ring_area(h) for h in p[1:]) for p in polys)
+    return m2 / 2_589_988.110336
+
+
+def miles_along(line: list[tuple[float, float]], lon: float, lat: float) -> tuple[float, float]:
+    """(river mile along `line` of the projection of the point, offset distance in ft)."""
+    m_lon = 111_320.0 * math.cos(math.radians(lat))
+    best = (float("inf"), 0.0)
+    cum = 0.0
+    for (x1, y1), (x2, y2) in zip(line, line[1:]):
+        ax, ay = (x1 - lon) * m_lon, (y1 - lat) * 111_320.0
+        bx, by = (x2 - lon) * m_lon, (y2 - lat) * 111_320.0
+        L2 = (bx - ax) ** 2 + (by - ay) ** 2
+        t = 0.0 if L2 == 0 else max(0.0, min(1.0, -(ax * (bx - ax) + ay * (by - ay)) / L2))
+        px, py = ax + t * (bx - ax), ay + t * (by - ay)
+        d = math.hypot(px, py)
+        if d < best[0]:
+            best = (d, cum + t * math.sqrt(L2))
+        cum += math.sqrt(L2)
+    return best[1] / 1609.344, best[0] / 0.3048
+
+
+# --------------------------------------------------------------------------- 3DEP
+
+
+def dep_sampler(http: Http, batch: int = 250) -> Callable[[list[tuple[float, float]]], list[Optional[float]]]:
+    """Return z(points) -> elevations in ft NAVD88 (None where no data)."""
+
+    def z(points: list[tuple[float, float]]) -> list[Optional[float]]:
+        out: list[Optional[float]] = []
+        for k in range(0, len(points), batch):
+            chunk = points[k:k + batch]
+            d = http.post_json(f"{DEP}/getSamples", {
+                "geometry": json.dumps({"points": [list(p) for p in chunk], "spatialReference": {"wkid": 4326}}),
+                "geometryType": "esriGeometryMultipoint",
+                "returnFirstValueOnly": "true",
+                "interpolation": "RSP_BilinearInterpolation",
+                "f": "json",
+            })
+            vals = {s["locationId"]: s.get("value") for s in d.get("samples", [])}
+            for i in range(len(chunk)):
+                v = vals.get(i)
+                try:
+                    v = float(v)
+                    out.append(v / 0.3048 if v > -1000 else None)
+                except (TypeError, ValueError):
+                    out.append(None)
+        return out
+
+    return z
+
+
+# --------------------------------------------------------------------------- FEMA NFHL
+
+
+def nfhl_query(http: Http, layer: int, **params) -> list[dict]:
+    base = {"outFields": "*", "returnGeometry": "false", "f": "json", "inSR": 4326, "outSR": 4326,
+            "spatialRel": "esriSpatialRelIntersects"}
+    base.update(params)
+    d = http.get_json(f"{NFHL}/{layer}/query", base)
+    if "error" in d:
+        raise RuntimeError(f"NFHL layer {layer}: {d['error']}")
+    return d.get("features", [])
+
+
+def nfhl_point(http: Http, layer: int, lon: float, lat: float) -> list[dict]:
+    return nfhl_query(http, layer, geometry=f"{lon},{lat}", geometryType="esriGeometryPoint")
+
+
+def nfhl_cross_sections(http: Http, bbox: tuple[float, float, float, float], stream: Optional[str]) -> list[dict]:
+    params = dict(geometry=",".join(f"{v:.6f}" for v in bbox), geometryType="esriGeometryEnvelope",
+                  returnGeometry="true",
+                  outFields="WTR_NM,XS_LTR,XS_LN_TYP,STREAM_STN,WSEL_REG,STRMBED_EL,V_DATUM,LEN_UNIT,SOURCE_CIT,DFIRM_ID")
+    if stream:
+        params["where"] = f"UPPER(WTR_NM) LIKE '%{stream.upper().replace(chr(39), '')}%'"
+    return nfhl_query(http, 14, **params)
+
+
+def epoch_ms_to_date(ms: Any) -> Optional[str]:
+    try:
+        return datetime.fromtimestamp(int(ms) / 1000, tz=timezone.utc).date().isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None

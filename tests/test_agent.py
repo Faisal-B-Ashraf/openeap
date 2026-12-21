@@ -29,10 +29,12 @@ def text(t):
 def test_agent_cannot_bypass_gates_and_signoff_goes_through_callback(example):
     run = Run(Project.load(example / "project.yaml"), example / "out", offline=True)
     script = [
-        NS(stop_reason="tool_use", content=[tool_use(1, "run_stage", {"stage": "hydrology"})]),
-        NS(stop_reason="tool_use", content=[tool_use(2, "run_stage", {"stage": "intake"})]),
-        NS(stop_reason="tool_use", content=[tool_use(3, "request_signoff", {"check_id": "intake.hazard_class", "explanation": "NID lists High."})]),
-        NS(stop_reason="tool_use", content=[tool_use(4, "write_section", {"section_id": "purpose", "text": "Flow of 123,456 cfs."})]),
+        NS(stop_reason="tool_use", content=[tool_use(1, "run_stage", {"stage": "intake"})]),
+        NS(stop_reason="tool_use", content=[tool_use(2, "run_stage", {"stage": "research"})]),
+        NS(stop_reason="tool_use", content=[tool_use(3, "request_signoff", {"check_id": "research.not_run", "explanation": "Manual data."})]),
+        NS(stop_reason="tool_use", content=[tool_use(4, "run_stage", {"stage": "intake"})]),
+        NS(stop_reason="tool_use", content=[tool_use(5, "request_signoff", {"check_id": "intake.hazard_class", "explanation": "NID lists High."})]),
+        NS(stop_reason="tool_use", content=[tool_use(6, "write_section", {"section_id": "purpose", "text": "Flow of 123,456 cfs."})]),
         NS(stop_reason="end_turn", content=[text("Summary: intake gate still closed.")]),
     ]
     fm = FakeMessages(script)
@@ -49,10 +51,10 @@ def test_agent_cannot_bypass_gates_and_signoff_goes_through_callback(example):
     # first call: hydrology refused because intake has not run
     first_result = fm.calls[1]["messages"][-1]["content"][0]["content"]
     assert "not open" in first_result
-    assert asked == ["intake.hazard_class"]
+    assert asked == ["research.not_run", "intake.hazard_class"]
     assert run.signoffs.approved("intake.hazard_class")
     # untraced number rejected
-    wr = fm.calls[4]["messages"][-1]["content"][0]["content"]
+    wr = fm.calls[6]["messages"][-1]["content"][0]["content"]
     assert '"accepted": false' in wr and "123,456" in wr
     # request shape
     kw = fm.calls[0]

@@ -6,7 +6,8 @@ An EAP carries life-safety numbers: breach outflows, arrival times, inundation l
 
 | Layer | Does | Does not |
 |---|---|---|
-| Deterministic Python (`hydrology.py`, `breach.py`, `pipeline.py`) | All calculations, each written to the calculation record with method and reference | Make judgment calls |
+| Claude research agent (`research/agent.py`) | Searches and reads official and authoritative sources, records facts with links and verbatim quotes, proposes project updates | Cite a page it did not open, change project.yaml, or pick between conflicting sources |
+| Deterministic Python (`research/collect.py`, `hydrology.py`, `breach.py`, `pipeline.py`) | All calculations, each written to the calculation record with method and reference | Make judgment calls |
 | Validation gates (`gates/`) | Compare every key value to published ranges and internal consistency checks; block the next stage on FAIL | Approve anything |
 | Engineer (CLI `review`, web UI) | Sign off WARN and SIGNOFF items by name; sign-offs are stored in `signoffs.yaml` | |
 | Claude agent (`agent.py`) | Drives the stages, explains findings and evidence, asks for sign-offs, writes plain-language narrative | Record sign-offs, skip a closed gate, or introduce a number (the provenance check fails the EAP gate) |
@@ -15,7 +16,10 @@ An EAP carries life-safety numbers: breach outflows, arrival times, inundation l
 
 ```mermaid
 flowchart LR
-  NID[NID API] --> I[Intake gate]
+  WEB[Web: state records, reports, surveys] --> R[Research gate]
+  OFF[NID, USGS NLDI, 3DEP, FEMA NFHL] --> R
+  R --> I[Intake gate]
+  NID[NID API] --> I
   A14[NOAA Atlas 14] --> H[Hydrology gate]
   PMP[PMP study, user] --> H
   I --> H --> B[Breach gate]

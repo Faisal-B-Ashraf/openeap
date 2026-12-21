@@ -121,6 +121,8 @@ class Project(BaseModel):
     downstream_dams_reviewed: Optional[list[str]] = None
     contacts: list[Contact] = Field(default_factory=list)
     ras_results_dir: Optional[str] = None
+    research_dir: str = "research"
+    datum_offset_ft: Optional[float] = Field(None, description="NAVD88 elevation = project elevation + offset")
     root: Optional[str] = Field(default=None, exclude=True)
 
     @field_validator("contacts")
