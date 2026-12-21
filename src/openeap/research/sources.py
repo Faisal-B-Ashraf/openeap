@@ -117,6 +117,54 @@ def geodesic_area_sqmi(geom: dict) -> float:
     return m2 / 2_589_988.110336
 
 
+def polyline_length_ft(coords: list) -> float:
+    """Length of a lon/lat polyline in ft (equirectangular, fine for segments of a few miles)."""
+    L = 0.0
+    for (x1, y1, *_), (x2, y2, *_) in zip(coords, coords[1:]):
+        m_lon = 111_320.0 * math.cos(math.radians((y1 + y2) / 2))
+        L += math.hypot((x2 - x1) * m_lon, (y2 - y1) * 111_320.0)
+    return L / 0.3048
+
+
+def point_in_polygon(lon: float, lat: float, geom: dict) -> bool:
+    polys = [geom["coordinates"]] if geom["type"] == "Polygon" else geom["coordinates"]
+    for poly in polys:
+        inside = False
+        ring = poly[0]
+        for (x1, y1, *_), (x2, y2, *_) in zip(ring, ring[1:]):
+            if (y1 > lat) != (y2 > lat) and lon < x1 + (lat - y1) * (x2 - x1) / (y2 - y1):
+                inside = not inside
+        if inside and not any(_in_ring(lon, lat, hole) for hole in poly[1:]):
+            return True
+    return False
+
+
+def _in_ring(lon, lat, ring) -> bool:
+    inside = False
+    for (x1, y1, *_), (x2, y2, *_) in zip(ring, ring[1:]):
+        if (y1 > lat) != (y2 > lat) and lon < x1 + (lat - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def grid_in_polygon(geom: dict, n_target: int = 150) -> list[tuple[float, float]]:
+    """About n_target points on a regular grid inside the polygon."""
+    rings = [geom["coordinates"][0]] if geom["type"] == "Polygon" else [p[0] for p in geom["coordinates"]]
+    xs = [p[0] for r in rings for p in r]
+    ys = [p[1] for r in rings for p in r]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    pts: list[tuple[float, float]] = []
+    k = max(int(math.sqrt(n_target)), 3)
+    for _ in range(6):
+        dx, dy = (x1 - x0) / k, (y1 - y0) / k
+        pts = [(x0 + (i + 0.5) * dx, y0 + (j + 0.5) * dy) for i in range(k) for j in range(k)]
+        pts = [p for p in pts if point_in_polygon(p[0], p[1], geom)]
+        if len(pts) >= n_target * 0.7:
+            break
+        k = int(k * 1.4) + 1
+    return pts
+
+
 def miles_along(line: list[tuple[float, float]], lon: float, lat: float) -> tuple[float, float]:
     """(river mile along `line` of the projection of the point, offset distance in ft)."""
     m_lon = 111_320.0 * math.cos(math.radians(lat))

@@ -7,3 +7,6 @@ build/
 out/
 examples/*/signoffs.yaml
 .env
+
+# your own dam projects (kept out of the repo)
+projects/

@@ -13,7 +13,9 @@ It then pulls rainfall from NOAA Atlas 14, sizes the spillway design flood for t
   <img src="docs/img/inundation_sdf.png" width="34%"/>
 </p>
 
-**Where Claude is used.** Research on the web and the guided workflow use Claude (`pip install openeap[agent]` and your own Anthropic API key). The official-source queries, all calculations, gates, sign-offs, HEC setup sheets and the EAP document are plain Python, so every number is reproducible, and an engineer without an API key can still run `openeap research` (official sources only) and enter the rest by hand.
+**You don't need to know the program.** `openeap setup` (or the Guided setup page of `openeap ui`) asks for each input it needs, one at a time: why it is needed, where it goes, where engineers usually find it, and what OpenEAP will assume, calculate or download if you don't have it. It offers the values the official-source research found, reads your files (stage-storage or stage-area tables, spillways, contacts, downstream locations, Atlas 14, HEC-RAS results) and records where every input came from. See [docs/guided_setup.md](docs/guided_setup.md).
+
+**Where AI is used, and where it isn't.** The official-source queries, the guided setup, all calculations, gates, sign-offs, HEC setup sheets and the EAP document are plain Python, so every number is reproducible and no AI is needed. An optional AI helper reads documents (inspection and design reports, drawing notes) and answers questions during setup. It can be **a local open-source model through Ollama** (nothing leaves your computer) or **Claude**; either way a value is offered only if its quote is found word for word in the source, and you accept each one. Claude also powers the optional web research agent and the guided agent (`pip install openeap[agent]`).
 
 ## Why it's built this way
 
@@ -56,7 +58,12 @@ openeap run project.yaml --offline              # stops at the first closed gate
 openeap review project.yaml --offline           # walk through WARN / SIGNOFF items and record decisions
 openeap run project.yaml --offline --through eap # build everything to see the full draft, gates and all
 
-# 2. Your own dam
+# 2. Your own dam, guided: it asks for what it needs and explains each item
+openeap setup mydam/project.yaml --nid MD00046     # or --name/--lat/--lon for a dam with no NID ID
+openeap setup mydam/project.yaml --ai ollama       # optional: a local open-source model reads your reports
+openeap ui                                         # the same, in the browser (Guided setup page)
+
+# 2b. The same steps one by one
 openeap init --nid MD00046 -o mydam/project.yaml   # starter project from the public NID record
 openeap research mydam/project.yaml                # official sources, every fact cited
 openeap review mydam/project.yaml                  # decide on conflicts and proposed updates
@@ -100,12 +107,13 @@ Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in
 | Effective FEMA study 24031C, FIRM panel 24031C0332D (2006), 121 lettered cross sections with 1% WSELs | FEMA NFHL | PASS; the hydraulics gate checks the 100-yr run against them |
 | No reservoir survey since 1965; no PMP study recorded | (searched) | WARN: for the engineer, or for `--agent` to look for |
 
-Run `pytest` to reproduce: 40 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam, cascade dams, FEMA cross sections, the agent's citation rules), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, the full example, and the agent loop (with a fake client).
+Run `pytest` to reproduce: 56 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam, cascade dams, FEMA cross sections, the agent's citation rules), guided setup (file readers, the quote check on AI-read values, the terminal and web flows), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, the full example, and the agent loop (with a fake client).
 
 ## Repository layout
 
 ```
 src/openeap/
+  guide/       guided setup: requirements catalog, engine, file readers, optional AI helper (Ollama or Claude)
   research/    official-source collector, lidar crest analysis, evidence log, Claude research agent
   data/        NID, NOAA Atlas 14, USGS 3DEP point-elevation clients (cached, offline-capable)
   hydrology.py design storms, SCS runoff and unit hydrograph, reservoir routing, SDF rules
@@ -117,9 +125,9 @@ src/openeap/
   agent.py     Claude agent (tool loop with human-in-the-loop sign-offs)
   cli.py       `openeap` command
   webui.py     Streamlit app
-  config/      SDF profiles by hazard class, gate limits (each with its source)
+  config/      requirements catalog, SDF profiles by hazard class, gate limits (each with its source)
 examples/lake_needwood/   worked example
-docs/                     design, validation checks, RAS results format
+docs/                     guided setup, design, validation checks, RAS results format
 ```
 
 ## Limitations and roadmap

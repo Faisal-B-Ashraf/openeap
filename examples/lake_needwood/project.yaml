@@ -99,3 +99,36 @@ contacts:
     notifies: []
 
 ras_results_dir: ras_results
+
+# Where each input came from. `openeap setup` writes these; the EAP lists them in Appendix E.
+input_sources:
+  project.name: "user: demo project"
+  project.prepared_by: "user: demo project"
+  project.pe_of_record: "assumed: Left blank; the draft cover says the PE of record is to be determined."
+  dam.name: &nid "nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19)"
+  dam.nid_id: *nid
+  dam.latitude: *nid
+  dam.longitude: *nid
+  dam.hazard_class: *nid
+  dam.year_completed: *nid
+  dam.dam_type: "assumed: Treated as an earthen embankment (NID primary dam type)."
+  dam.height_ft: *nid
+  dam.crest_length_ft: *nid
+  dam.streambed_elev_ft: "assumed: A local datum with streambed = 0 ft; elevations are heights above the streambed."
+  dam.normal_storage_acft: *nid
+  dam.max_storage_acft: *nid
+  dam.surface_area_acres: *nid
+  dam.drainage_area_sqmi: *nid
+  dam.nid_max_discharge_cfs: *nid
+  dam.outlets: "assumed: back-calculated from the NID max discharge (25,652 cfs) and spillway width (180 ft) at top of dam, C = 3.0 (screening only)"
+  dam.stage_storage: "assumed: Power-law curve through the normal pool and the top of dam (screening only)."
+  hydrology.curve_number: "assumed: CN 75 (a mixed suburban watershed), not area-weighted."
+  hydrology.lag_hr: "assumed: 2.0 hr, illustrative."
+  hydrology.atlas14_csv: "file: NOAA Atlas 14 Volume 2 PFDS precipitation-depth CSV for 39.114, -77.1295 (2026-12-19)"
+  hydrology.pmp_24hr_in: "assumed: 32 in, illustrative only, not read from HMR-51."
+  hydrology.pmp_source: "assumed: illustrative"
+  hydrology.hazard_profile: "assumed: FEMA P-94 default (High = PMF, Significant = 0.5 PMF, Low = 100-yr), with a sign-off."
+  downstream: "user: placeholder locations for the demo"
+  downstream_dams_reviewed: "user: map review; Lake Frank (MD00050) is on a tributary"
+  contacts: "user: placeholder contacts (555 numbers) for the demo"
+  ras_results_dir: "file: SYNTHETIC results from make_synthetic_ras_results.py"

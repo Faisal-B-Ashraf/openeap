@@ -1,0 +1,497 @@
+# Everything OpenEAP needs, in the order the guided setup asks for it.
+#
+# For each input:
+#   path      where it goes in project.yaml
+#   need      required | recommended | optional   (need_if makes it conditional)
+#   why       what it is used for, in plain language
+#   get       where an engineer usually finds it
+#   facts     research facts (official sources) that can fill it
+#   files     file kinds the guided setup can read for it
+#   fallback  what OpenEAP does without it:
+#               none     nothing; a required input then blocks the run
+#               default  uses `value`; the engineer confirms once
+#               assume   uses `value` (or leaves it blank); the engineer confirms once
+#               compute  calculates it from other inputs (no question needed)
+#               fetch    downloads it from an official source on the first run
+#             `flagged_by` names the gate check that reports the fallback in the gate report.
+#
+# Engineers can edit this file: add a state-specific item, change a fallback, tighten a range.
+
+groups:
+  - Dam
+  - Reservoir
+  - Spillways and outlets
+  - Watershed and rainfall
+  - Breach
+  - Downstream
+  - Notification contacts
+  - Hydraulic model results
+  - Project
+
+items:
+  # ------------------------------------------------------------------ Dam
+  - path: dam.nid_id
+    group: Dam
+    label: National Inventory of Dams (NID) ID
+    kind: text
+    need: optional
+    used_by: [research]
+    why: With the NID ID, OpenEAP pulls the dam record (height, storage, hazard class, spillway width) from the public NID.
+    get: Search the dam at nid.sec.usace.army.mil; IDs look like MD00046.
+    fallback: {kind: assume, text: "No NID record is used; every dam value must come from you or another source."}
+
+  - path: dam.name
+    group: Dam
+    label: Dam name
+    kind: text
+    need: required
+    used_by: [eap]
+    why: Used throughout the EAP and the notification flowcharts.
+    get: NID or the state dam safety file.
+    fallback: {kind: none}
+
+  - path: dam.latitude
+    group: Dam
+    label: Latitude of the dam (crest center)
+    kind: number
+    units: decimal degrees
+    range: [-15, 72]
+    need: required
+    used_by: [research, hydrology, eap]
+    why: Every official-source query (rainfall, lidar, flow path, FEMA maps) is keyed to the dam location.
+    get: NID, or click the crest center in Google Earth or the USGS National Map.
+    fallback: {kind: none}
+
+  - path: dam.longitude
+    group: Dam
+    label: Longitude of the dam (crest center)
+    kind: number
+    units: decimal degrees (negative in the U.S.)
+    range: [-180, 180]
+    need: required
+    used_by: [research, hydrology, eap]
+    why: Same as latitude. U.S. longitudes are negative; a missing minus sign is the most common error.
+    get: NID, Google Earth or the USGS National Map.
+    fallback: {kind: none}
+
+  - path: dam.hazard_class
+    group: Dam
+    label: Hazard potential classification
+    kind: choice
+    choices: [High, Significant, Low, Undetermined]
+    need: required
+    used_by: [intake, hydrology]
+    why: Sets the spillway design flood and the scope of the EAP. It is always a PE sign-off item.
+    get: NID or the state dam safety classification letter (FEMA P-333 definitions).
+    facts: [dam.hazard_class]
+    fallback: {kind: none}
+
+  - path: dam.dam_type
+    group: Dam
+    label: Dam type
+    kind: choice
+    choices: [earthen, rockfill, concrete_gravity, concrete_arch, other]
+    need: recommended
+    used_by: [breach]
+    why: The breach equations in OpenEAP apply to embankment (earthen or rockfill) dams.
+    get: NID "dam type" or the record drawings.
+    fallback: {kind: default, value: earthen, text: Treated as an earthen embankment.}
+
+  - path: dam.construction
+    group: Dam
+    label: Engineered or non-engineered embankment
+    kind: choice
+    choices: [engineered, non_engineered]
+    need: optional
+    used_by: [breach]
+    why: Selects the breach-parameter ranges the breach gate checks against (Wahl 1998; Froehlich 2008 data).
+    get: Record drawings or the state file. Most regulated dams are engineered.
+    fallback: {kind: default, value: engineered, text: Treated as an engineered embankment.}
+
+  - path: dam.year_completed
+    group: Dam
+    label: Year completed
+    kind: integer
+    range: [1700, 2100]
+    need: optional
+    used_by: [research]
+    why: An old reservoir without a recent survey has likely lost storage to sediment; the research gate flags it.
+    get: NID.
+    facts: [dam.year_completed]
+    tolerance: 0
+    fallback: {kind: assume, text: The storage-age check is skipped.}
+
+  - path: dam.height_ft
+    group: Dam
+    label: Dam height (streambed to crest)
+    kind: number
+    units: ft
+    range: [3, 1000]
+    need: required
+    used_by: [intake, hydrology, breach]
+    why: Sets the top-of-dam elevation used for overtopping and the breach depth used in every breach equation.
+    get: Record drawings, NID, or the lidar crest minus streambed (research finds it).
+    facts: [dam.height_ft]
+    tolerance: 2.0
+    fallback: {kind: none}
+
+  - path: dam.crest_length_ft
+    group: Dam
+    label: Crest length
+    kind: number
+    units: ft
+    range: [10, 50000]
+    need: required
+    used_by: [hydrology]
+    why: Overtopping flow over the embankment is a weir of this length.
+    get: NID "dam length", record drawings, or measure the crest on aerial imagery.
+    facts: [dam.crest_length_ft]
+    tolerance_pct: 10
+    fallback: {kind: none}
+
+  - path: dam.streambed_elev_ft
+    group: Dam
+    label: Streambed elevation at the dam (project datum)
+    kind: number
+    units: ft
+    need: optional
+    used_by: [hydrology, breach]
+    why: All project elevations (spillway crest, normal pool) are measured on the same datum as this.
+    get: Record drawings. Leave 0 to measure everything from the streambed.
+    fallback: {kind: default, value: 0.0, text: "A local datum with streambed = 0 ft; elevations are heights above the streambed."}
+
+  - path: datum_offset_ft
+    group: Dam
+    label: Offset from the project datum to NAVD88
+    kind: number
+    units: ft
+    need: recommended
+    used_by: [hydraulics]
+    why: Needed to compare your model with the FEMA flood profile and to put inundation depths on real ground.
+    get: Research finds it from the lidar streambed (NAVD88 = project elevation + offset).
+    facts: [project.datum_offset_ft]
+    tolerance: 0.5
+    fallback: {kind: assume, text: "Elevations stay on the local datum and the FEMA profile check is skipped."}
+
+  # ------------------------------------------------------------------ Reservoir
+  - path: dam.normal_storage_acft
+    group: Reservoir
+    label: Storage at normal pool
+    kind: number
+    units: acre-ft
+    range: [0, 50000000]
+    need: required
+    used_by: [hydrology, breach]
+    why: Starting storage for routing and the sunny-day breach volume.
+    get: NID "normal storage", record drawings or a reservoir survey.
+    facts: [dam.normal_storage_acft]
+    tolerance_pct: 5
+    fallback: {kind: none}
+
+  - path: dam.max_storage_acft
+    group: Reservoir
+    label: Storage at top of dam
+    kind: number
+    units: acre-ft
+    range: [1, 50000000]
+    need: required
+    used_by: [hydrology, breach]
+    why: The volume released in an overtopping breach; drives the peak breach outflow.
+    get: NID "max storage", record drawings or a reservoir survey.
+    facts: [dam.max_storage_acft]
+    tolerance_pct: 5
+    fallback: {kind: none}
+
+  - path: dam.surface_area_acres
+    group: Reservoir
+    label: Surface area at normal pool
+    kind: number
+    units: acres
+    range: [0.1, 5000000]
+    need: required
+    used_by: [hydrology]
+    why: Shapes the storage curve when no survey table is given, and checks storage against depth.
+    get: NID "surface area", or measure the pool on aerial imagery.
+    facts: [dam.surface_area_acres]
+    tolerance_pct: 5
+    fallback: {kind: none}
+
+  - path: dam.normal_pool_elev_ft
+    group: Reservoir
+    label: Normal pool elevation (project datum)
+    kind: number
+    units: ft
+    need: recommended
+    used_by: [hydrology, breach]
+    why: Starting pool for the design flood and the pool at failure for the sunny-day breach.
+    get: Record drawings (principal spillway crest), owner's operating records, or the lidar pool (research).
+    facts: [reservoir.pool_above_streambed_ft]
+    fact_offset: dam.streambed_elev_ft
+    tolerance: 1.0
+    fallback: {kind: compute, text: "Taken from the storage curve at the normal storage.", flagged_by: research.normal_pool}
+
+  - path: dam.stage_storage
+    group: Reservoir
+    label: Stage-storage table (elevation vs storage)
+    kind: table
+    columns: [elevation_ft, storage_acft]
+    need: recommended
+    used_by: [hydrology, breach]
+    why: Routing the design flood and the breach both depend on how storage changes with elevation.
+    get: Record drawings, a bathymetric survey, the state dam safety file. An elevation-area table works too; OpenEAP integrates it.
+    files: [stage_storage]
+    fallback: {kind: compute, text: "Power-law curve through the normal pool and the top of dam (screening only).", flagged_by: intake.stage_storage}
+
+  # ------------------------------------------------------------------ Spillways
+  - path: dam.outlets
+    group: Spillways and outlets
+    label: Spillways (name, crest elevation, length, weir coefficient)
+    kind: list
+    columns: [name, crest_elev_ft, length_ft, coefficient]
+    need: required
+    used_by: [hydrology]
+    why: Spillway capacity decides whether the design flood overtops the dam, which sets the breach scenario.
+    get: Record drawings or the spillway rating in the state file.
+    files: [outlets]
+    fallback: {kind: none, text: "Starting from the NID record back-calculates a screening spillway from the NID max discharge and spillway width."}
+
+  - path: dam.nid_max_discharge_cfs
+    group: Spillways and outlets
+    label: NID maximum discharge
+    kind: number
+    units: cfs
+    range: [0, 10000000]
+    need: optional
+    used_by: [intake]
+    why: A cross-check on your spillway rating.
+    get: NID "max discharge".
+    facts: [dam.nid_max_discharge_cfs]
+    tolerance_pct: 1
+    fallback: {kind: assume, text: The spillway-vs-NID cross-check is skipped.}
+
+  # ------------------------------------------------------------------ Hydrology
+  - path: dam.drainage_area_sqmi
+    group: Watershed and rainfall
+    label: Drainage area
+    kind: number
+    units: sq mi
+    range: [0.001, 1500000]
+    need: required
+    used_by: [hydrology]
+    why: Scales the design-flood runoff volume and peak.
+    get: NID, or the NHDPlus basin (research computes it).
+    facts: [dam.drainage_area_sqmi]
+    tolerance_pct: 5
+    fallback: {kind: none}
+
+  - path: hydrology.curve_number
+    group: Watershed and rainfall
+    label: SCS runoff curve number
+    kind: number
+    range: [30, 100]
+    need: recommended
+    used_by: [hydrology]
+    why: How much of the design rainfall becomes runoff.
+    get: NRCS TR-55 Table 2-2 with land cover (NLCD) and hydrologic soil group (NRCS Web Soil Survey), area-weighted.
+    fallback: {kind: default, value: 75, text: "CN 75 (a mixed suburban watershed). Replace it with an area-weighted CN."}
+
+  - path: hydrology.hydraulic_length_ft
+    group: Watershed and rainfall
+    label: Hydraulic length of the watershed
+    kind: number
+    units: ft
+    range: [100, 5000000]
+    need: optional
+    used_by: [hydrology]
+    why: With the land slope and CN, gives the watershed lag time (SCS lag equation).
+    get: Longest flow path to the divide on a topographic map; research measures the NHDPlus upstream mainstem.
+    facts: [hydrology.hydraulic_length_ft]
+    tolerance_pct: 10
+    fallback: {kind: assume, text: Not used; lag time must be entered.}
+
+  - path: hydrology.watershed_slope_pct
+    group: Watershed and rainfall
+    label: Average watershed land slope
+    kind: number
+    units: "%"
+    range: [0.1, 100]
+    need: optional
+    used_by: [hydrology]
+    why: With the hydraulic length and CN, gives the watershed lag time.
+    get: Grid method on a topographic map; research samples 3DEP lidar across the basin.
+    facts: [hydrology.watershed_slope_pct]
+    tolerance_pct: 15
+    fallback: {kind: assume, text: Not used; lag time must be entered.}
+
+  - path: hydrology.lag_hr
+    group: Watershed and rainfall
+    label: Watershed lag time
+    kind: number
+    units: hr
+    range: [0.05, 48]
+    need: recommended
+    used_by: [hydrology]
+    why: Sets how fast the flood arrives at the reservoir (SCS unit hydrograph).
+    get: A calibrated HEC-HMS model, or the SCS lag equation (NRCS NEH 630 Ch. 15).
+    fallback: {kind: compute, requires: [hydrology.hydraulic_length_ft, hydrology.watershed_slope_pct],
+               text: "Computed with the SCS lag equation from the hydraulic length, land slope and CN."}
+
+  - path: hydrology.atlas14_csv
+    group: Watershed and rainfall
+    label: NOAA Atlas 14 rainfall table (CSV)
+    kind: file
+    need: recommended
+    used_by: [hydrology]
+    why: The 100-yr and 1000-yr rainfall used for the design storm and to check the PMP.
+    get: NOAA PFDS (hdsc.nws.noaa.gov), "precipitation depth" CSV for the dam location.
+    files: [atlas14]
+    fallback: {kind: fetch, text: Downloaded from NOAA PFDS for the dam location on the first run.}
+
+  - path: hydrology.pmp_24hr_in
+    group: Watershed and rainfall
+    label: 24-hour PMP depth for the drainage area
+    kind: number
+    units: in
+    range: [1, 80]
+    need: required
+    need_if: {dam.hazard_class: [High, Significant]}
+    used_by: [hydrology]
+    why: The PMF (or a fraction of it) is the design flood for high and significant hazard dams.
+    get: HMR-51 and HMR-52 (east of the 105th meridian), HMR-55A/57/59 in the West, or your state's site-specific PMP study.
+    fallback: {kind: none}
+
+  - path: hydrology.pmp_source
+    group: Watershed and rainfall
+    label: Source of the PMP depth
+    kind: text
+    need: required
+    need_if: {dam.hazard_class: [High, Significant]}
+    used_by: [hydrology]
+    why: The hydrology gate asks the PE to confirm the PMP source.
+    get: Report, figure and duration-area reduction used.
+    fallback: {kind: none}
+
+  - path: hydrology.hazard_profile
+    group: Watershed and rainfall
+    label: Spillway design flood rule
+    kind: choice
+    choices_from: hazard_profiles
+    need: recommended
+    used_by: [hydrology]
+    why: The rule that maps hazard class to the design flood (PMF fraction or return period). States differ.
+    get: Your state dam safety regulation. Add your state to config/hazard_profiles.yaml.
+    fallback: {kind: default, value: fema_p94, text: "FEMA P-94 default (High = PMF, Significant = 0.5 PMF, Low = 100-yr), with a sign-off."}
+
+  - path: hydrology.starting_pool
+    group: Watershed and rainfall
+    label: Starting pool for the design flood
+    kind: choice
+    choices: [normal, spillway_crest]
+    need: optional
+    used_by: [hydrology]
+    why: Where the reservoir starts when the design storm begins.
+    get: State regulation; normal pool is typical.
+    fallback: {kind: default, value: normal, text: Starts at normal pool.}
+
+  # ------------------------------------------------------------------ Breach
+  - path: breach.failure_modes
+    group: Breach
+    label: Failure modes to model
+    kind: multichoice
+    choices: [overtopping, piping]
+    need: optional
+    used_by: [breach]
+    why: Overtopping (during the design flood) and piping (sunny day) are the two EAP breach scenarios.
+    get: FEMA P-64 asks for both for most embankment dams.
+    fallback: {kind: default, value: [overtopping, piping], text: Both overtopping and piping.}
+
+  - path: breach.piping_pool_elev_ft
+    group: Breach
+    label: Pool elevation at a sunny-day (piping) failure
+    kind: number
+    units: ft
+    need: optional
+    used_by: [breach]
+    why: The pool when a sunny-day failure starts.
+    get: Usually normal pool.
+    fallback: {kind: compute, text: Uses the normal pool.}
+
+  # ------------------------------------------------------------------ Downstream
+  - path: downstream
+    group: Downstream
+    label: Downstream locations (roads, homes, facilities)
+    kind: list
+    columns: [name, kind, latitude, longitude, river_mile]
+    need: required
+    used_by: [hydraulics, eap]
+    why: The EAP reports flood arrival time, peak time and depth at each one, and they set who must be notified.
+    get: Aerial imagery, county parcel and 911 address data, the FEMA flood map. List road crossings, homes and critical facilities.
+    files: [downstream]
+    fallback: {kind: none, flagged_by: intake.downstream_structures}
+
+  - path: downstream_dams_reviewed
+    group: Downstream
+    label: Dams downstream on the flow path
+    kind: textlist
+    need: optional
+    used_by: [research]
+    why: A breach can cascade into a downstream dam; the research gate compares your list with USGS NLDI.
+    get: Research lists the dams on the downstream mainstem.
+    facts: [watershed.downstream_dams]
+    fallback: {kind: assume, text: Taken as none; the research gate reports any dams USGS NLDI finds.}
+
+  # ------------------------------------------------------------------ Contacts
+  - path: contacts
+    group: Notification contacts
+    label: Notification contacts (role, organization, phone, levels, who they notify)
+    kind: list
+    columns: [role, organization, name, phone, alt_phone, levels, notifies]
+    need: required
+    used_by: [eap]
+    why: The notification flowcharts for each emergency level are built from this list.
+    get: Owner, operator, 911 center, county emergency management, state dam safety, National Weather Service office, downstream owners.
+    files: [contacts]
+    fallback: {kind: none, flagged_by: eap.contacts}
+
+  # ------------------------------------------------------------------ Hydraulics
+  - path: ras_results_dir
+    group: Hydraulic model results
+    label: HEC-RAS results (CSV export, see docs/ras_results_format.md)
+    kind: file
+    need: required
+    used_by: [hydraulics, eap]
+    why: Arrival times, depths and inundation boundaries in the EAP come from your HEC-RAS breach runs.
+    get: Run HEC-RAS with the setup sheet OpenEAP writes (out/hec_ras_setup.md), then export the results.
+    files: [ras_results]
+    fallback: {kind: none, text: The pipeline stops at the hydraulics gate until results are added.}
+
+  # ------------------------------------------------------------------ Project (cover page)
+  - path: project.name
+    group: Project
+    label: Project name
+    kind: text
+    need: required
+    used_by: [eap]
+    why: Title on the EAP cover and in file names.
+    get: Usually "<dam name> Emergency Action Plan".
+    fallback: {kind: none}
+
+  - path: project.prepared_by
+    group: Project
+    label: Prepared by (firm or office)
+    kind: text
+    need: recommended
+    used_by: [eap]
+    why: Shown on the EAP cover and title page.
+    get: Your firm, agency or office.
+    fallback: {kind: assume, value: TBD, text: The cover says "Prepared by TBD".}
+
+  - path: project.pe_of_record
+    group: Project
+    label: Professional Engineer of record
+    kind: text
+    need: recommended
+    used_by: [eap]
+    why: The EAP is a draft until a licensed PE reviews and seals it; the name goes on the cover and the sign-off log.
+    get: The PE responsible for the EAP.
+    fallback: {kind: assume, text: Left blank; the draft cover says the PE of record is to be determined.}

@@ -51,22 +51,40 @@ def main():
 def init(nid_id, output, radius):
     """Create a starter project from the public NID record."""
     from .data import nid
-    from .intake import project_from_nid
+    from .guide import Draft
 
     out = Path(output)
     inputs = out.parent / "inputs"
-    inv = nid.fetch_inventory(nid_id, inputs)
-    proj, notes = project_from_nid(inv)
+    draft = Draft.from_nid(out, nid_id)
+    notes = draft.data["project"].get("notes", [])
     try:
-        near = nid.query_nearby(inv["latitude"], inv["longitude"], radius)
+        near = nid.query_nearby(draft.get("dam.latitude"), draft.get("dam.longitude"), radius)
         (inputs / "nearby_dams.json").write_text(json.dumps(near, indent=2))
     except Exception as e:  # network optional
         notes.append(f"nearby-dams query failed: {e}")
-    out.write_text(yaml.safe_dump(proj, sort_keys=False))
+    draft.save()
     click.echo(f"wrote {out}")
     for n in notes:
         click.echo(f"  note: {n}")
-    click.echo("Next: fill in hydrology (curve_number, lag_hr, pmp_24hr_in), downstream locations and contacts, then `openeap run`.")
+    click.echo(f"Next: `openeap setup {out}` walks you through what is still needed.")
+
+
+@main.command()
+@click.argument("project", type=click.Path(), default="project.yaml")
+@click.option("--nid", "nid_id", help="start a new project from this NID ID")
+@click.option("--name", help="dam name (new project without an NID ID)")
+@click.option("--lat", type=float, help="latitude of the crest center")
+@click.option("--lon", type=float, help="longitude of the crest center (negative in the U.S.)")
+@click.option("--ai", type=click.Choice(["none", "ollama", "claude"]), default="none", show_default=True,
+              help="optional AI helper: a local open-source model through Ollama, or Claude")
+@click.option("--model", help="model name for the AI helper (Ollama: any installed model; default the first one)")
+@click.option("--research/--no-research", default=None, help="look the dam up in official sources first")
+def setup(project, nid_id, name, lat, lon, ai, model, research):
+    """Guided setup: asks for each input OpenEAP needs, explains why, reads your files,
+    and says what it will assume or calculate for anything you don't have."""
+    from .guide.terminal import run_terminal
+
+    run_terminal(Path(project), nid_id, name, lat, lon, ai, model, research)
 
 
 @main.command()

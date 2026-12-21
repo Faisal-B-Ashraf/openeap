@@ -204,6 +204,9 @@ def default_sections(run) -> dict[str, list[Block]]:
         ("table", ["Holder", "Organization", "Copies"], [[c.role, c.organization, "1"] for c in p.contacts]),
         ("h3", "Appendix E: Research sources"),
         ("table", ["Fact", "Value", "Source", "Link", "Retrieved"], _source_rows(run) or [["No research log", "", "", "", ""]]),
+        ("p", "Project inputs and where each came from (recorded by guided setup):"),
+        ("table", ["Input", "Source"], [[k, v[:200]] for k, v in p.input_sources.items() if "#" not in k]
+         or [["Not recorded", "Run `openeap setup` to record the source of each input."]]),
         ("h3", "Appendix F: Contact log"),
         ("table", ["Date/time", "Person contacted", "Organization", "Message", "Called by"], [["", "", "", "", ""]] * 6),
     ]

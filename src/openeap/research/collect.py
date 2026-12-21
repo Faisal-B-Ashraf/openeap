@@ -115,12 +115,50 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     def basin():
         comid = state["comid"]
         b = S.nldi_basin(http, comid)
-        a = S.geodesic_area_sqmi(b["features"][0]["geometry"])
+        state["basin"] = b["features"][0]["geometry"]
+        a = S.geodesic_area_sqmi(state["basin"])
         ev.add(key="dam.drainage_area_sqmi", value=round(a, 2), units="sq mi", source="USGS NLDI basin",
                url=f"{S.NLDI}/comid/{comid}/basin?f=json", origin="derived",
                method="geodesic area of the NHDPlus upstream basin at the dam reach (reach outlet, may slightly exceed the dam)")
 
     step("Drainage area from NHDPlus basin", basin)
+
+    # ---- watershed length and land slope, for the SCS lag time ---------------
+    def length_slope():
+        comid = state["comid"]
+        fl = S.nldi_navigate(http, comid, "UM", "flowlines", 1000.0)
+        L = 0.0
+        for f in fl:
+            g = f["geometry"]
+            for ln in ([g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]):
+                L += S.polyline_length_ft(ln)
+        if L > 0:
+            ev.add(key="hydrology.hydraulic_length_ft", value=round(L, -1), units="ft", source="USGS NLDI",
+                   url=f"{S.NLDI}/comid/{comid}/navigation/UM/flowlines?distance=1000", origin="derived",
+                   method="length of the NHDPlus upstream mainstem from the dam reach to its headwater end; the SCS "
+                          "hydraulic length runs on to the divide, so this is slightly short (shorter lag, higher peak)")
+        geom = state.get("basin")
+        if not geom:
+            raise ValueError("needs the NHDPlus basin")
+        pts = S.grid_in_polygon(geom, 150)
+        z = S.dep_sampler(http)
+        dd = 30.0  # m
+        lat0 = pts[0][1] if pts else lat
+        dlon, dlat = dd / (111_320.0 * math.cos(math.radians(lat0))), dd / 111_320.0
+        trip = [q for (x, y) in pts for q in ((x, y), (x + dlon, y), (x, y + dlat))]
+        zs = z(trip)
+        slopes = []
+        for i in range(len(pts)):
+            z0, ze, zn = zs[3 * i], zs[3 * i + 1], zs[3 * i + 2]
+            if None not in (z0, ze, zn):
+                slopes.append(100.0 * math.hypot(ze - z0, zn - z0) / (dd / 0.3048))
+        if len(slopes) < 10:
+            raise ValueError(f"only {len(slopes)} lidar points inside the basin")
+        ev.add(key="hydrology.watershed_slope_pct", value=round(sum(slopes) / len(slopes), 1), units="%",
+               source="USGS 3DEP lidar (bare earth)", url=f"{S.DEP}/getSamples", origin="derived",
+               method=f"mean land slope at {len(slopes)} grid points in the NHDPlus basin (30 m differences)")
+
+    step("Watershed length and land slope (for the lag time)", length_slope)
 
     # ---- 3DEP crest / streambed / water surface ------------------------------
     def lidar():

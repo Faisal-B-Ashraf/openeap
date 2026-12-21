@@ -69,6 +69,8 @@ class FakeHttp(S.Http):
             return {"features": [
                 {"properties": {"name": "Test Dam", "identifier": "1"}, "geometry": {"type": "Point", "coordinates": [LON, LAT]}},
                 {"properties": {"name": "Lower Dam", "identifier": "2", "uri": "u"}, "geometry": {"type": "Point", "coordinates": [LON, LAT - 0.03]}}]}
+        if "/navigation/UM/flowlines" in url:
+            return {"features": [{"geometry": {"type": "LineString", "coordinates": [[LON, LAT + 0.001], [LON, LAT + 0.03]]}}]}
         if "/navigation/UM/ref_dams" in url:
             return {"features": [{"properties": {"name": "Upper Dam", "identifier": "3"}, "geometry": {"type": "Point", "coordinates": [LON, LAT + 0.05]}}]}
         if "/nwissite" in url:
@@ -130,6 +132,8 @@ def test_collect_records_cited_facts(researched):
     assert [x["xs"] for x in xs] == ["B", "A"] and xs[0]["river_mile"] < xs[1]["river_mile"]
     area = [f.value for f in ev.get("dam.drainage_area_sqmi") if f.origin == "derived"][0]
     assert area == pytest.approx(5.0, rel=0.05)
+    assert ev.first("hydrology.hydraulic_length_ft") == pytest.approx(0.029 * 111_320 / 0.3048, rel=0.02)
+    assert ev.first("hydrology.watershed_slope_pct") > 0
     ids = {p.field for p in ev.proposals}
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
 

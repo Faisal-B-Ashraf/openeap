@@ -1,4 +1,10 @@
-"""OpenEAP web UI (Streamlit). Launch with `openeap ui`."""
+"""OpenEAP web UI (Streamlit). Launch with `openeap ui`.
+
+Two pages:
+  Guided setup     asks for each input OpenEAP needs, explains why and where it goes, reads the
+                   files you have, and says what it will assume or calculate for anything you don't.
+  Run and review   runs the gates, takes sign-offs, and builds the draft EAP.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,9 @@ import pandas as pd
 import streamlit as st
 
 from openeap import DISCLAIMER, __version__
+from openeap.guide import engine as E
+from openeap.guide.catalog import load_catalog
+from openeap.guide.files import FILE_KINDS, extract_text, read_file
 from openeap.pipeline import STAGE_FUNCS, STAGES, Run
 from openeap.project import Project
 
@@ -16,95 +25,427 @@ st.set_page_config(page_title="OpenEAP", layout="wide")
 st.title("OpenEAP: dam Emergency Action Plan drafting with validation gates")
 st.caption(f"v{__version__}. {DISCLAIMER}")
 
-default = os.environ.get("OPENEAP_PROJECT", str(Path.cwd() / "examples" / "lake_needwood" / "project.yaml"))
+default = os.environ.get("OPENEAP_PROJECT", str(Path.cwd() / "mydam" / "project.yaml"))
+ss = st.session_state
+ss.setdefault("skipped", [])
+ss.setdefault("focus", None)
+ss.setdefault("chat", [])
+ss.setdefault("doc_sugg", [])
+ss.setdefault("flash", [])
+
 with st.sidebar:
-    path = st.text_input("Project file", default)
-    offline = st.checkbox("Offline (no web services)", value=True)
+    page = st.radio("Page", ["1. Guided setup", "2. Run and review"], label_visibility="collapsed")
+    path = st.text_input("Project file", default, help="A project.yaml. Guided setup creates one if it does not exist.")
     engineer = st.text_input("Your name for sign-offs (e.g. Jane Doe, PE)")
-    run_btn = st.button("Run pipeline", type="primary")
-    research_btn = st.button("Research official sources", help="NID, USGS flow path and basin, 3DEP lidar, FEMA flood maps")
 
-if not Path(path).exists():
-    st.info("Enter the path to a project.yaml. `openeap init --nid <NID ID>` creates one.")
-    st.stop()
+UPLOAD_TYPES = {"stage_storage": ["csv", "txt", "xlsx"], "outlets": ["csv", "txt", "xlsx"], "downstream": ["csv", "txt", "xlsx"],
+                "contacts": ["csv", "txt", "xlsx"], "atlas14": ["csv"], "ras_results": ["zip"]}
 
-if research_btn:
-    from openeap.research.collect import collect, derive_proposals
 
-    p = Project.load(path)
-    r0 = Run(p, Path(p.root) / "out", offline=False)
-    with st.spinner("Querying official sources"):
+def flash(msg: str, kind: str = "success") -> None:
+    ss.flash.append((kind, msg))
+
+
+def show_flash() -> None:
+    for kind, msg in ss.flash:
+        getattr(st, kind)(msg)
+    ss.flash = []
+
+
+# =============================================================================
+# Guided setup
+# =============================================================================
+
+
+def start_new(path: Path) -> None:
+    st.subheader("Start a new dam")
+    st.write("Tell OpenEAP which dam this is. Everything else is asked for one item at a time.")
+    a, b = st.tabs(["I have the NID ID", "The dam has no NID ID"])
+    with a:
+        nid_id = st.text_input("National Inventory of Dams ID", placeholder="e.g. MD00046",
+                               help="Find it by searching the dam name at nid.sec.usace.army.mil")
+        if st.button("Start from the NID record", type="primary", disabled=not nid_id):
+            try:
+                E.Draft.from_nid(path, nid_id.strip().upper()).save()
+                flash(f"Started from NID {nid_id}. Values NID provides are recorded with their source.")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Could not read NID {nid_id}: {e}")
+    with b:
+        name = st.text_input("Dam name")
+        c1, c2 = st.columns(2)
+        lat = c1.number_input("Latitude of the crest center", value=None, format="%.5f")
+        lon = c2.number_input("Longitude (negative in the U.S.)", value=None, format="%.5f")
+        if st.button("Start", disabled=not (name and lat is not None and lon is not None)):
+            E.Draft.new(path, name, lat, lon).save()
+            st.rerun()
+
+
+def editor_frame(req, value) -> pd.DataFrame:
+    if req.kind == "table":
+        rows = value or []
+        return pd.DataFrame(rows or [[None, None]], columns=["elevation_ft", "storage_acft"])
+    rows = []
+    for r in value or []:
+        rows.append({c: (";".join(map(str, r.get(c))) if isinstance(r.get(c), list) else r.get(c)) for c in req.columns})
+    return pd.DataFrame(rows or [{c: None for c in req.columns}], columns=req.columns)
+
+
+def frame_value(req, df: pd.DataFrame):
+    from openeap.guide.terminal import _typed_row
+
+    df = df.dropna(how="all")
+    if req.kind == "table":
+        return [[float(a), float(b)] for a, b in df[["elevation_ft", "storage_acft"]].itertuples(index=False)]
+    out = []
+    for rec in df.to_dict("records"):
+        row = {k: str(v).strip() for k, v in rec.items() if v is not None and str(v).strip() not in ("", "nan", "None")}
+        if row:
+            out.append(_typed_row(req.path, row))
+    return out
+
+
+def question_card(draft: E.Draft, q: E.ItemState) -> None:
+    r = q.req
+    with st.container(border=True):
+        st.subheader(f"{q.icon} {r.label}" + (f" ({r.units})" if r.units else ""))
+        st.markdown(f"**Why OpenEAP needs it:** {r.why}  \n**Where it goes:** `{r.path}` in project.yaml, used by the "
+                    f"{', '.join(r.used_by)} stage{'s' if len(r.used_by) > 1 else ''}.  \n**Where to find it:** {r.get}")
+        box = st.warning if q.status in ("missing", "conflict") else st.info
+        box(q.message)
+        if q.value is not None:
+            st.markdown(f"Current value: **{E.fmt(q.value)}**" + (f"  \nSource: {q.source}" if q.source else ""))
+
+        names = []
+        if q.suggestions:
+            names.append("From official sources")
+        if q.value is not None:
+            names.append("Keep it")
+        if r.kind != "file":
+            names.append("Type it")
+        if r.files:
+            names.append("Upload a file")
+        names.append("I don't have it")
+        tabs = dict(zip(names, st.tabs(names)))
+        key = r.path
+
+        if "From official sources" in tabs:
+            with tabs["From official sources"]:
+                for i, sg in enumerate(q.suggestions):
+                    c1, c2 = st.columns([4, 1])
+                    c1.markdown(f"**{E.fmt(sg.value)}** from {sg.source}" + (f"  \n{sg.note}" if sg.note else "")
+                                + (f"  \n[{sg.url}]({sg.url})" if sg.url.startswith("http") else ""))
+                    if c2.button("Use this", key=f"use-{key}-{i}"):
+                        E.accept_suggestion(draft, r, sg)
+                        done(draft, f"{r.label} set to {E.fmt(sg.value)} from {sg.source}.")
+
+        if "Keep it" in tabs:
+            with tabs["Keep it"]:
+                note = st.text_input("Where did it come from? (recorded in the project)", key=f"note-{key}")
+                if st.button("Keep the current value", key=f"keep-{key}"):
+                    E.keep_value(draft, r, note)
+                    done(draft, f"Kept {r.label}.")
+
+        if "Type it" in tabs:
+            with tabs["Type it"]:
+                raw = None
+                if r.kind in ("table", "list"):
+                    df = st.data_editor(editor_frame(r, q.value), num_rows="dynamic", key=f"ed-{key}", width="stretch")
+                    if r.path == "contacts":
+                        st.caption("levels: emergency levels the contact is called for, e.g. 1;2;3. notifies: roles this contact calls, separated by ;")
+                elif r.kind == "choice":
+                    opts = r.options() or []
+                    raw = st.selectbox("Choose", opts, index=opts.index(q.value) if q.value in opts else None, key=f"in-{key}")
+                elif r.kind == "multichoice":
+                    raw = st.multiselect("Choose", r.options() or [], default=q.value or [], key=f"in-{key}")
+                else:
+                    raw = st.text_input("Value" + (f" in {r.units}" if r.units else ""), value="" if q.value is None else E.fmt(q.value),
+                                        key=f"in-{key}")
+                src = st.text_input("Source (optional, e.g. record drawings sheet C-3)", key=f"src-{key}")
+                if st.button("Save", key=f"save-{key}", type="primary"):
+                    try:
+                        v = frame_value(r, df) if r.kind in ("table", "list") else raw
+                        E.set_value(draft, r, v, "user: " + (src or "entered in guided setup") + f" ({E.today()})")
+                        done(draft, f"Saved {r.label}.")
+                    except (ValueError, TypeError) as e:
+                        st.error(str(e))
+
+        if "Upload a file" in tabs:
+            with tabs["Upload a file"]:
+                kind = r.files[0]
+                st.caption(FILE_KINDS[kind])
+                up = st.file_uploader("File", type=UPLOAD_TYPES.get(kind), key=f"up-{key}")
+                if up is not None:
+                    res = read_file(kind, up.getvalue(), up.name, draft.root, draft.data.get("dam"))
+                    for n in res.notes:
+                        st.write("• " + n)
+                    for pr in res.problems:
+                        st.error(pr)
+                    if res.ok:
+                        if isinstance(res.value, list):
+                            st.dataframe(pd.DataFrame(res.value), width="stretch", hide_index=True)
+                        if st.button("Use this file", key=f"usefile-{key}", type="primary"):
+                            E.set_value(draft, r, res.value, f"file: {up.name} ({E.today()})")
+                            done(draft, f"{r.label} read from {up.name}.")
+
+        with tabs["I don't have it"]:
+            fb = r.fallback
+            if fb.kind == "none":
+                st.error(f"Nothing can stand in for this. {fb.text}".strip())
+                if r.get:
+                    st.write(f"How to get it: {r.get}")
+            else:
+                verb = {"default": "OpenEAP will use", "assume": "OpenEAP will assume", "compute": "OpenEAP will calculate it",
+                        "fetch": "OpenEAP will download it"}[fb.kind]
+                st.write(f"{verb}: {fb.text}")
+                if fb.flagged_by:
+                    st.caption(f"The gate report shows this as `{fb.flagged_by}` so the reviewer sees it.")
+                if st.button("Go with that", key=f"fb-{key}"):
+                    E.accept_fallback(draft, r)
+                    done(draft, f"{r.label}: {fb.text}")
+
+        if st.button("Skip for now", key=f"skip-{key}"):
+            ss.skipped.append(r.path)
+            ss.focus = None
+            st.rerun()
+
+
+def done(draft: E.Draft, msg: str) -> None:
+    draft.save()
+    ss.focus = None
+    flash(msg)
+    st.rerun()
+
+
+def ai_panel(draft: E.Draft, states: list[E.ItemState], q) -> None:
+    from openeap.guide import assistant as A
+
+    st.subheader("AI helper (optional)")
+    kind = st.radio("Helper", ["None", "Local open-source model (Ollama)", "Claude"], key="ai_kind",
+                    help="Everything works without a helper. A helper reads reports for you and answers questions.")
+    provider = None
+    if kind.startswith("Local"):
+        running, models, msg = A.ollama_status()
+        st.caption(msg + " Nothing leaves your computer.")
+        if models:
+            m = st.selectbox("Model", models, key="ai_model")
+            provider = A.OllamaProvider(model=m)
+    elif kind == "Claude":
+        ok, msg = A.claude_status()
+        st.caption(msg)
+        if ok:
+            try:
+                provider = A.ClaudeProvider()
+            except Exception as e:
+                st.error(str(e))
+    else:
+        st.caption("Without a helper, use the forms and file uploads. With one, you can drop in an inspection report or "
+                   "design report and it pulls out the values, each with the sentence it came from.")
+    if provider is None:
+        return
+
+    with st.expander("Read values from a document", expanded=True):
+        doc = st.file_uploader("Report, drawing notes or letter", type=["pdf", "docx", "txt", "md"], key="doc")
+        if doc is not None and st.button("Read it"):
+            with st.spinner(f"{provider.name} is reading {doc.name}"):
+                try:
+                    text = extract_text(doc.getvalue(), doc.name)
+                    ex = A.extract_from_document(provider, text, doc.name)
+                    ss.doc_sugg = ex.accepted
+                    flash(f"Found {len(ex.accepted)} value(s) with matching quotes; {len(ex.rejected)} rejected.", "info")
+                except Exception as e:
+                    flash(f"Could not read the document: {e}", "error")
+            st.rerun()
+        cat = load_catalog()
+        for i, sg in enumerate(list(ss.doc_sugg)):
+            r = cat.get(sg.path)
+            st.markdown(f"**{r.label}: {E.fmt(sg.value)}** {r.units}  \n_\"{sg.quote}\"_ ({sg.source})")
+            c1, c2 = st.columns(2)
+            if c1.button("Use", key=f"dsu-{i}"):
+                E.accept_suggestion(draft, r, sg)
+                ss.doc_sugg.pop(i)
+                done(draft, f"{r.label} set from {sg.source}.")
+            if c2.button("Ignore", key=f"dsi-{i}"):
+                ss.doc_sugg.pop(i)
+                st.rerun()
+
+    st.markdown("**Ask about any input**")
+    for who, txt in ss.chat[-8:]:
+        st.chat_message("user" if who == "Engineer" else "assistant").write(txt)
+    msg = st.chat_input("e.g. Where do I find the PMP depth? / The spillway crest is at 352.0 ft")
+    if msg:
+        try:
+            rep = A.chat(provider, msg, states, q, ss.chat)
+            ss.chat += [("Engineer", msg), ("Helper", rep.reply)]
+            ss.chat_sugg = rep.suggestions
+        except Exception as e:
+            ss.chat += [("Engineer", msg), ("Helper", f"(helper error: {e})")]
+        st.rerun()
+    cat = load_catalog()
+    for i, sg in enumerate(ss.get("chat_sugg", [])):
+        r = cat.get(sg.path)
+        if st.button(f"Set {r.label} = {E.fmt(sg.value)}", key=f"cs-{i}"):
+            E.accept_suggestion(draft, r, sg)
+            ss.chat_sugg = []
+            done(draft, f"{r.label} set from your message.")
+
+
+def setup_page(path: Path) -> None:
+    st.header("Guided setup")
+    st.write("OpenEAP asks for each input it needs, says why and where it goes, reads the files you have, and tells you "
+             "what it will assume or calculate for anything you don't have. Every answer is saved with its source.")
+    show_flash()
+    if not path.exists():
+        start_new(path)
+        return
+    draft = E.Draft.load(path)
+    cat = load_catalog()
+    states = E.assess(draft, cat)
+    n, m = E.progress(states)
+    st.progress(n / max(m, 1), text=f"{n} of {m} required and recommended inputs settled")
+    ready = E.readiness(states)
+    stop = next((s for s in E.STAGE_ORDER if ready[s]), None)
+    if stop is None:
+        st.success("Everything needed to run is in. Go to Run and review.")
+    else:
+        st.info(f"The pipeline would stop at the {stop} stage until these are provided: "
+                + ", ".join(s.req.label for s in ready[stop]))
+
+    ev = draft.evidence()
+    c1, c2 = st.columns([3, 1])
+    if ev is None:
+        c1.write("**Look the dam up first.** OpenEAP queries the National Inventory of Dams, USGS flow paths and basin, "
+                 "3DEP lidar and FEMA flood maps for this location and offers what it finds, each with its source.")
+    else:
+        c1.caption(f"Official-source research: {len(ev.facts)} cited facts in {ev.path}.")
+    if c2.button("Look up official sources" if ev is None else "Refresh research", type="primary" if ev is None else "secondary"):
+        from openeap.guide.lookup import run_research
+
         msgs: list[str] = []
-        collect(p, r0.evidence(), printer=msgs.append)
-        derive_proposals(p, r0.evidence())
-        r0.evidence().save()
-    st.sidebar.write("\n".join(msgs))
-    run_btn = True
+        with st.spinner("Querying NID, USGS NLDI, USGS 3DEP and FEMA NFHL"):
+            try:
+                run_research(draft, printer=msgs.append)
+                flash("Research done:\n" + "\n".join(msgs), "info")
+            except Exception as e:
+                flash(f"Research failed: {e}", "error")
+        st.rerun()
 
-if run_btn or "run" not in st.session_state or st.session_state.get("path") != path:
-    p = Project.load(path)
-    r = Run(p, Path(p.root) / "out", offline=offline)
-    narrative = st.session_state.get("narrative", {})
-    for s in STAGES:
-        STAGE_FUNCS[s](r, narrative) if s == "eap" else STAGE_FUNCS[s](r)
-    r.save()
-    st.session_state.update(run=r, path=path)
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        q = None
+        if ss.focus:
+            q = next((s for s in states if s.req.path == ss.focus), None)
+        q = q or E.next_question(states, tuple(ss.skipped))
+        if q is None:
+            st.success("Nothing left to ask." + (" Some items were skipped; open them below." if ss.skipped else ""))
+        else:
+            question_card(draft, q)
 
-r: Run = st.session_state["run"]
-log = r.signoffs
+        st.markdown("#### All inputs")
+        for g in cat.groups:
+            items = [s for s in states if s.req.group == g and s.status != "not_needed"]
+            if not items:
+                continue
+            with st.expander(f"{g}  " + "".join(s.icon for s in items)):
+                for s in items:
+                    a, b = st.columns([5, 1])
+                    val = E.fmt(s.value) if s.value is not None else s.message
+                    a.markdown(f"{s.icon} **{s.req.label}**: {val}" + (f"  \n<small>{s.source}</small>" if s.source else ""),
+                               unsafe_allow_html=True)
+                    if b.button("Change", key=f"chg-{s.req.path}"):
+                        ss.focus = s.req.path
+                        st.rerun()
+        st.caption(" ".join(f"{v} {k.replace('_', ' ')}" for k, v in E.ICONS.items()))
+    with right:
+        ai_panel(draft, states, q)
 
-cols = st.columns(len(STAGES))
-for col, s in zip(cols, STAGES):
-    rep = r.reports.get(s)
-    ok = rep and rep.is_open(log)
-    col.metric(s.capitalize(), "OPEN" if ok else "CLOSED", rep.summary().split(": ")[1] if rep else "")
 
-tabs = st.tabs([s.capitalize() for s in STAGES] + ["Draft EAP", "Calculation record"])
-COLORS = {"PASS": "🟢", "WARN": "🟡", "FAIL": "🔴", "SIGNOFF": "🔵", "INFO": "⚪"}
+# =============================================================================
+# Run and review
+# =============================================================================
 
-for tab, s in zip(tabs, STAGES):
-    with tab:
+
+def review_page(path: Path) -> None:
+    if not path.exists():
+        st.info("No project file yet. Use Guided setup to create one, or `openeap init --nid <NID ID>`.")
+        return
+    try:
+        Project.load(path)
+    except Exception as e:
+        st.warning(f"The project is not complete yet; finish Guided setup first.\n\n{e}")
+        return
+    with st.sidebar:
+        offline = st.checkbox("Offline (no web services)", value=False)
+        run_btn = st.button("Run pipeline", type="primary")
+
+    if run_btn or "run" not in ss or ss.get("path") != str(path):
+        p = Project.load(path)
+        r = Run(p, Path(p.root) / "out", offline=offline)
+        narrative = ss.get("narrative", {})
+        for s in STAGES:
+            STAGE_FUNCS[s](r, narrative) if s == "eap" else STAGE_FUNCS[s](r)
+        r.save()
+        ss.update(run=r, path=str(path))
+
+    r: Run = ss["run"]
+    log = r.signoffs
+    cols = st.columns(len(STAGES))
+    for col, s in zip(cols, STAGES):
         rep = r.reports.get(s)
-        if not rep:
-            st.write("Not run.")
-            continue
-        df = pd.DataFrame([{"": COLORS[c.status.value], "status": c.status.value, "check": c.id, "finding": c.message,
-                            "reference": c.reference,
-                            "signed off": (log.get(c.id) or {}).get("engineer", "") if log.approved(c.id, c.value) else ""}
-                           for c in rep.checks])
-        st.dataframe(df, width="stretch", hide_index=True)
-        pending = [c for c in rep.needs_signoff() if not log.approved(c.id, c.value)]
-        if pending:
-            st.subheader("Needs your decision")
-        for c in pending:
-            with st.expander(f"{c.status.value}: {c.id}"):
-                st.write(c.message)
-                if c.reference:
-                    st.caption(c.reference)
-                note = st.text_input("Note", key=f"n-{c.id}")
-                a, b = st.columns(2)
-                if a.button("Approve", key=f"a-{c.id}", disabled=not engineer):
-                    log.record(c.id, "approve", engineer, note, c.value)
-                    st.rerun()
-                if b.button("Reject", key=f"r-{c.id}", disabled=not engineer):
-                    log.record(c.id, "reject", engineer, note, c.value)
-                    st.rerun()
-                if not engineer:
-                    st.caption("Enter your name in the sidebar to sign off.")
+        ok = rep and rep.is_open(log)
+        col.metric(s.capitalize(), "OPEN" if ok else "CLOSED", rep.summary().split(": ")[1] if rep else "")
 
-with tabs[len(STAGES)]:
-    files = r.cache.get("eap_files", {})
-    if files:
-        st.download_button("Download draft EAP (.docx)", Path(files["docx"]).read_bytes(), file_name=Path(files["docx"]).name)
-        for f in sorted((r.outdir / "figures").glob("*.png")):
-            st.image(str(f), caption=f.stem)
-    if st.button("Ask Claude to draft narrative (purpose, project, response)"):
-        from openeap.agent import EAPAgent
+    tabs = st.tabs([s.capitalize() for s in STAGES] + ["Draft EAP", "Calculation record"])
+    colors = {"PASS": "🟢", "WARN": "🟡", "FAIL": "🔴", "SIGNOFF": "🔵", "INFO": "⚪"}
+    for tab, s in zip(tabs, STAGES):
+        with tab:
+            rep = r.reports.get(s)
+            if not rep:
+                st.write("Not run.")
+                continue
+            df = pd.DataFrame([{"": colors[c.status.value], "status": c.status.value, "check": c.id, "finding": c.message,
+                                "reference": c.reference,
+                                "signed off": (log.get(c.id) or {}).get("engineer", "") if log.approved(c.id, c.value) else ""}
+                               for c in rep.checks])
+            st.dataframe(df, width="stretch", hide_index=True)
+            pending = [c for c in rep.needs_signoff() if not log.approved(c.id, c.value)]
+            if pending:
+                st.subheader("Needs your decision")
+            for c in pending:
+                with st.expander(f"{c.status.value}: {c.id}"):
+                    st.write(c.message)
+                    if c.reference:
+                        st.caption(c.reference)
+                    note = st.text_input("Note", key=f"n-{c.id}")
+                    a, b = st.columns(2)
+                    if a.button("Approve", key=f"a-{c.id}", disabled=not engineer):
+                        log.record(c.id, "approve", engineer, note, c.value)
+                        st.rerun()
+                    if b.button("Reject", key=f"r-{c.id}", disabled=not engineer):
+                        log.record(c.id, "reject", engineer, note, c.value)
+                        st.rerun()
+                    if not engineer:
+                        st.caption("Enter your name in the sidebar to sign off.")
 
-        with st.spinner("Claude is writing; every number is checked against the calculation record"):
-            ag = EAPAgent(r, signoff_callback=lambda *a: {"decision": "deferred"})
-            st.session_state["narrative"] = ag.draft_narrative(printer=lambda s: None)
-        st.success("Narrative drafted. Press 'Run pipeline' to rebuild the EAP.")
+    with tabs[len(STAGES)]:
+        files = r.cache.get("eap_files", {})
+        if files:
+            st.download_button("Download draft EAP (.docx)", Path(files["docx"]).read_bytes(), file_name=Path(files["docx"]).name)
+            for f in sorted((r.outdir / "figures").glob("*.png")):
+                st.image(str(f), caption=f.stem)
+        if st.button("Ask Claude to draft narrative (purpose, project, response)"):
+            from openeap.agent import EAPAgent
 
-with tabs[len(STAGES) + 1]:
-    st.json(r.record.values, expanded=False)
+            with st.spinner("Claude is writing; every number is checked against the calculation record"):
+                ag = EAPAgent(r, signoff_callback=lambda *a: {"decision": "deferred"})
+                ss["narrative"] = ag.draft_narrative(printer=lambda s: None)
+            st.success("Narrative drafted. Press 'Run pipeline' to rebuild the EAP.")
+
+    with tabs[len(STAGES) + 1]:
+        st.json(r.record.values, expanded=False)
+
+
+if page.startswith("1"):
+    setup_page(Path(path))
+else:
+    review_page(Path(path))

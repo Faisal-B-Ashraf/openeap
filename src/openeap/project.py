@@ -123,6 +123,10 @@ class Project(BaseModel):
     ras_results_dir: Optional[str] = None
     research_dir: str = "research"
     datum_offset_ft: Optional[float] = Field(None, description="NAVD88 elevation = project elevation + offset")
+    input_sources: dict[str, str] = Field(
+        default_factory=dict,
+        description="where each input came from, e.g. {'dam.height_ft': 'nid: NID MD00046 (2026-12-21)'}; written by `openeap setup`",
+    )
     root: Optional[str] = Field(default=None, exclude=True)
 
     @field_validator("contacts")
