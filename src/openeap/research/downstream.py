@@ -614,6 +614,13 @@ def buildings(http: S.Http, cor: Corridor, flood: dict, sampler: Optional[Callab
     return out
 
 
+def water_note(depth_ft: float) -> str:
+    """Ground against the screening water surface, in words (just above it counts, within the edge tolerance)."""
+    if depth_ft >= 0:
+        return f"{depth_ft:.1f} ft under the screening water surface"
+    return f"{-depth_ft:.1f} ft above the screening water surface (within the {EDGE_TOL_FT:g} ft edge tolerance)"
+
+
 def group_buildings(bldgs: list[dict]) -> list[dict]:
     """One location per half mile and bank: counts by occupancy, the lowest building as its point."""
     groups: dict[tuple, list] = {}
@@ -630,7 +637,7 @@ def group_buildings(bldgs: list[dict]) -> list[dict]:
         edge = sum(1 for b in bs if b["depth_ft"] is not None and b["depth_ft"] < EDGE_TOL_FT)
         where = ", ".join(x for x in (lo.get("addr"), lo.get("city")) if x)
         a, b_ = k * BIN_MI, (k + 1) * BIN_MI
-        low = (f"lowest{' at ' + where if where else ''}: {lo['depth_ft']:.1f} ft under the screening water surface"
+        low = (f"lowest{' at ' + where if where else ''}: {water_note(lo['depth_ft'])}"
                if lo["depth_ft"] is not None else (f"lowest at {where}" if where else ""))
         out.append({
             "name": f"Buildings RM {a:g}-{b_:g} {side} bank",
@@ -679,7 +686,7 @@ def facilities(http: S.Http, cor: Corridor, flood: dict, sampler: Optional[Calla
         where = ", ".join(x for x in (_attr(f, "address"), _attr(f, "city")) if x)
         out.append({"name": str(name).strip(), "kind": kind, "river_mile": round(float(m), 2),
                     "latitude": round(lat, 6), "longitude": round(lon, 6),
-                    "note": "; ".join(x for x in (where, f"{dp:.1f} ft under the screening water surface"
+                    "note": "; ".join(x for x in (where, water_note(dp)
                                                   if not np.isnan(dp) else "") if x)})
     return sorted(out, key=lambda x: x["river_mile"])
 
