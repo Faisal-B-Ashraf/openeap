@@ -52,13 +52,16 @@ def folder(run) -> Path:
     return run.outdir / "hec" / "hms"
 
 
-def _safe(name: str, used: set[str]) -> str:
-    """An element name HEC-HMS and DSS accept, unique in the model."""
+NAME_MAX = 28  # HEC-HMS cuts longer element names, and then its results cannot be found by name
+
+
+def _safe(name: str, used: set[str], end: str = "") -> str:
+    """An element name HEC-HMS and DSS accept, unique in the model. `end` is kept whole when the name is too long."""
     s = re.sub(r"[^A-Za-z0-9 .()\-]+", " ", name)
-    s = re.sub(r"\s+", " ", s).strip()[:36] or "Element"
+    s = (re.sub(r"\s+", " ", s).strip()[:NAME_MAX - len(end)].strip() + end) or "Element"
     base, i = s, 2
     while s.upper() in used:
-        s, i = f"{base[:32]} {i}", i + 1
+        s, i = f"{base[:NAME_MAX - 3].strip()} {i}", i + 1
     used.add(s.upper())
     return s
 
@@ -119,7 +122,7 @@ def plan(run, sheet: Optional[ST.Sheet] = None) -> dict:
         k = f"side_{r['comid']}"
         f = float(r.get("storm_factor") or 1.0)
         # side streams keep the curve number and the lag, whatever method the dam's watershed uses
-        subs.append({"key": str(r["comid"]), "name": _safe(f"{r['name']} RM {r['river_mile']:g}", used),
+        subs.append({"key": str(r["comid"]), "name": _safe(r["name"], used, f" RM {r['river_mile']:g}"),
                      "about": f"{r['name']}, joins the river {r['river_mile']:g} miles below the dam", "area": r["drainage_area_sqmi"],
                      "impervious": 0.0, "baseflow": 0.0, "downstream": False, "ratio": ratio, "loss": "scs", "transform": "scs",
                      "cn": v[f"{k}_cn"], "ia_ratio": 0.2, "lag_hr": v[f"{k}_lag_hr"], "prf": 484,

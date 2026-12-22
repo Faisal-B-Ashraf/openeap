@@ -1,0 +1,371 @@
+"""HEC-HMS and HEC-RAS run by OpenEAP: the variable lists, the model files, the runs and what comes back.
+The programs themselves are stood in for here (fake_ras.py); test_hec_live.py runs the real ones."""
+
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+from click.testing import CliRunner
+from shapely.geometry import Polygon, shape
+
+import fake_ras
+import test_research as TR
+import valley
+from openeap.cli import main
+from openeap.gates import Status
+from openeap.hec import ground, hms_model, programs, ras_files, ras_mesh, ras_model, ras_read, ras_run, ras_scene, session
+from openeap.hec import settings as HV
+from openeap.pipeline import Run, stage_breach, stage_hydraulics, stage_hydrology
+from openeap.project import Project
+from test_research import researched  # noqa: F401 - the fixture
+
+ATLAS = Path(__file__).resolve().parents[1] / "examples" / "lake_needwood" / "inputs" / "atlas14_39.114_-77.1295.csv"
+PROG = programs.Program("HEC-RAS", programs.RAS_URL, "OPENEAP_RAS", (6, 0), Path("."), "6.2")
+
+
+def dem(area, epsg, step, http, say=lambda s: None, workers=4):
+    """The test dam's valley as a terrain grid."""
+    from pyproj import Transformer
+
+    step = 10.0
+    x0, y0, x1, y1 = area.bounds
+    X, Y = np.meshgrid(np.arange(x0, x1, step) + step / 2, np.arange(y1, y0, -step) - step / 2)
+    lon, lat = Transformer.from_crs(epsg, 4326, always_xy=True).transform(X.ravel(), Y.ravel())
+    z = np.array([TR.dem_ft(a, b) for a, b in zip(lon, lat)]).reshape(X.shape)
+    return ground.Ground(z.astype("float32"), x0, y1, step, epsg)
+
+
+@pytest.fixture
+def dam(researched, tmp_path, monkeypatch):  # noqa: F811
+    """The research test dam with a spillway and a storm, HEC-HMS already run (OpenEAP's own routing stands in for it)."""
+    y = yaml.safe_load((tmp_path / "project.yaml").read_text())
+    shutil.copy(ATLAS, tmp_path / "atlas14.csv")
+    y["hydrology"] = dict(pmp_24hr_in=35.0, pmp_source="test", lag_hr=1.5, curve_number=75, timestep_min=5, atlas14_csv="atlas14.csv", hazard_profile="fema_p94")
+    y["dam"].update(normal_pool_elev_ft=30.0, outlets=[dict(name="Spillway", crest_elev_ft=30, length_ft=120, coefficient=3.0, source="test")])
+    (tmp_path / "project.yaml").write_text(yaml.safe_dump(y))
+    monkeypatch.setattr(ground, "fetch", dem)
+
+    def hms_run(run):
+        """What HEC-HMS would leave behind for today's inputs."""
+        stage_hydrology(run)
+        rr, ss = run.cache["sdf_routing"], run.cache["side_streams"]
+        out = hms_model.folder(run)
+        out.mkdir(parents=True, exist_ok=True)
+        col = {"inflow": rr.inflow, "outflow": rr.outflow, "elev": rr.elev, "storage": rr.storage_acft}
+        for r in ss["rows"]:
+            q = ss["hydrographs"].get(f"{r['name']} (RM {r['river_mile']:g})")
+            if q is not None:
+                col[f"side:{r['comid']}"] = q
+        n = min(len(v) for v in col.values())
+        (out / "results.json").write_text(json.dumps({k: {"hr": list(map(float, rr.t_hr[:n])), "values": list(map(float, v[:n]))} for k, v in col.items()}))
+        (out / "openeap_inputs.json").write_text(json.dumps({"fingerprint": hms_model.fingerprint(hms_model.plan(run)), "version": "4.13"}))
+        stage_hydrology(run)
+        stage_breach(run)
+        return run
+
+    def fresh():
+        return Run(Project.load(tmp_path / "project.yaml"), tmp_path / "out", offline=True)
+
+    fresh.hms_run = hms_run
+    fresh.path = tmp_path / "project.yaml"
+    return fresh
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    """Ras.exe stood in for by fake_ras.write."""
+    made = {}
+    real = ras_model.write_model
+
+    def write_model(*a, **k):
+        out = real(*a, **k)
+        made["built"], made["plans"] = out[0], out[1]
+        return out
+
+    monkeypatch.setattr(ras_model, "write_model", write_model)
+    monkeypatch.setattr(ras_run, "make_terrain", lambda *a, **k: None)
+    monkeypatch.setattr(ras_run, "compute", lambda prog, prj, i, limit, say: fake_ras.write(prj.with_suffix(f".p{i:02d}.hdf"), made["built"], made["plans"][i - 1]))
+    return made
+
+
+# ------------------------------------------------------------------ the variable lists
+
+
+def test_every_variable_has_a_value_and_a_reason_and_can_be_changed_back(dam):
+    run = dam.hms_run(dam())
+    for s in HV.sheets(run):
+        assert len({v.key for v in s.vars}) == len(s.vars) > 25
+        for v in s.vars:
+            assert v.why.strip() and v.label, v.key
+            assert v.value is not None and not v.changed, v.key
+            if v.kind == "choice":
+                assert v.value in v.choices, (v.key, v.value)
+            if v.kind == "number":
+                assert (v.low is None or v.value >= v.low) and (v.high is None or v.value <= v.high), (v.key, v.value)
+    keys = {v.key for v in session.sheet(run, "ras").vars}
+    assert {"cell_ft", "step_s", "equation", "manning_n", "sdf_bottom_width_ft", "sunny_day_formation_hr", "outlet_slope"} <= keys
+    assert {"hydrology.storm_method", "hydrology.lag_hr", "loss_method", "side_458_cn"} - {v.key for v in session.sheet(run, "hms").vars} <= {"side_458_cn"}
+
+
+def test_a_change_is_saved_and_undone(dam):
+    run = dam.hms_run(dam())
+    said = session.edit(dam.path, run, "ras", {"cell_ft": "75", "Manning's n": 0.1})
+    assert said[0].startswith("Cell size: 75 ft (suggested")
+    y = yaml.safe_load(dam.path.read_text())
+    assert y["models"]["ras"] == {"cell_ft": 75, "manning_n": 0.1}
+    s = session.sheet(dam.hms_run(dam()), "ras")
+    assert s.get("cell_ft") == 75 and {v.key for v in s.changed} == {"cell_ft", "manning_n"}
+    # a project input: the change goes into the project itself, with who made it, and the old value comes back
+    session.edit(dam.path, dam.hms_run(dam()), "hms", {"hydrology.curve_number": "80"})
+    p = Project.load(dam.path)
+    assert p.hydrology.curve_number == 80 and p.input_sources["hydrology.curve_number"].startswith("user: changed on the HEC-HMS")
+    session.edit(dam.path, dam.hms_run(dam()), "hms", {"hydrology.curve_number": None})
+    session.edit(dam.path, dam.hms_run(dam()), "ras", {"cell_ft": None, "manning_n": None})
+    y = yaml.safe_load(dam.path.read_text())
+    assert y["hydrology"]["curve_number"] == 75 and "models" not in y
+
+
+@pytest.mark.parametrize("key,raw,says", [("cell_ft", "big", "not a number"), ("cell_ft", "1", "between 5 and 2000"), ("equation", "magic", "choose one of"),
+                                          ("side_inflows", "1", "changed"), ("no_such", "1", "There is no variable")])
+def test_a_bad_value_is_refused_in_words(dam, key, raw, says):
+    with pytest.raises(ValueError, match=says):
+        session.edit(dam.path, dam.hms_run(dam()), "ras", {key: raw})
+
+
+def test_breach_numbers_changed_on_the_ras_list_count_in_the_breach_gate(dam):
+    run = dam.hms_run(dam())
+    w, tf = run.record.get("breach.sdf.selected_bottom_width_ft"), run.record.get("breach.sdf.selected_tf_hr")
+    q = run.record.get("breach.sdf.peak_outflow_cfs")
+    session.edit(dam.path, run, "ras", {"sdf_bottom_width_ft": w * 2, "sdf_formation_hr": tf / 2})
+    run = dam.hms_run(dam())
+    assert run.record.get("breach.sdf.selected_bottom_width_ft") == pytest.approx(w * 2) and run.record.get("breach.sdf.peak_outflow_cfs") > q
+    assert session.sheet(run, "ras").var("sdf_bottom_width_ft").suggested == pytest.approx(w)
+    assert any(c.id == "breach.sdf.own.width" for c in run.reports["breach"].checks)
+
+
+# ------------------------------------------------------------------ HEC-HMS
+
+
+def test_hms_names_are_short_and_keep_the_river_mile():
+    used: set = set()
+    names = [hms_model._safe("North Branch Rock Creek", used, f" RM {x:g}") for x in (1.19, 1.19, 12.5)] + [hms_model._safe("Upper & Lower Lake No. 2 Dam (North)", used)]
+    assert names[0] == "North Branch Rock Cr RM 1.19"
+    assert len(set(names)) == 4 and all(len(n) <= hms_model.NAME_MAX for n in names)
+
+
+def test_hms_files_and_whether_results_are_current(dam, tmp_path):
+    run = dam()
+    stage_hydrology(run)
+    assert next(c for c in run.reports["hydrology"].checks if c.id == "hydrology.hms").status == Status.WARN  # not run yet
+    pl = hms_model.plan(run)
+    hms = hms_model.write_project(pl, tmp_path / "m", "4.13")
+    basin = (hms.parent / "Design_flood.basin").read_text()
+    assert "LossRate: SCS" in basin and "Curve Number: 75" in basin and "Lag: 90.00" in basin and "Route: Modified Puls" in basin
+    assert basin.count("Subbasin:") == len(pl["subbasins"]) == 3  # the dam's watershed, Mill Brook, Middle Creek
+    spec = json.loads((hms.parent / "openeap_spec.json").read_text())
+    assert all(np.all(np.diff(c["x"]) > 0) for c in spec["curves"]) and len(spec["rain"]) == 3
+    run = dam.hms_run(dam())
+    c = next(c for c in run.reports["hydrology"].checks if c.id == "hydrology.hms")
+    assert c.status == Status.PASS and "4.13" in c.message
+    session.edit(dam.path, run, "hms", {"hydrology.curve_number": 85})
+    run = dam()
+    stage_hydrology(run)
+    c = next(c for c in run.reports["hydrology"].checks if c.id == "hydrology.hms")
+    assert c.status == Status.WARN and "out of date" in c.message
+
+
+# ------------------------------------------------------------------ HEC-RAS: ground, mesh, files
+
+
+def test_mesh_has_whole_cells_with_few_sides():
+    wavy = Polygon([(0, 0), (900, 60), (2100, -80), (3000, 0), (3000, 700), (2000, 1000), (1100, 620), (0, 800)])
+    for cell in (50.0, 100.0):
+        P, pts, problems = ras_mesh.build(wavy, cell)
+        assert not problems
+        area = Polygon(P)
+        _, cells = ras_mesh.cells_of(area, pts)
+        assert sum(c.area for c in cells) == pytest.approx(area.area, rel=1e-6)
+        assert max(ras_mesh.sides(c, area) for c in cells) <= ras_mesh.MAX_SIDES
+
+
+def test_numbers_fit_their_columns():
+    assert [ras_files.fit(x) for x in (0, -0.0000001, 12345.678, 1234567.8, -340.25)] == ["       0", "       0", "12345.68", " 1234568", " -340.25"]
+    assert all(len(ras_files.fit(x, 16)) == 16 for x in (1e6 / 3, -14168892.46627948))
+
+
+def test_ras_text_files_of_the_made_up_valley(tmp_path):
+    prj = ras_files.write(valley.scene(), valley.plans(), tmp_path, "6.20")
+    g, p = (tmp_path / "openeap.g01").read_bytes().decode(), (tmp_path / "openeap.p01").read_bytes().decode()
+    assert prj.exists() and g.count("\r\n") == g.count("\n")
+    assert "Storage Area Is2D=-1" in g and "Connection Up SA=Reservoir" in g and "BC Line Name=Outlet" in g
+    assert "Breach Geom=400,60,300,1,1,True,0.5,315,0.5,2.6" in p and "HDF Additional Output Variable=Face Flow" in p
+    assert "Breach Geom" not in (tmp_path / "openeap.p02").read_text()
+
+
+def test_wmic_stand_in_answers_and_escapes():
+    t = ras_run.wmic_script({"NumberOfCores": 8, "Name": "Core(TM) & <x>|%PATH%"})
+    assert 'if /I "%~3"=="NumberOfCores" (echo NumberOfCores& echo 8)' in t
+    assert not set("<>|") & set(t) and "%PATH%" not in t and "Core^(TM^)" in t
+
+
+def test_programs_are_found_and_missing_ones_say_where_to_get_them(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENEAP_HMS", str(tmp_path / "none"))
+    p = programs.find_hms()
+    assert not p.usable and programs.HMS_URL in p.message()
+    old = programs.Program("HEC-RAS", programs.RAS_URL, "OPENEAP_RAS", (6, 0), tmp_path, "5.0.7")
+    assert not old.usable and "too old" in old.message()
+
+
+def test_scene_follows_the_dam_and_the_valley(dam):
+    run = dam.hms_run(dam())
+    b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
+    sc = b.scene
+    area = Polygon(sc.perimeter)
+    assert b.datum == pytest.approx(300, abs=1.5) and b.axis.fit > 0.8 and abs(b.axis.middle) < 1
+    # the spillway notch passes what 120 ft at C = 3.0 does with the dam's 2.6, and the dam keeps its 400 ft
+    assert b.dam_from == pytest.approx(120 * 3.0 / 2.6, abs=0.1) and b.dam_to - b.dam_from == pytest.approx(400, abs=0.1)
+    assert min(e for _, e in sc.dam_profile) == pytest.approx(330, abs=1.5)
+    assert np.hypot(*(sc.dam_line[-1] - sc.dam_line[0])) == pytest.approx(b.dam_to, abs=0.5)
+    # the mesh starts at the foot of the dam, not under it, and the breach is where the river leaves
+    from shapely.geometry import LineString, Point
+
+    assert not area.intersects(LineString(sc.dam_line)) and area.distance(LineString(sc.dam_line)) == pytest.approx(140, abs=25)
+    assert not area.intersects(Polygon(sc.pool_polygon)) and area.contains(Point(b.river[len(b.river) // 2]))
+    assert b.dam_from < b.breach_sta < b.dam_to
+    names = [[t["name"] for t in i.streams] for i in sc.inflows]
+    assert sorted(sum(names, [])) == ["Big River", "Middle Creek", "Mill Brook", "Unnamed tributary"]
+    for i in sc.inflows:  # just outside the edge
+        assert not area.contains(Point(i.line[2])) and area.distance(LineString(i.line)) < sc.cell_ft
+    assert not area.contains(Point(sc.outlet_line[2]))
+    assert {f["properties"]["name"] for f in ras_scene.outline(b)["features"]} >= {"2D flow area", "Dam", "River"}
+
+
+def test_open_culverts_cut_the_road_bank(dam):
+    run = dam.hms_run(dam())
+    session.edit(dam.path, run, "ras", {"culverts": "Open"})
+    run = dam.hms_run(dam())
+    b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
+    assert any("road crossings were opened" in n for n in b.notes)
+
+
+# ------------------------------------------------------------------ the run and what comes back
+
+
+def test_ras_results_reach_the_hydraulics_gate_and_go_stale(dam, fake):
+    run = dam.hms_run(dam())
+    said = []
+    with pytest.raises(hms_model.HecError):
+        ras_model.run_model(run, said.append, programs.Program("HEC-RAS", programs.RAS_URL, "X", (6, 0)))  # not installed
+    meta = ras_model.run_model(run, said.append, PROG, http=object())
+    assert list(meta["summary"]) == ["sdf_no_breach", "sdf", "sunny_day"]
+    # the pool of the dam-intact run was lower than HEC-HMS's: the breach still starts
+    assert fake["plans"][1].breach.trigger_elev < fake["built"].datum + run.record.get("breach.sdf.failure_pool_elev_ft") - 0.1
+    assert any("the breach starts at" in n for n in meta["notes"])
+    out = ras_model.results(run)
+    for sid in meta["summary"]:
+        g = shape(json.loads((out / f"inundation_{sid}.geojson").read_text())["features"][0]["geometry"])
+        assert g.is_valid and g.contains(shape({"type": "Point", "coordinates": [TR.LON, TR.LAT - 0.02]}))
+    rep = stage_hydraulics(run)
+    by = {c.id: c for c in rep.checks}
+    assert by["hydraulics.sdf.arrival_order"].status == Status.PASS and by["hydraulics.volume_error"].status == Status.PASS
+    assert by["hydraulics.structures_covered"].status == Status.PASS
+    rows = {r["scenario"]: r for r in run.cache["ras"].structures}
+    assert rows["sdf"]["max_depth_ft"] > rows["sdf_no_breach"]["max_depth_ft"] and rows["sdf"]["arrival_hr"] > 0
+    assert run.record.get("ras.sdf.peak_at_dam_cfs") == 30000
+    # water surfaces go back to the project's elevations
+    first = next(r for r in run.cache["ras"].scenarios["sdf"] if r["xs"] == "Dam")
+    assert 5 < first["peak_wse_ft"] < 20
+    session.edit(dam.path, run, "ras", {"manning_n": 0.12})
+    run = dam.hms_run(dam())
+    c = next(c for c in stage_hydraulics(run).checks if c.id == "hydraulics.results")
+    assert c.status == Status.FAIL and "out of date" in c.message
+
+
+def test_flow_is_the_same_all_the_way_through_a_cut(dam, fake):
+    run = dam.hms_run(dam())
+    ras_model.run_model(run, lambda s: None, PROG, http=object())
+    b = fake["built"]
+    pl = ras_read.read(ras_scene.folder(run) / "model" / "openeap.p02.hdf", "sdf")
+    near, far = (ras_read.Cuts(pl.mesh, b.river).flow(pl, s).max() for s in (1000.0, 9000.0))
+    assert near == pytest.approx(30000 * np.exp(-1000 / 60000), rel=0.05) and far == pytest.approx(30000 * np.exp(-9000 / 60000), rel=0.05)
+    dep = ras_read.Depth(pl, b.ground, Polygon(b.scene.perimeter))
+    mid = b.river[len(b.river) // 2]
+    d = dep.at(np.array([mid, mid + [0, 1e6]]))
+    assert d[0] > 5 and np.isnan(d[1])
+
+
+def test_the_mesh_gets_wider_when_the_flood_reaches_its_edge(dam, fake, monkeypatch):
+    run = dam.hms_run(dam())
+    seen = []
+    monkeypatch.setattr(ras_read, "touches_edge", lambda pl, sc: (seen.append(len(sc.cells)), np.arange(10 if len(set(seen)) == 1 else 0))[1])
+    meta = ras_model.run_model(run, lambda s: None, PROG, http=object())
+    assert len(set(seen)) == 2 and max(seen) == seen[-1] and any("wider on each side" in n for n in meta["notes"])
+
+
+def test_ras_needs_a_current_hms_run_and_research(dam, tmp_path):
+    run = dam()
+    stage_hydrology(run)
+    stage_breach(run)
+    with pytest.raises(hms_model.HecError, match="run HEC-HMS first"):
+        ras_model.write_model(run)
+    (tmp_path / "research" / "facts.json").unlink()
+    run = dam()
+    stage_hydrology(run)
+    with pytest.raises(hms_model.HecError, match="research"):
+        session.sheet(run, "ras")
+
+
+# ------------------------------------------------------------------ terminal, web page, background run
+
+
+def test_models_command_lists_and_changes(dam):
+    dam.hms_run(dam())
+    r = CliRunner().invoke(main, ["models", str(dam.path), "--offline", "--set", "ras:cell_ft=75", "--list", "ras"])
+    assert r.exit_code == 0, r.output
+    assert "Cell size: 75 ft   (you changed it; suggested" in r.output and "2D flow area (mesh)" in r.output
+    r = CliRunner().invoke(main, ["models", str(dam.path), "--offline", "--set", "ras:cell_ft=x"])
+    assert r.exit_code == 1 and "not a number" in r.output
+    # with no options: the check of the programs, then the list, a change by its number, and on
+    r = CliRunner().invoke(main, ["models", str(dam.path), "--offline"], input="9=80\n\n\n")
+    assert "must be installed on this computer" in r.output and "Curve number: 80 (suggested 75)" in r.output, r.output
+    assert "HEC-RAS was not run" in r.output
+
+
+def test_background_run_reports_its_end(dam, tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setenv("OPENEAP_RAS", str(tmp_path / "none"))
+    assert session.state(tmp_path / "out")["what"] is None
+    session.start(dam.path, "ras", tmp_path / "out")
+    for _ in range(200):
+        s = session.state(tmp_path / "out")
+        if not s["running"]:
+            break
+        time.sleep(0.1)
+    assert s["ok"] is False and "HEC-RAS" in s["error"]
+
+
+def test_web_page_shows_both_lists(dam, monkeypatch):
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+
+    import openeap.project as P
+
+    dam.hms_run(dam())
+    monkeypatch.setenv("OPENEAP_PROJECT", str(dam.path))
+    monkeypatch.setenv("OPENEAP_OFFLINE", "1")
+    at = AppTest.from_file(str(Path(P.__file__).with_name("webui.py")), default_timeout=60)
+    at.session_state["path"] = str(dam.path)
+    at.run()
+    at.sidebar.radio[0].set_value("2. HEC models").run()
+    assert not at.exception, at.exception
+    assert any("HEC models" in h.value for h in at.header)
+    labels = {t.label for t in at.text_input} | {s.label for s in at.selectbox}
+    assert {"Curve number", "Storm type", "Cell size", "Computation interval", "Equations", "Manning's n"} <= labels
+    t = next(t for t in at.text_input if t.label == "Cell size")
+    t.set_value("75").run()
+    assert not at.exception and yaml.safe_load(dam.path.read_text())["models"]["ras"]["cell_ft"] == 75
+    assert any("Cell size: 75 ft" in s.value for s in at.success)

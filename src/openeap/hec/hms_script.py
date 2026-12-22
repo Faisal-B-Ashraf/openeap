@@ -56,7 +56,10 @@ def export(run, start):
     dss = HecDss.open(os.path.join(folder, run["dss"]))
     out = {}
     for col in run["columns"]:
-        t = dss.get("//%s/%s//%s/RUN:%s/" % (col["element"], col["parameter"], spec["dss_interval"], run["name"]), True)
+        path = "//%s/%s//%s/RUN:%s/" % (col["element"], col["parameter"], spec["dss_interval"], run["name"])
+        t = dss.get(path, True)
+        if t is None or t.times is None:
+            raise ValueError("HEC-HMS wrote no results at " + path)
         out[col["key"]] = {"hr": [(m - start) / 60.0 for m in t.times], "values": list(t.values), "units": str(t.units)}
     dss.done()
     f = open(os.path.join(folder, run["out"]), "w")
