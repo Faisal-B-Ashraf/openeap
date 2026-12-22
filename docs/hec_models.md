@@ -76,6 +76,8 @@ own pool peaks lower than HEC-HMS's. Both are noted in the gate report.
 ## What it does not do yet
 
 - Other dams that fail too (cascade) are not in these runs. The hydraulics gate says so; add them in HEC-RAS and bring the results.
+- One Manning's n for the whole valley, the average over its land cover. The river itself is smoother, so near the channel the
+  flood can arrive somewhat earlier than the model says. Try a lower value to see how much it matters.
 - No breaklines along roads and levees. Look at the mesh near high road banks.
 - Culverts are closed unless you open them on the list, and bridges are not modeled as structures.
 - It does not make the 100-year run that is compared with FEMA's study.

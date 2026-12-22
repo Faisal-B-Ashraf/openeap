@@ -57,6 +57,8 @@ OpenEAP finds them, fills in every variable of both models (storm type, curve nu
 
 ## Quick start
 
+After an update (`git pull`), run the `pip install` line again: new versions can need new packages.
+
 ```bash
 pip install -e ".[ui,dev]"
 
