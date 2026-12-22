@@ -53,6 +53,24 @@ def parcels_for(run) -> tuple[Optional[dict], str, list[str]]:
     return None, "", problems
 
 
+def retry_parcels(run) -> None:
+    """Ask the state's parcel service again if it did not answer when research ran, and keep what it returns."""
+    from ..research import collect as RC
+    from ..research import downstream as DS
+    from ..research import sources as S
+
+    p, d, ev = run.project, run.project.dam, run.evidence()
+    st = (ev.first("downstream.parcels_status") or {}) if ev is not None else {}
+    flood = ev.first("downstream.screening_flood") if ev is not None else None
+    line = ev.first("watershed.downstream_flowline") if ev is not None else None
+    if run.offline or p.mapping.parcels_file or not st.get("service") or st.get("covered") is not None or not (flood and line):
+        return
+    pc = DS.parcels(S.Http(timeout=30.0, retries=0), DS.Corridor(flood, line, d.longitude, d.latitude), flood, d.state)
+    if pc["covered"] is not None:
+        RC.record_parcels(ev, pc, d)
+        ev.save()
+
+
 def research_locations(ev, have: list[dict], near_ft: float = 300.0) -> list[dict]:
     """Downstream locations research found that the project does not list yet (not the same name, nor within
     near_ft of one it lists), so the maps show them before the engineer has reviewed the list."""
@@ -143,7 +161,7 @@ def impacts_for(run, floods: dict[str, Any], line: list, parcels: Optional[dict]
         feet = [{**f, "above": bool(a and not b)} for f, a, b in zip(feet, inside, low)]
     return IP.assess(feet, limits, data["roads"], data["area"], parcels, line, (d.longitude, d.latitude),
                      [c.model_dump() for c in p.mapping.access_checks], screening, data.get("zone"),
-                     edge_ft=EDGE_MARGIN_FT if screening else 0.0)
+                     edge_ft=EDGE_MARGIN_FT if screening else 0.0, high_roads=data["high"] if screening else None)
 
 
 def other_dams(run) -> list[dict]:
@@ -448,6 +466,7 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     mdir = run.outdir / "maps"
     mdir.mkdir(parents=True, exist_ok=True)
     problems: list[str] = []
+    retry_parcels(run)
     base = collect_layers(run)
     if not base.floods:
         return {"problems": ["no flood boundary: no HEC-RAS results and no screening corridor"], "sheets": [],

@@ -210,3 +210,35 @@ def test_the_number_goes_beside_a_piece_of_outline_not_between_two():
     tags = SH._draw_impacts(ax, sheet, lay, fr, shapely.union_all([geo(box(-2000, -3000, 2000, 0))]), set())
     plt.close(fig)
     assert len(tags) == 1 and tags[0][1][1] < 0  # the south one
+
+
+def test_a_street_on_high_ground_in_the_corridor_is_not_closed():
+    # Bench Rd serves a home 200 ft inside the drawn edge and leaves east; lidar says its ground is above the water
+    roads = ROADS + [road("Bench Rd", (250, -6000), (6000, -6000))]
+    home = [house(250, -6060, above=True)]
+    shut = judge(home, roads, limits={"sdf": SDF})
+    assert one(shut, 250, -6060)["why"] == "under water"
+    dry = [p.tolist() for p in [FR.lonlat([(250, -6000), (510, -6000)])]]
+    assert not judge(home, roads, limits={"sdf": SDF}, high_roads=dry).structures
+    # with a dip in it, the way out is still under water
+    dip = [p.tolist() for p in [FR.lonlat([(250, -6000), (350, -6000)]), FR.lonlat([(420, -6000), (510, -6000)])]]
+    assert one(judge(home, roads, limits={"sdf": SDF}, high_roads=dip), 250, -6060)["why"] == "cut off"
+
+
+def test_the_ground_along_the_roads_in_the_corridor_decides():
+    from openeap.research import access as AC
+    from openeap.research import downstream as DS
+
+    secs = [{"station_ft": s, "river_mile": s / 5280, "wse_ft": 100.0, "left_ft": 500.0, "right_ft": 500.0} for s in (0.0, 8000.0)]
+    cor = DS.Corridor({"sections": secs, "polygon": mapping(SDF)}, RIVER, LON, LAT)
+
+    def ground(pts):  # a valley: 90 ft at the river, 1 ft up for every 25 ft away; no lidar beyond 450 ft west
+        x = FR.xy(pts)[:, 0]
+        return [None if v < -450 else 90.0 + abs(v) / 25.0 for v in x]
+
+    got = AC.high_stretches([{"coords": r["coords"]} for r in ROADS[:1]], cor, ground, FR)
+    xs = sorted(tuple(sorted(np.round(FR.xy(c)[:, 0]))) for c in got)
+    assert len(xs) == 2  # above 101 ft: from 275 ft out on both banks, but not where the ground is unknown
+    (a, b), (c, d) = [(q[0], q[-1]) for q in xs]
+    assert a == pytest.approx(-460, abs=45) and b == pytest.approx(-275, abs=45)
+    assert c == pytest.approx(275, abs=45) and d == pytest.approx(500, abs=2)

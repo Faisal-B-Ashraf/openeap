@@ -391,8 +391,8 @@ def _parcels_state(req: Requirement, draft: Draft, ev, src: str, need: str) -> I
     where = f"{county} County, {state}" if county else state
     if st.get("service") and st.get("covered") is None:
         return ItemState(req, "will_fetch", None, src, need,
-                         f"{st['service']} did not answer when research ran ({st.get('note')}). Look up official "
-                         "sources again to pull the parcels; nothing to upload.")
+                         f"{st['service']} did not answer when research ran ({st.get('note')}). OpenEAP asks "
+                         "it again when the maps are built; nothing to upload.")
     if st.get("service"):
         msg = (f"{st['service']} has no parcels for {where} (the state shares only some counties). Download "
                f"{county + ' County' if county else 'the county'}'s tax parcel file from the county and upload it here "

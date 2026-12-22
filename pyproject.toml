@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openeap"
-version = "0.10.2"
+version = "0.10.3"
 description = "Open-source, validation-first agent that drafts dam Emergency Action Plans (FEMA P-64) from public data, with stage gates and PE sign-offs."
 readme = "README.md"
 requires-python = ">=3.10"

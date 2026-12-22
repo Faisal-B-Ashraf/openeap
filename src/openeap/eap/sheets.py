@@ -712,7 +712,8 @@ def _draw_impacts(ax, sheet: Sheet, layers: Layers, fr: Frame, clip, shown: set)
             if part.geom_type == "LineString":
                 xy = fr.xy(np.asarray(part.coords))
                 ax.plot(xy[:, 0], xy[:, 1], zorder=4.2, path_effects=halo, solid_capstyle="butt", **ROAD_STYLE[kind])
-                shown.add(f"road:{kind}")
+                if np.hypot(*np.diff(xy, axis=0).T).sum() > 0.1 * sheet.scale:  # long enough to see
+                    shown.add(f"road:{kind}")
     for b in imp.structures:
         g = shape(b["geometry"])
         if g.intersects(clip):

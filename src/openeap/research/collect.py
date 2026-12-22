@@ -21,7 +21,7 @@ from .evidence import EvidenceLog
 from .terrain import analyze_crest, flow_direction
 
 # bump when the collected facts change meaning or new steps are added; the guided setup refreshes older logs
-COLLECTOR_VERSION = 8
+COLLECTOR_VERSION = 9
 SAMPLES_FILE = "lidar_samples.json"
 
 # every fact the lidar step writes, including keys from earlier versions (removed on refresh)
@@ -105,7 +105,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
             samples = json.loads(kept.read_text())
         except ValueError:
             pass
-    if only is not None and ev.first("downstream.mainstem_names") is None:  # a log from before that fact was kept
+    if only == FLOOD_STEPS and ev.first("downstream.mainstem_names") is None:  # a log from before that fact was kept
         only = (*only, "Side streams below the dam (NHDPlus)")
     before = list(ev.facts)  # held so that their ids are not reused by new facts
     earlier = {id(f) for f in before}
@@ -573,17 +573,10 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
             errors.append(f"buildings: {type(e).__name__}: {e}")
         try:
             pc = DS.parcels(http, cor, flood, d.state)
-            if pc["covered"]:
-                ev.add(key="downstream.parcels", value={"type": "FeatureCollection", "features": pc["features"]},
-                       origin="official_api", source=pc["source"], url=pc["page"],
-                       method="tax parcels touching the screening corridor, from the state's public parcel service "
-                              "(config/parcels.yaml); parcel id and address kept, owner names left out",
-                       note=f"{len(pc['features'])} parcels")
-            if pc["page"]:
-                ev.add(key="downstream.parcels_status", origin="derived", source=pc["source"], url=pc["page"],
-                       method="whether the state's public parcel service covers the corridor",
-                       value={"covered": pc["covered"], "state": d.state, "county": d.county, "page": pc["page"],
-                              "service": pc["source"], "count": len(pc["features"]), "note": pc["note"]})
+            record_parcels(ev, pc, d)
+            if pc["source"] and pc["covered"] is None:
+                ev.note(f"Tax parcels: {pc['source']}: {pc['note']}")
+                printer(f"  ! Tax parcels: {pc['source']} did not answer; asked again when the maps are built")
         except Exception as e:  # noqa: BLE001
             errors.append(f"parcels: {type(e).__name__}: {e}")
         found = DS.unique_names(sorted(found, key=lambda x: x["river_mile"]))
@@ -611,12 +604,14 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
             raise ValueError("needs a research folder to save the roads and footprints in")
         floods = [shape(DS.corridor_polygon(fl[-1].value))]
         ras = AC.ras_limits(project)
-        got = AC.gather(http, floods + ras, (lon, lat), Path(ev.path).parent)
+        line = state.get("flowline") or ev.first("watershed.downstream_flowline")
+        cor = DS.Corridor(fl[-1].value, line, lon, lat) if line else None
+        got = AC.gather(http, floods + ras, (lon, lat), Path(ev.path).parent, cor, S.dep_sampler(http, saved=samples))
         around = "the screening corridor" + (" and the imported HEC-RAS limits" if ras else "")
         ev.add(key="downstream.road_network", value=got["roads"], origin="derived",
                source="U.S. Census Bureau TIGER/Line roads (TIGERweb)", url=DS.TIGER,
                method=f"every drivable road within {AC.ROAD_MARGIN_FT / 5280:g} miles of {around}, for the cut-off "
-                      "access check on the maps", note=f"{got['roads']['count']:,} roads")
+                      "access check on the maps; the ground along those in the corridor from 3DEP lidar", note=f"{got['roads']['count']:,} roads")
         ev.add(key="downstream.footprints", value=got["footprints"], origin="derived",
                source="FEMA USA Structures footprints (ORNL / FEMA Geospatial Response Office)", url=DS.USA_STRUCTURES,
                method=f"building footprints within {AC.FLOOD_MARGIN_FT:g} ft of {around}, and along the roads it could "
@@ -634,6 +629,23 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         ev.collector = COLLECTOR_VERSION
     ev.note("official-source collection finished")
     return ev
+
+
+def record_parcels(ev: EvidenceLog, pc: dict, dam) -> None:
+    """Keep what downstream.parcels returned: the parcels, and whether the state's service covers the corridor. The
+    status replaces an earlier one."""
+    if pc["covered"]:
+        ev.add(key="downstream.parcels", value={"type": "FeatureCollection", "features": pc["features"]},
+               origin="official_api", source=pc["source"], url=pc["page"],
+               method="tax parcels touching the screening corridor, from the state's public parcel service "
+                      "(config/parcels.yaml); parcel id and address kept, owner names left out",
+               note=f"{len(pc['features'])} parcels")
+    if pc["page"]:
+        ev.facts = [f for f in ev.facts if f.key != "downstream.parcels_status"]
+        ev.add(key="downstream.parcels_status", origin="derived", source=pc["source"], url=pc["page"],
+               method="whether the state's public parcel service covers the corridor",
+               value={"covered": pc["covered"], "state": dam.state, "county": dam.county, "page": pc["page"],
+                      "service": pc["source"], "count": len(pc["features"]), "note": pc["note"]})
 
 
 def _failing_dam(C, r: dict) -> dict:

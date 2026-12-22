@@ -7,6 +7,10 @@ closes no more roads than the zone itself does, so any home it cuts off is alrea
 
 Both go into files next to facts.json (roads.geojson, footprints.geojson); the facts carry the file name, the
 count and the area covered.
+
+The screening corridor is a band around the river with a margin, and streets on high ground stand in it. So the ground
+along every road in it is sampled from 3DEP lidar, and the stretches above the screening water surface are saved too
+(roads_high.geojson): the check does not close them. Bare-earth lidar has no bridge decks, so a bridge stays closed.
 """
 
 from __future__ import annotations
@@ -25,7 +29,8 @@ TILE_FT = 3 * 5280.0
 # every road a car or a fire engine can use: highways, streets, ramps, tracks, service drives, alleys, private roads and
 # parking lot roads; not walkways, stairs, bike or bridle paths
 DRIVABLE = DS.ROAD_MTFCC | {"S1640", "S1730", "S1740", "S1780"}
-ROAD_FILE, FOOTPRINT_FILE = "roads.geojson", "footprints.geojson"
+ROAD_FILE, FOOTPRINT_FILE, HIGH_FILE = "roads.geojson", "footprints.geojson", "roads_high.geojson"
+ROAD_STEP_FT = 75.0  # the ground is sampled this often along a road in the corridor
 
 
 def _tiles(poly_xy, size_ft: float):
@@ -100,6 +105,44 @@ def footprints(http, zone_xy, fr: DS.Frame) -> list[dict]:
     return out
 
 
+def high_stretches(roads: list[dict], cor: DS.Corridor, sampler, fr: DS.Frame) -> list[list]:
+    """The stretches of road inside the screening corridor whose ground is above the screening water surface (by the
+    same test as the buildings), as lon/lat lines. Ground that lidar does not give counts as low."""
+    import shapely
+    from shapely.ops import substring
+
+    if cor.poly is None or not roads:
+        return []
+    poly = shapely.transform(cor.poly, lambda a: fr.xy(a)).buffer(0)
+    shapely.prepare(poly)
+    lines = np.array([shapely.LineString(fr.xy(r["coords"])) for r in roads], dtype=object)
+    parts = [g for g in shapely.get_parts(shapely.intersection(lines[shapely.intersects(lines, poly)], poly))
+             if g.geom_type == "LineString" and g.length > 1.0]
+    if not parts:
+        return []
+    at = [np.linspace(0.0, g.length, max(2, int(np.ceil(g.length / ROAD_STEP_FT)) + 1)) for g in parts]
+    pts = [tuple(np.round(q, 6)) for g, s in zip(parts, at)
+           for q in fr.lonlat(shapely.get_coordinates(shapely.line_interpolate_point(g, s)))]
+    ground = np.array([np.nan if v is None else v for v in sampler(pts)], float)
+    _, _, _, depth = cor.test(pts, list(ground))
+    high = depth < -DS.EDGE_TOL_FT  # False where the ground is unknown
+    out, k = [], 0
+    for g, s in zip(parts, at):
+        h, k = high[k:k + len(s)], k + len(s)
+        i = 0
+        while i < len(s):
+            j = i
+            while j + 1 < len(s) and h[j + 1] == h[i]:
+                j += 1
+            if h[i]:  # out to halfway to the next low point, or to the end of the line
+                a = s[i] if i == 0 else (s[i - 1] + s[i]) / 2
+                b = s[j] if j == len(s) - 1 else (s[j] + s[j + 1]) / 2
+                if b - a > 1.0:
+                    out.append(np.round(fr.lonlat(np.asarray(substring(g, a, b).coords)), 7).tolist())
+            i = j + 1
+    return out
+
+
 def ras_limits(project) -> list:
     """The inundation limits already imported from HEC-RAS, if any (shapely, lon/lat)."""
     from shapely.geometry import shape
@@ -112,8 +155,10 @@ def ras_limits(project) -> list:
     return out
 
 
-def gather(http, floods: list, dam: tuple[float, float], outdir: Path) -> dict[str, Any]:
-    """Fetch roads and footprints around the flood polygons (shapely, lon/lat) and write them to outdir."""
+def gather(http, floods: list, dam: tuple[float, float], outdir: Path, cor: Optional[DS.Corridor] = None,
+           sampler=None) -> dict[str, Any]:
+    """Fetch roads and footprints around the flood polygons (shapely, lon/lat) and write them to outdir; with the
+    screening corridor and a lidar sampler, also which roads in it stand above the water."""
     import shapely
     from shapely.geometry import mapping
 
@@ -137,12 +182,20 @@ def gather(http, floods: list, dam: tuple[float, float], outdir: Path) -> dict[s
         {"type": "Feature", "geometry": f["geometry"], "properties": {k: v for k, v in f.items() if k != "geometry"}}
         for f in feet]}))
     back = lambda g: json.loads(json.dumps(mapping(shapely.transform(g.simplify(20.0), lambda a: np.round(fr.lonlat(a), 6)))))  # noqa: E731
-    return {"roads": {"file": ROAD_FILE, "count": len(roads), "area": back(area)},
+    got = {"file": ROAD_FILE, "count": len(roads), "area": back(area)}
+    (outdir / HIGH_FILE).unlink(missing_ok=True)
+    if cor is not None and sampler is not None:
+        high = high_stretches(roads, cor, sampler, fr)
+        (outdir / HIGH_FILE).write_text(json.dumps({"type": "FeatureCollection", "features": [
+            {"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {}} for c in high]}))
+        got["high"] = HIGH_FILE
+    return {"roads": got,
             "footprints": {"file": FOOTPRINT_FILE, "count": len(feet), "zone": back(zone)}}
 
 
 def load(ev) -> Optional[dict[str, Any]]:
-    """What research saved: {"footprints", "roads", "area", "zone"}, or None if it has not run."""
+    """What research saved: {"footprints", "roads", "area", "zone", "high" (road lines above the screening water
+    surface)}, or None if it has not run."""
     if ev is None or not getattr(ev, "path", None):
         return None
     a, b = ev.first("downstream.road_network"), ev.first("downstream.footprints")
@@ -151,9 +204,11 @@ def load(ev) -> Optional[dict[str, Any]]:
         return None
     fc = json.loads((here / b["file"]).read_text())
     out = {"footprints": [{"geometry": f["geometry"], **f["properties"]} for f in fc["features"]], "zone": b.get("zone"),
-           "roads": [], "area": None}
+           "roads": [], "area": None, "high": []}
     if a and (here / a["file"]).exists():
         fc = json.loads((here / a["file"]).read_text())
         out["roads"] = [{"coords": f["geometry"]["coordinates"], **f["properties"]} for f in fc["features"]]
         out["area"] = a.get("area")
+        if a.get("high") and (here / a["high"]).exists():
+            out["high"] = [f["geometry"]["coordinates"] for f in json.loads((here / a["high"]).read_text())["features"]]
     return out

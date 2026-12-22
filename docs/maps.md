@@ -98,8 +98,9 @@ mapping:
 Buildings are FEMA USA Structures footprints and roads are Census TIGER/Line, both national, so this works in any
 state. Research fetches them and keeps them in `research/footprints.geojson` and `research/roads.geojson`. Before
 HEC-RAS results the same test runs on the screening corridor and is labeled that way: it shows where to look,
-not who floods. A home in the corridor whose ground is above the screening water surface is dry, and only its access
-is tested. Import the results, look up official sources again if the limit runs outside the area fetched
+not who floods. The corridor is a band with a margin, so lidar ground decides inside it: a home above the screening
+water surface is dry, and only its access is tested, and a stretch of road above it stays open
+(`research/roads_high.geojson`). Bridges have no deck in bare-earth lidar, so they stay closed. Import the results, look up official sources again if the limit runs outside the area fetched
 (`eap.impact_coverage`), and sign off the list (`eap.impacted_properties`). Owner names are never kept.
 
 ## Other dams on the river

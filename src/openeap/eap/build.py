@@ -310,7 +310,9 @@ def _impact_blocks(ms: dict) -> list[Block]:
                 + ("A dry building's access is cut off when no open road comes within 150 ft of it (the fire apparatus "
                    "access distance of the International Fire Code, Section 503.1.1): the road is under water, or it no "
                    "longer connects to a road leaving the area. Every road inside the limit counts as closed, bridges "
-                   "included, unless the engineer has checked the bridge deck. " if imp.has_roads else "")
+                   "included, unless the engineer has checked the bridge deck"
+                   + (" or lidar shows its ground above the screening water surface. " if scr else ". ")
+                   if imp.has_roads else "")
                 + "Each property has a numbered outline on the sheets, magenta for impacted and green for cut off. Buildings "
                 "are FEMA USA Structures and roads Census TIGER/Line: field verify them. Owner names are not listed."))
     rows = [[str(r["no"]), IP.where(r), "; ".join(r["parcels"]) or "-", _fmt(r["river_mile"], 2),
@@ -365,6 +367,17 @@ def _impact_gates(run, ms: dict, rep: GateReport) -> None:
                 f"{imp.uncovered_ac:,.0f} acres of the flood lie outside the area where buildings were fetched, so properties "
                 "there are missing. Look up official sources again: it now uses the imported HEC-RAS limits.",
                 value=imp.uncovered_ac)
+    from .mapset import parcels_for
+
+    ev = run.evidence()
+    if parcels_for(run)[0] is None:
+        st = (ev.first("downstream.parcels_status") if ev is not None else None) or {}
+        down = bool(st.get("service")) and st.get("covered") is None
+        rep.add("eap.parcels", "eap", Status.WARN if down else Status.INFO,
+                "No tax parcels, so buildings are grouped into properties by street address only: a house and its garage can "
+                "get two numbers, and the table has no parcel IDs. " + (
+                    f"{st['service']} did not answer; it is asked again each time the maps are built." if down else
+                    "Give the county's parcel file in guided setup to add them."), value="service down" if down else "none")
     homes = sum(1 for b in imp.structures if b["status"] == "impacted" and str(b.get("occ")).lower() == "residential")
     if homes and not imp.screening and run.project.dam.hazard_class.value == "Low":
         rep.add("eap.impacts_vs_hazard_class", "eap", Status.WARN,

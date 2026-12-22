@@ -229,7 +229,8 @@ def test_impacted_and_cut_off_homes_go_from_research_to_the_sheets_the_table_and
     from openeap.gates import GateReport
 
     run, ev = researched
-    assert ev.first("downstream.road_network")["count"] >= 3
+    net = ev.first("downstream.road_network")
+    assert net["count"] >= 3 and net["high"] == "roads_high.geojson"
     assert ev.first("downstream.footprints")["count"] == 3  # the fourth is over 500 ft from the flood and its roads
     ms = mapset.build_maps(run, imagery_getter=lambda url, params: _png())
     imp = ms["impacts"]
@@ -312,6 +313,23 @@ def test_research_pulls_parcels_from_the_state_service(tmp_path, monkeypatch, do
     st = ev.first("downstream.parcels_status")
     if down:
         assert st["covered"] is None and "503" in st["note"] and not ev.get("downstream.parcels")
+        assert any("Tax parcels" in m and "503" in m for m in ev.log)
+        # the map build asks again, once the service is back
+        from openeap.eap import mapset
+        from openeap.research import sources as S
+
+        run = Run(p, tmp_path / "out")
+        run.cache["evidence"] = ev
+        monkeypatch.setattr(S, "Http", lambda **kw: Http())
+        mapset.retry_parcels(run)
+        assert ev.first("downstream.parcels_status")["covered"] is None and mapset.parcels_for(run)[0] is None
+        down = False
+        mapset.retry_parcels(run)
+        assert len(ev.get("downstream.parcels_status")) == 1 and ev.first("downstream.parcels_status")["covered"] is True
+        assert len(mapset.parcels_for(run)[0]["features"]) == 1
+        n = len(asked)
+        mapset.retry_parcels(run)
+        assert len(asked) == n  # and not again once it has answered
     else:
         feats = ev.first("downstream.parcels")["features"]
         assert st["covered"] is True and len(feats) == 1
