@@ -84,14 +84,20 @@ What the data cannot tell, and how to correct it:
   edge pulled back 25 ft (225 ft for the screening corridor, which is drawn with a 200 ft margin). Only homes cut off
   both times are green. The others go on the same list. Side streams narrower than twice that distance, and the
   river itself, are never pulled back, so a road across them stays closed.
+- **Gaps in the road data**: a road line can stop a few feet short of the road it joins, or end there at a gate or a
+  barrier. Where a dead end is within 50 ft of another road (twice the tolerance above), the homes are tested with the
+  gap closed as well. If that gives them a way out they are not green: the list says where the gap is, and one check
+  there (`road_joins` or `road_ends`) settles every home behind it.
 - A road that crosses another on an overpass looks like a junction in the road data. Interstates and other
-  limited-access highways are handled (they connect only through their ramps); other overpasses are not.
+  limited-access highways are handled (they connect only through their ramps, and a home beside one still needs a
+  street); other overpasses are not.
 
 ```yaml
 mapping:
   access_checks:
     - {latitude: 42.2101, longitude: -73.7402, finding: bridge_open, note: "deck 6 ft above the SDF breach"}
     - {latitude: 42.2090, longitude: -73.7391, finding: cut_off, note: "driveway fords the creek"}
+    - {latitude: 42.2113, longitude: -73.7355, finding: road_joins, note: "paved through on the imagery"}
     - {latitude: 42.2075, longitude: -73.7310, finding: not_cut_off, note: "second drive to the north"}
 ```
 
@@ -100,8 +106,8 @@ state. Research fetches them and keeps them in `research/footprints.geojson` and
 HEC-RAS results the same test runs on the screening corridor and is labeled that way: it shows where to look,
 not who floods. The corridor is a band with a margin, so lidar ground decides inside it: a home above the screening
 water surface is dry, and only its access is tested, and a stretch of road above it stays open
-(`research/roads_high.geojson`). Bridges have no deck in bare-earth lidar, so they stay closed. Import the results, look up official sources again if the limit runs outside the area fetched
-(`eap.impact_coverage`), and sign off the list (`eap.impacted_properties`). Owner names are never kept.
+(`research/roads_high.geojson`). Bridges have no deck in bare-earth lidar, so they stay closed. Import the results,
+look up official sources again if the limit runs outside the area fetched (`eap.impact_coverage`), and sign off the list (`eap.impacted_properties`). Owner names are never kept.
 
 ## Other dams on the river
 

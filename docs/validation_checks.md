@@ -117,7 +117,7 @@ Range checks on methods that were not selected are reported as INFO.
 | `eap.impacted_properties` | SIGNOFF / INFO | The numbered list of properties the breach reaches, and dry homes that lose road access ([how they are judged](maps.md#impacted-properties-and-homes-that-lose-their-road)). INFO before HEC-RAS results (screening corridor), or when research has not fetched footprints and roads |
 | `eap.access_roads` | WARN | No road network was fetched, so cut-off homes are not identified |
 | `eap.parcels` | WARN / INFO | No tax parcels, so properties are grouped by address only: the state's service did not answer (asked again at each map build), or there is none and no county file was given |
-| `eap.access_check` | WARN | Dry buildings on long driveways whose nearest road is flooded or cut off, and dry buildings whose way out only touches the drawn edge of the flood: check them on the imagery and record it in `mapping.access_checks` |
+| `eap.access_check` | WARN | Dry buildings on long driveways whose nearest road is flooded or cut off, dry buildings whose way out only touches the drawn edge of the flood, and those whose only dry way out crosses a small gap in the road data: check them on the imagery and record it in `mapping.access_checks` |
 | `eap.impact_coverage` | WARN | The HEC-RAS limit runs outside the area where buildings were fetched |
 | `eap.impacts_vs_hazard_class` | WARN | The breach reaches homes below a dam classified Low hazard |
 | `eap.cascade_contact.<NID ID>` | WARN | A dam mapped as failing too is not named in the notification contacts |

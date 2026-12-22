@@ -257,6 +257,7 @@ def _access_sheets(hom: np.ndarray, rm: np.ndarray, sheets: list[Sheet], fr: Fra
         return None
 
     out: list[Sheet] = []
+    taken = [_frame_box(o, fr) for o in sheets]
     todo = [g for g in groups if len(g) >= MIN_CUT_OFF]
     while todo:
         ks = todo.pop(0)
@@ -269,7 +270,15 @@ def _access_sheets(hom: np.ndarray, rm: np.ndarray, sheets: list[Sheet], fr: Fra
             cut = a + int(np.argmax(gap[a:b])) + 1
             todo = [g for g in (ks[:cut], ks[cut:]) if len(g) >= MIN_CUT_OFF] + todo
             continue
-        c = (hom[ks].min(axis=0) + hom[ks].max(axis=0)) / 2
+        # these homes in the middle of the page, unless off center keeps it clearer of the other sheets
+        lo, hi = hom[ks].min(axis=0) - 300.0, hom[ks].max(axis=0) + 300.0
+        c = (lo + hi) / 2
+        hw, hh = frame_in(at[1])[2] * at[0] / 2, frame_in(at[1])[3] * at[0] / 2
+        spots = [c] + [np.array([x, y]) for x in np.linspace(hi[0] - hw, lo[0] + hw, 7)
+                       for y in np.linspace(hi[1] - hh, lo[1] + hh, 7)]
+        c = min(spots, key=lambda q: round(max((_share((q[0] - hw, q[1] - hh, q[0] + hw, q[1] + hh), r) for r in taken),
+                                               default=0.0), 2))
+        taken.append((c[0] - hw, c[1] - hh, c[0] + hw, c[1] + hh))
         lon, lat = fr.lonlat([c])[0]
         out.append(Sheet(0, "detail", at[0], at[1], (float(lon), float(lat)), round(max(float(rm[ks].min()), 0.0), 2),
                          round(float(rm[ks].max()), 2), 0, f"{len(ks)} properties that lose road access, outside the flood",
@@ -742,8 +751,18 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     corners = [(-gw / 2, -gh / 2), (gw / 2 - bw, -gh / 2), (-gw / 2, gh / 2 - bh)]
     bar_at = next((c for c in corners if not any(box(c[0], c[1], c[0] + bw, c[1] + bh).intersects(m[1])
                                                  for m in matches)), corners[0])
-    keep_out = [(bar_at[0], bar_at[1], bar_at[0] + bw, bar_at[1] + bh),  # scale bar
-                (gw / 2 - max(0.75 * u, 0.065 * gw), gh / 2 - max(1.1 * u, 0.125 * gh), gw / 2, gh / 2)]  # north arrow
+    # the north arrow goes in the corner with the fewest outlined properties under it, the upper right if they tie
+    aw, ah = max(0.75 * u, 0.065 * gw), max(1.1 * u, 0.125 * gh)
+    arrows = [(gw / 2 - aw, gh / 2 - ah), (-gw / 2, gh / 2 - ah), (gw / 2 - aw, -gh / 2), (-gw / 2, -gh / 2)]
+    taken = [box(bar_at[0], bar_at[1], bar_at[0] + bw, bar_at[1] + bh)] + [m[1].buffer(0.1 * u) for m in matches]
+    homes = [_bounds_box(q, fr) for q in (layers.impacts.properties if layers.impacts is not None else [])]
+
+    def under(c) -> tuple:
+        b_ = box(c[0], c[1], c[0] + aw, c[1] + ah)
+        return any(b_.intersects(t) for t in taken), sum(b_.intersects(h_) for h_ in homes)
+
+    north = min(arrows, key=under)
+    keep_out = [(bar_at[0], bar_at[1], bar_at[0] + bw, bar_at[1] + bh), (*north, north[0] + aw, north[1] + ah)]
     placed: list[tuple] = list(keep_out)
     match_lines: list = []  # labels keep off the match lines too, not only their tags
     # the index shows every detail sheet's frame and number; a detail sheet shows the match lines to its neighbours
@@ -853,7 +872,8 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         ax.annotate(meta["dam"], (dx_, dy_), xytext=(9, 6), textcoords="offset points", fontsize=9, weight="bold",
                     color="white", zorder=8, bbox=dict(boxstyle="round,pad=0.25", fc="#d50000", ec="none"))
     # north arrow and scale bar, inside the frame
-    ax.annotate("N", xy=(0.965, 0.965), xytext=(0.965, 0.895), xycoords="axes fraction", ha="center", va="center",
+    ax_, ay_ = 0.965 if north[0] > 0 else 0.035, 0.895 if north[1] > 0 else 0.03
+    ax.annotate("N", xy=(ax_, ay_ + 0.07), xytext=(ax_, ay_), xycoords="axes fraction", ha="center", va="center",
                 fontsize=13, weight="bold", color="black", zorder=10,
                 arrowprops=dict(arrowstyle="-|>", color="black", lw=2),
                 bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
@@ -878,10 +898,10 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
 def _draw_impacts(ax, sheet: Sheet, layers: Layers, fr: Frame, clip, shown: set) -> list[tuple]:
     """The impacted and cut-off properties: an outline around each one's buildings (a hollow square where the outline
     would be too small to see), the affected buildings solid, and the roads the flood closes or cuts off. Returns
-    the property numbers to letter: (number, bounds of the piece of outline it goes beside, in the local plane). A
+    the property numbers to letter: (number, bounds and shape of the piece of outline it goes beside, in the local plane). A
     property in separate pieces gets its number at the largest, and again at any other half an inch or more away."""
     import shapely
-    from shapely.geometry import shape
+    from shapely.geometry import box, shape
 
     imp, tags = layers.impacts, []
     if sheet.kind == "index":  # one small dot a property: the outlines are on the detail sheets
@@ -927,32 +947,55 @@ def _draw_impacts(ax, sheet: Sheet, layers: Layers, fr: Frame, clip, shown: set)
         boxes: list[tuple] = []
         pieces = shapely.get_parts(g)
         for piece in pieces[np.argsort(-shapely.area(pieces))]:
-            if not piece.intersects(clip):
+            seen = piece.intersection(clip)  # a property across the page edge: the part on this sheet
+            seen = max((q for q in shapely.get_parts(seen) if q.geom_type == "Polygon"), key=lambda q: q.area, default=None)
+            if seen is None:
                 continue
-            xy = fr.xy(np.asarray(piece.exterior.coords))
+            xy = fr.xy(np.asarray(seen.exterior.coords))
             x0, y0, x1, y1 = xy[:, 0].min(), xy[:, 1].min(), xy[:, 0].max(), xy[:, 1].max()
-            if max(x1 - x0, y1 - y0) < 0.11 * sheet.scale:  # under about a tenth of an inch on paper
+            small = max(x1 - x0, y1 - y0) < 0.11 * sheet.scale
+            if small:  # under about a tenth of an inch on paper
                 ax.plot((x0 + x1) / 2, (y0 + y1) / 2, "s", ms=8, mfc="none", mec=c, mew=1.4, zorder=4.8)
                 h = 0.056 * sheet.scale
                 x0, x1, y0, y1 = (x0 + x1) / 2 - h, (x0 + x1) / 2 + h, (y0 + y1) / 2 - h, (y0 + y1) / 2 + h
             apart = [np.hypot(max(x0 - b[2], b[0] - x1, 0.0), max(y0 - b[3], b[1] - y1, 0.0)) for b in boxes]
             if not boxes or min(apart) >= 0.5 * sheet.scale:
                 boxes.append((x0, y0, x1, y1))
-        tags += [(r["no"], b) for b in boxes]
+                tags.append((r["no"], boxes[-1], box(*boxes[-1]) if small else shapely.Polygon(xy)))
     return tags
+
+
+def _bounds_box(row: dict, fr: Frame):
+    """The bounds of an outlined property in the sheet's plane."""
+    from shapely.geometry import box, shape
+
+    x0, y0, x1, y1 = shape(row["geometry"]).bounds
+    (ax, ay), (bx, by) = fr.xy([(x0, y0), (x1, y1)])
+    return box(ax, ay, bx, by)
 
 
 def _tag_properties(ax, tags: list[tuple], sheet: Sheet, placed: list) -> int:
     """Each property's number beside its outline, where there is room; returns how many had none."""
+    from shapely.geometry import box
+
     gw, gh = sheet.ground_ft
     u, lettered = sheet.scale, set()
-    for no, (x0, y0, x1, y1) in tags:
+    for no, (x0, y0, x1, y1), outline in tags:
         w, h, gap = (0.052 * len(str(no)) + 0.02) * u, 0.085 * u, 0.015 * u
         spots = [(x1 + gap, (y0 + y1 - h) / 2), (x0 - gap - w, (y0 + y1 - h) / 2), ((x0 + x1 - w) / 2, y1 + gap),
                  ((x0 + x1 - w) / 2, y0 - gap - h), (x1 + gap, y1 + gap), (x0 - gap - w, y1 + gap),
                  (x1 + gap, y0 - gap - h), (x0 - gap - w, y0 - gap - h)]
+        # an L or a long diagonal lot fills little of its bounds: beside its outermost corners instead
+        c = np.asarray(outline.exterior.coords)
+        if outline.area < 0.75 * (x1 - x0) * (y1 - y0):
+            (rx, ry), (lx, ly), (ux, uy), (dx, dy) = (c[c[:, 0].argmax()], c[c[:, 0].argmin()], c[c[:, 1].argmax()],
+                                                      c[c[:, 1].argmin()])
+            spots = [(rx + gap, ry - h / 2), (lx - gap - w, ly - h / 2), (ux - w / 2, uy + gap),
+                     (dx - w / 2, dy - gap - h)] + spots
         for x, y in spots:
             r = (x, y, x + w, y + h)
+            if box(*r).distance(outline) > 0.06 * u:  # it would read as nobody's number
+                continue
             if r[0] < -gw / 2 or r[2] > gw / 2 or r[1] < -gh / 2 or r[3] > gh / 2:
                 continue
             if any(not (r[2] < p[0] or r[0] > p[2] or r[3] < p[1] or r[1] > p[3]) for p in placed):
@@ -962,7 +1005,7 @@ def _tag_properties(ax, tags: list[tuple], sheet: Sheet, placed: list) -> int:
             ax.text(x + w / 2, y + h / 2, str(no), fontsize=6, weight="bold", color="white", ha="center",
                     va="center_baseline", zorder=6.5, path_effects=[pe.withStroke(linewidth=1.8, foreground="black")])
             break
-    return len({no for no, _ in tags} - lettered)
+    return len({t[0] for t in tags} - lettered)
 
 
 def _shows(other: Sheet, fr: Frame, x: float, y: float) -> bool:
@@ -1111,9 +1154,10 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
         return not sheet.access or any(g.intersects(page) for g in geoms)
 
     if layers.screening or not layers.printed:
-        handles = [] if not here(_geoms(layers.floods.get(scenario))) else [Patch(**({k: v for k, v in (STYLE["flood_screening"] if layers.screening else STYLE["flood"]).items()
-                             if k in ("fc", "ec", "alpha", "lw", "ls")}),
-                         label="Screening corridor" if layers.screening else "Inundated area")]
+        style = STYLE["flood_screening"] if layers.screening else STYLE["flood"]
+        handles = [Patch(**{k: v for k, v in style.items() if k in ("fc", "ec", "alpha", "lw", "ls")},
+                         label="Screening corridor" if layers.screening else "Inundated area")
+                   ] if here(_geoms(layers.floods.get(scenario))) else []
     else:
         handles = [Line2D([], [], color=layers.limit_style.get(sid, {}).get("color", "#e53935"), lw=2.0,
                           ls=LINESTYLE.get(layers.limit_style.get(sid, {}).get("style", "solid"), "-"),

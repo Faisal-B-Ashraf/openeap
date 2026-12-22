@@ -10,7 +10,8 @@ Two questions, asked of every building near the flood, for each breach limit sep
    only way out is under water is cut off, and so are the homes on it. The 150 ft is the fire apparatus access
    distance of the International Fire Code, Section 503.1.1. The edge of the flood and the road lines are both
    approximate, so the roads are tested twice: with the flood as drawn, and with its edge pulled back by that
-   uncertainty. A home that loses its way out only in the first is listed to check by hand, not marked cut off.
+   uncertainty. Road lines that stop a few feet short of another road are tested both ways too, joined and apart.
+   A home that loses its way out only on the worse assumption is listed to check by hand, not marked cut off.
 
 The buildings are then grouped by property (the tax parcel they stand on, else the street address), numbered down
 the river, and each property gets one outline around its buildings, in one colour for impacted and another for cut
@@ -23,6 +24,7 @@ is fetched.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -41,9 +43,11 @@ SNAP_FT = 2.0  # road ends this close are the same junction
 EXIT_FT = 50.0  # a road this close to the edge of the mapped area leaves it
 DRIVEWAY_FT = 2000.0  # look this far for the road a long driveway leads to
 LINE_TOL_FT = 25.0  # how far off a TIGER road line can be: Census metadata reports RMSEs of 4.5 to 7.3 m against GPS
+JOIN_FT = 2 * LINE_TOL_FT  # a road that ends this close to another may join it: each line can be off by the tolerance
 CHECK_FT = 300.0  # an engineer's check applies to the building or closed road within this distance
 FREEWAY, RAMP = "S1100", "S1630"  # TIGER: limited-access highway, ramp
 NOT_BREACH = {"sdf_no_breach"}
+ROAD_FINDINGS = {"bridge_open", "road_joins", "road_ends"}  # an engineer's check of a road; the others are of a building
 
 STATUS_COLOR = {"impacted": "#ff00e5", "access": "#00e676"}
 STATUS_LABEL = {"impacted": "Impacted property", "access": "Dry, but access cut off"}
@@ -101,6 +105,16 @@ class Closure:
     cut: np.ndarray  # dry, but cut off
     closed: np.ndarray  # under water
     unknown: np.ndarray  # not connected to the network in the data even before the flood
+    highways: Any = None  # the ground of the limited-access highways
+
+    def streets(self) -> "Closure":
+        """Without the limited-access highways: no driveway opens onto one."""
+        import shapely
+
+        if self.highways is None:
+            return self
+        return Closure(*(v[~shapely.covered_by(v, self.highways)] if len(v) else v
+                         for v in (self.open, self.cut, self.closed, self.unknown)))
 
 
 class RoadNetwork:
@@ -121,15 +135,71 @@ class RoadNetwork:
             kinds.append(r.get("mtfcc") or "")
         self.lines = np.array(lines, dtype=object)
         self.area = area_xy
-        kinds = np.array(kinds, dtype=object)
-        edges: list = []
+        self._kinds = np.array(kinds, dtype=object)
+        free = self.lines[self._kinds == FREEWAY] if len(self.lines) else self.lines
+        self._highways = shapely.union_all(free).buffer(1.5) if len(free) else None
+        if self._highways is not None:
+            shapely.prepare(self._highways)
+        self._joins: list = []
+        self._build()
+        self._joins = self.gaps(SNAP_FT)  # an end that misses the side of another road by a hair
+        if self._joins:
+            self._build()
+        # a street the data leave on its own does join the others somewhere: across its small gaps
+        alone = self.edges[~self._known] if len(self.edges) else self.edges
+        if len(alone):
+            links = [g for g in self.gaps() if shapely.dwithin(alone, shapely.get_point(g, 0), 1.0).any()]
+            if links:
+                self._joins = [*self._joins, *links]
+                self._build()
+
+    def joined(self, links: list) -> "RoadNetwork":
+        """The same roads with these gaps closed."""
+        if not len(links):
+            return self
+        out = copy.copy(self)
+        out._joins = [*self._joins, *links]
+        out._build()
+        return out
+
+    def gaps(self, reach: float = JOIN_FT, near=None) -> list:
+        """Straight links from each dead end to the other roads within reach. Limited-access highways are left out: a
+        street that ends beside one does not join it. near: only dead ends within CHECK_FT of this point."""
+        import shapely
+
+        e = self._streets
+        if not len(e):
+            return []
+        ends = np.concatenate([shapely.get_point(e, 0), shapely.get_point(e, -1)])
+        own = np.concatenate([np.arange(len(e)), np.arange(len(e))])
+        i, _ = shapely.STRtree(ends).query(ends, predicate="dwithin", distance=1e-3)
+        dead = np.nonzero(np.bincount(i, minlength=len(ends)) == 1)[0]
+        if near is not None and len(dead):
+            dead = dead[shapely.distance(ends[dead], near) <= CHECK_FT]
+        if not len(dead):
+            return []
+        i, j = shapely.STRtree(e).query(ends[dead], predicate="dwithin", distance=reach)
+        k = own[dead[i]] != j
+        links = shapely.shortest_line(ends[dead[i[k]]], e[j[k]])
+        return list(links[shapely.length(links) > 0])
+
+    def _build(self) -> None:
+        import shapely
+
+        kinds, edges = self._kinds, []
         self._ends = np.array([], dtype=object)
+        self._streets = np.array([], dtype=object)  # everything but the limited-access highways, before clipping
         if len(self.lines):
             free = kinds == FREEWAY
             for sel in ([free | (kinds == RAMP)] if free.any() else []) + [~free]:
                 if sel.any():  # noded where lines meet
-                    g = shapely.union_all(self.lines[sel], grid_size=0.5)
-                    edges += [e for e in shapely.get_parts(g) if e.length > 0]
+                    street = not (sel & free).any()
+                    use = [*self.lines[sel], *(self._joins if street else [])]
+                    g = shapely.union_all(np.array(use, dtype=object), grid_size=0.5)
+                    parts = [e for e in shapely.get_parts(g) if e.length > 0]
+                    edges += parts
+                    if street:
+                        self._streets = np.array(parts, dtype=object)
             if free.any():
                 self._ends = shapely.points(np.vstack([[c[0], c[-1]] for c in
                                                        (np.asarray(x.coords) for x in self.lines[free])]))
@@ -192,7 +262,7 @@ class RoadNetwork:
             known = np.concatenate([known, wet_known[keep]])
             wet = wet[~keep]
         way_out = self._connected(pieces) if len(pieces) else np.zeros(0, bool)
-        return Closure(pieces[way_out & known], pieces[~way_out & known], wet, pieces[~known])
+        return Closure(pieces[way_out & known], pieces[~way_out & known], wet, pieces[~known], self._highways)
 
     def name_near(self, geom) -> str:
         """The name of the named road nearest to a geometry."""
@@ -212,7 +282,7 @@ def access(buildings: np.ndarray, dry: np.ndarray, net: Closure, flood_xy, high=
     above the water although the limit is drawn over them."""
     import shapely
 
-    n = len(buildings)
+    n, net = len(buildings), net.streets()
     out, check = [""] * n, [""] * n
     if not n or not (len(net.open) or len(net.cut) or len(net.closed)):
         return out, check
@@ -458,6 +528,15 @@ def assess(footprints: list[dict], limits: dict[str, Any], roads: list[dict], ar
     net = RoadNetwork(roads, to_xy(shape(area)), fr) if out.has_roads else None
     above = np.array([bool(f.get("above")) for f in attrs])
     river = shapely.LineString(fr.xy(line)) if len(line) > 1 else None
+    links: list = []  # where the road data stop short of another road
+    if net is not None:
+        for p, what in chk:  # the engineer's word on a gap
+            if what == "road_joins":
+                got = net.gaps(CHECK_FT, near=p)
+                net = net.joined([min(got, key=p.distance)] if got else [])
+        links = net.gaps()
+        links = [g for g in links if not any(what == "road_ends" and p.distance(g) <= CHECK_FT for p, what in chk)]
+    loose = net.joined(links) if net is not None else None
     high = shapely.union_all([shapely.LineString(fr.xy(c)).buffer(3.0) for c in high_roads]) if high_roads else None
     reached: list[list[str]] = [[] for _ in range(n)]
     ringed: list[list[str]] = [[] for _ in range(n)]
@@ -480,28 +559,36 @@ def assess(footprints: list[dict], limits: dict[str, Any], roads: list[dict], ar
         shapely.prepare(core)
         cl = net.close(full if high is None else full.difference(high), decks)
         sure = net.close(core if high is None else core.difference(high), decks)
+        best = loose.close(core if high is None else core.difference(high), decks) if links else sure
         lost = cl.cut
-        if len(lost):  # a road with no way out in both
-            mid = shapely.line_interpolate_point(lost, 0.5, normalized=True)
-            both = np.unique(shapely.STRtree(sure.cut).query(mid, predicate="dwithin", distance=1.0)[0]) if len(sure.cut) else []
-            lost = lost[np.asarray(both, int)]
+        for other in (sure, best):  # a road with no way out on every assumption
+            if len(lost):
+                mid = shapely.line_interpolate_point(lost, 0.5, normalized=True)
+                both = (np.unique(shapely.STRtree(other.cut).query(mid, predicate="dwithin", distance=1.0)[0])
+                        if len(other.cut) else [])
+                lost = lost[np.asarray(both, int)]
         for v, store in ((cl.closed, out.roads_closed), (lost, out.roads_cut)):
             if len(v):
                 store[sid] = back(shapely.multilinestrings(v))
         why, look = access(feet, ~inside & ~above, cl, full, high)
         # a building known to be above the water is judged by the water, not by the margin it stands in
         why2, look2 = access(feet, np.array([bool(w) for w in why]) | above, sure, core, high)
+        why3, look3 = access(feet, np.array([bool(w) for w in why2]), best, core, high) if links else (why2, look2)
+        way = _links_out(links, sure) if links else []
         for i in range(n):
             if above[i]:
                 why[i], look[i] = why2[i], look2[i]
-            if why[i] and (why2[i] or look2[i]):
+            if why[i] and why2[i] and not why3[i] and not look3[i] and way:
+                g = min(way, key=lambda q: shapely.distance(q, feet[i]))
+                check[i][sid] = ("gap", _gap_words(g, net, fr))
+            elif why[i] and (why2[i] or look2[i]):
                 cut[i][sid] = why[i]
             elif why[i]:
                 check[i][sid] = ("edge", "the road is closed only if the flood reaches its drawn edge")
             elif look[i]:
                 check[i][sid] = ("driveway", look[i])
     for p, what in chk:  # the engineer's word on a building stands
-        if what == "bridge_open":
+        if what in ROAD_FINDINGS:
             continue
         d = shapely.distance(feet, p)
         i = int(np.argmin(d))
@@ -562,12 +649,35 @@ def assess(footprints: list[dict], limits: dict[str, Any], roads: list[dict], ar
             lon, lat = lonlat(k)
             out.review.append({"longitude": lon, "latitude": lat, "address": attrs[k].get("addr") or "",
                                "road": net.name_near(feet[k]) if net is not None else "",
-                               "kind": "driveway" if any(q == "driveway" for q, _ in check[k].values()) else "edge",
+                               "kind": next(q for q in ("driveway", "gap", "edge") if any(q == c for c, _ in check[k].values())),
                                "occ": attrs[k].get("occ"), "why": "; ".join(sorted({t for _, t in check[k].values()})),
                                "cases": [s for s in order if s in check[k]],
                                "river_mile": round(max(float(rms[k]), 0.0), 2)})
     out.review.sort(key=lambda r: r["river_mile"])
     return out
+
+
+def _links_out(links: list, net: Closure) -> list:
+    """The links that would join a cut-off road to an open one; all of them when none does it on its own."""
+    import shapely
+
+    def meets(roads):
+        k = np.zeros(len(links), bool)
+        if len(roads):
+            k[np.unique(shapely.STRtree(roads).query(np.array(links, dtype=object), predicate="dwithin", distance=1.0)[0])] = True
+        return k
+
+    out = meets(net.cut) & meets(net.open)
+    return [g for g, ok in zip(links, out if out.any() else meets(net.cut)) if ok]
+
+
+def _gap_words(link, net: RoadNetwork, fr: Frame) -> str:
+    import shapely
+
+    a, b = (net.name_near(shapely.get_point(link, k)) or "an unnamed road" for k in (0, -1))
+    lon, lat = fr.lonlat([link.interpolate(0.5, normalized=True).coords[0]])[0]
+    return (f"the road data have a {link.length:.0f} ft gap " + (f"in {a}" if a == b else f"between {a} and {b}")
+            + f" at {lat:.5f}, {lon:.5f}")
 
 
 def where(p: dict) -> str:

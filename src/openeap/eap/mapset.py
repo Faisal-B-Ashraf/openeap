@@ -314,7 +314,8 @@ def write_property_table(path: Path, imp: IP.Impacts) -> Path:
             row = property_row(r)
             w.writerow([r["no"], *["" if row[c] is None else row[c] for c in cols], r["latitude"], r["longitude"]])
         for r in imp.review:
-            row = {"status": "CHECK THE DRIVEWAY" if r["kind"] == "driveway" else "CHECK THE ROAD", "address": r["address"], "road": r["road"], "case": case_names(r["cases"]),
+            row = {"status": "CHECK THE DRIVEWAY" if r["kind"] == "driveway" else "CHECK THE ROAD", "address": r["address"],
+                   "road": r["road"], "case": case_names(r["cases"]),
                    "why_no_access": r["why"], "river_mile": r["river_mile"]}
             w.writerow(["", *[row.get(c, "") for c in cols], r["latitude"], r["longitude"]])
     return path

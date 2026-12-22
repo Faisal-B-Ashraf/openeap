@@ -96,6 +96,30 @@ def test_a_freeway_overhead_is_not_a_way_out_but_its_ramp_is():
     assert not judge(home, ROADS + [freeway, ramp]).structures
 
 
+def test_a_small_gap_in_the_road_data_is_listed_to_check_until_the_engineer_settles_it():
+    home = [house(1560, -4600)]
+    lane = road("Glen Rd", (1500, -3971), (1500, -2000))  # goes on 29 ft past the end of Glen Rd, to Main St
+    imp = judge(home, ROADS + [lane])
+    assert not imp.structures and not imp.roads_cut
+    (r,) = imp.to_check("gap")
+    assert "29 ft gap in Glen Rd" in r["why"]
+    at = dict(zip(("longitude", "latitude"), FR.lonlat([(1500, -3985)])[0]))
+    assert at["latitude"] == pytest.approx(float(r["why"].split(" at ")[1].split(",")[0]), abs=1e-4)
+    joined = judge(home, ROADS + [lane], checks=[{**at, "finding": "road_joins"}])
+    assert not joined.structures and not joined.review
+    ends = judge(home, ROADS + [lane], checks=[{**at, "finding": "road_ends"}])
+    assert one(ends, 1560, -4600)["why"] == "cut off" and not ends.review
+    # 80 ft is a real break, and a freeway beside the home is no way out
+    assert one(judge(home, ROADS + [road("Glen Rd", (1500, -3920), (1500, -2000))]), 1560, -4600)["why"] == "cut off"
+    assert one(judge(home, ROADS + [road("I-99", (1530, -9000), (1530, 3000), mtfcc="S1100")]), 1560, -4600)["why"] == "cut off"
+    # a street the data leave on its own joins across its gap, here under water
+    wet = [road("Glen Rd", (440, -5000), (1500, -5000), (1500, -4000)), road("Mill Ln", (410, -5000), (410, 3000))]
+    assert one(judge(home, wet), 1560, -4600)["why"] == "cut off"
+    # an end that misses the side of a road by a foot is a junction
+    slip = judge(home, ROADS + [road("Side St", (1501, -4500), (6000, -4500))])
+    assert not slip.structures and not slip.review
+
+
 def test_a_long_driveway_is_listed_to_check_not_counted():
     imp = judge([house(900, -3000)])  # 500 ft from River Rd, which is under water; no road within 150 ft
     assert not imp.structures and len(imp.review) == 1
@@ -202,8 +226,8 @@ def test_the_number_goes_beside_a_piece_of_outline_not_between_two():
     lay = SH.Layers(line=RIVER, floods={}, flood_labels={}, locations=[], impacts=imp)
     tags = SH._draw_impacts(ax, sheet, lay, fr, shapely.union_all([geo(box(-2000, -3000, 2000, 0))]), set())
     plt.close(fig)
-    assert [n for n, _ in tags] == [1, 1]  # 390 ft apart, 3.9 in on paper: numbered at both
-    for _, (x0, y0, x1, y1) in tags:
+    assert [n for n, _, _ in tags] == [1, 1]  # 390 ft apart, 3.9 in on paper: numbered at both
+    for _, (x0, y0, x1, y1), _ in tags:
         assert max(x1 - x0, y1 - y0) < 110  # one building with its margin, not the pair
     sheet.scale = 1000  # 0.39 in apart: one number, at the larger piece
     fig, ax = plt.subplots()

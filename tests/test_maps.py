@@ -465,6 +465,22 @@ def test_cut_off_homes_outside_the_flood_sheets_get_their_own():
     assert len(split) > 3 and len(off) <= 5, len(off)
 
 
+def test_a_property_number_stands_beside_its_outline_and_never_alone():
+    import matplotlib.pyplot as plt
+    from shapely.geometry import Polygon, box
+
+    sheet = SH.Sheet(1, "detail", 300, "landscape", (LON, LAT))
+    # a long diagonal strip: the middle of its bounds' right side is far from the strip itself
+    strip = Polygon([(-900, -900), (-800, -900), (900, 700), (900, 800), (800, 800), (-900, -800)])
+    fig, ax = plt.subplots()
+    placed = []
+    assert SH._tag_properties(ax, [(474, strip.bounds, strip)], sheet, placed) == 0
+    assert len(placed) == 1 and box(*placed[0]).distance(strip) < 0.06 * 300
+    # every spot beside it taken: it goes in the count of numbers without room, not somewhere else
+    assert SH._tag_properties(ax, [(475, strip.bounds, strip)], sheet, [strip.buffer(60).bounds]) == 1
+    plt.close(fig)
+
+
 def test_a_sheet_of_cut_off_homes_lists_no_limit_it_does_not_show():
     import matplotlib.pyplot as plt
 

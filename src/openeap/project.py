@@ -125,8 +125,9 @@ class AccessCheck(BaseModel):
     """What a person found at one place, for the cut-off access check (eap/impacts.py)."""
     latitude: float
     longitude: float
-    finding: Literal["bridge_open", "cut_off", "not_cut_off"] = Field(
-        description="bridge_open: the road here stays above the water; cut_off / not_cut_off: the building here")
+    finding: Literal["bridge_open", "road_joins", "road_ends", "cut_off", "not_cut_off"] = Field(
+        description="bridge_open: the road here stays above the water; road_joins / road_ends: the gap in the road data here "
+                    "is really joined, or a real dead end; cut_off / not_cut_off: the building here")
     note: Optional[str] = None
 
 
