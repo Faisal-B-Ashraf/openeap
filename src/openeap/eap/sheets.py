@@ -192,6 +192,37 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                 return int(o["scale"])
         return None
 
+    def place(a: float, b: float, pts: np.ndarray, sc: int, orient: str) -> tuple[float, float, float, float]:
+        """Centre and half-size of the frame for the points pts (the river from a to b). After the first sheet
+        the frame slides downstream: its upstream edge overlap_in back over the sheet before, so the spare room
+        goes to new river (along each axis the river runs in, not across it). It slides only as far as it
+        brings in no more labeled places than it already shows, so a busy sheet stays legible."""
+        lo_, hi_p = pts.min(axis=0), pts.max(axis=0)
+        cx, cy = (hi_p + lo_) / 2
+        _, _, wi, hi = frame_in(orient)
+        hw, hh = wi * sc / 2, hi * sc / 2
+        if not sheets:
+            return cx, cy, hw, hh
+        d = np.array([np.interp(b, sta, lxy[:, 0]) - np.interp(a, sta, lxy[:, 0]),
+                      np.interp(b, sta, lxy[:, 1]) - np.interp(a, sta, lxy[:, 1])])
+        nd = float(np.hypot(*d)) or 1.0
+        pad = st.overlap_in * sc
+        tx_, ty_ = cx, cy
+        if abs(d[0]) > 0.3 * nd:
+            tx_ = lo_[0] - pad + hw if d[0] > 0 else hi_p[0] + pad - hw
+        if abs(d[1]) > 0.3 * nd:
+            ty_ = lo_[1] - pad + hh if d[1] > 0 else hi_p[1] + pad - hh
+
+        def shows(x, y):
+            return int(((np.abs(lab[:, 0] - x) <= hw) & (np.abs(lab[:, 1] - y) <= hh)).sum()) if len(lab) else 0
+
+        n0 = shows(cx, cy)
+        for f in (1.0, 0.75, 0.5, 0.25):
+            x, y = cx + f * (tx_ - cx), cy + f * (ty_ - cy)
+            if shows(x, y) <= max(n0, st.label_limit):
+                return x, y, hw, hh
+        return cx, cy, hw, hh
+
     sheets: list[Sheet] = []
     while (~shown).any() and pending.any():
         a = float(S[pending].min())
@@ -246,34 +277,7 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                 best = cand
         _, sc, _, orient, (sc, b, n), why = best
         b = max(b, a + 500.0)
-        pts = band(a, b)
-        lo_, hi_p = pts.min(axis=0), pts.max(axis=0)
-        cx, cy = (hi_p + lo_) / 2
-        _, _, wi, hi = frame_in(orient)
-        hw, hh = wi * sc / 2, hi * sc / 2
-        # slide the frame downstream: its upstream edge overlap_in back over the sheet before, so the spare
-        # room goes to new river (along each axis the river runs in, not across it). It slides
-        # only as far as it brings in no more labeled places than it already shows, so a busy sheet stays legible.
-        if sheets:
-            d = np.array([np.interp(b, sta, lxy[:, 0]) - np.interp(a, sta, lxy[:, 0]),
-                          np.interp(b, sta, lxy[:, 1]) - np.interp(a, sta, lxy[:, 1])])
-            nd = float(np.hypot(*d)) or 1.0
-            pad = st.overlap_in * sc
-            tx_, ty_ = cx, cy
-            if abs(d[0]) > 0.3 * nd:
-                tx_ = lo_[0] - pad + hw if d[0] > 0 else hi_p[0] + pad - hw
-            if abs(d[1]) > 0.3 * nd:
-                ty_ = lo_[1] - pad + hh if d[1] > 0 else hi_p[1] + pad - hh
-
-            def shows(x, y):
-                return int(((np.abs(lab[:, 0] - x) <= hw) & (np.abs(lab[:, 1] - y) <= hh)).sum()) if len(lab) else 0
-
-            n0 = shows(cx, cy)
-            for f in (1.0, 0.75, 0.5, 0.25):
-                x, y = cx + f * (tx_ - cx), cy + f * (ty_ - cy)
-                if shows(x, y) <= max(n0, st.label_limit):
-                    cx, cy = x, y
-                    break
+        cx, cy, hw, hh = place(a, b, band(a, b), sc, orient)
         # everything on this page is done; the next page starts just past its edge and, sliding back by
         # overlap_in, repeats only that thin strip, for the match line
         inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
@@ -291,8 +295,7 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                 _, _, w2, h2 = frame_in(o2)
                 if fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit):
                     sc, orient, b = sc2, o2, s_end
-                    hw, hh = w2 * sc2 / 2, h2 * sc2 / 2
-                    cx, cy = (rest.max(axis=0) + rest.min(axis=0)) / 2
+                    cx, cy, hw, hh = place(a, b, rest, sc, orient)  # the spare room goes downstream, as above
                     why = "holds the rest of the flood rather than leave a sliver"
                     inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
                     done = pending & (S <= b)
@@ -343,7 +346,8 @@ def _patch(geom, fr: Frame, **kw):
 def _nice_bar(scale: int) -> int:
     """A round scale bar length near 2 inches."""
     target = 2.0 * scale
-    for v in (50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000):
+    # feet up to a mile, then whole miles (1, 2, 5, 10, 20, 50), so the label is a round figure
+    for v in (50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 5280, 10560, 26400, 52800, 105600, 264000):
         if v >= target * 0.6:
             return v
     return int(target)
@@ -550,7 +554,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         lines = txt.split("\n")
         tw, th = max(len(t) for t in lines) * char_w * sheet.scale, len(lines) * line_h * sheet.scale
         spot = None
-        pad = 0.04 * sheet.scale
+        pad = 0.08 * sheet.scale
         # first a spot clear of other labels and of the match lines; failing that, one that only crosses a line
         for avoid_lines in (True, False):
             for dx, dy, ha, va in ((1, 1, "left", "bottom"), (1, -1, "left", "top"), (-1, 1, "right", "bottom"),

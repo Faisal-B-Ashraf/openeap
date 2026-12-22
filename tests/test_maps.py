@@ -318,3 +318,10 @@ def test_neighbouring_sheets_overlap_by_a_thin_strip_and_miss_no_flood(shape):
         assert 0 < shared < 0.2, shared  # they touch, for the match line, but barely
     flood = as_shape(poly)
     assert flood.difference(unary_union(frames)).area < 1e-4 * flood.area
+
+
+def test_scale_bars_read_round_figures():
+    for scale in (100, 300, 500, 800, 1000, 2000, 3000, 5000, 8000, 10000, 20000):
+        bar = SH._nice_bar(scale)
+        assert bar < 5280 and bar % 50 == 0 or bar % 5280 == 0, (scale, bar)  # feet, or whole miles
+        assert 1.0 * scale <= bar <= 3.0 * scale or scale >= 10000, (scale, bar)  # about 2 inches on paper
