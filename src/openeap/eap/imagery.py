@@ -95,7 +95,7 @@ def _decode(data: bytes) -> tuple[np.ndarray, np.ndarray]:
         img = np.stack([img] * 3, axis=-1)
     if img.dtype != np.uint8:
         img = (np.clip(img, 0, 1) * 255).astype(np.uint8)
-    rgb = np.ascontiguousarray(img[..., :3])
+    rgb = np.array(img[..., :3], dtype=np.uint8, copy=True)  # writable: gaps are filled in place (JPEGs decode read-only)
     nodata = (rgb.max(axis=2) <= 8) | (rgb.min(axis=2) >= 248)  # JPEG blurs the fill colour a little
     if img.shape[2] == 4:
         nodata |= img[..., 3] < 128

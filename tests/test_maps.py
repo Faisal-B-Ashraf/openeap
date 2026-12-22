@@ -123,23 +123,28 @@ def test_imagery_lines_up_with_the_sheet():
                 assert abs(err_x) < 0.02 * scale and abs(err_y) < 0.02 * scale, (lat, scale, fx, fy, err_x, err_y)
 
 
-def test_a_state_photo_that_stops_at_the_state_line_is_filled_from_naip(tmp_path):
+@pytest.mark.parametrize("fmt", ["png", "jpg"])
+def test_a_state_photo_that_stops_at_the_state_line_is_filled_from_naip(tmp_path, fmt):
     def getter(url, params):
         w, h = map(int, params["size"].split(","))
         a = np.zeros((h, w, 4), np.uint8)
         a[..., :3] = (40, 120, 60) if "mdgeodata" in url else (150, 90, 30)
         a[::5, :, :3] = 200
         a[..., 3] = 255
-        if "mdgeodata" in url:
-            a[h // 2:, :, 3] = 0  # south half is outside Maryland: transparent
+        if "mdgeodata" in url:  # the south half is outside Maryland: transparent (PNG) or white fill (JPEG)
+            a[h // 2:, :, 3] = 0
+            a[h // 2:, :, :3] = 255
         buf = io.BytesIO()
         import matplotlib.pyplot as plt
 
-        plt.imsave(buf, a, format="png")
+        if fmt == "jpg" and "mdgeodata" in url:
+            plt.imsave(buf, a[..., :3], format="jpg", pil_kwargs={"quality": 95})
+        else:
+            plt.imsave(buf, a, format="png")
         return buf.getvalue()
 
     img, credit, problems = IM.fetch((LON, LAT, LON + 0.01, LAT + 0.01), 400, 300, "Maryland", tmp_path, getter)
-    assert tuple(img[61, 201]) == (40, 120, 60) and tuple(img[251, 201]) == (150, 90, 30)
+    assert np.abs(img[61, 201].astype(int) - (40, 120, 60)).max() <= 30 and tuple(img[251, 201]) == (150, 90, 30)
     assert credit.startswith("Imagery: Maryland six-inch") and "NAIP" in credit and not problems
 
 
