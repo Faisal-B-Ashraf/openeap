@@ -82,7 +82,10 @@ own pool peaks lower than HEC-HMS's. All of this is noted in the gate report.
 - One Manning's n for the whole valley, the average over its land cover. The river itself is smoother, so near the channel the
   flood can arrive somewhat earlier than the model says. Try a lower value to see how much it matters.
 - No breaklines along roads and levees. Look at the mesh near high road banks.
-- Culverts are closed unless you open them on the list, and bridges are not modeled as structures.
+- Bridges are openings in the terrain, not structures with a deck: OpenEAP cuts the bank open where there is a bridge in the National
+  Bridge Inventory, a railroad, or a river that drains over 5 square miles, as wide as the stream beside it. Smaller culverts stay
+  blocked. You can block or open them all on the list. State guidance differs: Maryland's, for one, goes by the size of the culvert and
+  its distance from the dam.
 - It does not make the 100-year run that is compared with FEMA's study.
 - The hydraulics gate always asks a PE to review the model. A model that ran is not yet a model that is right.
 

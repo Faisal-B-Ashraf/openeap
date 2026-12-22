@@ -152,7 +152,7 @@ docs/                     guided setup, HEC models, maps, design, validation che
 - The power-law stage-storage fit is a screening placeholder; use a surveyed curve for final work.
 - Side streams get the dam's storm at the same time (a coincident storm, its depth set by the area at each confluence). A storm centered on a large side stream instead of the dam, which can give higher water below that confluence, is not searched; the with/without-breach runs keep the breach's own effect visible either way.
 - Screening breach hydraulics are level-pool with a DAMBRK breach weir. Downstream routing and mapping come from HEC-RAS.
-- The HEC-RAS model OpenEAP builds has no breaklines along roads, keeps culverts closed unless you open them, and does not include the failure of other dams or the 100-year run for the FEMA comparison ([details](docs/hec_models.md#what-it-does-not-do-yet)).
+- The HEC-RAS model OpenEAP builds has no breaklines along roads, cuts bridges open but keeps small culverts blocked, and does not include the failure of other dams or the 100-year run for the FEMA comparison ([details](docs/hec_models.md#what-it-does-not-do-yet)).
 - Embankment dams only; concrete dams need structure-specific failure modes.
 - Tax parcels come from a state service where one exists (Maryland; 38 New York counties); elsewhere you supply the county file, or the maps show buildings without parcel lines.
 - Roadmap: other dams' failures and the 100-year run in the HEC-RAS model, NOAA Atlas 15 when published, state profiles, imagery and parcel services contributed by users.

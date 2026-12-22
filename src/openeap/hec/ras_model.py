@@ -219,6 +219,9 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
         if n > 3 and pl.sid != "sdf_no_breach":
             wide.append(f"The {pl.title.lower()} was still rising in {n} cells when its run ended, so the highest water there may be missing. Make that run "
                         "longer on the HEC-RAS list.")
+        if pl.sid != "sunny_day" and r.outlet_flow.max() < 0.01 * r.dam_flow.max():
+            wide.append(f"Almost no water left the model at its downstream end in the {pl.title.lower()} run, so the depths near the end are too high or the run "
+                        "is too short. Look at the downstream end on the map before using the results.")
         n = len(ras_read.touches_edge(r, b.scene))
         if n > 3:
             wide.append(f"The {pl.title.lower()} touches the edge of the mesh in {n} cells, so its limit is cut off there. Give it more room on the HEC-RAS list.")

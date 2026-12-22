@@ -352,11 +352,16 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, mo
 
     low = _low_ground(gr, mesh, ax, ro, toe, cell)
     ev = _storage(run, float(off))
-    out_line = _outlet(mesh, river, secs, fr, to, cell)
+    out_line = _outlet(mesh, river, secs, to, cell, margin)
     inflows = _inflows(rc, gr, mesh, to, cell, float(v["inflow_slope"]), out_line, ax, toe, L)
-    if v.get("culverts") == "open":
-        n = _open_crossings(rc, gr, river, to)
-        notes.append(f"{n} road crossings were opened in the terrain.")
+    cuts_at = openings(rc, str(v.get("culverts")))
+    n = _open_crossings([to.transform(c["longitude"], c["latitude"]) for c, _ in cuts_at], gr, river) if cuts_at else 0
+    if n:
+        notes.append(f"{n} road and railroad crossings were solid in the lidar and were opened in the terrain, as wide as the stream beside them.")
+    shut = blocked(gr, river)
+    if shut:
+        notes.append("Banks still across the river, where water ponds first: " + ", ".join(f"river mile {m:g} ({h:.0f} ft)" for m, h in shut[:8])
+                     + (f" and {len(shut) - 8} more" if len(shut) > 8 else "") + ".")
     sc = Scene(d.name, P, cells, cell, float(v["manning_n"]), _pool(ax, mesh, L), ev, dam.line, dam.profile, float(v["dam_width_ft"]),
                float(d.crest_coefficient), out_line, float(v["outlet_slope"]), inflows, float(v["volume_tol"]), float(v["area_fraction"]),
                float(v["profile_tol"]), float(v["face_area_tol"]), float(v["conveyance_ratio"]), float(v["laminar_depth"]))
@@ -551,42 +556,45 @@ def _along(edge: LineString, c: float, half: float, out: float, mesh: Polygon) -
     return q + out * nrm
 
 
-def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], fr, to, cell: float) -> np.ndarray:
-    """The downstream edge of the mesh: the stretch of its perimeter next to the last section."""
+def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], to, cell: float, room: float) -> np.ndarray:
+    """The downstream edge of the mesh: from where the river leaves it, both ways across the valley, until the edge turns up the valley or
+    has passed the ends of the last section (`room` feet past the screening flood)."""
     a, b = (np.array(to.transform(*secs[-1][k])) for k in ("left_edge", "right_edge"))
-    d = river[-1] - river[-2]
-    edge = mesh.exterior
     u = (a - b) / max(np.hypot(*(a - b)), 1e-9)
-    sq = np.array([u[1], -u[0]])
-    sq = sq if sq @ d >= 0 else -sq
-    s = np.arange(0.0, edge.length, cell / 5)
-    q = np.array([[c.x, c.y] for c in (edge.interpolate(x) for x in s)])
-    near = np.abs((q - (a + b) / 2) @ sq) <= 0.3 * cell
-    near &= np.abs((q - (a + b) / 2) @ u) <= np.hypot(*(a - b)) / 2 + 3000.0
-    if not near.any():
-        near = np.hypot(*(q - river[-1]).T) <= 2 * cell
-    run_ = _longest(near)
-    if len(run_) < 4:
-        raise HecError("The downstream end of the 2D area could not be found. Change the length of river or the cell size.")
-    q = q[run_]
-    k = np.unique(np.round(np.linspace(0, len(q) - 1, 5)).astype(int))
-    return q[k] + 0.1 * cell * sq
+    down = np.array([u[1], -u[0]])
+    d = river[-1] - river[max(len(river) - 4, 0)]
+    down = down if down @ d >= 0 else -down
+    edge = mesh.exterior
+    inside = np.flatnonzero(shapely.contains_xy(mesh, river[:, 0], river[:, 1]))
+    if not len(inside):
+        raise HecError("The river below the dam does not run through the 2D area. Change the cell size or the room beside the flood.")
+    # the river leaves through the edge ahead of its last point inside
+    p = river[inside[-1]]
+    way = np.vstack([p, river[inside[-1] + 1:], river[-1] + 20 * cell * down])
+    out = LineString(way).intersection(edge)
+    s0 = edge.project(min(getattr(out, "geoms", [out]), key=lambda g: g.distance(Point(p))).centroid if not out.is_empty else Point(p))
+    n = edge.length
+    step = cell / 5
+    at = lambda s: np.array([[g.x, g.y] for g in shapely.line_interpolate_point(edge, np.mod(np.atleast_1d(s), n))])  # noqa: E731
+    mid, most = (a + b) / 2, np.hypot(*(a - b)) / 2 + room + 0.5 * cell
 
+    def reach(sign: int) -> float:
+        """How far along the edge it still runs across the valley (within 50 degrees of square, over a cell and a half)."""
+        s, good = 0.0, 0.0
+        while s < n / 4:
+            q = at([s0 + sign * s, s0 + sign * (s + 1.5 * cell)])
+            t = q[1] - q[0]
+            if abs(t @ down) > 0.77 * np.hypot(*t) or abs((q[0] - mid) @ u) > most:
+                break
+            s += step
+            good = s
+        return good
 
-def _longest(mask: np.ndarray) -> np.ndarray:
-    """Indices of the longest run of True around a ring."""
-    n = len(mask)
-    if mask.all():
-        return np.arange(n)
-    first = int(np.argmin(mask))
-    idx = (np.arange(n) + first) % n
-    best: list = []
-    cur: list = []
-    for i in idx:
-        cur = cur + [i] if mask[i] else []
-        if len(cur) > len(best):
-            best = cur
-    return np.array(best, int)
+    lo, hi = s0 - reach(-1), s0 + reach(1)
+    if hi - lo < 1.5 * cell:  # a pointed end
+        lo, hi = s0 - 1.5 * cell, s0 + 1.5 * cell
+    q = at(np.linspace(lo, hi, 9))
+    return q + 0.1 * cell * down
 
 
 def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: float, out_line: np.ndarray, ax: Axis, toe: float, L: float) -> list[Inflow]:
@@ -623,42 +631,101 @@ def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: flo
     return lines
 
 
-def _open_crossings(rc: Reach, gr: G.Ground, river: np.ndarray, to, half: float = 150.0, wide: float = 10.0) -> int:
-    """Cut each road bank on the river down to a line between the low ground above and below it, as if the culvert were open."""
-    sta = DS._stations(river)
-    line = LineString(river)
-    n = 0
+BIG_STREAM_SQMI = 5.0  # a road over a river that drains more than this has a real opening, on record or not
+
+
+def openings(rc: Reach, mode: str = "bridges") -> list[tuple[dict, str]]:
+    """The crossings whose bank is cut open, and why. "bridges": those with a real bridge. A culvert that debris can block stays a bank."""
+    out = []
     for c in rc.crossings:
-        at = c.get("lonlat") or ([c["lon"], c["lat"]] if c.get("lon") is not None else None)
-        if not at:
+        if "at the dam" in (c.get("note") or "") or mode == "closed":
             continue
-        s = line.project(Point(to.transform(*at)))
+        area = rc.run.project.dam.drainage_area_sqmi + sum(float(t.get("drainage_area_sqmi") or 0) for t in rc.side_streams
+                                                           if not t.get("receiving_river") and t["river_mile"] <= c["river_mile"])
+        why = ("bridge" if "NBI bridge" in (c.get("note") or "") else "railroad" if c.get("kind", "").startswith("railroad") else
+               "large stream" if area >= BIG_STREAM_SQMI else "all" if mode == "open" else "")
+        if why:
+            out.append((c, why))
+    return out
+
+
+def _open_crossings(places: list[tuple[float, float]], gr: G.Ground, river: np.ndarray) -> int:
+    """Cut the bank at each place on the river: a level-sided opening as wide as the stream beside it (20 to 200 ft), from the low ground
+    above the bank to the low ground below it. Lidar shows the bank over a culvert, and often a bridge deck, as solid ground."""
+    sta, line = DS._stations(river), LineString(river)
+    on = lambda e: np.array([np.interp(e, sta, river[:, 0]), np.interp(e, sta, river[:, 1])])  # noqa: E731
+    G_ = np.arange(-60, 61, 5.0)
+    disk = np.column_stack([m.ravel() for m in np.meshgrid(G_, G_)])
+    n = 0
+    for at in places:
+        s = line.project(Point(at))
         ends = []
-        for e in (max(s - half, 0.0), min(s + half, sta[-1])):
-            o = np.array([np.interp(e, sta, river[:, 0]), np.interp(e, sta, river[:, 1])])
-            X, Y = np.meshgrid(np.arange(-60, 61, 5.0), np.arange(-60, 61, 5.0))
-            q = o + np.column_stack((X.ravel(), Y.ravel()))
-            z = gr.at(q)
-            if np.isnan(z).all():
+        for sign in (-1, 1):  # the nearest place where the stream is down at its own level again
+            es = np.clip(s + sign * np.arange(40.0, 601.0, 20.0), 0.0, sta[-1])
+            low = []
+            for e in es:
+                q = on(e) + disk
+                z = gr.at(q)
+                low.append((np.inf, None) if np.isnan(z).all() else (float(np.nanmin(z)), q[int(np.nanargmin(z))]))
+            z = np.array([x for x, _ in low])
+            if np.isinf(z).all():
                 break
-            k = int(np.nanargmin(z))
-            ends.append((q[k], float(z[k])))
-        if len(ends) < 2:
+            level = z.min() + 1.5 if sign < 0 else max(ends[0][1], z.min())  # above the bank: near its lowest; below: under that
+            k = int(np.argmax(z <= level))
+            ends.append((low[k][1], float(z[k])))
+        if len(ends) < 2 or np.hypot(*(ends[1][0] - ends[0][0])) < 2 * gr.step:
             continue
         (a, za), (b, zb) = ends
+        ab = b - a
+        side = np.array([-ab[1], ab[0]]) / np.hypot(*ab)
+        t = np.arange(-120.0, 121.0, max(gr.step, 3.0))
+        widths = []
+        for o, z0 in ends:
+            wet = gr.at(o + t[:, None] * side) < z0 + 3.0
+            mid = len(t) // 2
+            r = mid + int(np.argmin(np.r_[wet[mid:], False]))
+            k = mid - int(np.argmin(np.r_[wet[mid::-1], False]))
+            widths.append(t[min(r, len(t) - 1)] - t[max(k, 0)])
+        wide = float(np.clip(min(widths), 20.0, 200.0)) / 2
         r0, r1 = (int((gr.y1 - y) / gr.step) for y in (max(a[1], b[1]) + wide, min(a[1], b[1]) - wide))
         c0, c1 = (int((x - gr.x0) / gr.step) for x in (min(a[0], b[0]) - wide, max(a[0], b[0]) + wide))
         r0, c0 = max(r0, 0), max(c0, 0)
         win = gr.z[r0:r1 + 1, c0:c1 + 1]
         Y, X = np.mgrid[r0:r0 + win.shape[0], c0:c0 + win.shape[1]]
         g = np.stack([gr.x0 + (X + 0.5) * gr.step, gr.y1 - (Y + 0.5) * gr.step], axis=-1)
-        ab = b - a
         f = np.clip(((g - a) @ ab) / max(ab @ ab, 1e-9), 0, 1)
         far = np.hypot(*np.moveaxis(g - (a + f[..., None] * ab), -1, 0))
         cut = far <= max(wide, gr.step)
+        if not (win[cut] > (za + f[cut] * (zb - za)) + 2.0).any():
+            continue  # the lidar has it open already
         win[cut] = np.fmin(win[cut], za + f[cut] * (zb - za))
         n += 1
     return n
+
+
+def blocked(gr: G.Ground, river: np.ndarray, least: float = 6.0) -> list[tuple[float, float]]:
+    """Banks still across the river: (miles below the dam, how high water has to stand behind one before it runs over it, ft)."""
+    sta = DS._stations(river)
+    es = np.arange(0.0, sta[-1], 20.0)
+    on = lambda e: np.column_stack([np.interp(e, sta, river[:, 0]), np.interp(e, sta, river[:, 1])])  # noqa: E731
+    d = on(es + 60.0) - on(es - 60.0)
+    side = np.column_stack([-d[:, 1], d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    q = on(es)[:, None] + np.arange(-100.0, 101.0, 10.0)[None, :, None] * side[:, None]  # the lowest ground across the river, every 20 ft
+    z = gr.at(q.reshape(-1, 2)).reshape(len(es), -1)
+    z = np.where(np.isnan(z), np.inf, z).min(axis=1)
+    es, z = es[np.isfinite(z)], z[np.isfinite(z)]
+    if not len(z):
+        return []
+    out: list[tuple[float, float]] = []
+    bed = z[0]
+    for e, x in zip(es, z):
+        if x - bed >= least:
+            if out and e / FT_PER_MI - out[-1][0] < 0.1:
+                out[-1] = (out[-1][0], max(out[-1][1], round(float(x - bed), 1)))
+            else:
+                out.append((round(float(e / FT_PER_MI), 2), round(float(x - bed), 1)))
+        bed = min(bed, x) if x - bed < least else bed
+    return out
 
 
 def outline(b: Built, lonlat: bool = True) -> dict:

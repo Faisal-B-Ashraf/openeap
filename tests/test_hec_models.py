@@ -205,6 +205,19 @@ def test_ras_text_files_of_the_made_up_valley(tmp_path):
     assert "Breach Geom" not in (tmp_path / "openeap.p02").read_text()
 
 
+def test_the_downstream_end_lies_across_the_river_where_it_turns_at_the_end():
+    """The river runs east along a valley 1,400 ft wide and leaves it to the south, round a bend in the last 500 ft."""
+    area = Polygon([(0, 0), (10000, 0), (10000, 1400), (0, 1400)])
+    river = np.array([[x, 700.0] for x in range(0, 9300, 100)] + [[9400, 600], [9450, 400], [9450, 200], [9450, 50]], float)
+    secs = [{"left_edge": [9800, 0], "right_edge": [9000, 0]}]
+
+    class Same:
+        transform = staticmethod(lambda x, y: (x, y))
+
+    q = ras_scene._outlet(area, river, secs, Same, 100.0, 300.0)
+    assert q[:, 1].max() < 0 and q[:, 0].min() == pytest.approx(8700, abs=150) and 9900 < q[:, 0].max() <= 10050  # not the whole south side
+
+
 @pytest.mark.parametrize("side", [1, -1])
 def test_the_spillway_keeps_off_a_hillside_higher_than_it(dam, monkeypatch, side):
     """HEC-RAS refuses a dam whose top is lower than the ground of the cell it pours into. Here one bank below the dam is a hill over the crest."""
@@ -280,16 +293,40 @@ def test_scene_follows_the_dam_and_the_valley(dam):
     assert sorted(sum(names, [])) == ["Big River", "Middle Creek", "Mill Brook", "Unnamed tributary"]
     for i in sc.inflows:  # just outside the edge
         assert not area.contains(Point(i.line[2])) and area.distance(LineString(i.line)) < sc.cell_ft
-    assert not area.contains(Point(sc.outlet_line[2]))
+    out = LineString(sc.outlet_line)
+    assert not area.contains(Point(sc.outlet_line[2])) and out.distance(Point(b.river[-1])) < 2 * sc.cell_ft and out.length > 500
     assert {f["properties"]["name"] for f in ras_scene.outline(b)["features"]} >= {"2D flow area", "Dam", "River"}
 
 
-def test_open_culverts_cut_the_road_bank(dam):
+def test_bridges_are_cut_open_and_small_culverts_are_not(dam, monkeypatch):
+    """Four banks across the river: one with a bridge on record, a railroad, and a culvert under a lane; the first is the dam's own road."""
+    from pyproj import Transformer
+
+    banks = {-0.01 * 111_320 / 0.3048: "Mill Rd", -0.03 * 111_320 / 0.3048: "railroad", -0.025 * 111_320 / 0.3048: "lane"}
+
+    def with_banks(area, epsg, step, http, say=lambda s: None, workers=4):
+        g = dem(area, epsg, step, http)
+        r, c = np.indices(g.z.shape)
+        lon, lat = Transformer.from_crs(epsg, 4326, always_xy=True).transform((g.x0 + (c + .5) * g.step).ravel(), (g.y1 - (r + .5) * g.step).ravel())
+        y = ((lat - TR.LAT) * 111_320 / 0.3048).reshape(g.z.shape)
+        g.z[y < -60] += 0.006 * (y[y < -60] + 60)  # the river falls
+        for at in banks:
+            g.z[np.abs(y - at) < 45] = np.maximum(g.z[np.abs(y - at) < 45], 318.0 + 0.004 * at)
+        return g
+
+    monkeypatch.setattr(ground, "fetch", with_banks)
     run = dam.hms_run(dam())
-    session.edit(dam.path, run, "ras", {"culverts": "Open"})
-    run = dam.hms_run(dam())
+    rc = ras_scene.Reach.of(run)
+    rc.crossings.append({"kind": "road crossing", "river_mile": 1.73, "latitude": TR.LAT - 0.025, "longitude": TR.LON, "name": "Farm Ln crossing"})
+    rc.run.project.dam.drainage_area_sqmi = 1.0
+    rc.side_streams[:] = [{**t, "drainage_area_sqmi": 0.5} for t in rc.side_streams]
+    assert {c["name"] for c, _ in ras_scene.openings(rc)} == {"State Hwy 9 / Mill Rd crossing", "CREEK LN bridge", "Test Railway rail crossing"}
+    assert not ras_scene.openings(rc, "closed") and len(ras_scene.openings(rc, "open")) == 4
     b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
-    assert any("road crossings were opened" in n for n in b.notes)
+    assert any(n.startswith("2 road and railroad crossings were solid") for n in b.notes)  # the lidar has Creek Ln open already
+    left = ras_scene.blocked(b.ground, b.river)
+    assert len(left) == 1 and left[0][0] == pytest.approx(1.73, abs=0.05) and left[0][1] == pytest.approx(18, abs=3)
+    assert any("river mile 1.7" in n for n in b.notes)
 
 
 # ------------------------------------------------------------------ the run and what comes back

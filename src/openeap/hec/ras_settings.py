@@ -62,7 +62,7 @@ def datum(run) -> tuple[Optional[float], str]:
 
 def ras(run) -> Sheet:
     """Needs the hydrology and breach stages to have run, and research to have found the river and the corridor."""
-    from .ras_scene import Reach
+    from .ras_scene import Reach, openings
 
     p = run.project
     d, rec = p.dam, run.record
@@ -149,9 +149,13 @@ def ras(run) -> Sheet:
           "model.", low=0.00001, high=0.2)
     s.add("inflow_slope", "Slope where side streams enter", 0.01, "Spreads each inflow along its line; little effect.", low=0.0001, high=0.5, advanced=True)
 
-    s.add("culverts", "Culverts and bridges under roads", "closed", f"The lidar shows {len(reach.crossings)} road banks across the river as solid. "
-          "Debris usually blocks culverts in a dam-break flood, so they stay closed. Open cuts each bank down to the stream.", kind="choice",
-          choices={"closed": "Closed", "open": "Open"})
+    real = openings(reach)
+    names = {"bridge": "with a bridge in the National Bridge Inventory", "railroad": "under a railroad", "large stream": "where the river drains over 5 sq mi"}
+    said = ", ".join(f"{n} {names[k]}" for k in names if (n := sum(w == k for _, w in real)))
+    s.add("culverts", "Bridges and culverts under roads", "bridges", f"{len(reach.crossings)} roads and railroads cross the river, and lidar often shows "
+          f"them as solid banks. The {len(real)} with a real opening are cut open ({said or 'none here'}); smaller culverts stay blocked, as debris "
+          "blocks them in a dam-break flood. A blocked bank holds water back: deeper above it, later and lower below it.", kind="choice",
+          choices={"bridges": "Bridges open, culverts blocked", "closed": "All blocked", "open": "All open"})
 
     s.group = "Computation"
     eq = s.add("equation", "Equations", 1, "A dam-break wave changes fast, so HEC-RAS guidance is the full equations. Diffusion wave is a quick first "
