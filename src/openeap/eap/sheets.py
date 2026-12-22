@@ -518,10 +518,13 @@ def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta:
         ang += 180
     u = sheet.scale
     lab = f"MATCH LINE: SEE SHEET {other.number}"
-    half = (len(lab) * 0.072 + 0.12) * u / 2  # 8 pt bold, with its box
+    half, hh = (len(lab) * 0.072 + 0.12) * u / 2, 0.12 * u  # 8 pt bold, with its box
+    # the tag is turned along the line, so keep clear of its turned outline, plus a small margin
+    ca, sa = abs(np.cos(np.radians(ang))), abs(np.sin(np.radians(ang)))
+    ex, ey = ca * half + sa * hh + 0.05 * u, sa * half + ca * hh + 0.05 * u
     for t in (0.5, 0.25, 0.75, 0.12, 0.88):
         lx, ly = x0 + t * (x1 - x0), y0 + t * (y1 - y0)
-        rect = (lx - half, ly - 0.12 * u, lx + half, ly + 0.12 * u)
+        rect = (lx - ex, ly - ey, lx + ex, ly + ey)
         inside = rect[0] > -gw / 2 and rect[2] < gw / 2 and rect[1] > -gh / 2 and rect[3] < gh / 2
         if inside and not any(not (rect[2] < q[0] or rect[0] > q[2] or rect[3] < q[1] or rect[1] > q[3]) for q in placed):
             placed.append(rect)
@@ -583,10 +586,13 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
                Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam"),
                Line2D([], [], marker="s", color="#fdd835", mec="black", ls="none", ms=6, label="Road crossing"),
                Line2D([], [], marker="P", color="#fdd835", mec="black", ls="none", ms=6, label="Rail crossing"),
-               Line2D([], [], marker="*", color="#ec407a", mec="black", ls="none", ms=9, label="Critical facility"),
-               (Line2D([], [], marker="s", color="#ff7043", mec="#bf360c", ls="none", ms=4, label="Building (FEMA)")
-                if layers.screening or not layers.printed else
-                Line2D([], [], marker="s", color="#d50000", mec="white", ls="none", ms=4, label="Impacted structure"))]
+               Line2D([], [], marker="*", color="#ec407a", mec="black", ls="none", ms=9, label="Critical facility")]
+    if layers.screening or not layers.printed:
+        handles.append(Line2D([], [], marker="s", color="#ff7043", mec="#bf360c", ls="none", ms=4,
+                              label="Building (FEMA)"))
+    elif any(b.get("impacted") for b in layers.buildings or []):
+        handles.append(Line2D([], [], marker="s", color="#d50000", mec="white", ls="none", ms=4,
+                              label="Impacted structure"))
     if layers.parcels:
         handles.append(Patch(fc="none", ec="#c0a000", label="Tax parcel"))
     rx = W * 0.70

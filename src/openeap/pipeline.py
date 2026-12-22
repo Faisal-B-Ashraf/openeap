@@ -846,24 +846,27 @@ def stage_hydraulics(run: Run) -> GateReport:
     p, d = run.project, run.project.dam
     rep = GateReport("hydraulics")
     rec, lim = run.record, run.limits
-    rdir = p.path(p.ras_results_dir) if p.ras_results_dir else None
-    if not rdir or not rdir.exists():
-        rep.add("hydraulics.results", "hydraulics", Status.FAIL,
-                "No HEC-RAS results imported. Run the breach models with the generated inputs, export results "
-                "in the OpenEAP CSV format (see docs/ras_results_format.md), and set ras_results_dir.")
-        run.reports["hydraulics"] = rep
-        return rep
     from .eap.scenarios import rule_for, scenario
 
-    R = load_results(rdir)
-    run.cache["ras"] = R
-    meta = R.meta
+    # which limits the regulator requires: shown before any results, so the engineer knows which plans to run
     rule = rule_for(p)
     need = required_scenarios(p)
     rep.add("hydraulics.map_rule", "hydraulics", Status.SIGNOFF if rule.overridden else Status.INFO,
             ("The project lists its own limits to map: " if rule.overridden else "Limits the EAP must map, from ")
             + rule.describe() + f" Rule picked by {rule.picked_by}.", rule.source,
             value=",".join(rule.required))
+    rdir = p.path(p.ras_results_dir) if p.ras_results_dir else None
+    if not rdir or not rdir.exists():
+        plans = ", ".join(scenario(x)["label"] for x in rule.required)
+        rep.add("hydraulics.results", "hydraulics", Status.FAIL,
+                f"No HEC-RAS results imported. Run the plans in hec/ras_plans.md ({plans} required), export results "
+                "in the OpenEAP format (see docs/ras_results_format.md), and set ras_results_dir.")
+        run.reports["hydraulics"] = rep
+        return rep
+
+    R = load_results(rdir)
+    run.cache["ras"] = R
+    meta = R.meta
     rec.put("ras.software", meta.get("software", "unknown"), reference="engineer-supplied results")
     if meta.get("synthetic"):
         rep.add("hydraulics.synthetic", "hydraulics", Status.WARN,

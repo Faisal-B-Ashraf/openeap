@@ -63,6 +63,19 @@ def test_a_new_york_class_c_dam_needs_the_dam_intact_limit_too(example):
     assert ids["hydraulics.sdf_no_breach.inundation_map"].status == Status.FAIL
 
 
+def test_the_required_plans_show_before_any_results(example):
+    y = yaml.safe_load((example / "project.yaml").read_text())
+    y["dam"]["state"] = "New York"
+    y.pop("ras_results_dir", None)
+    (example / "project.yaml").write_text(yaml.safe_dump(y))
+    r = Run(Project.load(example / "project.yaml"), example / "out", offline=True)
+    for f in (stage_intake, stage_hydrology, stage_breach):
+        f(r)
+    ids = {c.id: c for c in stage_hydraulics(r).checks}
+    assert "TOGS 3.1.3" in ids["hydraulics.map_rule"].message and "Class C" in ids["hydraulics.map_rule"].message
+    assert ids["hydraulics.results"].status == Status.FAIL and "SDF, dam intact" in ids["hydraulics.results"].message
+
+
 def test_maryland_maps_the_two_breach_limits(example):
     r = _example_with_results(example)  # the worked example is in Maryland
     rep = stage_hydraulics(r)
