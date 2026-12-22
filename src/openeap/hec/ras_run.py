@@ -1,0 +1,148 @@
+"""Run HEC-RAS without its window: build the terrain, compute a plan, and say plainly what went wrong if it stops.
+
+Windows only. Two of HEC-RAS's own programs do the work: RasProcess.exe turns the ground elevations (GeoTIFF) into a
+RAS Mapper terrain, and Ras.exe -c computes a plan, building the 2D mesh on the way.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+from .hms_model import HecError
+from .programs import Program
+
+TERRAIN_TIMEOUT_S = 1800
+QUIET = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+
+
+def _env(root: Path) -> dict:
+    """HEC-RAS brings its own GDAL; one from another program (QGIS, ArcGIS, Python) would break it."""
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() not in ("GDAL_DATA", "GDAL_DRIVER_PATH", "GDAL_SKIP", "PROJ_DATA", "PROJ_LIB", "PROJ_NETWORK")}
+    gdal = root / "GDAL"
+    own = [str(root)] + [str(p) for p in (gdal / "bin64", gdal) if p.is_dir()]
+    data = gdal / "common" / "data"
+    if data.is_dir():
+        env.update(GDAL_DATA=str(data), PROJ_DATA=str(data), PROJ_LIB=str(data))
+    rest = [p for p in env.get("PATH", "").split(os.pathsep) if p and "gdal" not in p.lower() and "qgis" not in p.lower()]
+    env["PATH"] = os.pathsep.join(own + rest)
+    return env
+
+
+def make_terrain(prog: Program, tif: Path, prj: Path, out: Path, say: Callable[[str], None] = lambda s: None) -> Path:
+    """The RAS Mapper terrain (Terrain.hdf) from ground elevations in feet."""
+    exe = prog.folder / "RasProcess.exe"
+    if not exe.exists():
+        raise HecError(f"RasProcess.exe is missing from {prog.folder}. Install HEC-RAS again from {prog.url}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    for old in out.parent.glob(out.stem + ".*"):
+        old.unlink()
+    say("Building the HEC-RAS terrain from the ground elevations")
+    cmd = [str(exe), "CreateTerrain", "units=Feet", "stitch=true", f"prj={prj.resolve()}", f"out={out.resolve()}", str(tif.resolve())]
+    try:
+        r = subprocess.run(cmd, cwd=str(prog.folder), env=_env(prog.folder), capture_output=True, text=True, errors="replace",
+                           timeout=TERRAIN_TIMEOUT_S, **QUIET)
+    except subprocess.TimeoutExpired:
+        raise HecError(f"HEC-RAS did not finish the terrain in {TERRAIN_TIMEOUT_S // 60} minutes.") from None
+    (out.parent / "terrain_console.txt").write_text(f"{' '.join(cmd)}\n{r.stdout}\n{r.stderr}", encoding="utf-8")
+    if not out.exists() or out.stat().st_size < 5000:
+        raise HecError(f"HEC-RAS could not build the terrain: {_last(r.stdout + chr(10) + r.stderr)}")
+    return out
+
+
+def _last(text: str) -> str:
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    return " ".join(lines[-3:])[:400] or "it gave no reason"
+
+
+def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callable[[str], None] = lambda s: None) -> Path:
+    """Compute one plan. Returns its result file (.p##.hdf); raises HecError with HEC-RAS's own words when it fails."""
+    if sys.platform != "win32":
+        raise HecError(prog.message())
+    plan = prj.with_suffix(f".p{number:02d}")
+    hdf = plan.with_name(plan.name + ".hdf")
+    msgs = plan.with_name(plan.name + ".computeMsgs.txt")
+    for old in (hdf, msgs, prj.with_suffix(f".bco{number:02d}"), plan.with_name(plan.name + ".tmp.hdf")):
+        if old.exists():
+            old.unlink()
+    t0 = time.time()
+    p = subprocess.Popen([str(prog.folder / "Ras.exe"), "-c", str(prj.resolve()), str(plan.resolve())], cwd=str(prj.parent), env=_env(prog.folder))
+    told = t0
+    while p.poll() is None:
+        time.sleep(1.0)
+        now = time.time()
+        if now - t0 > timeout_s:
+            _stop(p)
+            raise HecError(f"HEC-RAS did not finish the plan in {timeout_s / 60:.0f} minutes and was stopped. Larger cells or a longer "
+                           f"computation interval make it faster. {messages(prj, number)}")
+        if now - told > 60:
+            told = now
+            say(f"HEC-RAS is still computing, {(now - t0) / 60:.0f} minutes so far")
+    why = verdict(hdf)
+    if why:
+        raise HecError(f"HEC-RAS did not finish the plan: {why} {messages(prj, number)}")
+    return hdf
+
+
+def _stop(p: subprocess.Popen) -> None:
+    """Stop the HEC-RAS that was started here, with the solver under it, and no other."""
+    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, **QUIET)
+
+
+def verdict(hdf: Path) -> str:
+    """'' when the plan finished, else what the result file says."""
+    if not hdf.exists():
+        return "it wrote no results."
+    import h5py
+
+    try:
+        with h5py.File(hdf, "r") as f:
+            s = f.get("Results/Unsteady/Summary")
+            if s is None:
+                return "the result file holds no unsteady results."
+            sol = s.attrs.get("Solution", b"")
+            sol = sol.decode() if isinstance(sol, bytes) else str(sol)
+            return "" if "success" in sol.lower() else f"{sol or 'the solution did not finish'}."
+    except OSError as e:
+        return f"the result file cannot be read ({e})."
+
+
+def messages(prj: Path, number: int) -> str:
+    """The error lines of the run, from HEC-RAS's message files."""
+    text = ""
+    for f in (prj.with_suffix(f".p{number:02d}.computeMsgs.txt"), prj.with_suffix(f".bco{number:02d}"), prj.with_suffix(f".p{number:02d}.comp_msgs.txt")):
+        if f.exists():
+            text += f.read_text(errors="replace") + "\n"
+    if not text:
+        text = _hdf_messages(prj.with_suffix(f".p{number:02d}.hdf"))
+    bad = [ln.strip() for ln in text.splitlines() if re.search(r"error|unstable|abort|fail|not found|invalid", ln, re.I)]
+    return "It says: " + " | ".join(dict.fromkeys(bad))[:600] if bad else (f"Last lines: {_last(text)}" if text.strip() else "")
+
+
+def _hdf_messages(hdf: Path) -> str:
+    if not hdf.exists():
+        return ""
+    import h5py
+
+    try:
+        with h5py.File(hdf, "r") as f:
+            d = f.get("Results/Summary/Compute Messages (text)")
+            if d is None:
+                return ""
+            v = d[()]
+            v = v[0] if getattr(v, "shape", ()) else v
+            return v.decode(errors="replace") if isinstance(v, bytes) else str(v)
+    except OSError:
+        return ""
+
+
+def version_text(prog: Optional[Program]) -> str:
+    """The version as the text files carry it: 6.2 -> 6.20, 6.6 -> 6.60, 7.0.2 -> 7.02."""
+    v = re.findall(r"\d+", (prog.version if prog else "") or "6.2")
+    return f"{v[0]}.{(''.join(v[1:]) + '0')[:2]}"

@@ -88,6 +88,9 @@ class Http:
         self.seen.append(r.url)
         return r.text
 
+    def get_bytes(self, url: str, params: Optional[dict] = None) -> bytes:
+        return self._send("GET", url, params=params).content
+
     def post_body(self, url: str, payload: dict) -> Any:
         """POST a JSON body (NRCS Soil Data Access) and return the JSON answer."""
         r = self._send("POST", url, json=payload)

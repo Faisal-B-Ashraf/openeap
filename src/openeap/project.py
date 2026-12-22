@@ -48,6 +48,7 @@ class Dam(BaseModel):
     height_ft: float = Field(gt=0, description="Dam height, streambed to crest")
     crest_length_ft: float = Field(gt=0)
     crest_width_ft: Optional[float] = None
+    crest_coefficient: float = Field(2.6, gt=0, description="weir coefficient for flow over the top of the dam")
     streambed_elev_ft: float = 0.0
     crest_elev_ft: Optional[float] = None
     normal_pool_elev_ft: Optional[float] = None
@@ -78,6 +79,15 @@ class Hydrology(BaseModel):
     pmp_24hr_in: Optional[float] = Field(None, description="24-hr PMP depth for the drainage area (HMR-51/52 or state study)")
     pmp_source: Optional[str] = None
     starting_pool: Literal["normal", "spillway_crest"] = "normal"
+    storm_duration_hr: float = Field(24.0, gt=0, description="frequency storm duration (a PMP-based storm is 24 hr)")
+    storm_depth_in: Optional[float] = Field(None, gt=0, description="frequency storm depth in place of the Atlas 14 depth")
+    storm_peak_pct: float = Field(50.0, ge=10, le=90, description="where in the storm the heaviest rain falls (balanced storm)")
+    areal_reduction: float = Field(1.0, gt=0, le=1, description="factor on the storm depth for the size of the watershed")
+    flow_ratio: Optional[float] = Field(None, gt=0, description="factor on the flood hydrograph in place of the rule's (0.5 = half PMF)")
+    initial_abstraction_ratio: float = Field(0.2, ge=0, le=0.5, description="initial abstraction / potential retention")
+    impervious_pct: float = Field(0.0, ge=0, le=100, description="paved area not already counted in the curve number")
+    peak_rate_factor: int = Field(484, ge=100, le=600, description="SCS unit hydrograph peak rate factor")
+    baseflow_cfs: float = Field(0.0, ge=0)
 
 
 class BreachConfig(BaseModel):
@@ -153,6 +163,14 @@ class CascadeDam(BaseModel):
     breach_time_hr: Optional[float] = Field(None, gt=0, description="breach formation time, in place of the estimate")
 
 
+class Models(BaseModel):
+    """What the engineer changed on the HEC-HMS and HEC-RAS variable lists (openeap/hec/settings.py). A variable that is not
+    here keeps OpenEAP's suggestion, which follows the project as it changes."""
+    hms: dict[str, Any] = Field(default_factory=dict, description="HEC-HMS variables, by name (loss_method: green_ampt)")
+    ras: dict[str, Any] = Field(default_factory=dict, description="HEC-RAS variables, by name (cell_ft: 50)")
+    before: dict[str, Any] = Field(default_factory=dict, description="OpenEAP's value of a project input changed on the lists")
+
+
 class Mapping(BaseModel):
     """Inundation map sheets (eap/sheets.py) and the limits they show (config/map_scenarios.yaml)."""
     rule: str = Field("auto", description="map scenario rule: auto (by state), nysdec, mde, ferc or federal")
@@ -179,6 +197,7 @@ class Project(BaseModel):
     cascade_dams: dict[str, CascadeDam] = Field(default_factory=dict, description="NID ID -> does it fail too")
     contacts: list[Contact] = Field(default_factory=list)
     ras_results_dir: Optional[str] = None
+    models: Models = Field(default_factory=Models)
     mapping: Mapping = Field(default_factory=Mapping)
     research_dir: str = "research"
     datum_offset_ft: Optional[float] = Field(None, description="NAVD88 elevation = project elevation + offset")

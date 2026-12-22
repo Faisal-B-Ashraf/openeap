@@ -1,0 +1,381 @@
+"""Every variable OpenEAP puts in the HEC-HMS and HEC-RAS models, with a suggested value and the reason for it.
+
+The engineer sees the whole list before a model runs and can change any line. Two kinds of variable:
+
+  project inputs   already in project.yaml (curve number, lag, breach method). A change here changes the project.
+  model variables  only the HEC programs need them (cell size, computation interval). A change is kept under
+                   `models.hms` or `models.ras`; without one OpenEAP's suggestion applies and follows the project.
+
+The web page, the terminal (`openeap models`) and the model writers (hms_model.py, ras_model.py) all read this list.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any, Iterable, Optional
+
+HMS_STEPS = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60]
+
+
+@dataclass
+class Var:
+    key: str  # name in models.hms / models.ras, or the project path for a project input
+    program: str  # "hms" | "ras"
+    group: str
+    label: str
+    suggested: Any
+    why: str
+    units: str = ""
+    kind: str = "number"  # number | choice | yesno | text | note (shown, changed elsewhere)
+    choices: dict = field(default_factory=dict)  # value -> what it means
+    low: Optional[float] = None
+    high: Optional[float] = None
+    is_input: bool = False  # a project input: `key` is its path in project.yaml
+    advanced: bool = False
+    value: Any = None
+    changed: bool = False
+    source: str = ""
+
+    @property
+    def shown(self) -> str:
+        return show(self, self.value)
+
+    @property
+    def shown_suggestion(self) -> str:
+        return show(self, self.suggested)
+
+
+def show(v: Var, x: Any) -> str:
+    if v.kind == "choice":
+        return str(v.choices.get(x, x))
+    if v.kind == "yesno":
+        return "yes" if x else "no"
+    if isinstance(x, bool) or x is None:
+        return "" if x is None else str(x)
+    if isinstance(x, (int, float)):
+        return f"{x:,.0f}" if abs(x) >= 1000 and float(x).is_integer() else f"{x:g}" if abs(x) < 1e5 else f"{x:,.1f}"
+    return str(x)
+
+
+def coerce(v: Var, raw: Any) -> Any:
+    """The typed value, or ValueError with what is wrong."""
+    if v.kind == "note":
+        raise ValueError(f"{v.label} is changed under Guided setup")
+    if v.kind == "choice":
+        t = str(raw).strip().lower()
+        for k, text in v.choices.items():
+            if t in (str(k).lower(), str(text).lower()):
+                return k
+        raise ValueError(f"{v.label}: choose one of " + "; ".join(str(x) for x in v.choices.values()))
+    if v.kind == "yesno":
+        t = str(raw).strip().lower()
+        if t in ("yes", "y", "true", "1", "on"):
+            return True
+        if t in ("no", "n", "false", "0", "off"):
+            return False
+        raise ValueError(f"{v.label}: answer yes or no")
+    if v.kind == "text":
+        t = str(raw).strip()
+        if not t:
+            raise ValueError(f"{v.label}: enter a value")
+        return t
+    try:
+        x = float(str(raw).replace(",", "").strip())
+    except ValueError:
+        raise ValueError(f"{v.label}: '{raw}' is not a number") from None
+    if x != x or (v.low is not None and x < v.low) or (v.high is not None and x > v.high):
+        lo, hi = v.low, v.high
+        lim = f"between {lo:g} and {hi:g}" if lo is not None and hi is not None else f"at least {lo:g}" if lo is not None else f"at most {hi:g}"
+        raise ValueError(f"{v.label}: {x:g} is out of range, it must be {lim}{' ' + v.units if v.units else ''}")
+    return int(x) if x.is_integer() and isinstance(v.suggested, int) and not isinstance(v.suggested, bool) else x
+
+
+# ------------------------------------------------------------------ reading and changing project.yaml data
+
+
+def _walk(data: Any, path: str) -> Any:
+    for part in path.split("."):
+        if isinstance(data, list):
+            data = data[int(part)] if int(part) < len(data) else None
+        else:
+            data = (data or {}).get(part)
+        if data is None:
+            return None
+    return data
+
+
+def _put(data: dict, path: str, value: Any) -> None:
+    parts = path.split(".")
+    for part in parts[:-1]:
+        if isinstance(data, list):
+            data = data[int(part)]
+        else:
+            if not isinstance(data.get(part), (dict, list)):
+                data[part] = {}
+            data = data[part]
+    if value is None and isinstance(data, dict):
+        data.pop(parts[-1], None)
+    elif isinstance(data, list):
+        data[int(parts[-1])] = value
+    else:
+        data[parts[-1]] = value
+
+
+def _models(data: dict) -> dict:
+    if not isinstance(data.get("models"), dict):
+        data["models"] = {}
+    return data["models"]
+
+
+def change(data: dict, v: Var, raw: Any) -> Any:
+    """Set one variable in the project.yaml data (in place). Setting it back to the suggestion removes the change."""
+    x = coerce(v, raw)
+    if same(x, v.suggested):
+        reset(data, v)
+        return x
+    m = _models(data)
+    if v.is_input:
+        src = data.setdefault("input_sources", {})
+        before = m.setdefault("before", {})
+        before.setdefault(v.key, {"value": _walk(data, v.key), "source": src.get(v.key)})
+        _put(data, v.key, x)
+        src[v.key] = f"user: changed on the {'HEC-HMS' if v.program == 'hms' else 'HEC-RAS'} variable list ({date.today().isoformat()})"
+    else:
+        if not isinstance(m.get(v.program), dict):
+            m[v.program] = {}
+        m[v.program][v.key] = x
+    return x
+
+
+def reset(data: dict, v: Var) -> None:
+    """Back to OpenEAP's suggestion."""
+    m = _models(data)
+    if v.is_input:
+        old = (m.get("before") or {}).pop(v.key, None)
+        if old is not None:
+            _put(data, v.key, old.get("value"))
+            if old.get("source"):
+                data.setdefault("input_sources", {})[v.key] = old["source"]
+            else:
+                (data.get("input_sources") or {}).pop(v.key, None)
+    else:
+        (m.get(v.program) or {}).pop(v.key, None)
+    for k in ("hms", "ras", "before"):
+        if k in m and not m[k]:
+            del m[k]
+    if not m:
+        del data["models"]
+
+
+def same(a: Any, b: Any) -> bool:
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
+        return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
+    return a == b
+
+
+# ------------------------------------------------------------------ building the list
+
+
+class Sheet:
+    """The variable list of one model, in order, with the values in use."""
+
+    def __init__(self, run, program: str):
+        self.run, self.program = run, program
+        self.vars: list[Var] = []
+        self._own = getattr(run.project.models, program)
+        self._before = run.project.models.before
+        self._data = run.project.model_dump(mode="json")
+        self.group = ""
+
+    def add(self, key: str, label: str, suggested: Any, why: str, **kw) -> Any:
+        """A model variable; returns the value in use."""
+        v = Var(key, self.program, self.group, label, suggested, why, **kw)
+        v.value = suggested
+        if key in self._own and v.kind != "note":
+            try:
+                v.value = coerce(v, self._own[key])
+            except ValueError:
+                v.value = suggested  # an old or hand-typed value that no longer fits
+            v.changed = not same(v.value, suggested)
+        self.vars.append(v)
+        return v.value
+
+    def input(self, path: str, label: str, why: str, computed: Any = None, **kw) -> Any:
+        """A project input. computed: what OpenEAP uses while project.yaml has no value."""
+        now = _walk(self._data, path)
+        old = self._before.get(path)
+        first = old.get("value") if isinstance(old, dict) else now
+        v = Var(path, self.program, self.group, label, computed if first is None else first, why, is_input=True, **kw)
+        v.value = computed if now is None else now
+        v.changed = old is not None and not same(v.value, v.suggested)
+        v.source = self.run.project.input_sources.get(path, "")
+        self.vars.append(v)
+        return v.value
+
+    def get(self, key: str) -> Any:
+        return self.var(key).value
+
+    def var(self, key: str) -> Var:
+        for v in self.vars:
+            if v.key == key:
+                return v
+        raise KeyError(key)
+
+    @property
+    def groups(self) -> list[str]:
+        return list(dict.fromkeys(v.group for v in self.vars))
+
+    @property
+    def changed(self) -> list[Var]:
+        return [v for v in self.vars if v.changed]
+
+    def values(self) -> dict[str, Any]:
+        return {v.key: v.value for v in self.vars}
+
+
+STORMS = {"atlas14_balanced": "Atlas 14 balanced storm", "scs_type_ii": "SCS Type II", "scs_type_iii": "SCS Type III"}
+LOSS = {"scs": "SCS curve number", "initial_constant": "Initial and constant", "green_ampt": "Green and Ampt"}
+TRANSFORM = {"scs": "SCS unit hydrograph", "clark": "Clark unit hydrograph", "snyder": "Snyder unit hydrograph"}
+PRF = {484: "484, standard", 284: "284, Delmarva", **{k: str(k) for k in range(100, 650, 50)}}
+# Infiltration by hydrologic soil group, in/hr: midpoints of the ranges in the HEC-HMS Technical Reference Manual
+CONSTANT_RATE = {"A": 0.375, "B": 0.225, "C": 0.10, "D": 0.025}
+
+
+def _soils(run) -> dict[str, float]:
+    ev = run.evidence()
+    facts = ev.get("watershed.soil_group_pct") if ev is not None else []
+    return dict(facts[-1].value) if facts and isinstance(facts[-1].value, dict) else {}
+
+
+def hms(run) -> Sheet:
+    """The HEC-HMS list. Needs the hydrology stage to have run (lag, storm, side streams)."""
+    from ..hydrology import load_profiles, sdf_requirement
+
+    p = run.project
+    d, h, rec = p.dam, p.hydrology, run.record
+    req = sdf_requirement(d.hazard_class, h.hazard_profile, d)
+    s = Sheet(run, "hms")
+
+    s.group = "Design flood and storm"
+    profs = {"fema_p94": "FEMA P-94, federal default", "new_york_existing": "New York, existing dams", "new_york": "New York, new dams"}
+    profs = {k: profs.get(k, k) for k in load_profiles() if k != "state_template" or h.hazard_profile == k}
+    s.input("hydrology.hazard_profile", "Design flood rule", f"Sets the design flood from the hazard class: {req.label} for this dam. "
+            f"{req.reference}", kind="choice", choices=profs)
+    method = s.input("hydrology.storm_method", "Storm type", "Atlas 14 gives today's rainfall at the dam for every duration, and the "
+                     "balanced storm holds all of them at once (the HEC-HMS Frequency Storm idea). SCS Type II and III are older 24-hour "
+                     "shapes; some states still ask for them." + (" With a PMP depth this sets the shape only." if req.kind != "ari" else ""),
+                     kind="choice", choices=STORMS)
+    if req.kind == "ari":
+        ddf = run.ddf()
+        dur = h.storm_duration_hr if method == "atlas14_balanced" else 24.0
+        if method == "atlas14_balanced":
+            s.input("hydrology.storm_duration_hr", "Storm duration", "24 hours is the usual design duration. Go longer than the time "
+                    "the watershed takes to respond (its lag).", units="hr", kind="choice", choices={6.0: "6", 12.0: "12", 24.0: "24", 48.0: "48", 72.0: "72"})
+        s.input("hydrology.storm_depth_in", f"Storm depth ({req.value:g}-year)", "NOAA Atlas 14 at the dam.", units="in", low=0.1, high=60,
+                computed=round(ddf.depth(int(req.value), dur), 2) if ddf is not None else None)
+    else:
+        s.input("hydrology.pmp_24hr_in", "PMP depth, 24 hours", f"{rec.get('pmp.p24_in') and _pmp_source(run) or 'HMR-51 at the dam'}.",
+                units="in", low=1, high=60, computed=rec.get("pmp.p24_in"))
+    if method == "atlas14_balanced":
+        s.input("hydrology.storm_peak_pct", "Heaviest rain at", "The middle of the storm, the HEC-HMS default. Later gives a higher "
+                "peak on wet ground.", units="% of the storm", low=10, high=90)
+    s.input("hydrology.areal_reduction", "Areal reduction factor", "1 keeps the full point depth over the whole watershed, the safe "
+            "side." + (" The PMP is already read for this watershed's size." if req.kind != "ari" else
+                       " Rain averaged over more than about 10 sq mi is a little less (TP-40)."), low=0.3, high=1.0)
+    s.input("hydrology.flow_ratio", "Ratio applied to the flood", f"From the design flood rule ({req.label}). It multiplies the flow, not "
+            "the rain.", low=0.05, high=3.0, computed=req.flow_ratio)
+
+    s.group = "Watershed above the dam"
+    s.input("dam.drainage_area_sqmi", "Drainage area", "Watershed that drains to the dam.", units="sq mi", low=0.001, high=100000)
+    loss = s.add("loss_method", "Loss method", "scs", "Works from land cover and soil maps, so it needs no calibration. OpenEAP checks "
+                 "HEC-HMS against its own SCS calculation.", kind="choice", choices=LOSS)
+    if loss == "scs":
+        cn = s.input("hydrology.curve_number", "Curve number", "Average of the land cover (NLCD) and soils (SSURGO) over the watershed "
+                     "(TR-55 Table 2-2), average moisture.", low=30, high=100)
+        s.input("hydrology.initial_abstraction_ratio", "Initial abstraction", "0.2 of the potential retention S, the NRCS standard "
+                f"(NEH 630 Ch. 10): {h.initial_abstraction_ratio * (1000 / cn - 10):.2f} in here.", units="of S", low=0, high=0.5)
+    elif loss == "initial_constant":
+        soils = _soils(run)
+        tot = sum(soils.get(k, 0) for k in CONSTANT_RATE)
+        rate = round(sum(CONSTANT_RATE[k] * soils.get(k, 0) for k in CONSTANT_RATE) / tot, 3) if tot else 0.05
+        s.add("initial_loss_in", "Initial loss", 0.0, "0 is wet ground at the start of the storm, usual for a design flood.", units="in", low=0, high=10)
+        s.add("constant_rate_inhr", "Constant loss rate", rate, ("Soil groups " + ", ".join(f"{k} {v:.0f}%" for k, v in soils.items()) if tot else
+              "Soils are not known here; 0.05 in/hr is typical of tight soils (group C/D)") + ". Rates by soil group: HEC-HMS Technical "
+              "Reference Manual.", units="in/hr", low=0, high=5)
+    else:
+        s.add("ga_initial_content", "Initial water content", 0.27, "Loam at field capacity (Rawls and others, 1982). Set your soil's "
+              "texture.", low=0, high=0.6)
+        s.add("ga_saturated_content", "Saturated water content", 0.463, "Porosity of loam (Rawls and others, 1983).", low=0.1, high=0.7)
+        s.add("ga_suction_in", "Wetting front suction", 3.5, "Loam (Rawls and others, 1983).", units="in", low=0.1, high=30)
+        s.add("ga_conductivity_inhr", "Hydraulic conductivity", 0.13, "Loam (Rawls and others, 1983).", units="in/hr", low=0.001, high=20)
+    s.input("hydrology.impervious_pct", "Impervious area", "0, because the curve number already counts paved ground." if loss == "scs"
+            else "Paved ground that sheds all its rain. Enter the share for this watershed.", units="%", low=0, high=100)
+    tr = s.add("transform_method", "Transform method", "scs", "One number (the lag) sets the whole shape, and OpenEAP gets it from "
+               "the terrain.", kind="choice", choices=TRANSFORM)
+    lag = rec.get("sdf.lag_hr") or h.lag_hr or 1.0
+    if tr == "scs":
+        s.input("hydrology.lag_hr", "Lag time", "NRCS lag equation (NEH 630 Ch. 15) from the longest flow path, the land slope and "
+                "the curve number.", units="hr", low=0.05, high=200, computed=lag)
+        s.input("hydrology.peak_rate_factor", "Peak rate factor", "484 is the NRCS standard. Flat, swampy land is lower (284 on the "
+                "Delmarva Peninsula), steep land up to 600.", kind="choice", choices=PRF)
+    elif tr == "clark":
+        tc = s.add("clark_tc_hr", "Time of concentration", round(lag / 0.6, 2), "Lag / 0.6 (NEH 630 Ch. 15).", units="hr", low=0.05, high=300)
+        s.add("clark_r_hr", "Storage coefficient", round(tc, 2), "Equal to the time of concentration, R/(Tc + R) = 0.5. Calibrate it where "
+              "a gage allows.", units="hr", low=0.05, high=500)
+    else:
+        s.add("snyder_tp_hr", "Snyder lag", round(lag, 2), "The NRCS lag.", units="hr", low=0.05, high=200)
+        s.add("snyder_cp", "Snyder peaking coefficient", 0.6, "Middle of the usual 0.4 to 0.8.", low=0.1, high=0.99)
+    s.input("hydrology.baseflow_cfs", "Base flow", "0: small beside the design flood.", units="cfs", low=0, high=1e6)
+
+    s.group = "Reservoir"
+    s.input("hydrology.starting_pool", "Pool at the start of the storm", "Normal pool is the usual start for the design flood.",
+            kind="choice", choices={"normal": "Normal pool", "spillway_crest": "Lowest spillway crest"})
+    s.input("dam.normal_pool_elev_ft", "Normal pool elevation", "Where the reservoir usually stands.", units="ft", computed=d.normal_pool_elev_ft)
+    s.input("dam.crest_elev_ft", "Top of dam elevation", "Water above this runs over the dam.", units="ft", computed=round(d.crest, 2))
+    s.input("dam.crest_length_ft", "Top of dam length", "Length that would overtop.", units="ft", low=1)
+    s.input("dam.crest_coefficient", "Top of dam weir coefficient", "2.6: a wide, rough crest passes less than a sharp weir (the "
+            "HEC-RAS manual gives 2.6 to 3.1 for a broad crest).", low=1.5, high=4.0)
+    for i, o in enumerate(d.outlets):
+        s.input(f"dam.outlets.{i}.crest_elev_ft", f"{o.name}: crest elevation", f"Source: {o.source}.", units="ft")
+        s.input(f"dam.outlets.{i}.length_ft", f"{o.name}: length", f"Source: {o.source}.", units="ft", low=0)
+        s.input(f"dam.outlets.{i}.coefficient", f"{o.name}: weir coefficient", "3.0 suits a broad earth or concrete spillway; an ogee "
+                "crest is higher, near 3.9.", low=1.5, high=4.5)
+    n = len(d.stage_storage or [])
+    s.add("storage_curve", "Storage curve", f"{n} points from the storage table" if n else "curve through the NID volumes", run.reservoir().fit_note
+          + ". Upload a better table under Guided setup.", kind="note")
+    s.add("table_step_ft", "Step of the storage and outflow table", 0.5, "Fine enough that straight lines between rows follow the "
+          "curve.", units="ft", low=0.05, high=5, advanced=True)
+
+    rows = [r for r in (rec.get("side_streams") or []) if r.get("peak_cfs")]
+    if rows:
+        s.group = "Side streams below the dam"
+        for r in rows:
+            nm, k = f"{r['name']} (river mile {r['river_mile']:g})", f"side_{r['comid']}"
+            own = p.models.hms
+            s.add(f"{k}_cn", f"{nm}: curve number", r["curve_number"] if f"{k}_cn" not in own else r.get("suggested_cn", r["curve_number"]),
+                  "Land cover and soils over its basin.", low=30, high=100)
+            s.add(f"{k}_lag_hr", f"{nm}: lag time", r["lag_hr"] if f"{k}_lag_hr" not in own else r.get("suggested_lag_hr", r["lag_hr"]),
+                  f"NRCS lag equation. Its basin is {r['drainage_area_sqmi']:g} sq mi.", units="hr", low=0.05, high=200)
+
+    s.group = "Run"
+    s.input("hydrology.timestep_min", "Time step", "A fifth of the lag or less keeps the peak sharp; HEC-HMS warns above about 0.29 of the "
+            f"lag ({lag:g} hr here).", units="min", kind="choice", choices={float(x): str(x) for x in HMS_STEPS})
+    lags = [lag] + [r["lag_hr"] for r in rows]
+    storm = float(h.storm_duration_hr) if req.kind == "ari" and method == "atlas14_balanced" else 24.0
+    dur = 12 * int(-(-max(48.0, storm + 6 * max(lags) + 12) // 12))
+    s.add("duration_hr", "Length of the run", float(dur), "The storm plus time for the flood to drain.", units="hr", low=6, high=1000)
+    s.add("start_date", "Start date", "01 January 2030", "Any date: the storm is a design storm, not a real one. HEC-RAS uses the same clock.",
+          kind="text", advanced=True)
+    return s
+
+
+def _pmp_source(run) -> str:
+    v = run.record.values.get("pmp.p24_in") or {}
+    return str(v.get("method") or "")
+
+
+def sheets(run) -> Iterable[Sheet]:
+    from .ras_settings import ras
+
+    return hms(run), ras(run)

@@ -1,0 +1,52 @@
+"""HEC-HMS and HEC-RAS for real, on a computer that has them. Off unless OPENEAP_LIVE=1 (a RAS run takes a minute)."""
+
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from openeap.hec import ras_files, ras_run
+from openeap.hec.programs import find_hms, find_ras
+
+live = os.environ.get("OPENEAP_LIVE") == "1"
+
+
+@pytest.mark.skipif(not (live and find_ras().usable), reason="needs OPENEAP_LIVE=1 and HEC-RAS")
+def test_ras_computes_a_made_up_valley(tmp_path):
+    import h5py
+    from pyproj import CRS
+
+    import valley
+
+    keep = os.environ.get("OPENEAP_LIVE_DIR")
+    out = Path(keep) / "valley" if keep else tmp_path
+    shutil.rmtree(out, ignore_errors=True)
+    prog = find_ras()
+    prj = ras_files.write(valley.scene(), valley.plans(), out, ras_run.version_text(prog))
+    tif = valley.ground().save(out / "Terrain" / "ground_ft.tif")
+    wkt = out / "Terrain" / "Projection.prj"
+    wkt.write_text(CRS.from_epsg(valley.EPSG).to_wkt("WKT1_ESRI"))
+    ras_run.make_terrain(prog, tif, wkt, out / "Terrain" / "Terrain.hdf", print)
+    for i, pl in enumerate(valley.plans(), 1):
+        hdf = ras_run.compute(prog, prj, i, 900, print)
+        with h5py.File(hdf, "r") as f:
+            ws = f["Results/Unsteady/Output/Output Blocks/Base Output/Summary Output/2D Flow Areas/Valley/Maximum Water Surface"][0]
+            print(pl.sid, "cells", len(ws), "highest water", float(ws.max()))
+            assert len(ws) >= len(valley.scene().cells)
+
+
+@pytest.mark.skipif(not (live and find_hms().usable), reason="needs OPENEAP_LIVE=1 and HEC-HMS")
+def test_hms_agrees_with_openeap(tmp_path):
+    from openeap.hec import hms_model
+    from openeap.pipeline import Run, stage_hydrology
+    from openeap.project import Project
+
+    src = Path(__file__).resolve().parents[1] / "examples" / "lake_needwood"
+    shutil.copytree(src, tmp_path / "nw", ignore=shutil.ignore_patterns("out", "sample_output"))
+    r = Run(Project.load(tmp_path / "nw" / "project.yaml"), tmp_path / "nw" / "out", offline=True)
+    stage_hydrology(r)
+    own = r.cache["sdf_routing"]
+    res = hms_model.run_model(r, print)
+    assert abs(res.inflow.max() / own.peak_inflow - 1) < 0.02
+    assert abs(res.elev.max() - own.peak_elev) < 0.15

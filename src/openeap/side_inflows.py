@@ -60,11 +60,12 @@ def coincident_inflows(streams: list[dict], dam, storm_incr_in, storm_label: str
         L, cn, slope = t.get("hydraulic_length_ft"), t.get("curve_number"), t.get("watershed_slope_pct")
         if t["comid"] in want and L and cn and slope:
             storm, depth, area, how = storm_for(t)
-            lag = scs_lag_hr(float(L), float(cn), float(slope))
+            lag = float(t["lag_hr"]) if t.get("lag_hr") else scs_lag_hr(float(L), float(cn), float(slope))
             uh = scs_unit_hydrograph(float(t["drainage_area_sqmi"]), lag, dt)
             q = runoff_hydrograph(scs_excess(storm, float(cn)), uh) * ratio
             a = float(t["drainage_area_sqmi"])
             row.update(lag_hr=round(lag, 2), storm_in=round(depth, 1), storm_area_sqmi=round(area, 1) if area else None,
+                       storm_factor=round(storm.total_in / float(base.sum()), 6) if base.sum() > 0 else 1.0,
                        storm_basis=how, peak_cfs=round(float(q.max())), time_to_peak_hr=round(float(q.argmax() * dt), 2),
                        peak_cfs_per_sqmi=round(float(q.max()) / a), neh_length_ft=round(S.neh_flow_length_ft(a), -1))
             hydro[f"{t['name']} (RM {t['river_mile']:g})"] = q

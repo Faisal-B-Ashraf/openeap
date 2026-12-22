@@ -1,0 +1,297 @@
+"""Write a HEC-RAS 6 project as text: geometry (.g01), unsteady flows (.u##), plans (.p##), project and map files.
+
+The model is one 2D flow area below the dam, a storage area for the reservoir, and the dam between them as an SA/2D
+connection that can breach. HEC-RAS builds the mesh itself from the cell centers and the perimeter written here. The
+record layouts follow the text files HEC-RAS 6 writes (HEC-RAS User's Manual, unsteady flow and 2D flow area data).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Iterable, Optional, Sequence
+
+import numpy as np
+
+AREA = "Valley"
+POOL = "Reservoir"
+DAM = "Dam"
+OUTLET = "Outlet"
+NAME = "openeap"
+INTERVALS = [(1, "1MIN"), (2, "2MIN"), (3, "3MIN"), (4, "4MIN"), (5, "5MIN"), (6, "6MIN"), (10, "10MIN"), (12, "12MIN"), (15, "15MIN"),
+             (20, "20MIN"), (30, "30MIN"), (60, "1HOUR"), (120, "2HOUR"), (180, "3HOUR"), (240, "4HOUR"), (360, "6HOUR"),
+             (720, "12HOUR"), (1440, "1DAY")]
+
+
+@dataclass
+class Inflow:
+    """Water that enters the 2D area through a line on its edge."""
+    name: str
+    line: np.ndarray
+    slope: float = 0.01  # energy slope HEC-RAS uses to spread the flow along the line
+
+
+@dataclass
+class Scene:
+    """The geometry every plan shares. Feet, on the project's map projection; elevations on the terrain's datum."""
+    title: str
+    perimeter: np.ndarray  # corners in order, first one not repeated
+    cells: np.ndarray  # cell centers
+    cell_ft: float
+    manning: float
+    pool_polygon: np.ndarray
+    elev_volume: list[tuple[float, float]]  # ft, ac-ft
+    dam_line: np.ndarray
+    dam_profile: list[tuple[float, float]]  # station, elevation along the dam line, spillway notches included
+    dam_width_ft: float
+    dam_coef: float
+    outlet_line: np.ndarray
+    outlet_slope: float
+    inflows: list[Inflow] = field(default_factory=list)
+    volume_tol: float = 0.01
+    area_fraction: float = 0.01
+    profile_tol: float = 0.01
+    face_area_tol: float = 0.01
+    conveyance_ratio: float = 0.02
+    laminar_depth: float = 0.2
+
+
+@dataclass
+class Breach:
+    center_sta: float
+    bottom_width_ft: float
+    bottom_elev: float
+    left_slope: float
+    right_slope: float
+    piping: bool
+    formation_hr: float
+    weir_coef: float
+    trigger_elev: float
+    piping_coef: float = 0.5
+    piping_elev: float = 0.0
+    progression: str = "linear"  # linear | sine
+
+
+@dataclass
+class Plan:
+    sid: str  # scenario id
+    title: str
+    start: datetime
+    hours: float
+    pool_start_elev: float
+    pool_inflow: tuple[int, np.ndarray]  # (minutes, cfs)
+    side_inflows: dict[str, tuple[int, np.ndarray]] = field(default_factory=dict)
+    breach: Optional[Breach] = None
+    interval: str = "5SEC"
+    mapping_interval: str = "5MIN"
+    output_interval: str = "1MIN"
+    equation: int = 1  # 0 diffusion wave, 1 SWE-ELM, 2 SWE-EM
+    courant: Optional[tuple[float, float]] = None  # (max, min) for a time step that adjusts itself
+    theta: float = 1.0
+    ws_tol: float = 0.01
+    volume_tol: float = 0.01
+    max_iterations: int = 20
+    eddy_viscosity: Optional[float] = None
+    warmup_hr: float = 0.0
+    cores: int = 0
+
+
+# ------------------------------------------------------------------ fixed-width numbers
+
+
+def fit(x: float, w: int = 8) -> str:
+    """x right-aligned in w characters, with as many decimals as fit."""
+    for d in range(min(w, 6), -1, -1):
+        s = f"{x:.{d}f}"
+        if "." in s:
+            s = s.rstrip("0").rstrip(".")
+        if s in ("-0", ""):
+            s = "0"
+        if len(s) <= w and (d > 0 or len(s) <= w):
+            return s.rjust(w)
+    return f"{x:.{max(w - 6, 0)}e}"[:w].rjust(w)
+
+
+def table(v: Iterable[float], per: int = 10, w: int = 8) -> list[str]:
+    s = [fit(float(x), w) for x in v]
+    return ["".join(s[i:i + per]) for i in range(0, len(s), per)]
+
+
+def pairs(p: Iterable[Sequence[float]], per: int, w: int) -> list[str]:
+    return table([c for a in p for c in a[:2]], 2 * per, w)
+
+
+def _name(s: str, w: int = 16) -> str:
+    return s[:w].ljust(w)
+
+
+def ras_interval(minutes: int) -> str:
+    for m, s in INTERVALS:
+        if m == minutes:
+            return s
+    raise ValueError(f"HEC-RAS has no {minutes}-minute interval")
+
+
+def _location(connection: str = "", area: str = "", bc: str = "") -> str:
+    return (f"Boundary Location={'':16},{'':16},{'':8},{'':8},{_name(connection)},{_name(area)},{'':16},{_name(bc, 32)}")
+
+
+# ------------------------------------------------------------------ files
+
+
+def geometry(sc: Scene, version: str) -> str:
+    P = np.vstack([sc.perimeter, sc.perimeter[:1]])
+    Q = np.vstack([sc.pool_polygon, sc.pool_polygon[:1]])
+    allp = np.vstack([P, Q, sc.dam_line])
+    x0, y0, x1, y1 = allp[:, 0].min(), allp[:, 1].min(), allp[:, 0].max(), allp[:, 1].max()
+    cx, cy = P[:-1].mean(axis=0)
+    qx, qy = Q[:-1].mean(axis=0)
+    now = datetime.now()
+    out = [f"Geom Title={sc.title[:80]}", f"Program Version={version}", f"Viewing Rectangle= {x0:.2f} , {x1:.2f} , {y1:.2f} , {y0:.2f} ", ""]
+    out += [f"Storage Area={_name(AREA)},{cx:.4f},{cy:.4f}", f"Storage Area Surface Line= {len(P)} "]
+    out += [fit(x, 16) + fit(y, 16) + " " * 16 for x, y in P]
+    out += ["Storage Area Type= 0 ", "Storage Area Area=", "Storage Area Min Elev=", "Storage Area Is2D=-1",
+            f"Storage Area Point Generation Data=,,{sc.cell_ft:g},{sc.cell_ft:g}", f"Storage Area 2D Points= {len(sc.cells)} "]
+    out += pairs(sc.cells, 2, 16)
+    out += [f"Storage Area 2D PointsPerimeterTime={now:%d%b%Y %H:%M:%S}", f"Storage Area Mannings={sc.manning:g}",
+            f"2D Cell Volume Filter Tolerance={sc.volume_tol:g}", f"2D Cell Minimum Area Fraction={sc.area_fraction:g}",
+            f"2D Face Profile Filter Tolerance={sc.profile_tol:g}", f"2D Face Area Elevation Profile Filter Tolerance={sc.face_area_tol:g}",
+            f"2D Face Area Elevation Conveyance Ratio={sc.conveyance_ratio:g}", f"2D Face Area Laminar Depth={sc.laminar_depth:g}", ""]
+    out += [f"Storage Area={_name(POOL)},{qx:.4f},{qy:.4f}", f"Storage Area Surface Line= {len(Q)} "]
+    out += [fit(x, 16) + fit(y, 16) + " " * 16 for x, y in Q]
+    out += ["Storage Area Type= 1 ", "Storage Area Area=", "Storage Area Min Elev=", f"Storage Area Vol Elev= {len(sc.elev_volume)} "]
+    out += pairs(sc.elev_volume, 5, 8)
+    out += ["Storage Area Is2D=0", "Storage Area Point Generation Data=,,,", "Storage Area 2D Points= 0 ",
+            "Storage Area 2D PointsPerimeterTime=", "Storage Area Mannings=0.06", ""]
+    m = sc.dam_line[len(sc.dam_line) // 2]
+    out += [f"Connection={_name(DAM)},{m[0]:.4f},{m[1]:.4f}", "Connection Desc=", f"Connection Line={len(sc.dam_line)}"]
+    out += pairs(sc.dam_line, 2, 16)
+    out += [f"Connection Last Edited Time={now:%b/%d/%Y %H:%M:%S}", "Conn Near Repeats=1", f"Connection Up SA={_name(POOL)}",
+            f"Connection Dn SA={_name(AREA)}", "Conn Routing Type= 1 ", "Conn Use RC Family=False", "Conn OverFlow Method 2D=False",
+            f"Conn Weir WD={sc.dam_width_ft:g}", f"Conn Weir Coef={sc.dam_coef:g}", "Conn Weir Is Ogee= 0 ",
+            "Conn Simple Spill Pos Coef=0.05", "Conn Simple Spill Neg Coef=0.05", f"Conn Weir SE= {len(sc.dam_profile)} "]
+    out += pairs(sc.dam_profile, 5, 8)
+    out += ["Conn Outlet Rating Curve= 0 ,False,,", ""]
+    for nm, line in [(OUTLET, sc.outlet_line)] + [(i.name, i.line) for i in sc.inflows]:
+        a, b, c = line[0], line[len(line) // 2] if len(line) > 2 else line.mean(axis=0), line[-1]
+        out += [f"BC Line Name={_name(nm, 32)}", f"BC Line Storage Area={_name(AREA)}", f"BC Line Start Position= {a[0]:.4f} , {a[1]:.4f} ",
+                f"BC Line Middle Position= {b[0]:.4f} , {b[1]:.4f} ", f"BC Line End Position= {c[0]:.4f} , {c[1]:.4f} ",
+                f"BC Line Arc= {len(line)} ", *pairs(line, 2, 16), f"BC Line Text Position= {b[0]:.4f} , {b[1]:.4f} "]
+    out += ["LCMann Time=Dec/30/1899 00:00:00", "LCMann Region Time=Dec/30/1899 00:00:00", "LCMann Table=0",
+            "Chan Stop Cuts=-1 ", "", "", "", "Use User Specified Reach Order=0", "GIS Ratio Cuts To Invert=-1", "GIS Limit At Bridges=0",
+            "Composite Channel Slope=5"]
+    return "\n".join(out) + "\n"
+
+
+def flow(sc: Scene, pl: Plan, version: str) -> str:
+    out = [f"Flow Title={pl.title[:80]}", f"Program Version={version}", "Use Restart= 0 ",
+           f"Initial Storage Elev={_name(POOL)},{pl.pool_start_elev:.2f}"]
+    dss = ["DSS Path=", "Use DSS=False", "Use Fixed Start Time=False", "Fixed Start Date/Time=,", "Is Critical Boundary=False",
+           "Critical Boundary Flow="]
+    dt, q = pl.pool_inflow
+    out += [_location(area=POOL), f"Interval={ras_interval(dt)}", f"Lateral Inflow Hydrograph= {len(q)} ", *table(q), *dss]
+    slope = {i.name: i.slope for i in sc.inflows}
+    for nm, (dt, q) in pl.side_inflows.items():
+        out += [_location(area=AREA, bc=nm), f"Interval={ras_interval(dt)}", f"Flow Hydrograph= {len(q)} ", *table(q),
+                "Stage Hydrograph TW Check=0", f"Flow Hydrograph Slope= {slope[nm]:g} ", *dss]
+    out += [_location(area=AREA, bc=OUTLET), f"Friction Slope={sc.outlet_slope:g},0"]
+    return "\n".join(out) + "\n"
+
+
+def plan(pl: Plan, number: int, version: str) -> str:
+    end = pl.start + timedelta(hours=pl.hours)
+    when = lambda t: f"{t:%d%b%Y},{t:%H%M}".upper()  # noqa: E731
+    short = pl.title[:24].ljust(64)
+    d2 = [f"UNET D2 Theta= {pl.theta:g} ", f"UNET D2 Theta Warmup= {pl.theta:g} ", f"UNET D2 Z Tol= {pl.ws_tol:g} ",
+          f"UNET D2 Volume Tol= {pl.volume_tol:g} ", f"UNET D2 Max Iterations= {pl.max_iterations} ", f"UNET D2 Equation= {pl.equation} ",
+          f"UNET D2 TotalICTime={pl.warmup_hr:g}" if pl.warmup_hr else "UNET D2 TotalICTime=", "UNET D2 RampUpFraction=0.5",
+          "UNET D2 TimeSlices= 1 ", f"UNET D2 Eddy Viscosity={pl.eddy_viscosity:g}" if pl.eddy_viscosity else "UNET D2 Eddy Viscosity=",
+          "UNET D2 BCVolumeCheck=0", "UNET D2 Latitude="]
+    out = [f"Plan Title={pl.title[:80]}", f"Program Version={version}", f"Short Identifier={short}",
+           f"Simulation Date={when(pl.start)},{when(end)}", "Geom File=g01", f"Flow File=u{number:02d}", "Subcritical Flow", "K Sum by GR= 0 ",
+           "Std Step Tol= 0.01 ", "Critical Tol= 0.01 ", "Num of Std Step Trials= 20 ", "Max Error Tol= 0.3 ", "Flow Tol Ratio= 0.001 ",
+           "Split Flow NTrial= 30 ", "Split Flow Tol= 0.02 ", "Split Flow Ratio= 0.02 ", "Log Output Level= 0 ", "Friction Slope Method= 1 ",
+           "Unsteady Friction Slope Method= 2 ", "Unsteady Bridges Friction Slope Method= 1 ", "Parabolic Critical Depth",
+           "Global Vel Dist= 0 , 0 , 0 ", "Global Log Level= 0 ", "CheckData=True", "Encroach Param=-1 ,0,0, 0 ",
+           f"Computation Interval={pl.interval}"]
+    if pl.courant:
+        out += ["Computation Time Step Use Courant=-1", "Computation Time Step Use Time Series=0",
+                f"Computation Time Step Max Courant={pl.courant[0]:g}", f"Computation Time Step Min Courant={pl.courant[1]:g}",
+                "Computation Time Step Count To Double=5", "Computation Time Step Max Doubling=3", "Computation Time Step Max Halving=4",
+                "Computation Time Step Residence Courant=0"]
+    out += [f"Output Interval={pl.output_interval}", f"Instantaneous Interval={pl.mapping_interval}", f"Mapping Interval={pl.mapping_interval}",
+            "Run HTab= 1 ", "Run UNet= 1 ", "Run Sediment= 0 ", "Run PostProcess= 1 ", "Run WQNet= 0 ", "Run RASMapper= 0 ", "UNET Theta= 1 ",
+            "UNET Theta Warmup= 1 ", "UNET ZTol= 0.02 ", "UNET ZSATol= 0.02 ", "UNET QTol=", "UNET MxIter= 20 ", "UNET Max Iter WO Improvement= 0 ",
+            "UNET MaxInSteps= 20 ", "UNET DtIC= 0 ", "UNET DtMin= 0 ", "UNET MaxCRTS= 20 ", "UNET WFStab= 2 ", "UNET SFStab= 1 ",
+            "UNET WFX= 1 ", "UNET SFX= 1 ", "UNET DSS MLevel= 4 ", "UNET Pardiso=0", "UNET DZMax Abort= 100 ", "UNET Use Existing IB Tables=-1 ",
+            "UNET Froude Reduction=False", "UNET Froude Limit= 1 ", "UNET Froude Power= 10 ", "UNET Time Slicing=0,0, 5 ",
+            "UNET Junction Losses=0", "UNET D1 Cores= 0 ", "UNET D2 Coriolis=0", f"UNET D2 Cores= {pl.cores} ", *d2,
+            f"UNET D2 Name={_name(AREA)}", *d2, "UNET D1D2 MaxIter= 0 ", "UNET D1D2 ZTol=0.01", "UNET D1D2 QTol=0.1", "UNET D1D2 MinQTol=1",
+            "DSS File=dss", "Write IC File= 0 ", "Write IC File at Fixed DateTime=0", "IC Time=,,", "Write IC File Reoccurance=",
+            "Write IC File at Sim End=0", "Echo Input=False", "Echo Parameters=False", "Echo Output=False", "Write Detailed= 0 ",
+            "HDF Write Warmup=0", "HDF Write Time Slices=0", "HDF Flush=0", "HDF Face Node Velocities=0", "HDF Compression= 1 ",
+            "HDF Chunk Size= 1 ", "HDF Spatial Parts= 1 ", "HDF Use Max Rows=0", "HDF Fixed Rows= 1 "]
+    if pl.breach:
+        b = pl.breach
+        steps = [(0, 0), (1, 1)] if b.progression == "linear" else [(x, 0.5 * (1 - np.cos(np.pi * x))) for x in np.linspace(0, 1, 21)]
+        unset = "3.402823E+38"  # HEC-RAS's own "not set" value
+        out += [f"Breach Loc={'':16},{'':16},{'':8},True,{_name(DAM)}", "Breach Method= 0 ",
+                f"Breach Geom={b.center_sta:g},{b.bottom_width_ft:g},{b.bottom_elev:g},{b.left_slope:g},{b.right_slope:g},{b.piping},"
+                f"{b.piping_coef:g},{b.piping_elev:g},{b.formation_hr:g},{b.weir_coef:g}",
+                f"Breach Start=True,{b.trigger_elev:g},,,False,,,0", f"Breach Progression= {len(steps)} ", *pairs(steps, 5, 8),
+                "Simplified Physical Breach Downcutting= 2 ", *pairs([(0, 0), (1, 1)], 5, 8), "Simplified Physical Breach Widening= 2 ",
+                *pairs([(0, 0), (1, 1)], 5, 8), f"Starting Notch Depth= {unset} ", f"Initial Piping Diameter= {unset} ",
+                "Mass Wasting Options= 0 ", f"Mass Wasting Width= {unset} ", f"Mass Wasting Duration= {unset} ",
+                f"Mass Wasting Final Bottom Elevation= {unset} ", "Breach Use User Defined Growth Ratio=0", "Breach User Defined Growth Ratio=1"]
+    out += ["Calibration Method= 0 ", "Calibration Iterations= 20 ", "Calibration Max Change=0.05", "Calibration Tolerance=0.2",
+            "Calibration Maximum=1.5", "Calibration Minimum=0.5", "Calibration Optimization Method= 1 ", "Calibration Window=,,,"]
+    return "\n".join(out) + "\n"
+
+
+def project(title: str, plans: int) -> str:
+    out = [f"Proj Title={title[:80]}", "Current Plan=p01", "Default Exp/Contr=0.3,0.1", "English Units", "Geom File=g01"]
+    out += [f"Unsteady File=u{i:02d}" for i in range(1, plans + 1)] + [f"Plan File=p{i:02d}" for i in range(1, plans + 1)]
+    out += ["Y Axis Title=Elevation", "X Axis Title(PF)=Main Channel Distance", "X Axis Title(XS)=Station", "BEGIN DESCRIPTION:",
+            "Written by OpenEAP. Every variable in this model is on the HEC-RAS list in OpenEAP, with the reason for its value.",
+            "END DESCRIPTION:", "DSS Start Date=", "DSS Start Time=", "DSS End Date=", "DSS End Time=", "DSS File=dss", "DSS File=dss",
+            "DSS Export Filename=", "DSS Export Rating Curves= 0 ", "DSS Export Rating Curve Sorted= 0 "]
+    return "\n".join(out) + "\n"
+
+
+def mapper(title: str) -> str:
+    from xml.sax.saxutils import quoteattr
+
+    return f"""<RASMapper>
+  <Version>2.0.0</Version>
+  <RASProjectionFilename Filename=".\\Terrain\\Projection.prj" />
+  <Geometries Checked="True" Expanded="True">
+    <Layer Name={quoteattr(title[:60])} Type="RASGeometry" Checked="True" Filename=".\\{NAME}.g01.hdf">
+      <Layer Type="RASStorageArea" Checked="True" />
+      <Layer Type="RASD2FlowArea" Checked="True" />
+    </Layer>
+  </Geometries>
+  <Terrains Checked="True" Expanded="True">
+    <Layer Name="Terrain" Type="TerrainLayer" Checked="True" Filename=".\\Terrain\\Terrain.hdf">
+      <ResampleMethod>near</ResampleMethod>
+      <Surface On="True" />
+    </Layer>
+  </Terrains>
+</RASMapper>
+"""
+
+
+def write(sc: Scene, plans: list[Plan], out: Path, version: str = "6.20") -> Path:
+    """All text files of the project, with the line ends HEC-RAS expects. Returns the .prj file."""
+    out.mkdir(parents=True, exist_ok=True)
+
+    def put(name: str, text: str) -> None:
+        (out / name).write_bytes(text.replace("\n", "\r\n").encode("ascii", "replace"))
+
+    put(f"{NAME}.g01", geometry(sc, version))
+    for i, pl in enumerate(plans, 1):
+        put(f"{NAME}.u{i:02d}", flow(sc, pl, version))
+        put(f"{NAME}.p{i:02d}", plan(pl, i, version))
+    put(f"{NAME}.prj", project(sc.title, len(plans)))
+    put(f"{NAME}.rasmap", mapper(sc.title))
+    return out / f"{NAME}.prj"

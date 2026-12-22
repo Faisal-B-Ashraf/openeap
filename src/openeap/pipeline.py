@@ -640,6 +640,10 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
         return
     ratio = float(info["flow_ratio"])
     pmf = req.kind == "pmf_fraction"
+    own = run.project.models.hms  # curve numbers and lags the engineer changed on the HEC-HMS list
+    first = {t["comid"]: t for t in streams}
+    streams = [{**t, "curve_number": own.get(f"side_{t['comid']}_cn", t.get("curve_number")),
+                "lag_hr": own.get(f"side_{t['comid']}_lag_hr", t.get("lag_hr"))} for t in streams]
     rows, hydro, skipped = coincident_inflows(streams, d, info["storm_increments_in"], info["storm"], info["rain_in"],
                                               ratio, pmf, dt)
     run.cache["side_streams"] = {"rows": rows, "hydrographs": hydro, "dt_hr": dt}
