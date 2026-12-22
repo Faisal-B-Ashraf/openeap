@@ -60,10 +60,16 @@ its own:
    of river. A town gets more, smaller-area sheets; open farmland gets fewer.
 4. If even 1 in = 2,000 ft (`max_detail_scale`) cannot hold a mile of a very wide flood, the sheet takes the
    scale that holds the most river.
-5. Each sheet overlaps the next by 400 ft. The match line between two sheets is drawn square to the river in
-   the middle of the overlap, the same line on both sheets ("MATCH LINE: SEE SHEET 3"). The **index sheet**
-   shows the whole flood at the most zoomed-in scale that holds it, with every sheet's frame numbered; it
-   marks the downstream places and leaves their names to the detail sheets.
+5. **Neighbouring sheets barely overlap.** Each sheet shows only what the sheets before it do not: the
+   next one starts where the previous page ends, repeating just a half-inch strip along its edge
+   (`overlap_in`), and slides downstream so its spare room goes to new river (unless that would crowd it
+   with more labels). The last sheet takes the rest of the flood rather than leave a sliver for one more.
+   Typical overlap is 4 to 12% of a page.
+6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
+   what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH
+   LINE: SEE SHEET 3"), with its tag beside the flood. A place in the strip is labeled on the sheet that has
+   room. The **index sheet** shows the whole flood at the most zoomed-in scale that holds it, with every
+   sheet's frame numbered; it marks the downstream places and leaves their names to the detail sheets.
 
 The sheet table in the EAP lists each sheet's river miles, scale and the reason for it ("most zoomed-in
 scale that holds a mile of river", "zoomed in for 24 labeled places", "scale set in project.yaml"). Labels

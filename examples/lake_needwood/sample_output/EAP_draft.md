@@ -116,7 +116,7 @@ General responsibilities under this EAP:
 
 The limits this EAP maps are set by Maryland Department of the Environment, Dam Safety Permits Division for a high hazard dam: SDF breach; Sunny-day breach (MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans; Step 2b (p. 4): maps show the areas inundated in the "sunny day" and design storm events, with travel times of the leading edge and peak, peak water surface, incremental rise, peak discharge and duration at selected cross sections).
 
-Each limit is the ground where the maximum depth in the engineer-supplied HEC-RAS results is over 0.1 ft, drawn as its own line on one map set. Arrival is when the water rises 1 ft above the dam-intact run, measured from the start of the breach and rounded to 5 minutes (FEMA P-946, Section 11.3.2.5). Structures inside a breach limit are marked as impacted. The map set is an index sheet and 6 detail sheets on 11 x 17 paper, each at its own scale (1 in = 500 to 600 ft): maps/inundation_maps.pdf, with the limits as shapefiles (maps/gis), the GIS layers, an interactive map and a QGIS project in the same folder.
+Each limit is the ground where the maximum depth in the engineer-supplied HEC-RAS results is over 0.1 ft, drawn as its own line on one map set. Arrival is when the water rises 1 ft above the dam-intact run, measured from the start of the breach and rounded to 5 minutes (FEMA P-946, Section 11.3.2.5). Structures inside a breach limit are marked as impacted. The map set is an index sheet and 4 detail sheets on 11 x 17 paper, each at its own scale (1 in = 500 to 800 ft): maps/inundation_maps.pdf, with the limits as shapefiles (maps/gis), the GIS layers, an interactive map and a QGIS project in the same folder.
 
 ![Index sheet](figures/sheets/maps_index.jpg)
 
@@ -137,14 +137,6 @@ Each limit is the ground where the maximum depth in the engineer-supplied HEC-RA
 ![Sheet 4](figures/sheets/maps_sheet04.jpg)
 
 *Sheet 4*
-
-![Sheet 5](figures/sheets/maps_sheet05.jpg)
-
-*Sheet 5*
-
-![Sheet 6](figures/sheets/maps_sheet06.jpg)
-
-*Sheet 6*
 
 SDF breach: critical locations (times from the start of the breach)
 
@@ -175,12 +167,10 @@ SDF, dam intact: critical locations (times on the same clock as the breach run, 
 
 | Sheet | River miles | Scale (1 in =) | Why this scale |
 |---|---|---|---|
-| 1 | 0 to 0.98 | 500 ft | most zoomed-in scale that holds a mile of river |
-| 2 | 0.9 to 2.24 | 600 ft | most zoomed-in scale that holds a mile of river |
-| 3 | 2.16 to 3.22 | 600 ft | most zoomed-in scale that holds a mile of river |
-| 4 | 3.14 to 4.56 | 600 ft | most zoomed-in scale that holds a mile of river |
-| 5 | 4.48 to 5.68 | 600 ft | most zoomed-in scale that holds a mile of river |
-| 6 | 5.6 to 6.58 | 500 ft | most zoomed-in scale that holds the rest of the flood |
+| 1 | 0 to 1.27 | 500 ft | most zoomed-in scale that holds a mile of river |
+| 2 | 0.98 to 2.67 | 600 ft | most zoomed-in scale that holds a mile of river |
+| 3 | 2.51 to 5.26 | 800 ft | most zoomed-in scale that holds a mile of river |
+| 4 | 5.03 to 6.58 | 600 ft | most zoomed-in scale that holds a mile of river |
 
 ## 8. Appendices
 
@@ -293,7 +283,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-22 | Initial draft (OpenEAP 0.8.3) | OpenEAP demo |
+| 0 | 2026-12-22 | Initial draft (OpenEAP 0.8.4) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 

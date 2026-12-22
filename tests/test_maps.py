@@ -285,3 +285,25 @@ def test_research_pulls_parcels_from_the_state_service(tmp_path, monkeypatch, do
         feats = ev.first("downstream.parcels")["features"]
         assert st["covered"] is True and len(feats) == 1
         assert feats[0]["properties"] == {"ACCTID": "16-001", "ADDRESS": "1 MAIN ST"}
+
+
+@pytest.mark.parametrize("shape", ["straight", "diagonal"])
+def test_neighbouring_sheets_overlap_by_a_thin_strip_and_miss_no_flood(shape):
+    from shapely.geometry import LineString, box
+    from shapely.geometry import shape as as_shape
+    from shapely.ops import unary_union
+
+    if shape == "straight":
+        line, poly = valley()
+    else:  # running southeast with bends, a 2,400 ft wide flood
+        xs, ys = np.linspace(0, 20000, 200), np.linspace(0, 26000, 200) + 1500 * np.sin(np.linspace(0, 6, 200))
+        line = [ll(x, -y) for x, y in zip(xs, ys)]
+        ring = LineString([(x, -y) for x, y in zip(xs, ys)]).buffer(1200).exterior.coords
+        poly = {"type": "Polygon", "coordinates": [[ll(x, y) for x, y in ring]]}
+    det = SH.plan(line, [poly], [], (LON, LAT), SH.Settings())[1:]
+    frames = [box(*s.bbox()) for s in det]
+    for a, b in zip(frames, frames[1:]):
+        shared = a.intersection(b).area / min(a.area, b.area)
+        assert 0 < shared < 0.15, shared  # they touch, for the match line, but barely
+    flood = as_shape(poly)
+    assert flood.difference(unary_union(frames)).area < 1e-4 * flood.area

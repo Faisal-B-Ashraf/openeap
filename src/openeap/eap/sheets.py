@@ -7,8 +7,9 @@ and finds how much river each one can hold: the stretch of river whose flood (th
 screening corridor before there are results) fits the map frame with a margin. It takes the most
 zoomed-in scale that holds at least `min_cover_ft` of river (a mile by default, so a 15-mile reach is not
 a hundred sheets) and has no more than `label_limit` labeled places. Where a stretch is busier than that
-(a town), it zooms in further until the labels fit. Sheets overlap, carry match lines to their
-neighbours, and the engineer can fix any stretch's scale in project.yaml (`mapping.overrides`).
+(a town), it zooms in further until the labels fit. Each sheet then shows only what the sheets before it
+do not, so neighbouring sheets overlap by a thin strip (`overlap_in`, half an inch on paper) that carries
+the match line. The engineer can fix any stretch's scale in project.yaml (`mapping.overrides`).
 
 Every sheet is north up at an exact scale: the frame is W inches wide on paper and W x scale feet on the
 ground, so the printed scale bar and "1 in = X ft" are true on an 11 x 17 print.
@@ -52,7 +53,7 @@ class Settings:
     min_cover_ft: float = 5280.0
     label_limit: int = 18
     max_detail_scale: int = 2000
-    overlap_ft: float = 400.0
+    overlap_in: float = 0.5  # how far, on paper, each sheet runs onto the next: a thin strip for the match line
     margin_frac: float = 0.06
     overrides: list[dict] = field(default_factory=list)  # {from_rm, to_rm, scale}
 
@@ -135,14 +136,22 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
     s_end = float(max(fs.max() if len(fs) else s_dam, s_dam + 1000.0))
     s_end = min(s_end, float(sta[-1]))
 
+    # what the detail sheets must show, each point with its station down the river: the river from just above
+    # the dam to the end of the flood, the flood limits and the dam. A point is pending until a sheet shows it
+    # away from that sheet's edge; the next sheet starts at the first pending point.
+    rs = np.arange(s_dam - 300.0, s_end, 50.0)
+    rs = np.append(rs, s_end)
+    keep = fs >= s_dam - 300.0 if len(fp) else np.zeros(0, bool)
+    P = np.vstack([np.column_stack([np.interp(rs, sta, lxy[:, 0]), np.interp(rs, sta, lxy[:, 1])]),
+                   fp[keep] if len(fp) else np.zeros((0, 2)), fr.xy([dam])])
+    S = np.concatenate([rs, fs[keep] if len(fp) else np.zeros(0), [s_dam]])
+    pending = np.ones(len(P), bool)  # not yet shown clear of a sheet edge
+    shown = np.zeros(len(P), bool)  # on some sheet
+
     def band(a: float, b: float) -> np.ndarray:
-        k = (sta >= a) & (sta <= b)
-        chan = np.vstack([np.column_stack([np.interp([a, b], sta, lxy[:, 0]), np.interp([a, b], sta, lxy[:, 1])]),
-                          lxy[k]])
-        pts = [chan] + ([fp[(fs >= a) & (fs <= b)]] if len(fp) else [])
-        if a <= s_dam + 1.0:
-            pts.append(fr.xy([dam]))
-        return np.vstack(pts)
+        """The pending points up to station b (none is above a, the first pending point)."""
+        k = pending & (S <= b)
+        return P[k] if k.any() else P[np.argmin(np.where(pending, S, np.inf))][None, :]
 
     def fits(pts: np.ndarray, w: float, h: float) -> bool:
         span = pts.max(axis=0) - pts.min(axis=0)
@@ -178,8 +187,8 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         return None
 
     sheets: list[Sheet] = []
-    a = s_dam - 300.0
-    while a < s_end - 1.0:
+    while (~shown).any() and pending.any():
+        a = float(S[pending].min())
         best = None
         forced = override(max(a, s_dam))
         for orient in ("landscape", "portrait"):
@@ -201,14 +210,28 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                         pick, why = (sc, b, n), ("most zoomed-in scale that holds a mile of river"
                                                  if need >= st.min_cover_ft - 1.0 else
                                                  "most zoomed-in scale that holds the rest of the flood")
-                    else:  # busy: zoom in until the labels fit, holding at least 1,000 ft of river
-                        dense = [o for o in opts if o[0] < sc and o[1] - a >= min(1000.0, need) and o[2] <= st.label_limit]
+                    else:  # busy: zoom in until the labels fit, holding at least 1,000 ft of river; a finer
+                        # sheet may end before the label that would crowd it, and the next sheet takes the rest
+                        def cut(o):
+                            if o[2] <= st.label_limit:
+                                return o
+                            lsa = np.sort(ls[ls >= a])
+                            b2 = min(o[1], float(lsa[st.label_limit]) - 50.0)
+                            return (o[0], b2, nlab(a, b2))
+
+                        dense = [c for c in map(cut, opts)
+                                 if c[0] < sc and c[1] - a >= min(1000.0, need) and c[2] <= st.label_limit]
                         pick = max(dense, key=lambda o: o[0]) if dense else (sc, b, n)
                         why = f"zoomed in for {n} labeled places" if dense else f"{n} labeled places (crowded)"
                     break
             if pick is None:  # even the largest scale cannot hold a mile: use the one that holds the most
                 pick = max(opts, key=lambda o: (o[1], -o[0]))
                 why = "widest flood: the most river the largest detail scale holds"
+            elif not forced and pick[1] < s_end - 1.0 and s_end - pick[1] < 0.5 * st.min_cover_ft:
+                # a sliver would be left for one more sheet: take the next scale out if it finishes the flood
+                last = [o for o in opts if o[1] >= s_end - 1.0 and o[2] <= st.label_limit and o[0] <= 2 * pick[0]]
+                if last:
+                    pick, why = min(last, key=lambda o: o[0]), "holds the rest of the flood rather than leave a sliver"
             if forced:
                 why = "scale set in project.yaml"
             # a sheet whose labels fit beats a crowded one; then the finer scale; then the longer reach
@@ -218,16 +241,49 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         _, sc, _, orient, (sc, b, n), why = best
         b = max(b, a + 500.0)
         pts = band(a, b)
-        cx, cy = (pts.max(axis=0) + pts.min(axis=0)) / 2
+        lo_, hi_p = pts.min(axis=0), pts.max(axis=0)
+        cx, cy = (hi_p + lo_) / 2
+        _, _, wi, hi = frame_in(orient)
+        hw, hh = wi * sc / 2, hi * sc / 2
+        # slide the frame downstream: its upstream edge just past the strip it repeats from the sheet before,
+        # so the spare room goes to new river (along each axis the river runs in, not across it). It slides
+        # only as far as it brings in no more labeled places than it already shows, so a busy sheet stays legible.
+        if sheets:
+            d = np.array([np.interp(b, sta, lxy[:, 0]) - np.interp(a, sta, lxy[:, 0]),
+                          np.interp(b, sta, lxy[:, 1]) - np.interp(a, sta, lxy[:, 1])])
+            nd = float(np.hypot(*d)) or 1.0
+            pad = 0.15 * sc
+            tx_, ty_ = cx, cy
+            if abs(d[0]) > 0.3 * nd:
+                tx_ = lo_[0] - pad + hw if d[0] > 0 else hi_p[0] + pad - hw
+            if abs(d[1]) > 0.3 * nd:
+                ty_ = lo_[1] - pad + hh if d[1] > 0 else hi_p[1] + pad - hh
+
+            def shows(x, y):
+                return int(((np.abs(lab[:, 0] - x) <= hw) & (np.abs(lab[:, 1] - y) <= hh)).sum()) if len(lab) else 0
+
+            n0 = shows(cx, cy)
+            for f in (1.0, 0.75, 0.5, 0.25):
+                x, y = cx + f * (tx_ - cx), cy + f * (ty_ - cy)
+                if shows(x, y) <= max(n0, st.label_limit):
+                    cx, cy = x, y
+                    break
+        inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
+        ring = st.overlap_in * sc  # a thin strip along the edge that the next sheet repeats, for the match line
+        clear = (np.abs(P[:, 0] - cx) <= hw - ring) & (np.abs(P[:, 1] - cy) <= hh - ring)
+        done = pending & (S <= b)  # this sheet's own stretch
+        shown |= inside | done
+        pending &= ~(clear | done)
+        on = inside[: len(rs)]  # the river on this sheet, for its river-mile range
+        rm_to = min(max(b, float(rs[on].max()) if on.any() else b), s_end)
         lon, lat = fr.lonlat([[cx, cy]])[0]
         sheets.append(Sheet(len(sheets) + 1, "detail", sc, orient, (float(lon), float(lat)),
-                            round(max(a - s_dam, 0) / 5280.0, 2), round((b - s_dam) / 5280.0, 2), n, why))
-        if b >= s_end - 1.0:
-            break
-        a = max(b - st.overlap_ft, a + 500.0)
+                            round(max(a - s_dam, 0) / 5280.0, 2), round((rm_to - s_dam) / 5280.0, 2), n, why))
+        if len(sheets) > 200:  # a runaway plan is a bug, not a map set
+            raise RuntimeError("map sheet planning did not converge")
 
     # index sheet: the whole reach at the most zoomed-in scale that holds it
-    allp = band(s_dam - 300.0, s_end)
+    allp = P
     idx = None
     for orient in ("landscape", "portrait"):
         _, _, wi, hi = frame_in(orient)
@@ -486,6 +542,9 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                     break
             if spot:
                 break
+        if spot is None and any(_shows(o, fr, x, y) for o in sheets
+                                if o.kind == "detail" and abs(o.number - sheet.number) == 1):
+            continue  # on the edge strip and labeled on the neighbouring sheet: the marker is enough here
         if spot is None:  # no room: number it and list it in the title block
             listed.append(txt.replace("\n", ", "))
             ax.annotate(str(len(listed)), (x, y), xytext=(3, 3), textcoords="offset points", fontsize=7, weight="bold",
@@ -525,27 +584,58 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     return fig
 
 
+def _shows(other: Sheet, fr: Frame, x: float, y: float) -> bool:
+    """True when another sheet shows the point (local x, y) well inside its frame, with room for a label."""
+    ocx, ocy = fr.xy([other.center])[0]
+    ow, oh = other.ground_ft
+    inset = 1.0 * other.scale
+    return abs(x - ocx) <= ow / 2 - inset and abs(y - ocy) <= oh / 2 - inset
+
+
 def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta: np.ndarray, s0: float,
                 placed: list):
-    """The match line between two consecutive sheets: square to the river at the middle of their overlap,
-    across the part of the valley both sheets show. Both sheets draw the same line. Returns the line drawn."""
-    from shapely.geometry import LineString, box
+    """The match line between two consecutive sheets: where one sheet hands over to the next. It runs across
+    the strip where they overlap, between the two points where their edges cross, so it divides what only the
+    first sheet shows from what only the second does. Both sheets draw the same line. Returns the line drawn."""
+    from shapely.geometry import LineString, Point, box
 
     first, second = (sheet, other) if sheet.number < other.number else (other, sheet)
-    s_m = s0 + 5280.0 * (second.rm_from + first.rm_to) / 2.0
-    px, py = np.interp(s_m, sta, lxy[:, 0]), np.interp(s_m, sta, lxy[:, 1])
-    tx = np.interp(s_m + 150, sta, lxy[:, 0]) - np.interp(s_m - 150, sta, lxy[:, 0])
-    ty = np.interp(s_m + 150, sta, lxy[:, 1]) - np.interp(s_m - 150, sta, lxy[:, 1])
-    n = np.hypot(tx, ty) or 1.0
-    nx, ny = -ty / n, tx / n
     gw, gh = sheet.ground_ft
     ow, oh = other.ground_ft
     ocx, ocy = fr.xy([other.center])[0]
-    both = box(-gw / 2, -gh / 2, gw / 2, gh / 2).intersection(box(ocx - ow / 2, ocy - oh / 2, ocx + ow / 2, ocy + oh / 2))
-    big = 4 * max(gw, gh)
-    seg = LineString([(px - nx * big, py - ny * big), (px + nx * big, py + ny * big)]).intersection(both)
-    if seg.is_empty or seg.geom_type != "LineString":
+    mine = box(-gw / 2, -gh / 2, gw / 2, gh / 2)
+    theirs = box(ocx - ow / 2, ocy - oh / 2, ocx + ow / 2, ocy + oh / 2)
+    both = mine.intersection(theirs)
+    if both.is_empty or both.area <= 0:
         return None
+    # where the two outlines cross (a shared stretch of edge counts by its middle)
+    cross = mine.exterior.intersection(theirs.exterior)
+    pts = []
+    for g in getattr(cross, "geoms", [cross]):
+        if g.is_empty:
+            continue
+        q = g if g.geom_type == "Point" else g.interpolate(0.5, normalized=True)
+        if all(q.distance(o) > 1.0 for o in pts):
+            pts.append(q)
+    bx0, by0, bx1, by1 = both.bounds
+    if len(pts) == 2:
+        seg = LineString([pts[0].coords[0], pts[1].coords[0]])
+    else:  # frames stacked edge to edge: across the middle of the strip, square to the way the sheets run
+        dx, dy = ocx, ocy
+        if (second is other) is False:
+            dx, dy = -dx, -dy
+        my = (by0 + by1) / 2
+        mx = (bx0 + bx1) / 2
+        seg = LineString([(bx0, my), (bx1, my)]) if abs(dy) >= abs(dx) else LineString([(mx, by0), (mx, by1)])
+    if seg.length <= 0:
+        return None
+    # where the river crosses the line (the tag goes away from it)
+    lo, hi = sorted((s0 + 5280.0 * second.rm_from, s0 + 5280.0 * first.rm_to))
+    ss = np.linspace(lo - 1000.0, hi + 1000.0, 120)
+    xy = np.column_stack([np.interp(ss, sta, lxy[:, 0]), np.interp(ss, sta, lxy[:, 1])])
+    river = LineString(xy)
+    hit = river.intersection(seg)
+    px, py = (hit.centroid.x, hit.centroid.y) if not hit.is_empty else seg.interpolate(0.5, normalized=True).coords[0]
     (x0, y0), (x1, y1) = seg.coords[0], seg.coords[-1]
     ax.plot([x0, x1], [y0, y1], color="#f50057", lw=2.0, ls=(0, (6, 3)), zorder=9)
     ang = np.degrees(np.arctan2(y1 - y0, x1 - x0))
@@ -559,7 +649,9 @@ def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta:
     # the tag is turned along the line, so keep clear of its turned outline, plus a small margin
     ca, sa = abs(np.cos(np.radians(ang))), abs(np.sin(np.radians(ang)))
     ex, ey = ca * half + sa * hh + 0.05 * u, sa * half + ca * hh + 0.05 * u
-    for t in (0.5, 0.25, 0.75, 0.12, 0.88):
+    # the tag goes beside the flood rather than on it: the spots furthest from where the river crosses first
+    tr = seg.project(Point(px, py), normalized=True)
+    for t in sorted((0.15, 0.3, 0.5, 0.7, 0.85), key=lambda t: -abs(t - tr)):
         lx, ly = x0 + t * (x1 - x0), y0 + t * (y1 - y0)
         rect = (lx - ex, ly - ey, lx + ex, ly + ey)
         inside = rect[0] > -gw / 2 and rect[2] < gw / 2 and rect[1] > -gh / 2 and rect[3] < gh / 2
