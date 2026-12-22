@@ -69,7 +69,8 @@ valley on USGS 3DEP lidar in NAVD88 feet. The side streams enter where each one 
 Results go into the maps (limits, depths), the arrival times and the downstream table. Everything is in `out/hec/`: open
 `out/hec/hms` in HEC-HMS and `out/hec/ras` in HEC-RAS to look at the models or keep working on them.
 
-OpenEAP widens the mesh by itself if the flood reaches its edge (at most twice), and lowers the breach trigger if HEC-RAS's
+The spillway goes where the ground below the dam is low enough to take its flow, clear of the breach where there is room
+(HEC-RAS refuses a dam whose top is lower than the ground it pours onto). OpenEAP widens the mesh by itself if the flood reaches its edge (at most twice), and lowers the breach trigger if HEC-RAS's
 own pool peaks lower than HEC-HMS's. Both are noted in the gate report.
 
 ## What it does not do yet

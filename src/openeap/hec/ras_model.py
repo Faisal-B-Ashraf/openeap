@@ -188,10 +188,11 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
         ras_run.make_terrain(prog, prj.parent / "Terrain" / "ground_ft.tif", prj.parent / "Terrain" / "Projection.prj",
                              prj.parent / "Terrain" / "Terrain.hdf", say)
         done, touched = {}, 0
-        for i, pl in enumerate(plans, 1):
+        # the sunny-day run is the quickest and has a breach, so anything HEC-RAS dislikes about the model shows in the first minutes
+        for k, (i, pl) in enumerate(sorted(enumerate(plans, 1), key=lambda x: x[1].sid != "sunny_day"), 1):
             if pl.sid == "sdf" and "sdf_no_breach" in done:
                 notes += _reach_trigger(pl, done["sdf_no_breach"], b, prj, i, prog)
-            say(f"Running HEC-RAS {prog.version}, {i} of {len(plans)}: {pl.title.lower()} ({pl.hours:g} hours of flood)")
+            say(f"Running HEC-RAS {prog.version}, {k} of {len(plans)}: {pl.title.lower()} ({pl.hours:g} hours of flood)")
             done[pl.sid] = r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
             if pl.breach is not None and r.breach_hr is None:
                 raise HecError(f"The dam did not breach in the {pl.title.lower()} run: the pool reached {r.pool.max() - b.datum:.2f} ft and the breach starts at "

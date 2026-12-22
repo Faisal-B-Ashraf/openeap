@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -158,12 +159,16 @@ class Reach:
         except (OSError, ValueError, KeyError):
             pass
         if classes is None and not getattr(self.run, "offline", False):
-            try:
-                classes = landcover.nlcd_at(Http(), self._sample_points())
-                store.parent.mkdir(parents=True, exist_ok=True)
-                store.write_text(json.dumps({"key": key, "source": landcover.NLCD_NAME, "classes": classes}))
-            except Exception as e:  # noqa: BLE001 (a service that is down must not stop the list)
-                failed = f" ({type(e).__name__})"
+            for wait in (3, 8, None):  # a busy server answers with an error page now and then
+                try:
+                    classes = landcover.nlcd_at(Http(), self._sample_points())
+                    store.parent.mkdir(parents=True, exist_ok=True)
+                    store.write_text(json.dumps({"key": key, "source": landcover.NLCD_NAME, "classes": classes}))
+                    break
+                except Exception as e:  # noqa: BLE001 (a service that is down must not stop the list)
+                    failed = f" ({type(e).__name__})"
+                    if wait:
+                        time.sleep(wait)
         try:
             n, share = manning(classes or [])
         except ValueError:
@@ -239,13 +244,12 @@ class Built:
     epsg: int
     datum: float  # NAVD88 minus project elevations
     breach_sta: float
-    dam_from: float  # stations of the embankment on the dam line; the spillways lie before it
+    dam_from: float  # stations of the ends of the real crest on the dam line, which is longer by the spillways
     dam_to: float
     low_ground: float  # lowest ground at the foot of the dam
     river: np.ndarray  # the river below the dam, x and y
     axis: Axis
     notes: list[str]
-    cell_bed: Optional[np.ndarray] = None
 
 
 def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, extra_margin: float = 0.0) -> Built:
@@ -306,8 +310,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, ex
         behind = Polygon([a, b, b - 2 * wide * ax.down, a - 2 * wide * ax.down])
     foot = ax.at + (toe + 1.0) * ax.down + ro * ax.left
     # the foot of the dam belongs to the area even where the corridor is narrower than the dam
-    pad = Polygon([ax.at + toe * ax.down + (ax.middle + L / 2) * ax.left, ax.at + toe * ax.down + (ax.middle - L / 2) * ax.left,
-                   ax.at + (toe + 3 * cell) * ax.down + (ax.middle - L / 2) * ax.left, ax.at + (toe + 3 * cell) * ax.down + (ax.middle + L / 2) * ax.left])
+    pad = Polygon([ax.at + a * ax.down + (ax.middle + b * L / 2) * ax.left for a, b in ((toe, 1), (toe, -1), (toe + 3 * cell, -1), (toe + 3 * cell, 1))])
     area = valley.union(pad).difference(behind)
     parts = list(getattr(area, "geoms", [area]))
     area = min(parts, key=lambda g: (g.distance(Point(foot)), -g.area))
@@ -320,12 +323,21 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, ex
     mesh = Polygon(P)
     say(f"2D mesh: {len(cells):,} cells of {cell:g} ft over {mesh.area / SQFT_PER_ACRE:,.0f} acres")
 
-    # the dam: spillways first (left end), then the embankment
-    prof, dam_from = _profile(d, float(off))
-    total = prof[-1][0]
-    left_end = ax.at + (ax.middle + L / 2 + dam_from) * ax.left
-    line = np.array([left_end, left_end - total / 2 * ax.left, left_end - total * ax.left])
-    breach_sta = dam_from + (ax.middle + L / 2 - ro)
+    # the dam: its crest and spillways, then the breach where the river leaves
+    half = max([v[f"{k}_bottom_width_ft"] / 2 + v[f"{k}_side_slope"] * d.height_ft for k in ("sdf", "sunny_day") if v.get(f"{k}_bottom_width_ft")] + [0.0])
+    ro = float(np.clip(ro, ax.middle - max(L / 2 - half, 0.0), ax.middle + max(L / 2 - half, 0.0)))
+    dam = _crossing(d, float(off), gr, mesh, cells, ax, ro, toe, cell, float(run.record.get("sdf.peak_pool_elev_ft") or d.crest), half)
+    dam_from = dam.start - (ax.middle + L / 2)
+    breach_sta = dam.start - ro
+    if dam.notch[1] > dam.notch[0]:
+        side = (dam.start - sum(dam.notch) / 2) - ro
+        notes.append(f"The spillway is drawn {abs(side):,.0f} ft {'left' if side > 0 else 'right'} of the breach, looking downstream, where the ground below "
+                     "the dam is low enough to take its flow.")
+        if min(dam.notch[1], breach_sta + half) - max(dam.notch[0], breach_sta - half) > 5:
+            notes.append("The spillway and the breach share part of the dam, because the valley is narrow. As the breach opens it takes over that part.")
+    if abs(dam.capacity - 1.0) > 0.03:
+        notes.append(f"At the highest pool of the design flood the dam in HEC-RAS passes {abs(dam.capacity - 1) * 100:.0f}% "
+                     f"{'less' if dam.capacity < 1 else 'more'} than in HEC-HMS, because of the high ground behind its ends.")
 
     low = _low_ground(gr, mesh, ax, ro, toe, cell)
     ev = _storage(run, float(off))
@@ -334,10 +346,10 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, ex
     if v.get("culverts") == "open":
         n = _open_crossings(rc, gr, river, to)
         notes.append(f"{n} road crossings were opened in the terrain.")
-    sc = Scene(d.name, P, cells, cell, float(v["manning_n"]), _pool(ax, mesh, L), ev, line, prof, float(v["dam_width_ft"]),
+    sc = Scene(d.name, P, cells, cell, float(v["manning_n"]), _pool(ax, mesh, L), ev, dam.line, dam.profile, float(v["dam_width_ft"]),
                float(d.crest_coefficient), out_line, float(v["outlet_slope"]), inflows, float(v["volume_tol"]), float(v["area_fraction"]),
                float(v["profile_tol"]), float(v["face_area_tol"]), float(v["conveyance_ratio"]), float(v["laminar_depth"]))
-    return Built(sc, gr, epsg, float(off), float(breach_sta), dam_from, total, low, river, ax, notes)
+    return Built(sc, gr, epsg, float(off), float(breach_sta), dam_from, dam_from + L, low, river, ax, notes)
 
 
 def _ahead(line, lon: float, lat: float) -> tuple[float, float]:
@@ -369,21 +381,109 @@ def _ground(run, area, epsg: int, v: dict, http, say) -> G.Ground:
     return gr
 
 
-def _profile(d, off: float) -> tuple[list[tuple[float, float]], float]:
-    """Stations and elevations of the dam's top. Each spillway is a notch, longer or shorter than the real one by the ratio of its weir
-    coefficient to the dam's, because HEC-RAS takes one coefficient for the whole dam."""
-    x, prof, crest = 0.0, [], d.crest + off
-    for o in d.outlets:
-        w = o.length_ft * o.coefficient / d.crest_coefficient
-        if w <= 0 or o.crest_elev_ft >= d.crest:
+@dataclass
+class Crossing:
+    """The dam as one line for HEC-RAS: stations run from the left end to the right."""
+    line: np.ndarray
+    profile: list[tuple[float, float]]
+    start: float  # offset of the left end from the river point, + to the left
+    capacity: float  # flow over it at the design pool, as a share of what the spillways and the crest pass in HEC-HMS
+    notch: tuple[float, float]  # stations of the spillways
+
+
+def _foot(gr: G.Ground, mesh: Polygon, cells: np.ndarray, ax: Axis, toe: float, cell: float, u: np.ndarray) -> np.ndarray:
+    """At each offset along the dam, the lowest ground of the mesh cell it pours into (the highest such value within half a cell, because
+    HEC-RAS's faces need not line up with ours). HEC-RAS refuses a dam whose top is lower than that."""
+    from scipy.spatial import cKDTree
+
+    to_dam = lambda q: ((q - ax.at) @ ax.left, (q - ax.at) @ ax.down)  # noqa: E731
+    s = np.arange(0.0, mesh.exterior.length, max(cell / 20, 2.0))
+    e = np.array([[c.x, c.y] for c in shapely.line_interpolate_point(mesh.exterior, s)])
+    eu, ed = to_dam(e)
+    near = (ed < toe + 4 * cell) & (eu > u.min() - 2 * cell) & (eu < u.max() + 2 * cell)
+    if not near.any():
+        raise HecError("The mesh does not reach the foot of the dam. Change the distance from the dam's centerline to the mesh on the HEC-RAS list.")
+    e, eu, ed = e[near], eu[near], ed[near]
+    tree = cKDTree(cells)
+    # the lowest ground of every cell along that edge
+    x0, y0 = e.min(axis=0) - 1.5 * cell
+    x1, y1 = e.max(axis=0) + 1.5 * cell
+    first = lambda a, origin: origin + (np.floor((a - origin) / gr.step) + 0.5) * gr.step  # noqa: E731 (centers of the terrain's own pixels)
+    X, Y = np.meshgrid(np.arange(first(x0, gr.x0), x1, gr.step), np.arange(first(y0, gr.y1), y1, gr.step))
+    q = np.column_stack((X.ravel(), Y.ravel()))
+    du, dd = to_dam(q)
+    q = q[(dd < toe + 6 * cell) & (dd > ed.min() - cell) & (du > u.min() - 3 * cell) & (du < u.max() + 3 * cell)]
+    shapely.prepare(mesh)
+    q = q[shapely.contains_xy(mesh, q[:, 0], q[:, 1])]
+    z = gr.at(q)
+    q, z = q[~np.isnan(z)], z[~np.isnan(z)]
+    if not len(z):
+        raise HecError("The lidar has no ground at the foot of the dam.")
+    low = np.full(len(cells), np.inf)
+    np.minimum.at(low, tree.query(q)[1], z)
+    # the edge in front of each offset: the stretch nearest the dam
+    side = np.abs(eu[None, :] - u[:, None])
+    k = np.argmin(np.where(side <= max(cell / 10, 4.0), ed[None, :], ed[None, :] + 10 * side + 1e4), axis=1)
+    here = low[tree.query(e[k] + 0.01 * ax.down)[1]]
+    here = np.where(np.isinf(here), -np.inf, here)
+    return np.array([here[np.abs(u - a) <= 0.6 * cell].max() for a in u])
+
+
+def _crossing(d, off: float, gr: G.Ground, mesh: Polygon, cells: np.ndarray, ax: Axis, ro: float, toe: float, cell: float, pool: float,
+              breach_half: float) -> Crossing:
+    """Where the spillways sit on the dam's line. Each is a notch, longer or shorter than the real one by the ratio of its weir coefficient to
+    the dam's, because HEC-RAS takes one coefficient for the whole dam. The notches go where the ground below the dam is lower than they
+    are, clear of the breach where there is room, and where the lidar shows a gap in the crest if two places are as good."""
+    crest, L, C = d.crest + off, float(d.crest_length_ft), float(d.crest_coefficient)
+    cuts = [(o.length_ft * o.coefficient / C, o.crest_elev_ft + off) for o in d.outlets if o.length_ft * o.coefficient > 0 and o.crest_elev_ft < d.crest]
+    W = sum(w for w, _ in cuts)
+    T = L + W
+    step = max(5.0, T / 300)
+    u = np.arange(ax.middle - L / 2 - W - step, ax.middle + L / 2 + W + 2 * step, step)
+    need = _foot(gr, mesh, cells, ax, toe, cell, u) + 0.5
+    seen = gr.at(ax.at + u[:, None] * ax.left)
+    h = max(pool + off, min([e for _, e in cuts] + [crest]) + 1.0)
+    weir = lambda z: C * np.clip(h - z, 0.0, None) ** 1.5  # noqa: E731
+    wanted = sum(w * weir(np.array(e)) for w, e in cuts) + L * weir(np.array(crest))
+    x = np.arange(step / 2, T, step)
+    edges = np.cumsum([0.0] + [w for w, _ in cuts])
+
+    def top(at: float) -> np.ndarray:
+        z = np.full(len(x), crest)
+        for (_, e), a, b in zip(cuts, edges[:-1], edges[1:]):
+            z[(x >= at + a) & (x < at + b)] = e
+        return z
+
+    best = None
+    for f in (1.0, 0.75, 0.5, 0.25, 0.0) if W else (0.0,):
+        start = ax.middle + L / 2 + f * W
+        at_u = start - x
+        floor, gap = np.interp(at_u, u, need), np.interp(at_u, u, np.nan_to_num(seen, nan=crest)) < crest - 2.0
+        for at in np.arange(0.0, L + 1e-6, step) if W else (0.0,):
+            z = np.maximum(top(at), floor)
+            got = float(weir(z).sum() * (T / len(x)) / max(wanted, 1e-9))
+            inside = (x >= at) & (x < at + W)
+            shared = max(0.0, min(at + W, start - ro + breach_half) - max(at, start - ro - breach_half)) / W if W else 0.0
+            score = abs(got - 1.0) + 0.25 * shared - 0.05 * (float(gap[inside].mean()) if inside.any() else 0.0)
+            if best is None or score < best[0] - 1e-6:
+                best = (score, start, at, got)
+    _, start, at, got = best
+
+    prof: list[tuple[float, float]] = []
+    parts = [(0.0, at, crest)] + [(at + a, at + b, e) for (_, e), a, b in zip(cuts, edges[:-1], edges[1:])] + [(at + W, T, crest)]
+    for a, b, e in parts:
+        if b - a < 0.05:
             continue
-        e = o.crest_elev_ft + off
-        prof += [(x, crest), (x, e), (x + w, e), (x + w, crest)]
-        x += w
-    prof += [(x, crest), (x + float(d.crest_length_ft), crest)]
-    prof = [(round(a, 1), round(b, 2)) for a, b in prof]
-    keep = [q for i, q in enumerate(prof) if i == 0 or q != prof[i - 1]]
-    return keep[1:] if len(keep) > 2 and keep[0][0] == keep[1][0] else keep, round(x, 1)
+        xs = np.unique(np.concatenate([[a], np.arange(math.ceil(a / step) * step, b, step), [b]]))
+        r = np.interp(start - xs, u, need)
+        zs = np.round(np.maximum(e, np.maximum(r[:-1], r[1:])), 2)  # level steps, so that no stretch dips under its cell
+        first = np.flatnonzero(np.r_[True, zs[1:] != zs[:-1]])
+        for i, j in zip(first, np.r_[first[1:], len(zs)]):
+            prof += [(round(float(xs[i]), 1), float(zs[i])), (round(float(xs[j]), 1), float(zs[i]))]
+    prof = [q for i, q in enumerate(prof) if i == 0 or q != prof[i - 1]]
+    left_end = ax.at + start * ax.left
+    line = np.array([left_end, left_end - T / 2 * ax.left, left_end - T * ax.left])
+    return Crossing(line, prof, float(start), got, (float(at), float(at + W)))
 
 
 def _low_ground(gr: G.Ground, mesh: Polygon, ax: Axis, ro: float, toe: float, cell: float) -> float:

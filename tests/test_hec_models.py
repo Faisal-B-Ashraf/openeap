@@ -205,6 +205,44 @@ def test_ras_text_files_of_the_made_up_valley(tmp_path):
     assert "Breach Geom" not in (tmp_path / "openeap.p02").read_text()
 
 
+@pytest.mark.parametrize("side", [1, -1])
+def test_the_spillway_keeps_off_a_hillside_higher_than_it(dam, monkeypatch, side):
+    """HEC-RAS refuses a dam whose top is lower than the ground of the cell it pours into. Here one bank below the dam is a hill over the crest."""
+    from scipy.spatial import cKDTree
+    from shapely.geometry import Point
+
+    def hill(area, epsg, step, http, say=lambda s: None, workers=4):
+        g = dem(area, epsg, step, http)
+        r, c = np.indices(g.z.shape)
+        lon, lat = Transformer.from_crs(epsg, 4326, always_xy=True).transform((g.x0 + (c + .5) * g.step).ravel(), (g.y1 - (r + .5) * g.step).ravel())
+        x, y = np.array([TR.local_ft(a, b) for a, b in zip(lon, lat)]).T
+        g.z[:] = np.where((side * x > 90) & (y < -60), np.maximum(g.z.ravel(), 300 + 1.5 * (side * x - 90)), g.z.ravel()).reshape(g.z.shape)
+        return g
+
+    from pyproj import Transformer
+    monkeypatch.setattr(ground, "fetch", hill)
+    run = dam.hms_run(dam())
+    b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
+    sc = b.scene
+    # every station against the lowest ground of the nearest cell across the foot of the dam
+    low = np.full(len(sc.cells), np.inf)
+    r, c = np.indices(b.ground.z.shape)
+    q = np.column_stack(((b.ground.x0 + (c + .5) * b.ground.step).ravel(), (b.ground.y1 - (r + .5) * b.ground.step).ravel()))
+    import shapely
+    inside = shapely.contains_xy(Polygon(sc.perimeter), q[:, 0], q[:, 1])
+    np.minimum.at(low, cKDTree(sc.cells).query(q[inside])[1], b.ground.z.ravel()[inside])
+    X, Z = np.array(sc.dam_profile).T
+    u = (sc.dam_line[-1] - sc.dam_line[0]) / X[-1]
+    for x in np.arange(2.0, X[-1], 7.0):
+        p = sc.dam_line[0] + x * u + 141 * b.axis.down
+        p = np.array(shapely.shortest_line(Point(p), Polygon(sc.perimeter).buffer(-1)).coords[-1])
+        near = np.hypot(*(sc.cells - p).T)
+        assert np.interp(x, X, Z) >= low[np.argmin(near)] - 0.05, x
+    notch = [x for x, e in sc.dam_profile if e < 331.5]
+    assert notch[-1] - notch[0] > 100 and max(Z) > b.datum + 50.5  # the spillway kept most of its length, and the hillside end is raised
+    assert any("spillway is drawn" in n for n in b.notes)
+
+
 def test_wmic_stand_in_answers_and_escapes():
     t = ras_run.wmic_script({"NumberOfCores": 8, "Name": "Core(TM) & <x>|%PATH%"})
     assert 'if /I "%~3"=="NumberOfCores" (echo NumberOfCores& echo 8)' in t
@@ -226,9 +264,12 @@ def test_scene_follows_the_dam_and_the_valley(dam):
     area = Polygon(sc.perimeter)
     assert b.datum == pytest.approx(300, abs=1.5) and b.axis.fit > 0.8 and abs(b.axis.middle) < 1
     # the spillway notch passes what 120 ft at C = 3.0 does with the dam's 2.6, and the dam keeps its 400 ft
-    assert b.dam_from == pytest.approx(120 * 3.0 / 2.6, abs=0.1) and b.dam_to - b.dam_from == pytest.approx(400, abs=0.1)
-    assert min(e for _, e in sc.dam_profile) == pytest.approx(330, abs=1.5)
-    assert np.hypot(*(sc.dam_line[-1] - sc.dam_line[0])) == pytest.approx(b.dam_to, abs=0.5)
+    x, z = np.array(sc.dam_profile).T
+    mid = np.arange(0.5, x[-1], 1.0)
+    top, over = np.interp(mid, x, z), lambda e, h: np.clip(h - e, 0, None) ** 1.5
+    h = b.datum + 45.0
+    assert 2.6 * over(top, h).sum() == pytest.approx(3.0 * 120 * over(b.datum + 30.0, h), rel=0.04) and z.min() == pytest.approx(330, abs=1.5)
+    assert np.hypot(*(sc.dam_line[-1] - sc.dam_line[0])) == pytest.approx(400 + 120 * 3.0 / 2.6, abs=0.5) and sc.dam_profile[-1][0] == pytest.approx(538.5, abs=0.2)
     # the mesh starts at the foot of the dam, not under it, and the breach is where the river leaves
     from shapely.geometry import LineString, Point
 
@@ -260,7 +301,7 @@ def test_ras_results_reach_the_hydraulics_gate_and_go_stale(dam, fake):
     with pytest.raises(hms_model.HecError):
         ras_model.run_model(run, said.append, programs.Program("HEC-RAS", programs.RAS_URL, "X", (6, 0)))  # not installed
     meta = ras_model.run_model(run, said.append, PROG, http=object())
-    assert list(meta["summary"]) == ["sdf_no_breach", "sdf", "sunny_day"]
+    assert list(meta["summary"]) == ["sunny_day", "sdf_no_breach", "sdf"]  # the quickest first
     # the pool of the dam-intact run was lower than HEC-HMS's: the breach still starts
     assert fake["plans"][1].breach.trigger_elev < fake["built"].datum + run.record.get("breach.sdf.failure_pool_elev_ft") - 0.1
     assert any("the breach starts at" in n for n in meta["notes"])
