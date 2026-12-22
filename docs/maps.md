@@ -64,11 +64,13 @@ its own:
    next one starts where the previous page ends, repeating just a half-inch strip along its edge
    (`overlap_in`), and slides downstream so its spare room goes to new river (unless that would crowd it
    with more labels). When only a sliver of the flood would be left for one more page, the sheet takes it,
-   one scale step out if it must. Overlap is a few percent of a page where the river runs north-south or
+   one scale step out if the flood still fills that page; otherwise the last page zooms in on what is left.
+   The last page keeps its spare room off the empty ground past the end of the flood. Overlap is a few percent of a page where the river runs north-south or
    east-west; where it runs diagonally, north-up pages share a corner triangle (up to about 20%).
 6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
    what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH
-   LINE: SEE SHEET 3"), with its tag beside the flood. A place in the strip is labeled on the sheet that has
+   LINE: SEE SHEET 3"), with its tag beside the flood (or a short "SEE SHEET 3" where the line is short). The scale bar moves to
+   another corner when a match line runs through its usual one. A place in the strip is labeled on the sheet that has
    room. The **index sheet** shows the whole flood and every sheet's frame, whole, at the most zoomed-in scale
    that holds them, each frame numbered; it marks the downstream places and leaves their names to the detail sheets.
 

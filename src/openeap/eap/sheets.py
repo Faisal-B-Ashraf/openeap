@@ -208,10 +208,15 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         nd = float(np.hypot(*d)) or 1.0
         pad = st.overlap_in * sc
         tx_, ty_ = cx, cy
+        last = b >= s_end - 1.0  # nothing new lies downstream: no spare room past the end of the flood
         if abs(d[0]) > 0.3 * nd:
             tx_ = lo_[0] - pad + hw if d[0] > 0 else hi_p[0] + pad - hw
+            if last:
+                tx_ = max(cx, min(tx_, hi_p[0] + pad - hw)) if d[0] > 0 else min(cx, max(tx_, lo_[0] - pad + hw))
         if abs(d[1]) > 0.3 * nd:
             ty_ = lo_[1] - pad + hh if d[1] > 0 else hi_p[1] + pad - hh
+            if last:
+                ty_ = max(cy, min(ty_, hi_p[1] + pad - hh)) if d[1] > 0 else min(cy, max(ty_, lo_[1] - pad + hh))
 
         def shows(x, y):
             return int(((np.abs(lab[:, 0] - x) <= hw) & (np.abs(lab[:, 1] - y) <= hh)).sum()) if len(lab) else 0
@@ -288,12 +293,15 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                  or lspan[0] * lspan[1] < 0.3 * (2 * hw) * (2 * hh)) if left.any() else False
         if left.any() and not forced and small:
             # only a sliver of the flood would be left for one more page: this page takes all of it, one
-            # scale step out if it must, and stays as it is if even that cannot hold it
+            # scale step out if it must and the flood fills that page; otherwise the last page zooms in on
+            # what is left
             rest = P[pending]
             for sc2, o2 in sorted(((x, o) for x in (sc, _step_out(sc)) for o in ("portrait", "landscape")
                                    if x <= max(st.max_detail_scale, sc)), key=lambda t: (t[0], t[1] != orient)):
                 _, _, w2, h2 = frame_in(o2)
-                if fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit):
+                span = rest.max(axis=0) - rest.min(axis=0)
+                filled = max(span[0] / (w2 * sc2), span[1] / (h2 * sc2)) >= 0.7  # a coarser page must be worth it
+                if fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit) and (sc2 == sc or filled):
                     sc, orient, b = sc2, o2, s_end
                     cx, cy, hw, hh = place(a, b, rest, sc, orient)  # the spare room goes downstream, as above
                     why = "holds the rest of the flood rather than leave a sliver"
@@ -502,7 +510,20 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                 mew=0.4, zorder=5, ls="none")
     u = sheet.scale  # ground feet per inch of paper
     bar = _nice_bar(sheet.scale)
-    keep_out = [(-gw / 2, -gh / 2, -gw / 2 + bar + 1.6 * u, -gh / 2 + 0.9 * u),  # scale bar
+    # the match lines to the neighbouring sheets (a detail sheet), worked out first so the scale bar can keep
+    # off them: it goes in the lower-left corner, else the lower-right, else the upper-left
+    matches = []
+    if sheet.kind == "detail":
+        for o in sheets:
+            if o.kind == "detail" and abs(o.number - sheet.number) == 1:
+                g = _match_geom(sheet, o, fr, lxy, sta, s0)
+                if g is not None:
+                    matches.append((o, *g))
+    bw, bh = bar + 1.6 * u, 0.9 * u
+    corners = [(-gw / 2, -gh / 2), (gw / 2 - bw, -gh / 2), (-gw / 2, gh / 2 - bh)]
+    bar_at = next((c for c in corners if not any(box(c[0], c[1], c[0] + bw, c[1] + bh).intersects(m[1])
+                                                 for m in matches)), corners[0])
+    keep_out = [(bar_at[0], bar_at[1], bar_at[0] + bw, bar_at[1] + bh),  # scale bar
                 (gw / 2 - 0.75 * u, gh / 2 - 1.1 * u, gw / 2, gh / 2)]  # north arrow
     placed: list[tuple] = list(keep_out)
     match_lines: list = []  # labels keep off the match lines too, not only their tags
@@ -518,11 +539,9 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                     fontsize=11, weight="bold", color="white", zorder=9,
                     bbox=dict(boxstyle="round,pad=0.15", fc="#212121", ec="none", alpha=0.8))
     else:
-        for o in sheets:
-            if o.kind == "detail" and abs(o.number - sheet.number) == 1:
-                seg = _match_line(ax, sheet, o, fr, lxy, sta, s0, placed)
-                if seg is not None:
-                    match_lines.append(seg)
+        for o, seg, river_at in matches:
+            _match_line(ax, sheet, o, seg, river_at, placed)
+            match_lines.append(seg)
     # labeled places, placed greedily so labels do not overlap
     listed: list[str] = []
     char_w, line_h = 0.075, 0.13  # inches at 7 pt, approximate
@@ -597,7 +616,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                 fontsize=13, weight="bold", color="black", zorder=10,
                 arrowprops=dict(arrowstyle="-|>", color="black", lw=2),
                 bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
-    x0, y0 = -gw / 2 + 0.35 * sheet.scale, -gh / 2 + 0.35 * sheet.scale
+    x0, y0 = bar_at[0] + 0.35 * sheet.scale, bar_at[1] + 0.35 * sheet.scale
     ax.add_patch(Rectangle((x0 - 0.15 * sheet.scale, y0 - 0.15 * sheet.scale), bar + 0.3 * sheet.scale + 0.9 * sheet.scale,
                            0.62 * sheet.scale, fc="white", ec="none", alpha=0.85, zorder=10))
     for i in range(4):
@@ -623,12 +642,12 @@ def _shows(other: Sheet, fr: Frame, x: float, y: float) -> bool:
     return abs(x - ocx) <= ow / 2 - inset and abs(y - ocy) <= oh / 2 - inset
 
 
-def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta: np.ndarray, s0: float,
-                placed: list):
+def _match_geom(sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta: np.ndarray, s0: float):
     """The match line between two consecutive sheets: where one sheet hands over to the next. It runs across
     the strip where they overlap, between the two points where their edges cross, so it divides what only the
-    first sheet shows from what only the second does. Both sheets draw the same line. Returns the line drawn."""
-    from shapely.geometry import LineString, Point, box
+    first sheet shows from what only the second does. Both sheets draw the same line. Returns (the line,
+    where the river crosses it) in the sheet's plane, or None."""
+    from shapely.geometry import LineString, box
 
     first, second = (sheet, other) if sheet.number < other.number else (other, sheet)
     gw, gh = sheet.ground_ft
@@ -667,6 +686,16 @@ def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta:
     river = LineString(xy)
     hit = river.intersection(seg)
     px, py = (hit.centroid.x, hit.centroid.y) if not hit.is_empty else seg.interpolate(0.5, normalized=True).coords[0]
+    return seg, (px, py)
+
+
+def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: list) -> None:
+    """Draw a match line and its tag ("MATCH LINE: SEE SHEET n") on the line, beside the flood, clear of
+    everything already placed; a shorter tag ("SEE SHEET n") where the long one has no room."""
+    from shapely.geometry import Point
+
+    gw, gh = sheet.ground_ft
+    px, py = river_at
     (x0, y0), (x1, y1) = seg.coords[0], seg.coords[-1]
     ax.plot([x0, x1], [y0, y1], color="#f50057", lw=2.0, ls=(0, (6, 3)), zorder=9)
     ang = np.degrees(np.arctan2(y1 - y0, x1 - x0))
@@ -675,24 +704,25 @@ def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta:
     elif ang <= -90:
         ang += 180
     u = sheet.scale
-    lab = f"MATCH LINE: SEE SHEET {other.number}"
-    half, hh = (len(lab) * 0.072 + 0.12) * u / 2, 0.12 * u  # 8 pt bold, with its box
-    # the tag is turned along the line, so keep clear of its turned outline, plus a small margin
     ca, sa = abs(np.cos(np.radians(ang))), abs(np.sin(np.radians(ang)))
-    ex, ey = ca * half + sa * hh + 0.05 * u, sa * half + ca * hh + 0.05 * u
     # the tag goes beside the flood rather than on it: the spots furthest from where the river crosses first
     tr = seg.project(Point(px, py), normalized=True)
-    for t in sorted((0.15, 0.3, 0.5, 0.7, 0.85), key=lambda t: -abs(t - tr)):
-        lx, ly = x0 + t * (x1 - x0), y0 + t * (y1 - y0)
-        rect = (lx - ex, ly - ey, lx + ex, ly + ey)
-        inside = rect[0] > -gw / 2 and rect[2] < gw / 2 and rect[1] > -gh / 2 and rect[3] < gh / 2
-        if inside and not any(not (rect[2] < q[0] or rect[0] > q[2] or rect[3] < q[1] or rect[1] > q[3]) for q in placed):
-            placed.append(rect)
-            ax.text(lx, ly, lab, ha="center", va="center", rotation=ang, rotation_mode="anchor", fontsize=8,
-                    weight="bold", color="#f50057", zorder=9, bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none",
-                                                                         alpha=0.85))
-            break
-    return seg
+    spots = sorted(np.linspace(0.1, 0.9, 9), key=lambda t: -abs(t - tr))
+    for lab in (f"MATCH LINE: SEE SHEET {other.number}", f"SEE SHEET {other.number}"):
+        half, hh = (len(lab) * 0.072 + 0.12) * u / 2, 0.12 * u  # 8 pt bold, with its box
+        # the tag is turned along the line, so keep clear of its turned outline, plus a small margin
+        ex, ey = ca * half + sa * hh + 0.05 * u, sa * half + ca * hh + 0.05 * u
+        for t in spots:
+            lx, ly = x0 + t * (x1 - x0), y0 + t * (y1 - y0)
+            rect = (lx - ex, ly - ey, lx + ex, ly + ey)
+            inside = rect[0] > -gw / 2 and rect[2] < gw / 2 and rect[1] > -gh / 2 and rect[3] < gh / 2
+            if inside and not any(not (rect[2] < q[0] or rect[0] > q[2] or rect[3] < q[1] or rect[1] > q[3])
+                                  for q in placed):
+                placed.append(rect)
+                ax.text(lx, ly, lab, ha="center", va="center", rotation=ang, rotation_mode="anchor", fontsize=8,
+                        weight="bold", color="#f50057", zorder=9,
+                        bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
+                return
 
 
 def _wrap(text: str, width_in: float, fontsize: float, bold: bool = False) -> list[str]:

@@ -170,7 +170,7 @@ SDF, dam intact: critical locations (times on the same clock as the breach run, 
 | 1 | 0 to 1.27 | 500 ft | most zoomed-in scale that holds a mile of river |
 | 2 | 0.95 to 2.64 | 600 ft | most zoomed-in scale that holds a mile of river |
 | 3 | 2.48 to 4.74 | 600 ft | most zoomed-in scale that holds a mile of river |
-| 4 | 4.29 to 6.58 | 800 ft | holds the rest of the flood rather than leave a sliver |
+| 4 | 4.08 to 6.58 | 800 ft | holds the rest of the flood rather than leave a sliver |
 
 ## 8. Appendices
 
@@ -283,7 +283,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-22 | Initial draft (OpenEAP 0.8.7) | OpenEAP demo |
+| 0 | 2026-12-22 | Initial draft (OpenEAP 0.8.8) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 
