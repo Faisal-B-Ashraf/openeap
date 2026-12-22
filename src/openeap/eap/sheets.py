@@ -102,6 +102,12 @@ class Sheet:
 
 # ------------------------------------------------------------------ planning
 
+def _step_out(scale: int) -> int:
+    """The next standard scale out (less zoomed in)."""
+    bigger = [x for x in SCALES if x > scale]
+    return bigger[0] if bigger else scale
+
+
 def _flood_points(floods: list, fr: Frame, step_ft: float = 100.0) -> np.ndarray:
     """Vertices of the flood polygons in the local plane, densified so a long straight edge counts everywhere."""
     import shapely
@@ -229,7 +235,7 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                 why = "widest flood: the most river the largest detail scale holds"
             elif not forced and pick[1] < s_end - 1.0 and s_end - pick[1] < 0.5 * st.min_cover_ft:
                 # a sliver would be left for one more sheet: take the next scale out if it finishes the flood
-                last = [o for o in opts if o[1] >= s_end - 1.0 and o[2] <= st.label_limit and o[0] <= 2 * pick[0]]
+                last = [o for o in opts if o[1] >= s_end - 1.0 and o[2] <= st.label_limit and o[0] <= _step_out(pick[0])]
                 if last:
                     pick, why = min(last, key=lambda o: o[0]), "holds the rest of the flood rather than leave a sliver"
             if forced:
@@ -272,6 +278,25 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         # overlap_in, repeats only that thin strip, for the match line
         inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
         done = pending & (S <= b)  # this sheet's own stretch
+        left = pending & ~(inside | done)
+        lspan = (P[left].max(axis=0) - P[left].min(axis=0)) if left.any() else np.zeros(2)
+        small = (float(S[left].max() - S[left].min()) < 0.4 * st.min_cover_ft
+                 or lspan[0] * lspan[1] < 0.3 * (2 * hw) * (2 * hh)) if left.any() else False
+        if left.any() and not forced and small:
+            # only a sliver of the flood would be left for one more page: this page takes all of it, one
+            # scale step out if it must, and stays as it is if even that cannot hold it
+            rest = P[pending]
+            for sc2, o2 in sorted(((x, o) for x in (sc, _step_out(sc)) for o in ("portrait", "landscape")
+                                   if x <= max(st.max_detail_scale, sc)), key=lambda t: (t[0], t[1] != orient)):
+                _, _, w2, h2 = frame_in(o2)
+                if fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit):
+                    sc, orient, b = sc2, o2, s_end
+                    hw, hh = w2 * sc2 / 2, h2 * sc2 / 2
+                    cx, cy = (rest.max(axis=0) + rest.min(axis=0)) / 2
+                    why = "holds the rest of the flood rather than leave a sliver"
+                    inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
+                    done = pending & (S <= b)
+                    break
         shown |= inside | done
         pending &= ~(inside | done)
         on = inside[: len(rs)]  # the river on this sheet, for its river-mile range
@@ -284,7 +309,8 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
             raise RuntimeError("map sheet planning did not converge")
 
     # index sheet: the whole reach at the most zoomed-in scale that holds it
-    allp = P
+    corners = [fr.xy(np.asarray(o.corners())) for o in sheets]
+    allp = np.vstack([P] + corners)  # the whole flood and every detail sheet's frame
     idx = None
     for orient in ("landscape", "portrait"):
         _, _, wi, hi = frame_in(orient)

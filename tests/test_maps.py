@@ -307,10 +307,14 @@ def test_neighbouring_sheets_overlap_by_a_thin_strip_and_miss_no_flood(shape):
         line = [ll(x, y) for x, y in zip(xs, ys)]
         ring = LineString(list(zip(xs, ys))).buffer(1500 if shape == "bend" else 1200).exterior.coords
         poly = {"type": "Polygon", "coordinates": [[ll(x, y) for x, y in ring]]}
-    det = SH.plan(line, [poly], [], (LON, LAT), SH.Settings())[1:]
+    plan = SH.plan(line, [poly], [], (LON, LAT), SH.Settings())
+    det = plan[1:]
     frames = [box(*s.bbox()) for s in det]
+    assert all(box(*plan[0].bbox()).contains(f) for f in frames)  # the index shows every sheet's frame whole
+    # no sliver page: the last sheet holds at least a third of a mile of river or zooms in to fill its page
+    assert det[-1].rm_to - det[-1].rm_from >= 0.33 or det[-1].scale < max(s.scale for s in det[:-1])
     for a, b in zip(frames, frames[1:]):
         shared = a.intersection(b).area / min(a.area, b.area)
-        assert 0 < shared < 0.16, shared  # they touch, for the match line, but barely
+        assert 0 < shared < 0.2, shared  # they touch, for the match line, but barely
     flood = as_shape(poly)
     assert flood.difference(unary_union(frames)).area < 1e-4 * flood.area

@@ -63,13 +63,14 @@ its own:
 5. **Neighbouring sheets barely overlap.** Each sheet shows only what the sheets before it do not: the
    next one starts where the previous page ends, repeating just a half-inch strip along its edge
    (`overlap_in`), and slides downstream so its spare room goes to new river (unless that would crowd it
-   with more labels). The last sheet takes the rest of the flood rather than leave a sliver for one more.
-   Typical overlap is 2 to 15% of a page, on straight reaches and around bends.
+   with more labels). When only a sliver of the flood would be left for one more page, the sheet takes it,
+   one scale step out if it must. Overlap is a few percent of a page where the river runs north-south or
+   east-west; where it runs diagonally, north-up pages share a corner triangle (up to about 20%).
 6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
    what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH
    LINE: SEE SHEET 3"), with its tag beside the flood. A place in the strip is labeled on the sheet that has
-   room. The **index sheet** shows the whole flood at the most zoomed-in scale that holds it, with every
-   sheet's frame numbered; it marks the downstream places and leaves their names to the detail sheets.
+   room. The **index sheet** shows the whole flood and every sheet's frame, whole, at the most zoomed-in scale
+   that holds them, each frame numbered; it marks the downstream places and leaves their names to the detail sheets.
 
 The sheet table in the EAP lists each sheet's river miles, scale and the reason for it ("most zoomed-in
 scale that holds a mile of river", "zoomed in for 24 labeled places", "scale set in project.yaml"). Labels
