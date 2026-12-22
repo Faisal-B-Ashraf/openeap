@@ -156,6 +156,8 @@ def ras(run) -> Sheet:
           f"them as solid banks. The {len(real)} with a real opening are cut open ({said or 'none here'}); smaller culverts stay blocked, as debris "
           "blocks them in a dam-break flood. A blocked bank holds water back: deeper above it, later and lower below it.", kind="choice",
           choices={"bridges": "Bridges open, culverts blocked", "closed": "All blocked", "open": "All open"})
+    s.add("opening_ft", "Width of those openings", 0.0, "0 makes each as wide as the stream beside it (20 to 200 ft, from the lidar). Enter a width if you know "
+          "the bridges.", units="ft", low=0, high=2000)
 
     s.group = "Computation"
     eq = s.add("equation", "Equations", 1, "A dam-break wave changes fast, so HEC-RAS guidance is the full equations. Diffusion wave is a quick first "

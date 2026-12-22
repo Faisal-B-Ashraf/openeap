@@ -198,7 +198,7 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
             notes += _reach_trigger(pl, done["sdf_no_breach"], b, prj, i, prog)
         say(f"Running HEC-RAS {prog.version}, {k} of {len(plans)}: {pl.title.lower()} ({pl.hours:g} hours of flood)")
         r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
-        while pl.sid == "sunny_day" and ras_read.still_rising(r) > 3 and not sheet.var("sunny_day_hours").changed and pl.hours < LONGEST_DRY_HR:
+        while pl.sid == "sunny_day" and ras_read.still_rising(r) and not sheet.var("sunny_day_hours").changed and pl.hours < LONGEST_DRY_HR:
             _longer(pl, min(2 * pl.hours, LONGEST_DRY_HR), b, prj, i, prog)
             say(f"The flood was still moving down the valley when the run ended. Running it again for {pl.hours:g} hours")
             r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
@@ -209,7 +209,7 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
         say(f"{pl.title}: peak flow at the dam {r.dam_flow.max():,.0f} cfs, highest pool {r.pool.max() - b.datum:.2f} ft")
         done[pl.sid] = r
         n = ras_read.still_rising(r)
-        if n > 3 and pl.sid != "sdf_no_breach":
+        if n and pl.sid != "sdf_no_breach":
             wide.append(f"The {pl.title.lower()} was still rising in {n} cells when its run ended, so the highest water there may be missing. Make that run "
                         "longer on the HEC-RAS list.")
         if pl.sid != "sunny_day" and r.outlet_flow.max() < 0.01 * r.dam_flow.max():

@@ -327,6 +327,13 @@ def test_bridges_are_cut_open_and_small_culverts_are_not(dam, monkeypatch):
     left = ras_scene.blocked(b.ground, b.river)
     assert len(left) == 1 and left[0][0] == pytest.approx(1.73, abs=0.05) and left[0][1] == pytest.approx(18, abs=3)
     assert any("river mile 1.7" in n for n in b.notes)
+    # a width the engineer gives is the width of the cut
+    session.edit(dam.path, run, "ras", {"opening_ft": 60})
+    run = dam.hms_run(dam())
+    b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
+    at = np.array(Transformer.from_crs(4326, b.epsg, always_xy=True).transform(TR.LON, TR.LAT - 0.01))
+    z = b.ground.at(at + np.column_stack([np.arange(-200, 201, 5.0), np.zeros(81)]))
+    assert 5 * (z < 295).sum() == pytest.approx(60, abs=15)  # the bank is at 303 there, the stream at 286
 
 
 # ------------------------------------------------------------------ the run and what comes back
@@ -373,6 +380,25 @@ def test_flow_is_the_same_all_the_way_through_a_cut(dam, fake):
     mid = b.river[len(b.river) // 2]
     d = dep.at(np.array([mid, mid + [0, 1e6]]))
     assert d[0] > 5 and np.isnan(d[1])
+
+
+def test_a_side_stream_filling_the_bed_is_not_the_arrival_of_the_flood():
+    t = np.arange(0, 20.1, 0.25)
+    side = 2.0 * np.clip(t / 3, 0, 1)  # a side stream wets the dry bed 2 ft deep in the first 3 hours
+    flood = 4.0 * np.clip((t - 10) / 2, 0, 1)  # the breach flood comes at 10 hours
+    wse = (100 + side + flood)[:, None]
+    pl = ras_read.Plan("sunny_day", None, t, wse, wse.max(axis=0), None, None, None, None, 0.0, None, None, 0.0, 0.0)
+    early, late = (ras_read.arrival(pl, None, np.array([0]), np.array([100.0]), np.array([x]))[0] for x in (0.0, 8.0))
+    assert early == pytest.approx(1.5, abs=0.05) and late == pytest.approx(10.5, abs=0.05)
+
+
+def test_the_lowest_way_past_a_bank():
+    g = ground.Ground(np.full((100, 100), 10.0, "float32"), 0.0, 500.0, 5.0, 2248)
+    g.z[45:55, :] = 40.0
+    a, b = np.array([250.0, 400.0]), np.array([250.0, 100.0])
+    assert ras_scene.spill_level(g, a, b) == pytest.approx(40, abs=0.6)
+    g.z[45:55, 80:84] = 14.0  # a gap to one side of the straight way
+    assert ras_scene.spill_level(g, a, b) == pytest.approx(14, abs=0.6)
 
 
 def test_a_first_look_with_large_cells_sizes_the_mesh(dam, fake, monkeypatch):

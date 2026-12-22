@@ -364,9 +364,9 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     out_line = _outlet(mesh, river, secs, to, cell, margin)
     inflows = _inflows(rc, gr, mesh, to, cell, float(v["inflow_slope"]), out_line, ax, toe, L)
     cuts_at = openings(rc, str(v.get("culverts")))
-    n = _open_crossings([to.transform(c["longitude"], c["latitude"]) for c, _ in cuts_at], gr, river) if cuts_at else 0
+    n = _open_crossings([to.transform(c["longitude"], c["latitude"]) for c, _ in cuts_at], gr, river, float(v.get("opening_ft") or 0.0)) if cuts_at else 0
     if n:
-        notes.append(f"{n} road and railroad crossings were solid in the lidar and were opened in the terrain, as wide as the stream beside them.")
+        notes.append(f"{n} road and railroad crossings were solid in the lidar and were opened in the terrain" + (f", {v['opening_ft']:g} ft wide." if v.get("opening_ft") else ", as wide as the stream beside them."))
     shut = blocked(gr, river)
     if shut:
         notes.append("Banks still across the river, where water ponds first: " + ", ".join(f"river mile {m:g} ({h:.0f} ft)" for m, h in shut[:8])
@@ -637,8 +637,9 @@ def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: flo
         far = np.hypot(*(q - m).T)
         if not free.any() or Point(m).distance(mesh) > 5 * cell:
             continue  # joins below the end of the model
-        near = free & (far <= far[free].min() * 1.6 + 2 * cell)
-        i = int(np.flatnonzero(near)[np.argmin(z[near])])
+        # where the side valley leaves the mesh: low ground, and a stream climbs about 2 ft in 100 on the way there
+        near = free & (far <= max(far[free].min() * 1.6 + 2 * cell, 3000.0))
+        i = int(np.flatnonzero(near)[np.argmin((z + 0.02 * far)[near])])
         for k, (c, rows) in enumerate(got):
             gap = abs(c - s[i])
             if min(gap, edge.length - gap) < 4 * cell:
@@ -670,17 +671,48 @@ def openings(rc: Reach, mode: str = "bridges") -> list[tuple[dict, str]]:
     return out
 
 
-def _open_crossings(places: list[tuple[float, float]], gr: G.Ground, river: np.ndarray) -> int:
-    """Cut the bank at each place on the river: a level-sided opening as wide as the stream beside it (20 to 200 ft), from the low ground
-    above the bank to the low ground below it. Lidar shows the bank over a culvert, and often a bridge deck, as solid ground."""
+def spill_level(gr: G.Ground, a: np.ndarray, b: np.ndarray, room: float = 500.0) -> float:
+    """How high water has to stand to get from a to b by the lowest way over the ground around them."""
+    from scipy.ndimage import label
+
+    cell = lambda p: (int((gr.y1 - p[1]) / gr.step), int((p[0] - gr.x0) / gr.step))  # noqa: E731
+    (ra, ca), (rb, cb) = cell(a), cell(b)
+    n = int(room / gr.step)
+    r0, c0 = max(min(ra, rb) - n, 0), max(min(ca, cb) - n, 0)
+    z = np.where(np.isnan(w := gr.z[r0:max(ra, rb) + n + 1, c0:max(ca, cb) + n + 1]), np.inf, w)
+    pa, pb = (ra - r0, ca - c0), (rb - r0, cb - c0)
+    k = max(abs(ra - rb), abs(ca - cb)) + 1  # the straight way is one way
+    straight = z[np.linspace(pa[0], pb[0], k).round().astype(int), np.linspace(pa[1], pb[1], k).round().astype(int)]
+    lo, hi = float(max(z[pa], z[pb])), float(straight.max())
+    while hi - lo > 0.5:
+        m = (lo + hi) / 2
+        g = label(z <= m, structure=np.ones((3, 3)))[0]
+        lo, hi = (lo, m) if g[pa] == g[pb] else (m, hi)
+    return hi
+
+
+def _open_crossings(places: list[tuple[float, float]], gr: G.Ground, river: np.ndarray, width: float = 0.0) -> int:
+    """Cut the bank at each place on the river, from the low ground above it to the low ground below it: a level-sided opening of the given
+    width, or as wide as the stream on both sides of the bank (20 to 200 ft). Lidar shows the bank over a culvert, and often a bridge
+    deck, as solid ground. A bank the lidar already has open is left alone."""
     sta, line = DS._stations(river), LineString(river)
     on = lambda e: np.array([np.interp(e, sta, river[:, 0]), np.interp(e, sta, river[:, 1])])  # noqa: E731
     G_ = np.arange(-60, 61, 5.0)
     disk = np.column_stack([m.ravel() for m in np.meshgrid(G_, G_)])
+    across = np.arange(-120.0, 121.0, max(gr.step, 3.0))
     n = 0
+
+    def stream_width(o: np.ndarray, z0: float, e: float) -> float:
+        d = on(min(e + 60, sta[-1])) - on(max(e - 60, 0.0))
+        side = np.array([-d[1], d[0]]) / max(np.hypot(*d), 1e-9)
+        wet, mid = gr.at(o + across[:, None] * side) < z0 + 3.0, len(across) // 2
+        r = int(np.argmin(np.r_[wet[mid:], False]))
+        k = int(np.argmin(np.r_[wet[mid::-1], False]))
+        return max(r + k - 1, 1) * float(across[1] - across[0])
+
     for at in places:
         s = line.project(Point(at))
-        ends = []
+        ends, widths = [], []
         for sign in (-1, 1):  # the nearest place where the stream is down at its own level again
             es = np.clip(s + sign * np.arange(40.0, 601.0, 20.0), 0.0, sta[-1])
             low = []
@@ -694,20 +726,14 @@ def _open_crossings(places: list[tuple[float, float]], gr: G.Ground, river: np.n
             level = z.min() + 1.5 if sign < 0 else max(ends[0][1], z.min())  # above the bank: near its lowest; below: under that
             k = int(np.argmax(z <= level))
             ends.append((low[k][1], float(z[k])))
+            widths += [stream_width(low[j][1], low[j][0], float(es[j])) for j in range(k, len(es)) if low[j][0] < z[k] + 2.0]
         if len(ends) < 2 or np.hypot(*(ends[1][0] - ends[0][0])) < 2 * gr.step:
             continue
         (a, za), (b, zb) = ends
+        if spill_level(gr, a, b) - max(za, zb) < 2.0:
+            continue
         ab = b - a
-        side = np.array([-ab[1], ab[0]]) / np.hypot(*ab)
-        t = np.arange(-120.0, 121.0, max(gr.step, 3.0))
-        widths = []
-        for o, z0 in ends:
-            wet = gr.at(o + t[:, None] * side) < z0 + 3.0
-            mid = len(t) // 2
-            r = mid + int(np.argmin(np.r_[wet[mid:], False]))
-            k = mid - int(np.argmin(np.r_[wet[mid::-1], False]))
-            widths.append(t[min(r, len(t) - 1)] - t[max(k, 0)])
-        wide = float(np.clip(min(widths), 20.0, 200.0)) / 2
+        wide = (width or float(np.clip(np.median(widths), 20.0, 200.0))) / 2
         r0, r1 = (int((gr.y1 - y) / gr.step) for y in (max(a[1], b[1]) + wide, min(a[1], b[1]) - wide))
         c0, c1 = (int((x - gr.x0) / gr.step) for x in (min(a[0], b[0]) - wide, max(a[0], b[0]) + wide))
         r0, c0 = max(r0, 0), max(c0, 0)
@@ -717,15 +743,13 @@ def _open_crossings(places: list[tuple[float, float]], gr: G.Ground, river: np.n
         f = np.clip(((g - a) @ ab) / max(ab @ ab, 1e-9), 0, 1)
         far = np.hypot(*np.moveaxis(g - (a + f[..., None] * ab), -1, 0))
         cut = far <= max(wide, gr.step)
-        if not (win[cut] > (za + f[cut] * (zb - za)) + 2.0).any():
-            continue  # the lidar has it open already
         win[cut] = np.fmin(win[cut], za + f[cut] * (zb - za))
         n += 1
     return n
 
 
 def blocked(gr: G.Ground, river: np.ndarray, least: float = 6.0) -> list[tuple[float, float]]:
-    """Banks still across the river: (miles below the dam, how high water has to stand behind one before it runs over it, ft)."""
+    """Banks still across the river: (miles below the dam, how deep water has to stand behind one before it finds a way past, ft)."""
     sta = DS._stations(river)
     es = np.arange(0.0, sta[-1], 20.0)
     on = lambda e: np.column_stack([np.interp(e, sta, river[:, 0]), np.interp(e, sta, river[:, 1])])  # noqa: E731
@@ -733,19 +757,28 @@ def blocked(gr: G.Ground, river: np.ndarray, least: float = 6.0) -> list[tuple[f
     side = np.column_stack([-d[:, 1], d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
     q = on(es)[:, None] + np.arange(-100.0, 101.0, 10.0)[None, :, None] * side[:, None]  # the lowest ground across the river, every 20 ft
     z = gr.at(q.reshape(-1, 2)).reshape(len(es), -1)
-    z = np.where(np.isnan(z), np.inf, z).min(axis=1)
-    es, z = es[np.isfinite(z)], z[np.isfinite(z)]
-    if not len(z):
-        return []
+    z = np.where(np.isnan(z), np.inf, z)
+    low = q[np.arange(len(es)), z.argmin(axis=1)]
+    z = z.min(axis=1)
+    use = np.isfinite(z)
+    es, z, low = es[use], z[use], low[use]
     out: list[tuple[float, float]] = []
-    bed = z[0]
-    for e, x in zip(es, z):
-        if x - bed >= least:
-            if out and e / FT_PER_MI - out[-1][0] < 0.1:
-                out[-1] = (out[-1][0], max(out[-1][1], round(float(x - bed), 1)))
-            else:
-                out.append((round(float(e / FT_PER_MI), 2), round(float(x - bed), 1)))
-        bed = min(bed, x) if x - bed < least else bed
+    i, j = 1, 0  # j: the last place at stream level
+    while i < len(z):
+        if z[i] - z[j] < least:
+            j = i if z[i] <= z[j] + 1.0 else j
+            i += 1
+            continue
+        past = np.flatnonzero((z[i:] <= z[j] + 1.0) & (es[i:] <= es[i] + 3000.0))
+        if not len(past):  # the map's river line leaves the stream here; start again from the ground there
+            j = i
+            i += 1
+            continue
+        k = i + int(past[0])
+        deep = spill_level(gr, low[j], low[k]) - z[j]
+        if deep >= least:
+            out.append((round(float(es[i] / FT_PER_MI), 2), round(float(deep), 1)))
+        i, j = k + 1, k
     return out
 
 

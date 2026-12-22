@@ -206,11 +206,13 @@ class Depth:
 # ------------------------------------------------------------------ times and flows
 
 
-def arrival(pl: Plan, base: Optional[Plan], cells: np.ndarray, ground: np.ndarray) -> np.ndarray:
+def arrival(pl: Plan, base: Optional[Plan], cells: np.ndarray, ground: np.ndarray, since: Optional[np.ndarray] = None) -> np.ndarray:
     """Hours after the breach starts until the water stands 1 ft above what the run without the breach has at that time (or above
-    the ground, where that is dry). NaN where it never does."""
+    the ground, where that is dry). NaN where it never does. Without such a run the water is measured from its level at `since`, the hour the
+    flood got to the place above, so that side streams filling a dry bed are not taken for the flood."""
     t0 = pl.breach_hr if pl.breach_hr is not None else (base.breach_hr if base is not None and base.breach_hr is not None else 0.0)
     out = np.full(len(cells), np.nan)
+    first = np.zeros(len(cells)) if since is None or base is not None else np.nan_to_num(since)
     for j, (c, g) in enumerate(zip(cells, ground)):
         if c < 0:
             continue
@@ -218,9 +220,9 @@ def arrival(pl: Plan, base: Optional[Plan], cells: np.ndarray, ground: np.ndarra
         if base is not None:
             b = np.interp(pl.t_hr, base.t_hr, base.wse[:, c])
         else:
-            b = np.full(len(w), float(np.interp(t0, pl.t_hr, w)))
+            b = np.full(len(w), float(np.interp(t0 + first[j], pl.t_hr, w)))
         over = w - np.fmax(b, g if np.isfinite(g) else -np.inf) - ARRIVAL_FT
-        k = np.flatnonzero((over >= 0) & (pl.t_hr >= t0))
+        k = np.flatnonzero((over >= 0) & (pl.t_hr >= t0 + first[j]))
         if not len(k):
             continue
         k = int(k[0])
@@ -259,12 +261,14 @@ def channel_cell(mesh: Mesh, river: np.ndarray, s: float, reach: float) -> int:
 
 
 def still_rising(pl: Plan, least: float = 0.2) -> int:
-    """Cells where the water rose by more than `least` ft in the last hour: the flood had not got through when the run ended."""
+    """Cells where the water rose by more than `least` ft in the last hour: the flood had not got through when the run ended. 0 when they
+    are fewer than 1 in 200 of the wet ones (a pond that fills slowly)."""
     k = int(np.searchsorted(pl.t_hr, pl.t_hr[-1] - 1.0))
     if k >= len(pl.t_hr) - 1:
         return 0
     up = pl.wse[-1, pl.mesh.real] - pl.wse[k, pl.mesh.real]
-    return int((np.nan_to_num(up) > least).sum())
+    n, wet = int((np.nan_to_num(up) > least).sum()), int((pl.top[pl.mesh.real] > pl.mesh.low[pl.mesh.real] + 0.1).sum())
+    return n if n > max(3, wet / 200) else 0
 
 
 def wet_ground(pl: Plan, scene, least: float = 0.5):
@@ -328,7 +332,11 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
         k = int(pl.dam_flow.argmax())
         first = channel_cell(pl.mesh, river, toe + 2.0 * sc.cell_ft, 3 * sc.cell_ft)
         cells = [first] + [channel_cell(pl.mesh, river, s, max(300.0, 2 * sc.cell_ft)) for _, s in secs]
-        arr = arrival(pl, ref, np.array(cells), pl.mesh.low[cells]) if sid != "sdf_no_breach" else np.full(len(cells), np.nan)
+        arr, got = np.full(len(cells), np.nan), np.zeros(len(cells))  # got: when the flood reached this place or the last one above it
+        for i, c in enumerate(cells if sid != "sdf_no_breach" else []):
+            above = got[i - 1] if i else 0.0
+            arr[i] = arrival(pl, ref, np.array([c]), pl.mesh.low[[c]], np.array([above]))[0]
+            got[i] = above if np.isnan(arr[i]) else max(arr[i], above)
         for i, c in enumerate(cells):
             rm, q = (0.0, pl.dam_flow) if i == 0 else (secs[i - 1][0], cuts.flow(pl, secs[i - 1][1]))
             rows.append({"scenario": sid, "xs": "Dam" if i == 0 else f"RM {rm:.2f}", "river_mile": round(rm, 2), "peak_flow_cfs": round(float(q.max())),
@@ -337,7 +345,9 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
         if at:
             xy = np.array([q for _, q in at])
             c, z, d = dep.cell(xy), gr.at(xy), dep.at(xy)
-            a = arrival(pl, ref, c, z) if sid != "sdf_no_breach" else np.full(len(c), np.nan)
+            miles = np.array([0.0] + [m for m, _ in secs])
+            above = got[[max(int(np.searchsorted(miles, s.river_mile or 0.0, side="right")) - 1, 0) for s, _ in at]]
+            a = arrival(pl, ref, c, z, above) if sid != "sdf_no_breach" else np.full(len(c), np.nan)
             for i, (s, _) in enumerate(at):
                 if s.river_mile is not None and s.river_mile > secs[-1][0] + 0.25:
                     continue  # below the end of the model: no answer, not a dry one
