@@ -301,7 +301,7 @@ def test_ras_results_reach_the_hydraulics_gate_and_go_stale(dam, fake):
     with pytest.raises(hms_model.HecError):
         ras_model.run_model(run, said.append, programs.Program("HEC-RAS", programs.RAS_URL, "X", (6, 0)))  # not installed
     meta = ras_model.run_model(run, said.append, PROG, http=object())
-    assert list(meta["summary"]) == ["sunny_day", "sdf_no_breach", "sdf"]  # the quickest first
+    assert list(meta["summary"]) == ["sdf_no_breach", "sdf", "sunny_day"]
     # the pool of the dam-intact run was lower than HEC-HMS's: the breach still starts
     assert fake["plans"][1].breach.trigger_elev < fake["built"].datum + run.record.get("breach.sdf.failure_pool_elev_ft") - 0.1
     assert any("the breach starts at" in n for n in meta["notes"])
@@ -338,12 +338,34 @@ def test_flow_is_the_same_all_the_way_through_a_cut(dam, fake):
     assert d[0] > 5 and np.isnan(d[1])
 
 
-def test_the_mesh_gets_wider_when_the_flood_reaches_its_edge(dam, fake, monkeypatch):
+def test_the_mesh_grows_only_where_the_first_look_finds_the_flood_at_its_edge(dam, fake, monkeypatch):
     run = dam.hms_run(dam())
-    seen = []
-    monkeypatch.setattr(ras_read, "touches_edge", lambda pl, sc: (seen.append(len(sc.cells)), np.arange(10 if len(set(seen)) == 1 else 0))[1])
+    seen, computed, fetched = [], [], []
+    fake_run, get = ras_run.compute, ground.fetch
+
+    def touches(pl, sc):
+        seen.append(sc)
+        if len(seen) > 1:
+            return np.arange(0)
+        e = np.flatnonzero(pl.mesh.edge)  # one bank, half way down
+        mid = fake["built"].river[len(fake["built"].river) // 2]
+        return e[np.argsort(np.hypot(*(pl.mesh.centers[e] - mid).T))[:5]]
+
+    def compute(prog, prj, i, limit, say):
+        computed.append((i, prj.with_suffix(f".p{i:02d}").read_text()))
+        return fake_run(prog, prj, i, limit, say)
+
+    monkeypatch.setattr(ras_read, "touches_edge", touches)
+    monkeypatch.setattr(ras_run, "compute", compute)
+    monkeypatch.setattr(ground, "fetch", lambda *a, **k: (fetched.append(1), get(*a, **k))[1])
     meta = ras_model.run_model(run, lambda s: None, PROG, http=object())
-    assert len(set(seen)) == 2 and max(seen) == seen[-1] and any("wider on each side" in n for n in meta["notes"])
+    old, new = Polygon(seen[0].perimeter), Polygon(seen[-1].perimeter)
+    assert new.area > 1.05 * old.area and old.difference(new).area < 0.01 * old.area
+    grown = new.difference(old.buffer(5))
+    assert np.ptp(np.array(grown.bounds)[[1, 3]]) < 0.4 * np.ptp(np.array(old.bounds)[[1, 3]])  # only there, not all down the valley
+    assert len(fetched) == 1 and any("larger there" in n for n in meta["notes"])
+    assert [i for i, _ in computed] == [2, 2, 3, 1, 2]  # two first looks, then the real runs, the quickest first
+    assert computed[0][1] == computed[1][1] != computed[4][1] == Path(meta["project"]).with_suffix(".p02").read_text()
 
 
 def test_ras_needs_a_current_hms_run_and_research(dam, tmp_path):

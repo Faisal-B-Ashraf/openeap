@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 import shapely
@@ -256,8 +256,12 @@ class Built:
     notes: list[str]
 
 
-def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, extra_margin: float = 0.0) -> Built:
-    """Everything HEC-RAS needs to know about the ground, the dam and the edges of the model."""
+ROOM_FT = 2500.0  # the terrain reaches this far past the mesh, so that the mesh can grow without another download
+
+
+def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, more: Sequence[tuple[float, float, float]] = ()) -> Built:
+    """Everything HEC-RAS needs to know about the ground, the dam and the edges of the model. `more`: circles (x, y, radius) where the mesh
+    has to reach further because a first look at the flood found it at the edge."""
     from pyproj import Transformer
 
     p, d = run.project, run.project.dam
@@ -282,10 +286,13 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, ex
     secs = [x for x in rc.sections if x["river_mile"] <= float(v["length_mi"]) + 0.05]
     if len(secs) < 2:
         secs = rc.sections[:2]
-    margin = float(v["margin_ft"]) + extra_margin
+    margin = float(v["margin_ft"])
     from shapely.geometry import shape
 
-    valley = shapely.transform(shape(DS._corridor(lxy, sta, s0, secs, fr, margin)), lambda a: np.column_stack(to.transform(*a.T)))
+    valley, known = (shapely.transform(shape(DS._corridor(lxy, sta, s0, secs, fr, m)), lambda a: np.column_stack(to.transform(*a.T)))
+                     for m in (margin, margin + ROOM_FT))
+    if len(more):
+        valley = valley.union(shapely.unary_union([Point(x, y).buffer(r) for x, y, r in more]).intersection(known))
     s_end = s0 + secs[-1]["station_ft"]
     ss = np.unique(np.concatenate([np.arange(s0, s_end, 100.0), [s_end]]))
     river = here(np.column_stack([np.interp(ss, sta, lxy[:, 0]), np.interp(ss, sta, lxy[:, 1])]))
@@ -296,7 +303,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, ex
     L = float(d.crest_length_ft)
     crest = d.crest + float(off)
     around = Point(at).buffer(L / 2 + toe + 400.0)
-    gr = _ground(run, valley.union(around), epsg, v, http, say)
+    gr = _ground(run, known.union(around), epsg, v, http, say)
     ax = find_axis(gr, at, down, crest, L)
     if ax.fit >= 0.4:
         notes.append(f"The dam's line follows the crest in the lidar ({ax.fit * 100:.0f}% of its length is within 2 ft of {crest:.1f} ft NAVD88).")
