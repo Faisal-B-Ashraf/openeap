@@ -81,8 +81,10 @@ def channel_line(gr, river: np.ndarray, search: float = SEARCH_FT, step: float =
     return line[keep]
 
 
-def classes(http, epsg: int, x0: float, y1: float, nr: int, nc: int, step: float) -> np.ndarray:
-    """The land cover class of every grid cell (0 where there is none)."""
+def classes(http, epsg: int, x0: float, y1: float, nr: int, nc: int, step: float, got: Optional[dict] = None) -> tuple[np.ndarray, Optional[Exception]]:
+    """(the land cover class of every grid cell, 0 where there is none; the error if a part did not arrive).
+
+    `got` keeps the parts that arrived, so that a second call asks only for the rest."""
     from pyproj import Transformer
 
     from ..research import landcover as LC
@@ -97,25 +99,47 @@ def classes(http, epsg: int, x0: float, y1: float, nr: int, nc: int, step: float
     a = 2 * (np.arange(nc) + 0.5) / nc - 1
     out = np.zeros((nr, nc), "uint8")
     m = 0.002
-    grids = []
+    got = {} if got is None else got
+    error = None
     T = LC.TILE_DEG
     for i in range(int((lon.min() - m) // T), int((lon.max() + m) // T) + 1):
         for j in range(int((lat.min() - m) // T), int((lat.max() + m) // T) + 1):
             box = (max(lon.min() - m, i * T), max(lat.min() - m, j * T), min(lon.max() + m, (i + 1) * T), min(lat.max() + m, (j + 1) * T))
-            if box[2] - box[0] > 0.0005 and box[3] - box[1] > 0.0005:
-                grids.append(LC.nlcd_grid(http, box))
+            if box[2] - box[0] > 0.0005 and box[3] - box[1] > 0.0005 and box not in got:
+                try:
+                    got[box] = LC.nlcd_grid(http, box)
+                except AttributeError:  # no web access in this run
+                    raise
+                except Exception as e:  # noqa: BLE001 (the other parts may still arrive)
+                    error = e
     for r0 in range(0, nr, 1000):
         b = 2 * (np.arange(r0, min(r0 + 1000, nr)) + 0.5) / nr - 1
         B, A_ = np.meshgrid(b, a, indexing="ij")
         x, y = (sum(c * t for c, t in zip(f, terms(A_, B))) for f in fit)
         part = out[r0:r0 + 1000]
-        for g in grids:
+        for g in got.values():
             z = np.asarray(g.rows, "uint8")
             c = np.rint((x - g.b) / g.a).astype(int) - g.col0
             r = np.rint((y - g.d) / g.c).astype(int) - g.row0
             ok = (r >= 0) & (r < z.shape[0]) & (c >= 0) & (c < z.shape[1])
             part[ok] = np.where(z[r[ok], c[ok]] > 0, z[r[ok], c[ok]], part[ok])
-    return out
+    return out, error
+
+
+def nearest(cover: np.ndarray, xy: np.ndarray, codes: list, x0: float, y1: float, step: float, block_ft: float = 100.0) -> np.ndarray:
+    """Cells without a class get the one of the nearest sample point: patches, but far better than one value everywhere."""
+    from scipy.spatial import cKDTree
+
+    known = np.array([bool(c) for c in codes])
+    if not known.any():
+        return cover
+    k = max(int(block_ft / step), 1)
+    nr, nc = cover.shape
+    X, Y = np.meshgrid(x0 + (np.arange(0, nc, k) + k / 2) * step, y1 - (np.arange(0, nr, k) + k / 2) * step)
+    near = cKDTree(np.asarray(xy)[known]).query(np.column_stack((X.ravel(), Y.ravel())))[1]
+    patch = np.array([int(c) for c in codes if c], "uint8")[near].reshape(X.shape)
+    patch = np.repeat(np.repeat(patch, k, axis=0), k, axis=1)[:nr, :nc]
+    return np.where(cover > 0, cover, patch)
 
 
 def draw_channel(cover: np.ndarray, line: np.ndarray, width_at, x0: float, y1: float, step: float) -> np.ndarray:
@@ -198,4 +222,4 @@ def used(hdf: Path, area: str) -> Optional[tuple[float, float, float]]:
         return (float(n.min()), float(np.median(n)), float(n.max())) if len(n) else None
 
 
-__all__ = ["bankfull_width_ft", "channel_line", "classes", "draw_channel", "write_layer", "associate", "used", "values"]
+__all__ = ["bankfull_width_ft", "channel_line", "classes", "draw_channel", "write_layer", "associate", "nearest", "used", "values"]

@@ -420,21 +420,32 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
     if store.exists():
         codes = np.load(store)["codes"]
     elif not (getattr(rc.run, "offline", False) and http is None):
+        got: dict = {}
         for wait in (5, 15, 40, 90, None):  # the service has breaks of a few minutes
             try:
-                codes = RC.classes(http or Http(), epsg, x0, y1, nr, nc, step)
+                codes, failed = RC.classes(http or Http(), epsg, x0, y1, nr, nc, step, got)
+            except AttributeError as e:
+                failed, wait = e, None
+            if failed is None:
                 store.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(store, codes=codes)
                 break
-            except Exception as e:  # noqa: BLE001 (the model can do without)
-                failed = f"{type(e).__name__}: {e}"[:160]
-                if wait and not isinstance(e, AttributeError):
-                    say(f"The land cover service did not answer; asking again in {wait} seconds")
-                    time.sleep(wait)
-                    continue
-                notes.append(f"The land cover service did not answer ({failed}), so everything outside the stream channel has a Manning's n of "
+            if wait:
+                say(f"The land cover service did not answer ({_brief(failed)}); asking again in {wait} seconds")
+                time.sleep(wait)
+        if failed is not None:
+            points = rc.cover_classes[0]
+            if points:
+                import pyproj
+
+                lon, lat = np.array(rc._sample_points()).T
+                xy = np.column_stack(pyproj.Transformer.from_crs(4326, epsg, always_xy=True).transform(lon, lat))
+                codes = RC.nearest(codes, xy, points, x0, y1, step)
+                notes.append(f"The land cover map did not arrive in full ({_brief(failed)}). Where it is missing, Manning's n follows the land cover at the "
+                             f"nearest of {len(points)} points over the valley. Run the model again later to use the full map.")
+            else:
+                notes.append(f"The land cover service did not answer ({_brief(failed)}), so everything outside the stream channel has a Manning's n of "
                              f"{float(v['manning_n']):g}. Run the model again later to use the land cover.")
-                break
     t = manning_table()["classes"]
     codes = np.where(np.isin(codes, list(t)), codes, RC.UNKNOWN).astype("uint8")
     line = RC.channel_line(gr, river)
@@ -445,6 +456,10 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
     table = [(RC.UNKNOWN, "NoData", float(v["manning_n"])), (RC.CHANNEL, "Stream channel", float(v["channel_n"]))]
     table += [(k, t[k]["name"], float(v.get(f"n_{k}") or (t[k]["low"] + t[k]["high"]) / 2)) for k in here]
     return Cover(codes, x0, y1, step, table, line)
+
+
+def _brief(e: Exception) -> str:
+    return f"{type(e).__name__}: {e}".split("?")[0][:120]  # without the long web address
 
 
 def _ahead(line, lon: float, lat: float) -> tuple[float, float]:

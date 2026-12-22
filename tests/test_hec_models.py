@@ -407,6 +407,36 @@ def test_the_lowest_way_past_a_bank():
     assert ras_scene.spill_level(g, a, b) == pytest.approx(14, abs=0.6)
 
 
+def test_land_cover_that_arrives_in_part_is_asked_for_again_and_filled_from_the_nearest_points():
+    asked = []
+
+    class Server:
+        down = True
+
+        def get_text(self, url, params):
+            box = [q for k, q in params if k == "subset"]
+            asked.append(box)
+            if self.down and len(asked) > 1:
+                raise OSError("500")
+            (y0, y1), (x0, x1) = ([float(q) for q in b.split("(")[1][:-1].split(",")] for b in box)
+            nx, ny = int((x1 - x0) / 0.0003) + 2, int((y1 - y0) / 0.0003) + 2
+            return (f"Grid range: GeneralGridEnvelope[0..{nx - 1}, 0..{ny - 1}]\n" + "".join(
+                f'PARAMETER["{k}", {v}]\n' for k, v in (("elt_0_0", 0.0003), ("elt_0_2", x0), ("elt_1_1", -0.0003), ("elt_1_2", y1)))
+                + "Band 0:\n" + "\n".join(" ".join(["41"] * nx) for _ in range(ny)))
+
+    from pyproj import Transformer
+
+    x, y = Transformer.from_crs(4326, 2248, always_xy=True).transform(-77.0, 39.1)  # on the line between two parts
+    http, got = Server(), {}
+    codes, error = ras_cover.classes(http, 2248, x - 5000, y + 3000, 60, 100, 100.0, got)
+    assert error is not None and (codes == 41).any() and (codes == 0).any()
+    filled = ras_cover.nearest(codes, np.array([[x - 4000, y], [x + 4000, y]]), [None, 21], x - 5000, y + 3000, 100.0)
+    assert set(np.unique(filled)) == {21, 41} and (filled[codes == 41] == 41).all()
+    before, http.down = len(asked), False
+    codes, error = ras_cover.classes(http, 2248, x - 5000, y + 3000, 60, 100, 100.0, got)
+    assert error is None and (codes == 41).all() and len(asked) == before + 1
+
+
 def test_the_stream_is_found_where_the_lidar_has_it_and_drawn_into_the_land_cover(tmp_path):
     import rasterio
 
@@ -442,7 +472,8 @@ def test_land_cover_comes_as_one_grid_on_the_models_projection():
             return (f"Grid range: GeneralGridEnvelope[{c0}..{c1}, {r0}..{r1}]\n" + "".join(f'PARAMETER["{k}", {v}]' for k, v in
                     (("elt_0_0", a), ("elt_0_2", -a * 10**6), ("elt_1_1", c), ("elt_1_2", 50.0))) + "\nBand 0:\n" + body)
 
-    codes = ras_cover.classes(Server(), 2248, x - 5000, y + 3000, 300, 1000, 10.0)
+    codes, error = ras_cover.classes(Server(), 2248, x - 5000, y + 3000, 300, 1000, 10.0)
+    assert error is None
     assert (codes[:, :490] == 41).mean() > 0.99 and (codes[:, 510:] == 21).mean() > 0.98 and not (codes == 0).any()
 
 
