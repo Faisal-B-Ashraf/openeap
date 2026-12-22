@@ -130,6 +130,25 @@ class AccessCheck(BaseModel):
     note: Optional[str] = None
 
 
+class CascadeDam(BaseModel):
+    """The engineer's yes or no on another dam failing with this one (openeap/cascade.py). Research supplies the
+    dam's record from the NID; a value entered here replaces it, and a dam research missed is entered in full."""
+    name: Optional[str] = None
+    include: Optional[bool] = Field(None, description="true: it fails too in the breach flood; false: it holds")
+    note: Optional[str] = Field(None, description="why, for the record")
+    position: Optional[Literal["downstream", "upstream"]] = None
+    river_mile: Optional[float] = Field(None, description="miles below the dam (downstream dams)")
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    dam_type: Optional[str] = Field(None, description="NID words: Earth, Rockfill, Gravity, Arch, Masonry, ...")
+    height_ft: Optional[float] = Field(None, gt=0)
+    crest_length_ft: Optional[float] = Field(None, gt=0)
+    normal_storage_acft: Optional[float] = Field(None, ge=0)
+    max_storage_acft: Optional[float] = Field(None, gt=0)
+    surface_area_acres: Optional[float] = Field(None, gt=0)
+    max_discharge_cfs: Optional[float] = Field(None, ge=0, description="spillway capacity with the pool at the top of dam")
+
+
 class Mapping(BaseModel):
     """Inundation map sheets (eap/sheets.py) and the limits they show (config/map_scenarios.yaml)."""
     rule: str = Field("auto", description="map scenario rule: auto (by state), nysdec, mde, ferc or federal")
@@ -152,6 +171,7 @@ class Project(BaseModel):
     breach: BreachConfig = Field(default_factory=BreachConfig)
     downstream: list[DownstreamStructure] = Field(default_factory=list)
     downstream_dams_reviewed: Optional[list[str]] = None
+    cascade_dams: dict[str, CascadeDam] = Field(default_factory=dict, description="NID ID -> does it fail too")
     contacts: list[Contact] = Field(default_factory=list)
     ras_results_dir: Optional[str] = None
     mapping: Mapping = Field(default_factory=Mapping)

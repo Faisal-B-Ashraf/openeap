@@ -127,6 +127,22 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
         n, m = E.progress(states)
         _show_state(q, n, m)
         req = q.req
+        if req.kind == "yesno":
+            for k, t in (("y", "Yes, it fails too"), ("n", "No, it holds"), ("s", "Skip for now"), ("q", "Save and quit")):
+                click.echo(f"   {k}) {t}")
+            choice = prompt_fn("  Choose", type=click.Choice(["y", "n", "s", "q"]), show_choices=False)
+            if choice == "q":
+                draft.save()
+                click.echo(f"Saved {draft.path}. Run `openeap setup {draft.path}` to continue.")
+                return draft
+            if choice == "s":
+                skipped.append(req.path)
+            else:
+                E.answer_cascade(draft, req, choice == "y",
+                                 prompt_fn("  Why (goes in the report)", default="", show_default=False))
+                draft.save()
+            _refresh_flood(draft, skipped)
+            continue
         menu: list[tuple[str, str]] = []
         for i, sg in enumerate(q.suggestions[:4], 1):
             menu.append((f"u{i}", f"Use {E.fmt(sg.value)} from {sg.source}"))
@@ -197,6 +213,20 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
     states = E.assess(draft, cat)
     _summary(draft, states)
     return draft
+
+
+def _refresh_flood(draft: E.Draft, skipped: list[str]) -> None:
+    """Compute the flood corridor again once the cascade questions are answered, if an answer changes it."""
+    from ..research.collect import FLOOD_STEPS
+    from .lookup import run_research
+
+    if any(s.ask and s.req.kind == "yesno" and s.req.path not in skipped for s in E.assess(draft)) or not E.flood_is_stale(draft):
+        return
+    click.echo("Computing the flood corridor again with your cascade decisions:")
+    try:
+        run_research(draft, printer=click.echo, only=FLOOD_STEPS)
+    except Exception as e:
+        click.secho(f"  Not updated ({e}). Look up official sources again when you are online.", fg="yellow")
 
 
 def _summary(draft: E.Draft, states: list[E.ItemState]) -> None:

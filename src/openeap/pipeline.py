@@ -209,7 +209,12 @@ def stage_research(run: Run) -> GateReport:
 
     up = ev.first("watershed.upstream_dams")
     if up is not None:
-        if up:
+        if up and ev.get("watershed.cascade_upstream"):
+            rep.add("research.upstream_dams", "research", Status.INFO,
+                    "Dams upstream on the mainstem: " + ", ".join(x.get("name") or str(x.get("id")) for x in up)
+                    + ". Each is screened for a cascade failure below.", ev.get("watershed.upstream_dams")[0].url,
+                    ";".join(sorted(x.get("name") or "" for x in up)))
+        elif up:
             rep.add("research.upstream_dams", "research", Status.SIGNOFF,
                     "Dams upstream on the mainstem: " + ", ".join(x.get("name") or str(x.get("id")) for x in up)
                     + ". Decide whether a cascade failure scenario is needed.", ev.get("watershed.upstream_dams")[0].url,
@@ -225,6 +230,8 @@ def stage_research(run: Run) -> GateReport:
                 "Dams on the downstream flow path (USGS NLDI): " + (", ".join(f"{x.get('name')} (RM {x.get('river_mile', '?')})" for x in dn) or "none")
                 + ("" if same else f". Project lists: {', '.join(reviewed) or 'none'}."), ev.get("watershed.downstream_dams")[0].url,
                 ";".join(names))
+
+    _cascade_gates(run, rep)
 
     st = ev.first("fema.effective_study", "missing")
     xs = ev.first("fema.lettered_xs") or []
@@ -277,6 +284,47 @@ def stage_research(run: Run) -> GateReport:
             rec.put(f"research.{f.key}.{f.source.split(' ')[0].lower()}", f.value, f.units, f.method, f.url)
     run.reports["research"] = rep
     return rep
+
+
+def _cascade_gates(run: Run, rep: GateReport) -> None:
+    """The other dams on the river: which are asked about, what the engineer decided, and whether the flood
+    corridor follows the decisions (cascade.py)."""
+    from . import cascade as C
+
+    p, ev = run.project, run.evidence()
+    rows = C.rows(p, ev)
+    small = [r for r in rows if r["state"] == "small"]
+    if small:
+        rep.add("research.cascade_small", "research", Status.INFO,
+                f"{len(small)} dams on the river are under {C.MIN_HEIGHT_FT:g} ft and {C.MIN_STORAGE_ACFT:g} ac-ft and are left "
+                "out of the cascade screen: " + ", ".join(f"{C.title(r)}, {C.where(r)}" for r in small[:8])
+                + ("; ..." if len(small) > 8 else "") + ".", C.SIZE_REF, len(small))
+    for r in rows:
+        if r["state"] == "small":
+            continue
+        cid, who = f"research.cascade.{r['key']}", f"{C.title(r)}, {C.where(r)} ({C.describe(r)})"
+        why = C.finding(r, p.dam.name)
+        why = why[0].upper() + why[1:] + "."
+        if r["state"] == "no_data":
+            rep.add(cid, "research", Status.WARN, f"{who}: {why} If it is a real dam that the breach flood could take along, "
+                    f"enter its height and storage in project.yaml under cascade_dams.{r['key']}.", C.REF, "no data")
+        elif r["include"] is None and r["state"] == "ask":
+            rep.add(cid, "research", Status.WARN, f"Decide whether {who} fails too. {why} Answer it in guided setup "
+                    f"(cascade_dams.{r['key']}.include). Until then the flood is computed without its failure.", C.REF, "undecided")
+        elif r["include"] is None:
+            rep.add(cid, "research", Status.INFO, f"{who}: taken to hold. {why}", C.REF, "holds")
+        else:
+            rep.add(cid, "research", Status.SIGNOFF,
+                    f"{who}: the engineer decided that it {'fails too' if r['include'] else 'holds'}"
+                    + (f" ({r['note']})" if r.get("note") else "") + f". {why}"
+                    + (" Tell its owner, who has to be in the notification chart." if r["include"] else ""),
+                    C.REF, "fails" if r["include"] else "holds")
+    if C.stale(p, ev):
+        rep.add("research.cascade_corridor", "research", Status.WARN,
+                "The screening corridor was computed with other cascade decisions than the project has now. Look up official "
+                "sources again (openeap research) so that the corridor, the places in it and the maps follow them.",
+                value=",".join(r["key"] for r in C.failing(p, ev)) or "none")
+
 
 # =============================================================================
 # Stage 1: intake
@@ -710,6 +758,7 @@ def stage_breach(run: Run) -> GateReport:
     key = "breach_earthen_engineered" if d.construction == "engineered" else "breach_earthen_non_engineered"
     L, spread, pk = run.limits[key], run.limits["breach_method_spread"], run.limits["peak_flow"]
     res = run.reservoir()
+    _cascade_breach(run, rep)
     if d.dam_type not in ("earthen", "rockfill"):
         rep.add("breach.dam_type", "breach", Status.FAIL,
                 f"Breach regressions in OpenEAP apply to embankment dams; '{d.dam_type}' needs a structure-specific failure mode.")
@@ -814,6 +863,38 @@ def stage_breach(run: Run) -> GateReport:
     return rep
 
 
+def _cascade_breach(run: Run, rep: GateReport) -> None:
+    """Breach parameters of the other dams the engineer said fail too, for the HEC-RAS plans."""
+    from . import cascade as C
+
+    out = []
+    for r in C.rows(run.project, run.evidence()):
+        if not r["include"]:
+            continue
+        cid = f"breach.cascade.{r['key']}"
+        if not C.usable(r):
+            rep.add(cid, "breach", Status.FAIL, f"{C.title(r)} is set to fail too, but its height or storage is not known. Enter "
+                    f"them in project.yaml under cascade_dams.{r['key']} (height_ft, max_storage_acft, crest_length_ft).")
+            continue
+        e, h = C.geometry(r), C.simulate(r)
+        row = {"key": r["key"], "name": r.get("name") or r["key"], "nid_id": r.get("nid_id"), "position": r["position"],
+               "river_mile": r.get("river_mile"), "distance_mi": r.get("distance_mi"), "dam_type": r.get("dam_type"),
+               "height_ft": r["height_ft"], "crest_length_ft": r.get("crest_length_ft"), "storage_acft": round(C.storage(r)),
+               "normal_storage_acft": r.get("normal_storage_acft"), "max_discharge_cfs": r.get("max_discharge_cfs"),
+               "bavg_ft": round(e.bavg_ft, 1), "bottom_width_ft": round(e.bottom_width_ft, 1), "z": e.z,
+               "tf_hr": round(e.tf_hr, 2), "peak_cfs": round(h.peak_cfs), "method": e.method, "reference": e.reference,
+               "notes": e.notes, "note": r.get("note")}
+        out.append(row)
+        rep.add(cid, "breach", Status.SIGNOFF,
+                f"Cascade failure of {C.title(r)}, {C.where(r)}: approve its breach from {e.method}: average width "
+                f"{e.bavg_ft:.0f} ft, bottom width {e.bottom_width_ft:.0f} ft, side slope {e.z:g}:1, formation time {e.tf_hr:.2f} "
+                f"hr, pool at the top of dam, screening peak outflow {h.peak_cfs:,.0f} cfs"
+                + (f" ({e.notes})" if e.notes else "") + ". From NID numbers: replace them with its drawings where you have them.",
+                e.reference, f"{e.method}:{e.bavg_ft:.1f}:{e.tf_hr:.3f}")
+    run.record.put("cascade.dams", out, method="breach of the other dams the engineer included, overtopped with the pool at "
+                                               "the top of dam", reference=C.REF)
+
+
 def _write_breach_hydrograph(path: Path, h) -> None:
     step = max(1, int(len(h.t_hr) / 2000))
     with open(path, "w", newline="") as f:
@@ -872,6 +953,7 @@ def stage_hydraulics(run: Run) -> GateReport:
         rep.add("hydraulics.synthetic", "hydraulics", Status.WARN,
                 "These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model. Do not use for an actual EAP.",
                 value="synthetic")
+    _cascade_results(run, rep, meta)
     for sid, sev in need.items():
         if sid not in R.scenarios:
             rep.add(f"hydraulics.scenario.{sid}", "hydraulics", sev,
@@ -893,7 +975,7 @@ def stage_hydraulics(run: Run) -> GateReport:
         wl = lim["hydraulics"]["peak_increase_downstream_warn_pct"]
         rep.add(f"hydraulics.{sid}.attenuation", "hydraulics", Status.PASS if inc <= wl else Status.WARN,
                 f"{sid}: largest downstream increase in peak flow is {max(inc, 0):.1f}%"
-                + ("" if inc <= wl else " (confirm a tributary or lateral inflow explains it)"),
+                + ("" if inc <= wl else " (confirm that a tributary, a lateral inflow or a cascade failure explains it)"),
                 value=round(inc, 2), expected=f"<= {wl}%")
         sc = run.record.get(f"breach.{sid}.peak_outflow_cfs")
         if sc and sid != "sdf_no_breach":
@@ -908,6 +990,11 @@ def stage_hydraulics(run: Run) -> GateReport:
                 rr = run.cache.get("sdf_routing")
                 if sid == "sdf" and rr is not None:
                     inflow_vol = float(np.trapezoid(rr.inflow, rr.t_hr) * 3600 / 43560)
+                if meta.get("cascade_dams"):  # reservoirs upstream that fail into this one
+                    from . import cascade as C
+
+                    inflow_vol += sum(C.storage(r) for r in C.failing(p, run.evidence(), "upstream")
+                                      if r["key"] in meta["cascade_dams"])
                 ratio = vol / (avail + inflow_vol)
                 rec.put(f"ras.{sid}.outflow_volume_acft", round(vol), "ac-ft", "integrated HEC-RAS breach hydrograph")
                 rep.add(f"hydraulics.{sid}.volume", "hydraulics", Status.PASS if ratio <= 1.05 else Status.FAIL,
@@ -951,6 +1038,26 @@ def stage_hydraulics(run: Run) -> GateReport:
             value=meta.get("software", "unknown"))
     run.reports["hydraulics"] = rep
     return rep
+
+
+def _cascade_results(run: Run, rep: GateReport, meta: dict) -> None:
+    """Whether the imported runs carry the cascade failures the engineer decided on (model.yaml: cascade_dams)."""
+    from . import cascade as C
+
+    want = {r["key"]: C.title(r) for r in C.failing(run.project, run.evidence())}
+    has = {str(k) for k in meta.get("cascade_dams") or []}
+    if not want and not has:
+        return
+    if want.keys() == has:
+        rep.add("hydraulics.cascade", "hydraulics", Status.PASS, "The HEC-RAS runs include the failure of "
+                + ", ".join(want.values()) + ".", C.REF, ",".join(sorted(has)))
+        return
+    lacking, extra = [want[k] for k in sorted(want.keys() - has)], sorted(has - want.keys())
+    says = ([f"The imported runs do not say that they include the failure of {', '.join(lacking)}."] if lacking else []) + (
+        [f"The imported runs include the failure of {', '.join(extra)}, which the project does not."] if extra else [])
+    rep.add("hydraulics.cascade", "hydraulics", Status.WARN,
+            " ".join(says) + " List the dams whose breach is in the runs in model.yaml (cascade_dams: [NID IDs]).",
+            C.REF, ",".join(sorted(has)) or "not stated")
 
 
 def _fema_validation(run: Run, rep: GateReport, R) -> None:

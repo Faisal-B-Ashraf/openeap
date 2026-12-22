@@ -144,6 +144,36 @@ def impacts_for(run, floods: dict[str, Any], line: list, parcels: Optional[dict]
                      [c.model_dump() for c in p.mapping.access_checks], screening, data.get("zone"))
 
 
+def other_dams(run) -> list[dict]:
+    """The sizeable dams on the river (cascade.py) for the maps, each with what happens to it in the flood."""
+    from .. import cascade as C
+
+    words = {"fails": "fails too", "holds": "taken to hold", "ask": "cascade not decided", "no_data": "not screened"}
+    out = []
+    for r in C.rows(run.project, run.evidence()):
+        if r["state"] == "small" or r.get("latitude") is None or r.get("longitude") is None:
+            continue
+        out.append({"key": r["key"], "name": r.get("name") or r["key"], "nid_id": r.get("nid_id"), "lon": float(r["longitude"]),
+                    "lat": float(r["latitude"]), "river_mile": r.get("river_mile"), "position": r["position"],
+                    "fails": r["state"] == "fails", "status": words[r["state"]]})
+    return out
+
+
+def cascade_line(run, screening: bool) -> str:
+    """What the flood on the maps says about cascade failures, or ''. The corridor and the HEC-RAS runs each know
+    which failures they were computed with."""
+    from .. import cascade as C
+
+    ev = run.evidence()
+    if screening:
+        names = [c["name"] for c in ((ev.first("downstream.screening_flood") or {}).get("cascade") or [])]
+    else:
+        known = {r["key"]: r.get("name") or r["key"] for r in C.rows(run.project, ev)}
+        R = run.cache.get("ras")
+        names = [known.get(str(k), str(k)) for k in ((R.meta if R else {}).get("cascade_dams") or [])]
+    return f"Includes the cascade failure of {' and '.join(names)}." if names else ""
+
+
 def collect_layers(run, scenario: str = "") -> SH.Layers:
     """Everything the sheets draw. With HEC-RAS results: every limit the regulator's rule asks for
     (eap/scenarios.py), cleaned; without: the research stage's screening corridor."""
@@ -228,6 +258,10 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
     lay = SH.Layers(line=line, floods=floods, flood_labels=labels, locations=locs, buildings=bpts,
                     parcels=parcels, screening=screening, synthetic=bool(R and R.meta.get("synthetic")),
                     printed=printed, limit_style=styles, notes=notes, impacts=imp)
+    lay.dams = other_dams(run)
+    lay.cascade_line = cascade_line(run, screening)
+    if lay.cascade_line:
+        lay.notes.append(lay.cascade_line.rstrip("."))
     lay.rule_line = f"Limits required by {rule.source.split(',')[0]}, {rule.class_name} dam"
     return lay
 
@@ -295,6 +329,11 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
     put("flow_path", _fc([_feature({"type": "LineString", "coordinates": layers.line}, name="NHDPlus flow path")]))
     put("dam", _fc([_feature({"type": "Point", "coordinates": [dam.longitude, dam.latitude]}, name=dam.name,
                              nid=dam.nid_id)]))
+    (ldir / "other_dams.geojson").unlink(missing_ok=True)
+    if layers.dams:
+        put("other_dams", _fc([_feature({"type": "Point", "coordinates": [x["lon"], x["lat"]]}, name=x["name"],
+                                        nid=x["nid_id"], river_mile=x["river_mile"], position=x["position"],
+                                        in_this_flood=x["status"]) for x in layers.dams]))
     put("locations", _fc([_feature({"type": "Point", "coordinates": [x["longitude"], x["latitude"]]},
                                    name=x["name"], kind=x.get("kind"), river_mile=x.get("river_mile"),
                                    count=x.get("count"), population=x.get("population"), note=x.get("note"),

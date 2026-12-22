@@ -50,15 +50,15 @@ const names = {...DATA.limit_names,
                roads_closed: DATA.screening ? 'Roads in the corridor' : 'Roads under water',
                roads_cut_off: 'Dry roads with no way out',
                locations: 'Downstream locations', buildings: 'Buildings (FEMA USA Structures)', parcels: 'Tax parcels',
-               sheets: 'Map sheets', dam: 'Dam'};
+               sheets: 'Map sheets', dam: 'Dam', other_dams: 'Other dams (orange: fails too)'};
 const colors = {'road crossing': '#fdd835', 'railroad crossing': '#fbc02d', 'buildings': '#ff7043'};
 let bounds = null;
 for (const [key, fc] of Object.entries(DATA.layers)) {
   let lyr;
-  if (key === 'locations' || key === 'dam' || key === 'buildings') {
+  if (key === 'locations' || key === 'dam' || key === 'other_dams' || key === 'buildings') {
     lyr = L.geoJSON(fc, {pointToLayer: (f, ll) => L.circleMarker(ll, {
-        radius: key === 'dam' ? 9 : key === 'buildings' ? 3 : 6, weight: 1, color: '#000',
-        fillColor: key === 'dam' ? '#d50000' : key === 'buildings' ? (f.properties.impacted ? '#d50000' : '#ff7043')
+        radius: key === 'dam' ? 9 : key === 'other_dams' ? 8 : key === 'buildings' ? 3 : 6, weight: 1, color: '#000',
+        fillColor: key === 'dam' ? '#d50000' : key === 'other_dams' ? (f.properties.in_this_flood === 'fails too' ? '#ff9100' : '#e0e0e0') : key === 'buildings' ? (f.properties.impacted ? '#d50000' : '#ff7043')
           : (colors[f.properties.kind] || '#ec407a'),
         fillOpacity: 0.95}),
       onEachFeature: (f, l) => l.bindPopup('<b>' + esc(f.properties.name || f.properties.addr || f.properties.occ || '') + '</b>' +
@@ -98,7 +98,7 @@ def write(path: Path, layers: dict[str, Path], dam, screening: bool) -> Path:
 
     floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
     order = ["parcels", "flood_screening", *floods, "flow_path", "roads_closed", "roads_cut_off",
-             "buildings", "properties", "structures", "locations", "sheets", "dam"]
+             "buildings", "properties", "structures", "locations", "sheets", "other_dams", "dam"]
     dash = {"solid": None, "dashed": "8 5", "dotted": "2 4", "dashdot": "8 4 2 4"}
     sty, nam = {}, {}
     for k in floods:

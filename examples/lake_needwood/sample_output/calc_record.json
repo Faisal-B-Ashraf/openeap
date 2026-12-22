@@ -1,5 +1,5 @@
 {
-  "created": "2026-12-22T16:25:39+00:00",
+  "created": "2026-12-22T17:18:41+00:00",
   "values": {
     "dam.name": {
       "value": "Lake Needwood Dam",
@@ -257,6 +257,12 @@
       "units": "ft",
       "method": "",
       "reference": ""
+    },
+    "cascade.dams": {
+      "value": [],
+      "units": "",
+      "method": "breach of the other dams the engineer included, overtopped with the pool at the top of dam",
+      "reference": "FERC Engineering Guidelines Ch. 2, Sections 2-3.1.4 and 2-4.1.5, and Ch. 6, Section 6-3.2.2 H; FEMA P-946 (2013), Sections 4.5 and 5.1"
     },
     "breach.sunny_day.label": {
       "value": "Sunny-day (fair weather) piping failure at normal pool",

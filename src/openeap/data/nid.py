@@ -91,6 +91,30 @@ def query_nearby(lat: float, lon: float, radius_mi: float = 10.0) -> list[dict[s
     return r.json()
 
 
+def match(name: Optional[str], lat: float, lon: float, near: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The NID record (from query_nearby) of a dam known by name and place: the same name within a mile, else the
+    closest record within 800 ft. Names agree when one's words contain the other's ('Lower Dam', 'LOWER POND DAM')."""
+    import math
+
+    def words(t: Any) -> set[str]:
+        drop = {"dam", "the", "no", "number", "lake", "pond", "reservoir"}
+        w = {x for x in "".join(c if c.isalnum() else " " for c in str(t or "").lower()).split()}
+        return (w - drop) or w
+
+    best = None
+    for r in near:
+        try:
+            x, y = float(r["longitude"]), float(r["latitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        ft = math.hypot((x - lon) * 364_000.0 * math.cos(math.radians(lat)), (y - lat) * 364_000.0)
+        a, b = words(name), words(r.get("name"))
+        same = bool(a and b) and (a <= b or b <= a)
+        if ft <= (5280.0 if same else 800.0) and (best is None or (not same, ft) < best[0]):
+            best = ((not same, ft), r)
+    return best[1] if best else None
+
+
 def _num(d: dict[str, Any], *keys: str) -> Optional[float]:
     for k in keys:
         v = d.get(k)

@@ -37,6 +37,8 @@ STYLES = {
     "sheets": ("Map sheets", "Polygon", "fill", {"color": "0,0,0,0", "outline_color": "245,0,87,255",
                                                   "outline_width": "0.5", "outline_style": "dash", "style": "no"},
                "sheet"),
+    "other_dams": ("Other dams on the river", "Point", "marker",
+                   {"name": "triangle", "color": "255,145,0,255", "outline_color": "0,0,0,255", "size": "3.6"}, "name"),
     "dam": ("Dam", "Point", "marker", {"name": "triangle", "color": "213,0,0,255", "outline_color": "255,255,255,255",
                                        "size": "4"}, "name"),
 }
@@ -100,7 +102,7 @@ def _limit_style(sid: str) -> tuple:
 
 def write(path: Path, layers: dict[str, Path], dam) -> Path:
     floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
-    order = ["dam", "locations", "structures", "properties", "buildings", "sheets", "roads_cut_off", "roads_closed", "flow_path", *floods,
+    order = ["dam", "other_dams", "locations", "structures", "properties", "buildings", "sheets", "roads_cut_off", "roads_closed", "flow_path", *floods,
              "flood_screening", "parcels"]  # top of the layer list first
     present = [k for k in order if k in layers]
     ids = {k: f"{k}_{uuid.uuid4().hex[:12]}" for k in present}

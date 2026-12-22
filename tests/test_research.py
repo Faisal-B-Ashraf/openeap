@@ -237,10 +237,37 @@ def make_project(tmp_path, **dam):
     return Project.load(tmp_path / "project.yaml")
 
 
+# the National Inventory of Dams around the test dam: a mill dam the breach would overtop, an upstream lake, a farm pond on
+# a side valley inside the watershed, a weir on the creek that NLDI misses, a saddle dike of the test dam, and a dam on
+# another stream beside the creek
+NID = {
+    "XX00001": dict(name="TEST DAM", latitude=LAT, longitude=LON, damHeight=50, nidStorage=3000, drainageArea=5.0, hazardId=4),
+    "XX00001S001": dict(name="TEST DAM DIKE", latitude=LAT - 0.004, longitude=LON, damHeight=30, nidStorage=3000),
+    "XX00002": dict(name="LOWER MILL DAM", latitude=LAT - 0.0301, longitude=LON + 0.0004, damHeight=30, nidStorage=600,
+                    maxStorage=600, normalStorage=400, maxDischarge=2500, damLength=350, surfaceArea=40, primaryDamTypeId=8,
+                    hazardId=3, riverName="TEST CREEK", ownerNames="Mill Pond Association"),
+    "XX00003": dict(name="UPPER DAM", latitude=LAT + 0.05, longitude=LON, damHeight=35, nidStorage=2500, maxStorage=2500,
+                    normalStorage=1800, damLength=600, surfaceArea=120, primaryDamTypeId=9, hazardId=3, riverName="TEST CREEK"),
+    "XX00004": dict(name="FARM POND DAM", latitude=LAT + 0.01, longitude=LON + 0.01, damHeight=12, nidStorage=20),
+    "XX00005": dict(name="CREEK WEIR", latitude=LAT - 0.02, longitude=LON + 0.0005, damHeight=8, nidStorage=10, riverName="TEST CREEK"),
+    "XX00006": dict(name="BROOK DAM", latitude=LAT - 0.015, longitude=LON + 0.0006, damHeight=40, nidStorage=900, riverName="MILL BROOK"),
+}
+
+
+def fake_nid(monkeypatch, records=None):
+    from openeap.data import nid
+
+    recs = {i: {"nidId": i, **r} for i, r in (records if records is not None else NID).items()}
+    short = ("nidId", "name", "damHeight", "nidStorage", "riverName", "latitude", "longitude")
+    monkeypatch.setattr(nid, "fetch_inventory", lambda i, c=None: recs[i])
+    monkeypatch.setattr(nid, "query_nearby", lambda lat, lon, radius_mi=10.0: [
+        {k: r.get(k) for k in short} for r in recs.values()
+        if math.hypot((r["longitude"] - lon) * M_LON, (r["latitude"] - lat) * 111_320) <= radius_mi * 1609.344])
+
+
 @pytest.fixture
 def researched(tmp_path, monkeypatch):
-    from openeap.data import nid
-    monkeypatch.setattr(nid, "fetch_inventory", lambda i, c=None: {"nidId": i, "damHeight": 50, "drainageArea": 5.0, "hazardId": 4})
+    fake_nid(monkeypatch)
     p = make_project(tmp_path, normal_pool_elev_ft=20.0)
     run = Run(p, tmp_path / "out", offline=True)
     ev = run.evidence()
@@ -467,7 +494,7 @@ def test_research_gate_findings(researched):
     assert by["research.height_lower_bound"].status == Status.PASS  # crest 50 ft above the toe, height 50 ft
     assert "research.lidar_crest" not in by
     assert by["research.crest_low_point"].status == Status.WARN  # 2 ft low spot
-    assert by["research.upstream_dams"].status == Status.SIGNOFF
+    assert by["research.upstream_dams"].status == Status.INFO  # screened one by one: test_cascade.py
     assert by["research.downstream_dams"].status == Status.WARN
     assert by["research.fema_study"].status == Status.PASS
     assert by["research.storage_survey"].status == Status.WARN  # 1960 dam, no survey
@@ -477,8 +504,7 @@ def test_research_gate_findings(researched):
 
 def test_normal_pool_derived_from_storage_is_checked(tmp_path, monkeypatch):
     """No normal pool in project.yaml: research compares the pool implied by the storage curve with lidar."""
-    from openeap.data import nid
-    monkeypatch.setattr(nid, "fetch_inventory", lambda i, c=None: {"nidId": i, "damHeight": 50, "drainageArea": 5.0, "hazardId": 4})
+    fake_nid(monkeypatch)
     p = make_project(tmp_path, normal_pool_elev_ft=None)
     run = Run(p, tmp_path / "out", offline=True)
     ev = run.evidence()

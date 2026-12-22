@@ -95,6 +95,14 @@ HEC-RAS results the same test runs on the screening corridor and is labeled that
 not who floods. Import the results, look up official sources again if the limit runs outside the area fetched
 (`eap.impact_coverage`), and sign off the list (`eap.impacted_properties`). Owner names are never kept.
 
+## Other dams on the river
+
+Sizeable dams up- and downstream are marked with a triangle: orange for a dam that fails too in the mapped flood, gray for
+one that is taken to hold or not decided yet. The title block then says which cascade failures the limits include: from
+`cascade_dams` in the results' `model.yaml`, or from the screening corridor before there are results. They are the
+`other_dams` layer of the interactive map and the QGIS project. How OpenEAP finds them and when it asks:
+[guided setup](guided_setup.md#cascade-failure-one-yes-or-no-per-dam).
+
 ## How each sheet's scale is chosen
 
 A sheet is printed at a standard engineering scale (1 in = 100, 200, 300, 400, 500, 600, 800, 1,000, 1,500,

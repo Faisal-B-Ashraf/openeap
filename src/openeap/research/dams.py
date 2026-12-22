@@ -1,0 +1,110 @@
+"""The other dams on the river, with their National Inventory of Dams records, for the cascade screen (cascade.py).
+
+Downstream: the dams USGS NLDI finds on the flow path, and NID dams that sit on it. Upstream: the dams NLDI finds on
+the mainstem, and NID dams inside the watershed. Each is matched to its NID record by name and place."""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Optional
+
+from .. import cascade as C
+from ..data import nid as nid_api
+from . import sources as S
+from .downstream import over_mainstem
+
+NEAR_FT = 300.0  # an NID point this close to the flow path is on it ...
+RIVER_FT = 1000.0  # ... or this close, when the NID names the same river
+MAX_RECORDS = 15  # full NID records fetched each way, largest storage first
+
+
+def _miles(lon0, lat0, lon1, lat1) -> float:
+    return math.hypot((lon1 - lon0) * math.cos(math.radians(lat0)), lat1 - lat0) * 69.0
+
+
+def _xy(rec: dict) -> Optional[tuple[float, float]]:
+    try:
+        return float(rec["longitude"]), float(rec["latitude"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _base(nid_id: Any) -> str:
+    """The dam an NID ID belongs to: saddle dams and dikes carry the main dam's ID with a suffix (MD00046S001)."""
+    return str(nid_id or "")[:7]
+
+
+def _summary(rec: Optional[dict], name: Optional[str], lon: float, lat: float) -> dict[str, Any]:
+    """A row from the short NID record of the area query (height and storage only), or from the place alone."""
+    rec = rec or {}
+    f = nid_api.to_dam_fields(rec) if rec else {}
+    return {"key": C.key_for(f.get("nid_id"), f.get("name") or name), "nid_id": f.get("nid_id"), "name": f.get("name") or name,
+            "longitude": f.get("longitude", lon), "latitude": f.get("latitude", lat), "river": f.get("river"),
+            "height_ft": f.get("height_ft"), "max_storage_acft": f.get("max_storage_acft"), "no_record": not rec}
+
+
+def _fill(rows: list[dict]) -> list[dict]:
+    """The full NID record of each sizeable dam; the small ones keep their short row."""
+    big = sorted((r for r in rows if r["nid_id"] and C.sizeable(r)), key=lambda r: -C.storage(r))[:MAX_RECORDS]
+    for r in big:
+        full = C.from_nid(nid_api.fetch_inventory(r["nid_id"]))
+        r.update({k: v for k, v in full.items() if v is not None and k != "key"})
+    return rows
+
+
+def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: Optional[dict], reach_mi: float,
+         river_names: list[str]) -> tuple[list[dict], list[dict]]:
+    """(dams below, dams above) as rows for the cascade screen. downstream and upstream are the NLDI dams
+    ({name, longitude, latitude, river_mile?})."""
+    lon, lat = dam.longitude, dam.latitude
+    near = nid_api.query_nearby(lat, lon, reach_mi)
+    taken = {_base(dam.nid_id)} if dam.nid_id else set()
+
+    def is_self(x, y) -> bool:
+        return _miles(lon, lat, x, y) < 0.08
+
+    below: list[dict] = []
+    for d in downstream:
+        if d.get("longitude") is None:
+            continue
+        rec = nid_api.match(d.get("name"), d["latitude"], d["longitude"], near)
+        if rec is not None and _base(rec.get("nidId")) in taken:
+            continue
+        row = _summary(rec, d.get("name"), d["longitude"], d["latitude"])
+        row["river_mile"] = d.get("river_mile") if d.get("river_mile") is not None else round(
+            S.miles_along(line, d["longitude"], d["latitude"])[0], 2)
+        below.append(row)
+        taken.add(_base(row["nid_id"]))
+    names = [n for n in [dam.river, *river_names] if n]
+    for rec in near if len(line) >= 2 else []:  # NID dams on the flow path that NLDI does not list
+        p = _xy(rec)
+        if p is None or _base(rec.get("nidId")) in taken or is_self(*p):
+            continue
+        rm, off = S.miles_along(line, *p)
+        on_river = over_mainstem(rec.get("riverName") or "", names)
+        if 0.05 < rm < reach_mi and on_river is not False and off <= (RIVER_FT if on_river else NEAR_FT):
+            below.append({**_summary(rec, None, *p), "river_mile": round(rm, 2)})
+            taken.add(_base(rec.get("nidId")))
+
+    above: list[dict] = []
+    for d in upstream:
+        if d.get("longitude") is None:
+            continue
+        x, y = d["longitude"], d["latitude"]
+        around = near if _miles(lon, lat, x, y) < reach_mi - 1 else nid_api.query_nearby(y, x, 1.5)
+        rec = nid_api.match(d.get("name"), y, x, around)
+        if rec is not None and _base(rec.get("nidId")) in taken:
+            continue
+        row = _summary(rec, d.get("name"), x, y)
+        above.append({**row, "distance_mi": round(_miles(lon, lat, x, y), 1)})
+        taken.add(_base(row["nid_id"]))
+    if basin:
+        from shapely.geometry import Point, shape
+
+        shed = shape(basin)
+        for rec in near:  # dams on the reservoir's other tributaries
+            p = _xy(rec)
+            if p and _base(rec.get("nidId")) not in taken and not is_self(*p) and shed.contains(Point(p)):
+                above.append({**_summary(rec, None, *p), "distance_mi": round(_miles(lon, lat, *p), 1)})
+                taken.add(_base(rec.get("nidId")))
+    return _fill(sorted(below, key=lambda r: r["river_mile"])), _fill(sorted(above, key=lambda r: r["distance_mi"]))

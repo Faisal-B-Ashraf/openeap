@@ -20,7 +20,10 @@ Facts live in `research/facts.json`. Each has a source, a link, a retrieval date
 | `research.auto.<input>` | SIGNOFF / INFO | An input the guided setup filled in automatically from official data (datum offset, normal pool and curve number are sign-offs; length, slope and downstream dams are listed), or a default for one of those. Reviewed here instead of being asked in setup |
 | `research.normal_pool` | WARN | Project normal pool (or, if none is given, the pool implied by the storage curve) vs the lidar pool on the flight date, tied to the project datum through the dam crest, more than 3 ft apart; often a wrong storage curve |
 | `research.crest_low_point` | WARN | Lidar crest profile has a point more than 1 ft below the crest: a spillway or a low spot where overtopping starts |
-| `research.upstream_dams` | SIGNOFF | Dams upstream on the mainstem: decide on a cascade scenario |
+| `research.upstream_dams` | INFO | Dams upstream on the mainstem; each is screened below (SIGNOFF with research from before v0.10) |
+| `research.cascade.<NID ID>` | WARN / SIGNOFF / INFO | Another sizeable dam on the river. WARN: the breach flood would likely overtop it (or its reservoir would swell the flood) and nobody has decided yet whether it fails too; or it has no usable NID record. SIGNOFF: the engineer's yes or no. INFO: it passes the flood and is taken to hold |
+| `research.cascade_small` | INFO | Dams under 25 ft and 50 ac-ft, left out of the screen (33 CFR 222.6, App. D, Table 1) |
+| `research.cascade_corridor` | WARN | The screening corridor was computed with other cascade decisions than the project has now |
 | `research.downstream_dams` | WARN | Dams on the downstream flow path differ from the project list |
 | `research.fema_study` | PASS / WARN | FEMA effective study and lettered cross sections found, or none (validate with gages instead) |
 | `research.storage_survey` | SIGNOFF / WARN | A reservoir survey was found (update the curve?), or none for an old dam |
@@ -79,6 +82,7 @@ Per scenario (`sunny_day`, `sdf`) and per method (Froehlich 2008, Froehlich 1995
 | `breach.*.width_spread`, `tf_spread` | WARN | methods disagree by more than 2.5x (width) or 4x (time) |
 | `breach.*.peak_vs_regression` | FAIL / WARN | simulated peak (DAMBRK breach weir + level pool) vs median of Froehlich 1995a, MacDonald 1984 and USBR 1982: FAIL outside 0.2 to 5x, WARN outside 0.5 to 2x |
 | `breach.*.selection` | SIGNOFF | PE approves the breach parameters used in HEC-RAS |
+| `breach.cascade.<NID ID>` | SIGNOFF / FAIL | Breach parameters of another dam that fails too (Froehlich 2008, or FERC Ch. 2 App. II-A Table 1 for concrete, masonry and timber). FAIL: its height or storage is missing |
 
 Range checks on methods that were not selected are reported as INFO.
 
@@ -98,6 +102,7 @@ Range checks on methods that were not selected are reported as INFO.
 | `hydraulics.incremental_consequence` | WARN | 2 ft or more incremental depth at a structure for a Low hazard dam |
 | `hydraulics.fema_validation` | FAIL / WARN | 100-yr no-breach run vs FEMA effective 1% WSEL at lettered cross sections: WARN over 1 ft, FAIL over 3 ft; WARN if FEMA data exist but no 100-yr run was imported |
 | `hydraulics.model_review` | SIGNOFF | PE confirms the RAS model was reviewed |
+| `hydraulics.cascade` | PASS / WARN | Whether the imported runs include the cascade failures the engineer decided on (`cascade_dams` in `model.yaml`) |
 
 ## EAP
 
@@ -114,5 +119,6 @@ Range checks on methods that were not selected are reported as INFO.
 | `eap.access_check` | WARN | Dry buildings on long driveways whose nearest road is flooded or cut off: check them on the imagery and record it in `mapping.access_checks` |
 | `eap.impact_coverage` | WARN | The HEC-RAS limit runs outside the area where buildings were fetched |
 | `eap.impacts_vs_hazard_class` | WARN | The breach reaches homes below a dam classified Low hazard |
+| `eap.cascade_contact.<NID ID>` | WARN | A dam mapped as failing too is not named in the notification contacts |
 | `eap.upstream.*` | FAIL | Any upstream gate still closed |
 | `eap.pe_approval` | SIGNOFF | PE approval of the complete draft |

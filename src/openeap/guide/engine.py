@@ -576,7 +576,85 @@ def _fallback(req: Requirement, draft: Draft) -> tuple[Any, str]:
 def assess(draft: Draft, catalog: Optional[Catalog] = None) -> list[ItemState]:
     cat = catalog or load_catalog()
     ev = draft.evidence()
-    return [assess_item(r, draft, ev) for r in cat.items]
+    out = []
+    for r in cat.items:
+        out.append(assess_item(r, draft, ev))
+        if r.path == "downstream_dams_reviewed":
+            out += cascade_questions(draft, ev)
+    return out
+
+
+# =============================================================================
+# Cascade failure: one yes or no per sizeable dam (cascade.py)
+# =============================================================================
+
+
+class _CascadeView:
+    """The parts of a draft that cascade.py reads."""
+
+    def __init__(self, draft: Draft):
+        self.cascade_dams = draft.data.get("cascade_dams") or {}
+
+
+def cascade_questions(draft: Draft, ev) -> list[ItemState]:
+    """An item for each sizeable dam up- or downstream. It is asked only when the breach flood would likely overtop
+    the dam and its failure would change the flood; the others stand, and can be opened and changed."""
+    from .. import cascade as C
+
+    name = draft.get("dam.name") or "this dam"
+    out = []
+    for r in C.rows(_CascadeView(draft), ev):
+        if r["state"] in ("small", "no_data") and r["include"] is None:
+            continue
+        who = r.get("name") or r["key"]
+        up = r["position"] == "upstream"
+        req = Requirement(
+            path=f"cascade_dams.{r['key']}.include", group="Downstream", kind="yesno", need="recommended",
+            label=f"Cascade failure: does {who} fail too?", used_by=["research", "breach", "hydraulics", "eap"],
+            why=(f"{C.sentence(r)}. When a dam failure would take another dam with it, the "
+                 "inundation maps include both failures (FERC Engineering Guidelines Ch. 6, Section 6-3.2.2 H; FEMA P-946, "
+                 "Section 4.5)." if not up else
+                 f"{C.sentence(r)}. If it fails, its water arrives at {name} and can take it along."),
+            get=("Your judgment, with the dam's owner: how it is built, whether it can take water over its crest, and its "
+                 "spillway capacity from its own records."),
+            fallback={"kind": "none", "text": "Until you decide, the gate report keeps it open and the flood is computed "
+                                              "without its failure."})
+        src = draft.sources.get(req.path, "")
+        why = C.finding(r, name)
+        why = why[0].upper() + why[1:] + "."
+        if r["include"] is not None:
+            msg = ("Fails too: its failure is in the breach plans, the flood corridor and the maps." if r["include"] else
+                   "Holds: the flood is computed without its failure.") + (f" {r['note']}." if r.get("note") else "")
+            out.append(ItemState(req, "done", r["include"], src or "project.yaml", req.need, f"{msg} {why}"))
+        elif r["state"] == "ask":
+            out.append(ItemState(req, "missing", None, src, req.need,
+                                 f"{why} Include the failure of {who} in the breach flood?"))
+        else:
+            out.append(ItemState(req, "assumed", None, src, req.need, f"Taken to hold. {why}"))
+    return out
+
+
+def answer_cascade(draft: Draft, req: Requirement, include: bool, note: str = "") -> None:
+    """Record the engineer's yes or no, with the dam's name so that project.yaml can be read on its own."""
+    from .. import cascade as C
+
+    key = req.path.split(".")[1]
+    row = next((r for r in C.rows(_CascadeView(draft), draft.evidence()) if r["key"] == key), {})
+    c = draft.data.setdefault("cascade_dams", {}).setdefault(key, {})
+    if row.get("name"):
+        c.setdefault("name", row["name"])
+    c["include"] = bool(include)
+    if note.strip():
+        c["note"] = note.strip().rstrip(".")
+    draft.sources[req.path] = f"user: decided in guided setup ({today()})"
+
+
+def flood_is_stale(draft: Draft) -> bool:
+    """Whether the flood corridor has to be computed again for the cascade answers given so far. Waits until every
+    question is answered or skipped by the caller."""
+    from .. import cascade as C
+
+    return C.stale(_CascadeView(draft), draft.evidence())
 
 
 def next_question(states: list[ItemState], skipped: tuple[str, ...] = ()) -> Optional[ItemState]:
@@ -603,6 +681,8 @@ def progress(states: list[ItemState]) -> tuple[int, int]:
 
 
 def _fmt(v: Any) -> str:
+    if isinstance(v, bool):
+        return "yes" if v else "no"
     if isinstance(v, float):
         return f"{v:,.2f}".rstrip("0").rstrip(".")
     if isinstance(v, list) and not v:
@@ -623,6 +703,13 @@ fmt = _fmt
 def coerce(req: Requirement, raw: Any) -> Any:
     """Turn a typed answer into the stored value, or raise ValueError with a plain reason."""
     k = req.kind
+    if k == "yesno":
+        t = str(raw).strip().lower()
+        if t in ("yes", "y", "true"):
+            return True
+        if t in ("no", "n", "false"):
+            return False
+        raise ValueError("Answer yes or no.")
     if k in ("number", "integer"):
         try:
             v = float(str(raw).replace(",", "").strip())
@@ -657,6 +744,9 @@ def coerce(req: Requirement, raw: Any) -> Any:
 
 def set_value(draft: Draft, req: Requirement, raw: Any, source: str = "user: entered in guided setup") -> Any:
     v = coerce(req, raw)
+    if req.path.startswith("cascade_dams."):
+        answer_cascade(draft, req, v)
+        return v
     draft.record(req.path, v, source)
     _mark_reviewed(draft, req, "set by the engineer")
     return v

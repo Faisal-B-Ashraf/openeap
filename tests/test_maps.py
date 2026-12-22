@@ -285,13 +285,12 @@ def test_research_pulls_parcels_from_the_state_service(tmp_path, monkeypatch, do
     """NID gives "Maryland": the parcels come from Maryland's service, owner names left out; a service that is
     down is reported as down (research tries again), not as a state with no service."""
     import requests
-    from test_research import LAT as RLAT, LON as RLON, FakeHttp, make_project
+    from test_research import LAT as RLAT, LON as RLON, FakeHttp, fake_nid, make_project
 
-    from openeap.data import nid
     from openeap.pipeline import Run
     from openeap.research.collect import collect
 
-    monkeypatch.setattr(nid, "fetch_inventory", lambda i, c=None: {"nidId": i, "damHeight": 50, "drainageArea": 5.0})
+    fake_nid(monkeypatch)
     asked = []
 
     class Http(FakeHttp):

@@ -192,6 +192,7 @@ def default_sections(run) -> dict[str, list[Block]]:
                             "corridor, which is wider than the breach flood. They are not inundation maps."))
     for nt in ms.get("notes") or []:
         blocks.append(("p", f"Note: {nt}."))
+    blocks += _cascade_blocks(run)
     for fp in (ms.get("set") or {}).get("images", []):
         blocks.append(("img", fp, "Index sheet" if fp.stem.endswith("index") else "Sheet " + fp.stem[-2:].lstrip("0")))
     for sid in ([] if ms.get("is_screening") else rule.all):
@@ -229,6 +230,9 @@ def default_sections(run) -> dict[str, list[Block]]:
         ("h3", "Appendix A: Hydrologic and breach analysis summary"),
         ("table", ["Item", "Value"], hyd),
         ("table", ["Scenario", "Method", "hw (ft)", "Vw (ac-ft)", "Avg width (ft)", "tf (hr)", "Peak (cfs)"], bt or [["TBD"] * 7]),
+        *([("table", ["Cascade failure", "Where", "Method", "Storage (ac-ft)", "Avg width (ft)", "tf (hr)", "Peak (cfs)"],
+            [[c["name"], _where(c), c["method"], _fmt(c["storage_acft"]), _fmt(c["bavg_ft"]), _fmt(c["tf_hr"], 2),
+              _fmt(c["peak_cfs"])] for c in g("cascade.dams")])] if g("cascade.dams") else []),
         ("p", "Full inputs, intermediate values and references are in calc_record.json."),
         ("h3", "Appendix B: Validation gate report and engineer sign-offs"),
         ("table", ["Check", "Status", "Finding", "Sign-off"], gate_rows),
@@ -245,6 +249,47 @@ def default_sections(run) -> dict[str, list[Block]]:
         ("table", ["Date/time", "Person contacted", "Organization", "Message", "Called by"], [["", "", "", "", ""]] * 6),
     ]
     return out
+
+
+def _where(c: dict) -> str:
+    from .. import cascade as C
+
+    return C.where(c)
+
+
+def _cascade_blocks(run) -> list[Block]:
+    """Other dams on the river: which fail too in the mapped flood and which are taken to hold, and why."""
+    from .. import cascade as C
+
+    rows = [r for r in C.rows(run.project, run.evidence()) if r["state"] != "small"]
+    if not rows:
+        return []
+    fails = [r for r in rows if r["state"] == "fails"]
+    state = {"fails": "Fails too", "holds": "Taken to hold", "ask": "Not decided yet", "no_data": "Not screened"}
+    out: list[Block] = [("h3", "Other dams on the river (cascade failure)")]
+    out.append(("p", ("The breach flood is mapped with the failure of " + " and ".join(f"{C.title(r)}, {C.where(r)}" for r in fails)
+                      + ". " if fails else "The breach flood is mapped without the failure of any other dam. ")
+                + f"Each dam of at least {C.MIN_HEIGHT_FT:g} ft or {C.MIN_STORAGE_ACFT:g} ac-ft was screened with its National "
+                "Inventory of Dams record, and the engineer decided on the ones the breach flood would likely overtop."))
+    out.append(("table", ["Dam", "Where", "Description", "In this EAP", "Why"],
+                [[C.title(r), C.where(r), C.describe(r), state[r["state"]],
+                  (f"{r['note']}. " if r.get("note") else "") + C.finding(r, run.project.dam.name)] for r in rows]))
+    return out
+
+
+def _cascade_gates(run, rep: GateReport) -> None:
+    """The owners of the dams that fail too have to be called."""
+    from .. import cascade as C
+
+    people = " ".join(f"{c.role} {c.organization}" for c in run.project.contacts).lower()
+    for r in C.failing(run.project, run.evidence()):
+        name = r.get("name") or r["key"]
+        if name.lower().removesuffix(" dam") in people or (r.get("owner") and str(r["owner"]).lower() in people):
+            continue
+        rep.add(f"eap.cascade_contact.{r['key']}", "eap", Status.WARN,
+                f"{C.title(r)} is mapped as failing too, but no contact names it. Add its owner or operator"
+                + (f" (NID: {r['owner']})" if r.get("owner") else "") + " to the notification contacts, with the dam's name in the "
+                "role or organization, so that they are called before the flood arrives.", C.REF, value=name)
 
 
 MAX_ROWS = 200  # properties listed in the document; the rest are in the CSV
@@ -495,6 +540,7 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
                 + (f"drawn from the imported HEC-RAS limit on the index and {n} detail sheets." if ok else
                    "is missing: no HEC-RAS limit imported (inundation_" + sid + ".geojson)."), rule.source)
     _impact_gates(run, ms, rep)
+    _cascade_gates(run, rep)
     for i, pr in enumerate(ms.get("problems", [])[:5]):
         rep.add(f"eap.map_problem_{i + 1}", "eap", Status.WARN, pr)
     # upstream gates must be open for the EAP to be final

@@ -24,7 +24,7 @@ class Requirement(BaseModel):
     path: str
     group: str
     label: str
-    kind: Literal["text", "number", "integer", "choice", "multichoice", "table", "list", "textlist", "file"]
+    kind: Literal["text", "number", "integer", "choice", "multichoice", "table", "list", "textlist", "file", "yesno"]
     units: str = ""
     range: Optional[tuple[float, float]] = None
     choices: Optional[list[str]] = None

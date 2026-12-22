@@ -104,6 +104,16 @@ def _point_at(line_xy: np.ndarray, sta: np.ndarray, s: float, half: float = 300.
 
 # ------------------------------------------------------------------ screening flood
 
+def flood_at(flood: dict, river_mile: float) -> tuple[float, float]:
+    """(breach flood, storm flow) in cfs reaching a point on the flow path: the breach flood counts this dam's breach
+    and the cascade failures above the point; the storm is the spillway's outflow and the side streams'."""
+    secs = flood["sections"]
+    rm = [x["river_mile"] for x in secs]
+    above = [x for x in secs if x["river_mile"] < river_mile] or secs[:1]
+    breach = float(np.interp(river_mile, rm, [x["breach_cfs"] for x in secs]))
+    return breach + above[-1].get("cascade_cfs", 0.0), float(flood.get("base_cfs") or 0.0) + above[-1]["side_cfs"]
+
+
 def flood_day_side_flows(project, streams: list[dict], ddf_loader: Optional[Callable] = None) -> tuple[list[dict], str, float]:
     """The side streams' inflow hydrographs in the dam's spillway design flood, for the flood-day corridor: the
     same storm, rule and function as the hydrology stage (side_inflows.coincident_inflows), so a stream has one
@@ -251,12 +261,14 @@ def route_peaks(sections: list[Section], stations_ft: list[float], q_peak: float
 
 def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: float, q_cfs,
                     reach_mi: float = 15.0, volume_acft: Optional[float] = None, base_cfs: float = 0.0,
-                    side_flows: Optional[list[dict]] = None) -> dict[str, Any]:
+                    side_flows: Optional[list[dict]] = None, cascade: Optional[list[dict]] = None) -> dict[str, Any]:
     """Lidar sections across the flow path below the dam, each with the normal-depth water surface for the
     breach peak there. q_cfs is one peak or {name: peak}; with the reservoir volume each peak's hydrograph is
     routed down the valley and the largest routed peak governs at each section. base_cfs is added everywhere
     (the spillway's outflow when the breach starts), and each side stream's flood peak ({river_mile, peak_cfs})
-    below its confluence: the flood-day envelope, which covers the sunny-day breach."""
+    below its confluence: the flood-day envelope, which covers the sunny-day breach. cascade lists the dams on the
+    way that fail too ({key, name, river_mile, peaks: {name: cfs}, volume_acft}): from each one down, its own routed
+    breach peak is added to the flood (peaks taken to coincide, and no storage counted for its reservoir)."""
     fr = Frame(dam_lon, dam_lat)
     lxy = fr.xy(line)
     sta = _stations(lxy)
@@ -332,6 +344,19 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
         for k, v in enumerate(pk):
             if v > peaks[k]:
                 peaks[k], gov[k] = v, name
+    domino = np.zeros(len(raw))
+    taken = []
+    for c in cascade or []:
+        taken.append({"key": c["key"], "name": c["name"], "position": "downstream", "river_mile": c["river_mile"],
+                      "peak_cfs": round(max(c["peaks"].values())), "volume_acft": round(c["volume_acft"])})
+        k0 = next((k for k, s in enumerate(st) if (s - s0) / FT_PER_MI >= c["river_mile"]), None)
+        if k0 is None:  # below the last section: nothing to add in this reach
+            continue
+        add = np.zeros(len(raw) - k0)
+        for q in c["peaks"].values():
+            pk = route_peaks(secs_obj[k0:], list(st[k0:]), float(q), float(c["volume_acft"]))[0]
+            add = np.maximum(add, pk)
+        domino[k0:] += add
     sections = []
     side_flows = side_flows or []
     n_t = max((len(t.get("hydrograph_cfs") or []) for t in side_flows), default=0)
@@ -350,21 +375,22 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
             return float(tot.max())
         return sum(float(t["peak_cfs"]) for t in joined)
 
-    for (s, z, ich, (c, left), moved), so, qb, g in zip(raw, secs_obj, peaks, gov):
+    for (s, z, ich, (c, left), moved), so, qb, g, qd in zip(raw, secs_obj, peaks, gov, domino):
         rm = (s - s0) / FT_PER_MI
         side = side_at(rm)
-        qk = float(qb) + base_cfs + side
+        qk = float(qb) + base_cfs + side + float(qd)
         r = so.at(qk)
         lpt, rpt = fr.lonlat([c + r["left_ft"] * left, c - r["right_ft"] * left])
         sections.append({"river_mile": round(rm, 2), "station_ft": round(s - s0, 1),
                          "ground_ft": round(so.z0, 2), "slope": round(float(so.slope), 5), "q_cfs": round(qk),
-                         "breach_cfs": round(float(qb)), "side_cfs": round(side), "governed_by": g, **r,
+                         "breach_cfs": round(float(qb)), "side_cfs": round(side), "cascade_cfs": round(float(qd)),
+                         "governed_by": g, **r,
                          "channel_searched_wider": moved,
                          "left_edge": [round(float(v), 6) for v in lpt], "right_edge": [round(float(v), 6) for v in rpt]})
     flood = {"q_cfs": round(max(qs.values())), "peaks_cfs": {k: round(v) for k, v in qs.items()},
              "base_cfs": round(base_cfs),
              "side_flows": [{k: v for k, v in t.items() if k != "hydrograph_cfs"} for t in side_flows],
-             "volume_acft": volume_acft, "manning_n": MANNING_N,
+             "cascade": taken, "volume_acft": volume_acft, "manning_n": MANNING_N,
              "half_width_ft": HALF_WIDTH_FT, "routing": routing, "sections_dropped": dropped, "sections": sections}
     flood["polygon"] = _corridor(lxy, sta, s0, sections, fr)
     flood["outline"] = _exterior(flood["polygon"])

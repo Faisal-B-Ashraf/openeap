@@ -865,6 +865,15 @@
         "expected": ""
       },
       {
+        "id": "eap.impacted_properties",
+        "stage": "eap",
+        "status": "INFO",
+        "message": "Impacted and cut-off properties are not outlined: building footprints and roads have not been fetched. Look up official sources again (openeap research).",
+        "reference": "",
+        "value": null,
+        "expected": ""
+      },
+      {
         "id": "eap.pe_approval",
         "stage": "eap",
         "status": "SIGNOFF",

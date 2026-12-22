@@ -107,8 +107,54 @@ def frame_value(req, df: pd.DataFrame):
     return out
 
 
+def yes_no_card(draft: E.Draft, q: E.ItemState) -> None:
+    """Whether another dam fails too: what the screen found, then two buttons."""
+    r = q.req
+    with st.container(border=True):
+        st.subheader(f"{q.icon} {r.label}")
+        st.markdown(r.why)
+        (st.warning if q.status == "missing" else st.info)(q.message)
+        st.caption(f"What to weigh: {r.get} Screened with NID numbers only; HEC-RAS confirms it. "
+                   f"Goes in `{r.path}` in project.yaml.")
+        note = st.text_input("Why (goes in the report)", key=f"why-{r.path}")
+        a, b, c = st.columns([2, 2, 1])
+        for col, label, yes in ((a, "Yes, it fails too", True), (b, "No, it holds", False)):
+            kind = "primary" if q.value is yes else "secondary"
+            if col.button(label, key=f"{r.path}-{yes}", type=kind, width="stretch"):
+                E.answer_cascade(draft, r, yes, note)
+                done(draft, f"{r.label} {'Yes' if yes else 'No'}.")
+        if c.button("Skip", key=f"skip-{r.path}"):
+            ss.skipped.append(r.path)
+            ss.focus = None
+            st.rerun()
+
+
+def refresh_flood(draft: E.Draft, states: list[E.ItemState]) -> None:
+    """Compute the flood corridor again once every cascade question is answered or skipped, if an answer changes it."""
+    if any(s.ask and s.req.kind == "yesno" and s.req.path not in ss.skipped for s in states) or not E.flood_is_stale(draft):
+        return
+    key = "flood:" + str({k: v.get("include") for k, v in (draft.data.get("cascade_dams") or {}).items()})
+    if ss.get(key):  # tried already with these answers
+        return
+    ss[key] = True
+    from openeap.guide.lookup import run_research
+    from openeap.research.collect import FLOOD_STEPS
+
+    msgs: list[str] = []
+    with st.spinner("Computing the flood corridor again with your cascade decisions, and the places and homes in it"):
+        try:
+            run_research(draft, printer=msgs.append, only=FLOOD_STEPS)
+            flash("The flood corridor now follows your cascade decisions:\n" + "\n".join(msgs), "info")
+        except Exception as e:
+            flash(f"The flood corridor was not updated ({e}). Click Refresh research when you are online.", "warning")
+    st.rerun()
+
+
 def question_card(draft: E.Draft, q: E.ItemState) -> None:
     r = q.req
+    if r.kind == "yesno":
+        yes_no_card(draft, q)
+        return
     with st.container(border=True):
         st.subheader(f"{q.icon} {r.label}" + (f" ({r.units})" if r.units else ""))
         st.markdown(f"**Why OpenEAP needs it:** {r.why}  \n**Where it goes:** `{r.path}` in project.yaml, used by the "
@@ -353,6 +399,7 @@ def setup_page(path: Path) -> None:
               "under All inputs):\n" + "\n".join(f"- {x}" for x in filled), "info")
         st.rerun()
     states = E.assess(draft, cat)
+    refresh_flood(draft, states)
     n, m = E.progress(states)
     st.progress(n / max(m, 1), text=f"{n} of {m} required and recommended inputs settled")
     ready = E.readiness(states)

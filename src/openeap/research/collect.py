@@ -19,7 +19,7 @@ from .evidence import EvidenceLog
 from .terrain import analyze_crest, flow_direction
 
 # bump when the collected facts change meaning or new steps are added; the guided setup refreshes older logs
-COLLECTOR_VERSION = 7
+COLLECTOR_VERSION = 8
 
 # every fact the lidar step writes, including keys from earlier versions (removed on refresh)
 LIDAR_KEYS = {"dam.lidar_crest_check", "dam.crest_elev_navd88_ft", "dam.toe_surface_navd88_ft", "dam.crest_above_toe_ft",
@@ -82,8 +82,14 @@ def crest_candidates(flowline: list[tuple[float, float]], lon: float, lat: float
     return out[:limit]
 
 
+# the steps that a cascade decision changes: the flow path (needed by the rest), then the flood corridor and what is in it
+FLOOD_STEPS = ("USGS NLDI flow path", "Side streams below the dam (NHDPlus)", "Sizeable dams up- and downstream (NID)",
+               "Downstream locations (roads, buildings, facilities)", "Homes and road access around the flood")
+
+
 def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: float = 15.0,
-            printer: Callable[[str], None] = print) -> EvidenceLog:
+            printer: Callable[[str], None] = print, only: Optional[tuple[str, ...]] = None) -> EvidenceLog:
+    """Run every step, or the named ones (the other facts in the log stay as they are)."""
     http = http or S.Http()
     d = project.dam
     lon, lat = d.longitude, d.latitude
@@ -91,6 +97,8 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     earlier = {id(f) for f in before}
 
     def step(name, fn):
+        if only is not None and name not in only:
+            return
         try:
             fn()
             ev.note(f"{name} ok")
@@ -153,8 +161,10 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                 p = f["properties"]
                 it = {"name": p.get("name"), "id": p.get("identifier"), "uri": p.get("uri")}
                 g = f.get("geometry") or {}
-                if mode == "DM" and line and g.get("type") == "Point":
-                    it["river_mile"] = round(S.miles_along(line, *g["coordinates"][:2])[0], 2)
+                if g.get("type") == "Point":
+                    it["longitude"], it["latitude"] = (round(float(v), 6) for v in g["coordinates"][:2])
+                    if mode == "DM" and line:
+                        it["river_mile"] = round(S.miles_along(line, *g["coordinates"][:2])[0], 2)
                 items.append(it)
             ev.add(key=key, value=items, source="USGS NLDI / geoconnex reference dams",
                    url=f"{S.NLDI}/comid/{comid}/navigation/{mode}/ref_dams?distance={dist:.0f}",
@@ -383,8 +393,30 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
 
     step("Side streams below the dam (NHDPlus)", side_streams)
 
+    # ---- other dams that could fail with this one (cascade.py): their NID records ----------
+    def other_dams():
+        from .. import cascade as C
+        from . import dams as DM
+
+        dn, up = ev.first("watershed.downstream_dams") or [], ev.first("watershed.upstream_dams") or []
+        basin = state.get("basin")
+        if basin is None and only is not None and state.get("comid"):
+            basin = S.nldi_basin(http, state["comid"])["features"][0]["geometry"]
+        below, above = DM.find(d, state.get("flowline") or [], dn, up, basin, reach_mi, state.get("mainstem_names") or [])
+        state["below"] = below
+        said = getattr(project, "cascade_dams", None) or {}
+        ev.add(key="watershed.cascade_upstream", value=[C.screen_upstream(C.overlay(r, said.get(r["key"])), d) for r in above], origin="derived",
+               source="USACE National Inventory of Dams; USGS NLDI", url=f"{nid_api.BASE}/query",
+               method=("dams on the upstream mainstem (NLDI) and NID dams inside the watershed, each with its NID record; "
+                       "screened for a cascade failure (openeap/cascade.py): its reservoir released into this one, this "
+                       "dam's breach peak from the regressions with that volume added"),
+               note=f"{len(above)} dams, {sum(1 for r in above if C.sizeable(r))} sizeable")
+
+    step("Sizeable dams up- and downstream (NID)", other_dams)
+
     # ---- downstream locations: crossings, buildings, critical facilities --------------------
     def locations():
+        from .. import cascade as C
         from . import downstream as DS
 
         line = state.get("flowline")
@@ -392,7 +424,9 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
             raise ValueError("needs the NHDPlus flow path below the dam")
         if not (d.height_ft and (d.max_storage_acft or d.normal_storage_acft)):
             raise ValueError("needs the dam height and storage (NID) for the screening breach peak")
-        vol = float(d.max_storage_acft or d.normal_storage_acft)
+        own_vol = float(d.max_storage_acft or d.normal_storage_acft)
+        above = C.failing(project, ev, "upstream")  # the engineer said these fail into the reservoir
+        vol = own_vol + sum(C.storage(r) for r in above)
         regs = DS.screening_peaks(float(d.height_ft), vol)
         q, ref = max(regs.values())
         base = float(d.nid_max_discharge_cfs or 0.0)
@@ -412,8 +446,45 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
             side, side_basis, _ = DS.flood_day_side_flows(project, streams, ddf_loader=ddf)
             side = [t for t in side if t["river_mile"] <= reach_mi]
         z = S.dep_sampler(http)
-        flood = DS.screening_flood(z, line, lon, lat, {k: v[0] for k, v in regs.items()}, reach_mi, volume_acft=vol,
-                                   base_cfs=base, side_flows=side)
+        seen: dict[tuple, list] = {}
+
+        def sections(pts):  # the same lidar sections for every pass
+            k = tuple(pts)
+            if k not in seen:
+                seen[k] = z(pts)
+            return seen[k]
+
+        def flood_with(domino: list[dict]) -> dict:
+            return DS.screening_flood(sections, line, lon, lat, {k: v[0] for k, v in regs.items()}, reach_mi,
+                                      volume_acft=vol, base_cfs=base, side_flows=side, cascade=domino)
+
+        flood = flood_with([])
+        # the dams on the way, from the top down: each meets the flood of the failures above it
+        said = getattr(project, "cascade_dams", None) or {}
+        domino: list[dict] = []
+        screened = []
+        volume = vol
+        for r in state.get("below") or []:
+            r = C.overlay(r, said.get(r["key"]))
+            r = C.screen_downstream(r, *DS.flood_at(flood, r["river_mile"]), volume)
+            screened.append(r)
+            if r["include"] and C.usable(r):
+                domino.append(_failing_dam(C, r))
+                volume += C.storage(r)
+                flood = flood_with(domino)
+        if state.get("below") is not None:
+            ev.add(key="watershed.cascade_downstream", value=screened, origin="derived",
+                   source="USACE National Inventory of Dams; USGS NLDI", url=f"{nid_api.BASE}/query",
+                   method=("dams on the flow path below (NLDI and NID), each with its NID record; screened for a cascade "
+                           "failure (openeap/cascade.py): the routed breach flood and the storm flow arriving there against "
+                           "the spillway capacity and the storage above normal pool"),
+                   note=f"{len(screened)} dams, {sum(1 for r in screened if r['ask'])} likely overtopped by the breach flood")
+        for r in C.failing(project, ev, "downstream"):  # entered by the engineer, not found above
+            if r.get("by_hand") and r.get("river_mile") is not None:
+                domino.append(_failing_dam(C, r))
+                flood = flood_with(domino)
+        flood["cascade"] = ([{"key": r["key"], "name": r.get("name") or r["key"], "position": "upstream",
+                              "volume_acft": round(C.storage(r))} for r in above] + flood["cascade"])
         secs = flood["sections"]
         open_ = sum(1 for x in secs if not x["bounded"])
         ev.add(key="downstream.screening_flood", value=flood, units="ft NAVD88, cfs", origin="derived",
@@ -428,6 +499,10 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                           "pool at the top of dam)" if base else "")
                        + (f", plus the inflow of {len(side)} side streams below their confluences "
                           f"({side_basis})" if side else (f" ({side_basis})" if side_basis else ""))
+                       + ((". Cascade failures the engineer included: " + "; ".join(
+                           (f"{c['name']} upstream, its {c['volume_acft']:,} ac-ft added to the volume" if c["position"] == "upstream"
+                            else f"{c['name']} at RM {c['river_mile']:g}, its own {c['peak_cfs']:,} cfs breach peak routed and added "
+                                 "from there down") for c in flood["cascade"])) if flood["cascade"] else "")
                        + ". This is the flood-day (pool at the top of dam) envelope, which covers the sunny-day "
                        "breach"
                        + f". Manning normal depth at each section, n = {DS.MANNING_N}, slope of the lidar low points "
@@ -543,9 +618,16 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     # steps that failed this time, and the web agent's and the engineer's facts, stay
     fresh = {(f.key, f.origin) for f in ev.facts if id(f) not in earlier and f.origin in ("official_api", "derived")}
     ev.facts = [f for f in ev.facts if id(f) not in earlier or (f.key, f.origin) not in fresh]
-    ev.collector = COLLECTOR_VERSION
+    if only is None:
+        ev.collector = COLLECTOR_VERSION
     ev.note("official-source collection finished")
     return ev
+
+
+def _failing_dam(C, r: dict) -> dict:
+    """A dam that fails too, as screening_flood takes it."""
+    return {"key": r["key"], "name": r.get("name") or r["key"], "river_mile": float(r["river_mile"]),
+            "peaks": C.breach_peaks(r), "volume_acft": C.storage(r)}
 
 
 def derive_proposals(project, ev: EvidenceLog) -> None:

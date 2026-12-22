@@ -52,6 +52,9 @@ def write_setup(run, outdir: Path) -> list[Path]:
         "  dam-intact run's water surface (FEMA P-946 Section 11.3.2.5), measured from the start of the breach;",
         "  OpenEAP rounds arrival and peak times to 5 minutes on the maps.",
     ]
+    dams = rec.get("cascade.dams") or []
+    if dams:
+        lines += _cascade_plan(d, dams)
     if rule.gis:
         lines += ["", f"GIS deliverable: {rule.gis.get('note', '')}. OpenEAP writes these to out/maps/gis/."]
     p = outdir / "ras_plans.md"
@@ -101,6 +104,8 @@ def write_setup(run, outdir: Path) -> list[Path]:
             f"at {rec.get(f'breach.{sid}.time_to_peak_hr')} hr after breach initiation (use to check the RAS result).",
             "",
         ]
+    for c in dams:
+        lines += _cascade_breach_data(c)
     p = outdir / "ras_breach_data.md"
     p.write_text("\n".join(lines))
     files.append(p)
@@ -194,6 +199,53 @@ def write_setup(run, outdir: Path) -> list[Path]:
                            "method": f.method}}]}, indent=1))
         files.append(p)
     return files
+
+
+def _place(c: dict) -> str:
+    if c["position"] == "upstream":
+        return "upstream" + (f", about {c['distance_mi']:g} miles" if c.get("distance_mi") else "")
+    return f"river mile {c['river_mile']:g}" if c.get("river_mile") is not None else "downstream"
+
+
+def _cascade_plan(d, dams: list[dict]) -> list[str]:
+    """What to add to the plans for the dams the engineer said fail too."""
+    lines = ["", "## Cascade failure", "",
+             "These dams fail too, by the engineer's decision (cascade_dams in project.yaml). Put each one in the model as an",
+             "inline structure (1D) or a 2D area connection with its own breach data (ras_breach_data.md), in both breach",
+             "plans. The dam-intact plan has no breach at any dam.", "",
+             "| Dam | Where | Height (ft) | Storage at top of dam (ac-ft) | Trigger |", "|---|---|---|---|---|"]
+    for c in dams:
+        trig = ("sunny-day plan: piping at its normal pool; SDF plan: its pool at the top of dam" if c["position"] == "upstream"
+                else "its pool reaches the top of dam")
+        lines.append(f"| {c['name']}{' (' + c['nid_id'] + ')' if c.get('nid_id') else ''} | {_place(c)} | {c['height_ft']:g} | "
+                     f"{c['storage_acft']:,} | {trig} |")
+    lines.append("")
+    if any(c["position"] == "downstream" for c in dams):
+        lines += ["Start each downstream reservoir at its normal pool in the sunny-day plan. In the SDF plan let the storm flow fill",
+                  "it before the breach flood arrives. Because the breach starts only when the water reaches the crest, the run also",
+                  "tests the decision: if the dam is never overtopped its breach does not start, so tell the engineer.", ""]
+    if any(c["position"] == "upstream" for c in dams):
+        lines += [f"When an upstream dam fails, {d.name} fails when the wave brings its pool to the top of dam: use that trigger",
+                  "in place of the one in ras_breach_data.md, and keep the breach dimensions.", ""]
+    return lines + ["List the dams in the exported model.yaml (`cascade_dams: ["
+                    + ", ".join(c["key"] for c in dams) + "]`), so that OpenEAP knows the runs include them.",
+                    "Reference: FERC Engineering Guidelines Ch. 6, Section 6-3.2.2 H; FEMA P-946 (2013), Section 4.5."]
+
+
+def _cascade_breach_data(c: dict) -> list[str]:
+    return [f"## Cascade failure: {c['name']}, {_place(c)}", "",
+            "Heights are above its streambed; add its bed elevation from the RAS terrain.", "",
+            "| RAS field | Value |", "|---|---|", "| Breach Method | User Entered Data |",
+            f"| Final Bottom Width | {c['bottom_width_ft']:g} ft |", "| Final Bottom Elevation | its streambed |",
+            f"| Left Side Slope | {c['z']:g} |", f"| Right Side Slope | {c['z']:g} |",
+            "| Breach Weir Coef | 2.6 (overtopping), adjust per RAS manual |",
+            f"| Full Formation Time | {c['tf_hr']:g} hr |", "| Failure Mode | Overtop |",
+            f"| Trigger | WS Elev = its streambed + {c['height_ft']:g} ft (top of dam) |", "| Breach Progression | Linear |", "",
+            f"Method: {c['method']} ({c['reference']}){'; ' + c['notes'] if c['notes'] else ''}. Height {c['height_ft']:g} ft, storage "
+            f"{c['storage_acft']:,} ac-ft at the top of dam" + (f", {c['normal_storage_acft']:,.0f} ac-ft at normal pool"
+                                                              if c.get("normal_storage_acft") else "")
+            + (f", spillway {c['max_discharge_cfs']:,.0f} cfs" if c.get("max_discharge_cfs") else "")
+            + f" (NID). Screening peak outflow {c['peak_cfs']:,} cfs.", ""]
 
 
 def _cell(v) -> str:

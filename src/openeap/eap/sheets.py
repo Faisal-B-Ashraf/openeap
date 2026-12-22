@@ -393,6 +393,8 @@ class Layers:
     rule_line: str = ""  # which regulation sets the limits
     notes: list[str] = field(default_factory=list)  # map notes (clean-up of the limits, merged limits)
     impacts: Optional[Impacts] = None  # impacted and cut-off properties, outlined and numbered
+    dams: list[dict] = field(default_factory=list)  # other sizeable dams: name, lon, lat, fails, status
+    cascade_line: str = ""  # which cascade failures the flood includes
 
 
 LINESTYLE = {"solid": "-", "dashed": (0, (7, 3.5)), "dotted": (0, (1.2, 2.2)), "dashdot": (0, (7, 2.5, 1.5, 2.5))}
@@ -403,6 +405,7 @@ STYLE = {
     "parcel": dict(fc="none", ec="#fff176", lw=0.4, alpha=0.8),
 }
 ROAD_STYLE = {"closed": dict(color="#ff6d00", lw=2.0), "cut": dict(color=STATUS_COLOR["access"], lw=1.8, ls=(0, (4, 2)))}
+DAM_COLOR = {True: "#ff9100", False: "#e0e0e0"}  # another dam that fails too, or not
 MARK = {"road crossing": ("s", "#fdd835"), "railroad crossing": ("P", "#fdd835"), "buildings": ("o", "#ff7043")}
 
 
@@ -624,6 +627,27 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         placed.append(rect)
         ax.annotate(txt, (x, y), xytext=(dx * 0.08 * 72, dy * 0.06 * 72), textcoords="offset points", fontsize=7,
                     ha=ha, va=va, zorder=7, bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
+    for o in layers.dams:  # the other dams on the river, labeled before the property numbers so that those keep clear
+        ox, oy = fr.xy([(o["lon"], o["lat"])])[0]
+        if abs(ox) >= gw / 2 or abs(oy) >= gh / 2:
+            continue
+        c = DAM_COLOR[bool(o["fails"])]
+        ax.plot(ox, oy, "^", ms=11, color=c, mec="black", mew=1.0, zorder=8)
+        shown.add("dam:fails" if o["fails"] else "dam:holds")
+        lines = [o["name"], f"({o['status']})"]
+        w, h = (max(map(len, lines)) * 0.085 + 0.1) * sheet.scale, 0.32 * sheet.scale
+        gap = 0.12 * sheet.scale
+        spots = [(dx, dy, (ox + gap if dx > 0 else ox - gap - w, oy + gap if dy > 0 else oy - gap - h))
+                 for dx, dy in ((1, -1), (-1, -1), (1, 1), (-1, 1))]
+        rects = [(dx, dy, (x0, y0, x0 + w, y0 + h)) for dx, dy, (x0, y0) in spots]
+        fits = [q for q in rects if q[2][0] > -gw / 2 and q[2][2] < gw / 2 and q[2][1] > -gh / 2 and q[2][3] < gh / 2]
+        free = [q for q in fits if not any(not (q[2][2] < p[0] or q[2][0] > p[2] or q[2][3] < p[1] or q[2][1] > p[3])
+                                           for p in placed)]
+        dx, dy, rect = (free or fits or rects)[0]
+        placed.append(rect)
+        ax.annotate("\n".join(lines), (ox, oy), xytext=(dx * 0.12 * 72, dy * 0.12 * 72), textcoords="offset points",
+                    fontsize=7.5, weight="bold", ha="left" if dx > 0 else "right", va="bottom" if dy > 0 else "top",
+                    color="black", zorder=8, bbox=dict(boxstyle="round,pad=0.2", fc=c, ec="black", lw=0.6))
     untagged = _tag_properties(ax, tags, sheet, placed)
     # the dam
     dx_, dy_ = fr.xy([meta["dam_lonlat"]])[0]
@@ -864,11 +888,13 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
         rows.append(("Limits: HEC-RAS maximum depth over 0.1 ft. Times from the start of the breach, to 5 min. "
                      "Limits and times are approximate. Road crossings within the limits are assumed impassable. "
                      "Field verify structures.", 6.5, {}))
+    if layers.cascade_line:
+        rows.insert(2, (layers.cascade_line, 7.5, {"weight": "bold"}))
     for txt, fs, kw in rows:
         for line in _wrap(txt, colw, fs, bool(kw.get("weight")))[:4]:
             tb.text(0.12, y, line, fontsize=fs, **kw)
             y -= fs * 1.25 / 72.0
-        y -= 0.06
+        y -= 0.025 if layers.cascade_line else 0.06
     tb.text(0.12, 0.12, f"DRAFT for PE review. Prepared {meta.get('prepared', date.today().isoformat())} with OpenEAP.",
             fontsize=7, color="#444")
     # legend
@@ -884,13 +910,17 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     on = (lambda key: True) if shown is None else (lambda key: key in shown)
     handles.append(Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"))
     for key, h in (("dam", Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam")),
+                   ("dam:fails", Line2D([], [], marker="^", color=DAM_COLOR[True], mec="black", ls="none", ms=8,
+                                        label="Dam that fails too")),
+                   ("dam:holds", Line2D([], [], marker="^", color=DAM_COLOR[False], mec="black", ls="none", ms=8,
+                                        label="Other dam")),
                    ("road crossing", Line2D([], [], marker="s", color="#fdd835", mec="black", ls="none", ms=6,
                                             label="Road crossing")),
                    ("railroad crossing", Line2D([], [], marker="P", color="#fdd835", mec="black", ls="none", ms=6,
                                                 label="Rail crossing")),
                    ("facility", Line2D([], [], marker="*", color="#ec407a", mec="black", ls="none", ms=9,
                                        label="Critical facility"))):
-        if on(key):
+        if on(key) and (shown is not None or not key.startswith("dam:")):
             handles.append(h)
     if (layers.screening or not layers.printed) and on("buildings"):
         handles.append(Line2D([], [], marker="s", color="#ff7043", mec="#bf360c", ls="none", ms=4,

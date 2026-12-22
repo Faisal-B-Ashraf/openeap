@@ -119,6 +119,61 @@ the state's parcel page (https://gis.ny.gov/parcels for New York), and takes the
 a zipped shapefile with its `.prj`, a GeoPackage or GeoJSON, in any coordinate system. The question can be
 skipped; the maps then show building footprints without parcel lines. See [maps](maps.md).
 
+## Cascade failure: one yes or no per dam
+
+If another dam on the river could fail along with yours, the flood is different, and only an engineer can say
+whether to count on it. So OpenEAP looks for those dams itself and asks one question about each that matters.
+
+**Finding them.** Downstream: the dams USGS NLDI lists on the flow path, plus National Inventory of Dams (NID) dams
+that sit on it. Upstream: the dams on the mainstem, plus NID dams inside the watershed (within 15 miles). Each is
+matched to its NID record by name and place, which gives its type, height, storage, spillway capacity and hazard
+class. Saddle dams and dikes of your own dam are left out.
+
+**Which ones are asked about.** All of these have to hold:
+
+| Test | Rule | Where it comes from |
+|---|---|---|
+| Sizeable | at least 25 ft high, or 50 ac-ft of storage | lower bounds of the USACE "small" size class, 33 CFR 222.6, Appendix D, Table 1 |
+| Downstream: likely overtopped | the breach volume its spillway cannot pass, V (1 - Q / Qb), is more than its storage above normal pool. On the flood day the storm already uses part of both | triangular flood hydrograph; the arriving peak Qb is the routed breach flood of the screening corridor |
+| Downstream: changes the flood | its own breach peak is 10% or more of the flood there | OpenEAP's threshold, not a regulation |
+| Upstream: changes the flood | its storage is 10% or more of what your dam releases | the same threshold |
+
+The question shows those numbers, then two buttons (or `y` / `n` in the terminal) and a line for the reason, which
+goes in the report. A sizeable dam that passes the flood is taken to hold; it stays under All inputs, where you can
+open it and say otherwise. A dam under the size limits is only listed in the gate report. OpenEAP never adds a cascade
+failure by itself, and the AI helper cannot answer this question.
+
+**What a yes does.** The flood corridor is computed again: a downstream dam's own breach is routed from there down and
+added to the flood, and an upstream dam's storage is added to the volume your dam releases. The places, homes and roads
+in the corridor are looked up again too. `hec/ras_plans.md` and `hec/ras_breach_data.md` then carry the second dam's
+breach, triggered when the water reaches its crest, so HEC-RAS confirms or refutes the overtopping. The maps mark the
+dam and say that its failure is included, and the EAP gate checks that its owner is in the notification contacts.
+
+Breach of the second dam: Froehlich (2008) for earth and rockfill; for concrete, masonry and timber dams the ranges of
+FERC Engineering Guidelines Chapter 2, Appendix II-A, Table 1 (arch: the whole crest; gravity: half the crest length;
+both in 0.1 hour). These come from NID numbers: replace them with the dam's drawings where you can.
+
+```yaml
+cascade_dams:
+  NY00123:                 # the NID ID
+    name: Lower Mill Dam
+    include: true          # true: it fails too; false: it holds
+    note: Earth dam with no overflow protection
+    max_discharge_cfs: 2100   # optional: any value here replaces the NID's
+  old_mill:                # a dam research missed: enter it in full
+    include: true
+    river_mile: 3.4
+    height_ft: 26
+    max_storage_acft: 180
+    crest_length_ft: 150
+    dam_type: Masonry
+```
+
+References: FERC Engineering Guidelines, Chapter 2, Sections 2-3.1.4 and 2-4.1.5 (route the failure wave to see whether
+a downstream dam would breach) and Chapter 6, Section 6-3.2.2 H (decided case by case; the routing includes the
+failures); FEMA P-946 (2013), Sections 4.5 and 5.1; NYSDEC TOGS 3.1.5, Section IV.D.8; Washington Department of Ecology
+Publication 92-55E, Section 5.3.
+
 ## When it does ask: four ways to answer
 
 1. **From official sources**: values the research found (NID, USGS NLDI, 3DEP lidar, FEMA NFHL), each
