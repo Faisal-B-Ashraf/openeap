@@ -412,6 +412,20 @@ def test_web_page_shows_both_lists(dam, monkeypatch):
     assert any("Cell size: 75 ft" in s.value for s in at.success)
 
 
+def test_a_sunny_day_run_that_ends_too_early_is_made_again_for_longer(dam, fake, monkeypatch):
+    run = dam.hms_run(dam())
+    first = session.sheet(run, "ras").values()["sunny_day_hours"]
+    monkeypatch.setattr(fake_ras, "MPH", 2.7 / (first - 0.2))  # the wave reaches the end of the 2.7 miles as the run ends
+    said = []
+    meta = ras_model.run_model(run, said.append, PROG, http=object())
+    assert any(f"again for {2 * first:g} hours" in x for x in said) and any(f"made {2 * first:g} hours long" in n for n in meta["notes"])
+    # a length the engineer chose is kept, and the report says what is missing
+    session.edit(dam.path, run, "ras", {"sunny_day_hours": first - 0.5})
+    run = dam.hms_run(dam())
+    meta = ras_model.run_model(run, said.append, PROG, http=object())
+    assert fake["plans"][2].hours == first - 0.5 and any("still rising" in n for n in meta["notes"])
+
+
 def test_the_agent_must_show_the_list_before_it_runs_a_program(dam, fake, monkeypatch):
     from openeap.agent import TOOLS, EAPAgent
 

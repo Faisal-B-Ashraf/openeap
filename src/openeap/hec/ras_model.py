@@ -26,6 +26,7 @@ from .ras_scene import Built, build, folder, outline
 
 RUNS = {"sdf_no_breach": "Design flood, dam intact", "sdf": "Design flood breach", "sunny_day": "Sunny-day breach"}
 PLAN_TIMEOUT_S = 6 * 3600
+LONGEST_DRY_HR = 72.0  # a sunny-day run that OpenEAP lengthens by itself stops here
 
 
 def results(run) -> Path:
@@ -194,6 +195,11 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
                 notes += _reach_trigger(pl, done["sdf_no_breach"], b, prj, i, prog)
             say(f"Running HEC-RAS {prog.version}, {k} of {len(plans)}: {pl.title.lower()} ({pl.hours:g} hours of flood)")
             done[pl.sid] = r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
+            while pl.sid == "sunny_day" and ras_read.still_rising(r) > 3 and not sheet.var("sunny_day_hours").changed and pl.hours < LONGEST_DRY_HR:
+                _longer(pl, min(2 * pl.hours, LONGEST_DRY_HR), b, prj, i, prog)
+                say(f"The flood was still moving down the valley when the run ended. Running it again for {pl.hours:g} hours")
+                done[pl.sid] = r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
+                notes = [n for n in notes if "The sunny-day run was made" not in n] + [f"The sunny-day run was made {pl.hours:g} hours long, so that the flood gets through."]
             if pl.breach is not None and r.breach_hr is None:
                 raise HecError(f"The dam did not breach in the {pl.title.lower()} run: the pool reached {r.pool.max() - b.datum:.2f} ft and the breach starts at "
                                f"{pl.breach.trigger_elev - b.datum:.2f} ft. Lower that number on the HEC-RAS list.")
@@ -206,6 +212,11 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
         extra += max(500.0, b.scene.cell_ft * 5) * (attempt + 1)
         wide = [f"The flood reached the edge of the mesh, so OpenEAP made it {extra:,.0f} ft wider on each side."]
         say("The flood reaches the edge of the mesh. Making the mesh wider and running again")
+    for sid, r in done.items():
+        n = ras_read.still_rising(r)
+        if n > 3 and sid != "sdf_no_breach":
+            wide.append(f"The {RUNS[sid].lower()} was still rising in {n} cells when its run ended, so the highest water there may be missing. Make that run "
+                        "longer on the HEC-RAS list.")
     if touched > 3:
         wide.append(f"The flood still touches the edge of the mesh in {touched} cells. Give it more room on the HEC-RAS list.")
     say("Reading the results: flood limits, depths and arrival times")
@@ -214,6 +225,19 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
             "project": str(prj)}
     (folder(run) / "openeap_run.json").write_text(json.dumps(meta, indent=1))
     return meta
+
+
+def _longer(pl: Plan, hours: float, b: Built, prj: Path, number: int, prog: Program) -> None:
+    """The same plan for more hours, its inflows held at their last value."""
+    def hold(x: tuple[int, np.ndarray]) -> tuple[int, np.ndarray]:
+        n = int(np.ceil(hours * 60 / x[0])) + 1
+        return x[0], np.pad(x[1], (0, max(n - len(x[1]), 0)), mode="edge")
+
+    pl.hours, pl.pool_inflow = hours, hold(pl.pool_inflow)
+    pl.side_inflows = {k: hold(q) for k, q in pl.side_inflows.items()}
+    v = ras_run.version_text(prog)
+    for ext, text in (("u", ras_files.flow(b.scene, pl, v)), ("p", ras_files.plan(pl, number, v))):
+        prj.with_suffix(f".{ext}{number:02d}").write_bytes(text.replace("\n", "\r\n").encode("ascii", "replace"))
 
 
 def _reach_trigger(pl: Plan, intact: ras_read.Plan, b: Built, prj: Path, number: int, prog: Program) -> list[str]:

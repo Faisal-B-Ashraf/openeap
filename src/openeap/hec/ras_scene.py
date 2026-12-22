@@ -141,7 +141,11 @@ class Reach:
         if sid != "sunny_day":
             rr = self.run.cache.get("sdf_routing")
             wait = max(float(rr.t_hr[int(rr.elev.argmax())]) - start, 0.0) if rr is not None else 24.0
-        return float(max(math.ceil(wait + form + 2.0 * self.travel_hr(miles) + 2.0), 3))
+        run_down = 2.0 * self.travel_hr(miles)
+        small, large = rec.get("breach.sunny_day.peak_outflow_cfs"), max((x["q_cfs"] for x in self.sections), default=0.0)
+        if sid == "sunny_day" and small and large > small:
+            run_down *= min((large / small) ** 0.3, 4.0)  # the sections carry the design flood; a smaller flood is shallower and slower
+        return float(max(math.ceil(wait + form + run_down + 2.0), 3))
 
     @cached_property
     def roughness(self) -> tuple[float, str]:

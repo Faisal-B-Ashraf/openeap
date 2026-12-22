@@ -70,7 +70,8 @@ Results go into the maps (limits, depths), the arrival times and the downstream 
 `out/hec/hms` in HEC-HMS and `out/hec/ras` in HEC-RAS to look at the models or keep working on them.
 
 The spillway goes where the ground below the dam is low enough to take its flow, clear of the breach where there is room
-(HEC-RAS refuses a dam whose top is lower than the ground it pours onto). OpenEAP widens the mesh by itself if the flood reaches its edge (at most twice), and lowers the breach trigger if HEC-RAS's
+(HEC-RAS refuses a dam whose top is lower than the ground it pours onto). If the sunny-day flood has not passed the end of the valley when
+its run ends, OpenEAP runs it again for longer. OpenEAP widens the mesh by itself if the flood reaches its edge (at most twice), and lowers the breach trigger if HEC-RAS's
 own pool peaks lower than HEC-HMS's. Both are noted in the gate report.
 
 ## What it does not do yet

@@ -258,6 +258,15 @@ def channel_cell(mesh: Mesh, river: np.ndarray, s: float, reach: float) -> int:
     return int(near[np.argmin(mesh.low[near])])
 
 
+def still_rising(pl: Plan, least: float = 0.2) -> int:
+    """Cells where the water rose by more than `least` ft in the last hour: the flood had not got through when the run ended."""
+    k = int(np.searchsorted(pl.t_hr, pl.t_hr[-1] - 1.0))
+    if k >= len(pl.t_hr) - 1:
+        return 0
+    up = pl.wse[-1, pl.mesh.real] - pl.wse[k, pl.mesh.real]
+    return int((np.nan_to_num(up) > least).sum())
+
+
 def touches_edge(pl: Plan, scene, least: float = 0.5) -> np.ndarray:
     """Cells on the edge where the flood stands against the end of the mesh and would spread further. The dam's side, the downstream
     end and the inflow lines do not count."""

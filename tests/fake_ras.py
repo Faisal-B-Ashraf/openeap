@@ -8,6 +8,7 @@ from openeap.hec.ras_files import AREA, DAM, OUTLET, POOL
 from openeap.research import downstream as DS
 
 PEAK = {"sdf_no_breach": 6000.0, "sdf": 30000.0, "sunny_day": 15000.0}
+MPH = 4.0  # how fast the wave runs down the valley
 DEEP = {"sdf_no_breach": 6.0, "sdf": 14.0, "sunny_day": 9.0}
 
 
@@ -38,7 +39,7 @@ def write(hdf: Path, built, pl) -> Path:
     rs = DS._stations(river)
     bed = np.interp(s, rs, [np.nanmin(gr.at(p + np.array([[dx, dy] for dx in (-200, -100, 0, 100, 200) for dy in (-200, 0, 200)]))) for p in river])
     t0 = 0.5 if pl.sid == "sunny_day" else 0.6 * pl.hours
-    wave = lambda x, r: np.exp(-(((x[:, None] - t0 - 0.25 - r[None, :] / 5280 / 4) / 0.4) ** 2)) * np.exp(-r[None, :] / 40000)  # noqa: E731
+    wave = lambda x, r: np.exp(-(((x[:, None] - t0 - 0.25 - r[None, :] / 5280 / MPH) / 0.4) ** 2)) * np.exp(-r[None, :] / 40000)  # noqa: E731
     base = DEEP["sdf_no_breach"] * np.exp(-(((t[:, None] - t0) / 3) ** 2)) if pl.sid == "sdf" else 0.0
     h = np.maximum(DEEP[pl.sid] * wave(t, s) if pl.sid != "sdf_no_breach" else DEEP[pl.sid] * np.exp(-(((t[:, None] - t0) / 3) ** 2)) * np.ones((1, len(s))), base)
     wse = np.maximum(bed + h, np.where(np.isnan(low), -np.inf, low))

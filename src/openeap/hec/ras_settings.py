@@ -170,8 +170,8 @@ def ras(run) -> Sheet:
                   high=1000)
     s.add("sdf_hours", "Design flood runs: length", reach.hours("sdf", miles, begin), "Until the pool peaks, the breach forms and the flood passes "
           "the end of the model, plus 2 hours.", units="hr", low=0.5, high=500)
-    s.add("sunny_day_hours", "Sunny-day run: length", reach.hours("sunny_day", miles), "Until the breach forms and the flood passes the end of the "
-          "model, plus 2 hours.", units="hr", low=0.5, high=500)
+    s.add("sunny_day_hours", "Sunny-day run: length", reach.hours("sunny_day", miles), "An estimate of when the breach flood has passed the end of the "
+          "model. If the water is still rising then, OpenEAP runs it again for longer, unless you set the length yourself.", units="hr", low=0.5, high=500)
     s.add("theta", "Theta (implicit weighting)", 1.0, "HEC-RAS default, the most stable.", low=0.6, high=1.0, advanced=True)
     s.add("ws_tol_ft", "Water surface tolerance", 0.01, "HEC-RAS default.", units="ft", low=0.0001, high=0.5, advanced=True)
     s.add("volume_tol_ft", "Volume tolerance", 0.01, "HEC-RAS default.", units="ft", low=0.0001, high=0.5, advanced=True)
