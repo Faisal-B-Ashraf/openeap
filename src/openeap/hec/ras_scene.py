@@ -147,32 +147,47 @@ class Reach:
             run_down *= min((large / small) ** 0.3, 4.0)  # the sections carry the design flood; a smaller flood is shallower and slower
         return float(max(math.ceil(wait + form + run_down + 2.0), 3))
 
+    def area_at(self, mile: float) -> float:
+        """Square miles draining to the river at a distance below the dam."""
+        return float(self.run.project.dam.drainage_area_sqmi or 0.0) + sum(
+            float(t.get("drainage_area_sqmi") or 0) for t in self.side_streams if not t.get("receiving_river") and t["river_mile"] <= mile)
+
     @cached_property
-    def roughness(self) -> tuple[float, str]:
-        """(Manning's n, reason), averaged from the land cover over the corridor. Kept on disk once looked up."""
+    def cover_classes(self) -> tuple[Optional[list], str]:
+        """(land cover class at points over the corridor, or None; why not). Kept on disk once looked up."""
         from ..research import landcover
         from ..research.sources import Http
-        from .ras_settings import manning, manning_table
 
         key = hashlib.sha256(json.dumps([self.length_mi, self.line[0], self.line[-1]]).encode()).hexdigest()[:12]
         store = folder(self.run) / "land_cover.json"
-        classes, failed = None, ""
+        failed = ""
         try:
             old = json.loads(store.read_text())
-            classes = old["classes"] if old["key"] == key else None
+            if old["key"] == key:
+                return old["classes"], ""
         except (OSError, ValueError, KeyError):
             pass
-        if classes is None and not getattr(self.run, "offline", False):
-            for wait in (3, 8, None):  # a busy server answers with an error page now and then
-                try:
-                    classes = landcover.nlcd_at(Http(), self._sample_points())
-                    store.parent.mkdir(parents=True, exist_ok=True)
-                    store.write_text(json.dumps({"key": key, "source": landcover.NLCD_NAME, "classes": classes}))
-                    break
-                except Exception as e:  # noqa: BLE001 (a service that is down must not stop the list)
-                    failed = f" ({type(e).__name__})"
-                    if wait:
-                        time.sleep(wait)
+        if getattr(self.run, "offline", False):
+            return None, " (offline)"
+        for wait in (3, 8, None):  # a busy server answers with an error page now and then
+            try:
+                classes = landcover.nlcd_at(Http(), self._sample_points())
+                store.parent.mkdir(parents=True, exist_ok=True)
+                store.write_text(json.dumps({"key": key, "source": landcover.NLCD_NAME, "classes": classes}))
+                return classes, ""
+            except Exception as e:  # noqa: BLE001 (a service that is down must not stop the list)
+                failed = f" ({type(e).__name__})"
+                if wait:
+                    time.sleep(wait)
+        return None, failed
+
+    @cached_property
+    def roughness(self) -> tuple[float, str]:
+        """(Manning's n, reason), averaged from the land cover over the corridor."""
+        from ..research import landcover
+        from .ras_settings import manning, manning_table
+
+        classes, failed = self.cover_classes
         try:
             n, share = manning(classes or [])
         except ValueError:
@@ -254,6 +269,17 @@ class Built:
     river: np.ndarray  # the river below the dam, x and y
     axis: Axis
     notes: list[str]
+    cover: Optional["Cover"] = None  # Manning's n by land cover; None: one value
+
+
+@dataclass
+class Cover:
+    """Class numbers on a grid (row 0 is the north edge), and the name and Manning's n of each class."""
+    codes: np.ndarray
+    x0: float
+    y1: float
+    step: float
+    table: list[tuple[int, str, float]]
 
 
 ROOM_FT = 2500.0  # the terrain, and the mesh of the first look, reach this much further past the screening flood
@@ -374,7 +400,49 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     sc = Scene(d.name, P, cells, cell, float(v["manning_n"]), _pool(ax, mesh, L), ev, dam.line, dam.profile, float(v["dam_width_ft"]),
                float(d.crest_coefficient), out_line, float(v["outlet_slope"]), inflows, float(v["volume_tol"]), float(v["area_fraction"]),
                float(v["profile_tol"]), float(v["face_area_tol"]), float(v["conveyance_ratio"]), float(v["laminar_depth"]))
-    return Built(sc, gr, epsg, float(off), float(breach_sta), dam_from, dam_from + L, low, river, ax, notes)
+    cover = _cover(rc, gr, river, mesh, epsg, v, http, notes) if str(v["n_by"]) == "cover" and not look else None
+    return Built(sc, gr, epsg, float(off), float(breach_sta), dam_from, dam_from + L, low, river, ax, notes, cover)
+
+
+def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int, v: dict, http, notes: list[str]) -> Cover:
+    """The land cover over the mesh with the stream channel drawn into it."""
+    from ..research.sources import Http
+    from . import ras_cover as RC
+    from .ras_settings import manning_table
+
+    step = max(RC.GRID_FT, gr.step)
+    a, b, c, d = mesh.bounds
+    x0, y1 = math.floor((a - 200) / step) * step, math.ceil((d + 200) / step) * step
+    nc, nr = int((c + 200 - x0) / step) + 1, int((y1 - b + 200) / step) + 1
+    store = folder(rc.run) / "ground" / f"cover_{hashlib.sha256(json.dumps([epsg, x0, y1, nr, nc, step]).encode()).hexdigest()[:12]}.npz"
+    codes = np.zeros((nr, nc), "uint8")
+    if store.exists():
+        codes = np.load(store)["codes"]
+    elif not (getattr(rc.run, "offline", False) and http is None):
+        for wait in (3, 8, 20, None):
+            try:
+                codes = RC.classes(http or Http(), epsg, x0, y1, nr, nc, step)
+                store.parent.mkdir(parents=True, exist_ok=True)
+                np.savez_compressed(store, codes=codes)
+                break
+            except Exception as e:  # noqa: BLE001 (the model can do without)
+                failed = f"{type(e).__name__}: {e}"[:160]
+                if wait and not isinstance(e, AttributeError):
+                    time.sleep(wait)
+                    continue
+                notes.append(f"The land cover service did not answer ({failed}), so everything outside the stream channel has a Manning's n of "
+                             f"{float(v['manning_n']):g}. Run the model again later to use the land cover.")
+                break
+    t = manning_table()["classes"]
+    codes = np.where(np.isin(codes, list(t)), codes, RC.UNKNOWN).astype("uint8")
+    line = RC.channel_line(gr, river)
+    own = float(v.get("channel_ft") or 0.0)
+    ft = (lambda s: own) if own else (lambda s: RC.bankfull_width_ft(rc.area_at(s / FT_PER_MI)))
+    codes = RC.draw_channel(codes, line, ft, x0, y1, step)
+    here = [int(k) for k in np.unique(codes) if k in t]
+    table = [(RC.UNKNOWN, "NoData", float(v["manning_n"])), (RC.CHANNEL, "Stream channel", float(v["channel_n"]))]
+    table += [(k, t[k]["name"], float(v.get(f"n_{k}") or (t[k]["low"] + t[k]["high"]) / 2)) for k in here]
+    return Cover(codes, x0, y1, step, table)
 
 
 def _ahead(line, lon: float, lat: float) -> tuple[float, float]:
@@ -640,6 +708,8 @@ def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: flo
         # where the side valley leaves the mesh: low ground, and a stream climbs about 2 ft in 100 on the way there
         near = free & (far <= max(far[free].min() * 1.6 + 2 * cell, 3000.0))
         i = int(np.flatnonzero(near)[np.argmin((z + 0.02 * far)[near])])
+        side = np.flatnonzero(free & (np.abs((s - s[i] + edge.length / 2) % edge.length - edge.length / 2) <= 2 * cell))
+        i = int(side[np.argmin(z[side])])  # the middle of the line goes on the stream's own low point
         for k, (c, rows) in enumerate(got):
             gap = abs(c - s[i])
             if min(gap, edge.length - gap) < 4 * cell:
@@ -662,8 +732,7 @@ def openings(rc: Reach, mode: str = "bridges") -> list[tuple[dict, str]]:
     for c in rc.crossings:
         if "at the dam" in (c.get("note") or "") or mode == "closed":
             continue
-        area = rc.run.project.dam.drainage_area_sqmi + sum(float(t.get("drainage_area_sqmi") or 0) for t in rc.side_streams
-                                                           if not t.get("receiving_river") and t["river_mile"] <= c["river_mile"])
+        area = rc.area_at(c["river_mile"])
         why = ("bridge" if "NBI bridge" in (c.get("note") or "") else "railroad" if c.get("kind", "").startswith("railroad") else
                "large stream" if area >= BIG_STREAM_SQMI else "all" if mode == "open" else "")
         if why:

@@ -60,6 +60,30 @@ def datum(run) -> tuple[Optional[float], str]:
     return None, "Unknown: enter NAVD88 minus the project's elevations (0 when the project is already on NAVD88)."
 
 
+def _roughness(s: Sheet, reach) -> None:
+    from .ras_cover import bankfull_width_ft
+
+    table = manning_table()
+    s.group = "Roughness (Manning's n)"
+    s.add("n_by", "Where Manning's n comes from", "cover", "The stream runs much faster than the woods and yards beside it. With one value the "
+          "sunny-day flood, which stays near the stream, would come too late on the maps.", kind="choice",
+          choices={"cover": "The stream channel and the land cover", "one": "One value for the whole valley"})
+    s.add("channel_n", "Manning's n, stream channel", table["channel"]["normal"], table["channel"]["why"], low=0.01, high=0.3)
+    a, b = (bankfull_width_ft(reach.area_at(m)) for m in (0.0, reach.length_mi))
+    s.add("channel_ft", "Width of the stream channel", 0, f"0: from the drainage area, {a:.0f} ft at the dam to {b:.0f} ft at the end (nationwide "
+          "curve of Bieger and others, 2015). It follows the lowest ground in the lidar.", units="ft", low=0, high=5000)
+    classes = reach.cover_classes[0] or []
+    known = [c for c in classes if c in table["classes"]]
+    for c in sorted(set(known), key=known.count, reverse=True):
+        t = table["classes"][c]
+        s.add(f"n_{c}", f"Manning's n, {t['name'].lower()}", round((t["low"] + t["high"]) / 2, 3),
+              f"{100 * known.count(c) / len(known):.0f}% of the valley. {t['low']:g} to {t['high']:g} in the HEC-RAS 2D manual; this is the middle.", low=0.01, high=0.5)
+    n, why = reach.roughness
+    s.add("manning_n", "Manning's n, one value", n, why + " Used in the first look, where the land cover is unknown, and everywhere if you choose one value.",
+          low=0.01, high=0.5)
+    s.group = "2D flow area (mesh)"
+
+
 def ras(run) -> Sheet:
     """Needs the hydrology and breach stages to have run, and research to have found the river and the corridor."""
     from .ras_scene import Reach, openings
@@ -97,8 +121,7 @@ def ras(run) -> Sheet:
              "ground inside each cell still counts, because HEC-RAS keeps its full shape. Smaller cells show more and run longer.")
     s.add("toe_ft", "From the dam's centerline to the mesh", float(round((d.crest_width_ft or 20) / 2 + 2.5 * d.height_ft, -1)),
           "The foot of the dam: half the crest and a 2.5 to 1 slope.", units="ft", low=0, high=5000)
-    n, n_why = reach.roughness
-    s.add("manning_n", "Manning's n", n, n_why, low=0.01, high=0.5)
+    _roughness(s, reach)
     for key, label, val, hi in (("volume_tol", "Cell volume filter", 0.01, 1.0), ("area_fraction", "Smallest cell area fraction", 0.01, 1.0),
                                 ("profile_tol", "Face profile filter", 0.01, 1.0), ("face_area_tol", "Face area filter", 0.01, 1.0),
                                 ("conveyance_ratio", "Face conveyance ratio", 0.02, 1.0), ("laminar_depth", "Face laminar depth", 0.2, 5.0)):

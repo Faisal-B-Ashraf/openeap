@@ -5,6 +5,7 @@ import json
 import shutil
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 import yaml
@@ -16,7 +17,7 @@ import test_research as TR
 import valley
 from openeap.cli import main
 from openeap.gates import Status
-from openeap.hec import ground, hms_model, programs, ras_files, ras_mesh, ras_model, ras_read, ras_run, ras_scene, session
+from openeap.hec import ground, hms_model, programs, ras_cover, ras_files, ras_mesh, ras_model, ras_read, ras_run, ras_scene, session
 from openeap.hec import settings as HV
 from openeap.pipeline import Run, stage_breach, stage_hydraulics, stage_hydrology
 from openeap.project import Project
@@ -87,7 +88,9 @@ def fake(monkeypatch):
 
     monkeypatch.setattr(ras_model, "write_model", write_model)
     monkeypatch.setattr(ras_run, "make_terrain", lambda *a, **k: None)
-    monkeypatch.setattr(ras_run, "compute", lambda prog, prj, i, limit, say: fake_ras.write(prj.with_suffix(f".p{i:02d}.hdf"), made["built"], made["plans"][i - 1]))
+    monkeypatch.setattr(ras_run, "compute", lambda prog, prj, i, limit, say: fake_ras.write(prj.with_suffix(f".p{i:02d}.hdf"), made["built"], made["plans"][i - 1],
+                                                                                             prj.with_suffix(".g01.hdf")))
+    monkeypatch.setattr(ras_run, "property_tables", lambda prog, g: fake_ras.tables(g))
     return made
 
 
@@ -112,7 +115,7 @@ def test_every_variable_has_a_value_and_a_reason_and_can_be_changed_back(dam):
 
 def test_a_change_is_saved_and_undone(dam):
     run = dam.hms_run(dam())
-    said = session.edit(dam.path, run, "ras", {"cell_ft": "75", "Manning's n": 0.1})
+    said = session.edit(dam.path, run, "ras", {"cell_ft": "75", "Manning's n, one value": 0.1})
     assert said[0].startswith("Cell size: 75 ft (suggested")
     y = yaml.safe_load(dam.path.read_text())
     assert y["models"]["ras"] == {"cell_ft": 75, "manning_n": 0.1}
@@ -360,6 +363,9 @@ def test_ras_results_reach_the_hydraulics_gate_and_go_stale(dam, fake):
     rows = {r["scenario"]: r for r in run.cache["ras"].structures}
     assert rows["sdf"]["max_depth_ft"] > rows["sdf_no_breach"]["max_depth_ft"] and rows["sdf"]["arrival_hr"] > 0
     assert run.record.get("ras.sdf.peak_at_dam_cfs") == 30000
+    # the stream has its own Manning's n, and what the land cover service left out is said
+    table = dict(fake["built"].cover.table and [(i, n) for i, _, n in fake["built"].cover.table])
+    assert table[1] == 0.045 and (fake["built"].cover.codes == 1).any() and any("land cover service did not answer" in n for n in meta["notes"])
     # water surfaces go back to the project's elevations
     first = next(r for r in run.cache["ras"].scenarios["sdf"] if r["xs"] == "Dam")
     assert 5 < first["peak_wse_ft"] < 20
@@ -401,6 +407,45 @@ def test_the_lowest_way_past_a_bank():
     assert ras_scene.spill_level(g, a, b) == pytest.approx(14, abs=0.6)
 
 
+def test_the_stream_is_found_where_the_lidar_has_it_and_drawn_into_the_land_cover(tmp_path):
+    import rasterio
+
+    x, y = np.arange(2000) * 5.0 + 2.5, 1000 - np.arange(400) * 5.0 - 2.5
+    bend = 110 * np.sin(x / 500)  # the mapped line runs straight at y = 0
+    g = ground.Ground((300 - 0.004 * x[None] + 0.01 * np.abs(y[:, None])).astype("float32"), 0.0, 1000.0, 5.0, 2248)
+    g.z[np.abs(y[:, None] - bend[None]) < 15] -= 5
+    line = ras_cover.channel_line(g, np.array([[v, 0.0] for v in np.arange(0, 10001, 100.0)]))
+    assert np.abs(line[:, 1] - np.interp(line[:, 0], x, bend)).max() < 25
+    codes = ras_cover.draw_channel(np.full((200, 1000), 41, "uint8"), line, lambda s: 40.0, 0.0, 1000.0, 10.0)
+    assert 0.8 < (codes == 1).sum() * 100 / (40 * np.hypot(*np.diff(line, axis=0).T).sum()) < 1.2
+    hdf = ras_cover.write_layer(tmp_path / "LandCover", codes, 0.0, 1000.0, 10.0, 2248, [(0, "NoData", 0.08), (1, "Stream channel", 0.045), (41, "Deciduous forest", 0.15)])
+    with rasterio.open(hdf.with_suffix(".tif")) as f, h5py.File(hdf) as h:
+        assert f.crs.to_epsg() == 2248 and set(np.unique(f.read(1))) == {1, 41} and f.overviews(1)
+        assert dict(zip(h["Raster Map"]["ID"], h["Raster Map"]["Name"]))[1] == b"Stream channel"
+        assert dict(zip(h["Variables"]["Name"], h["Variables"]["ManningsN"]))[b"Deciduous forest"] == pytest.approx(0.15)
+    assert 25 < ras_cover.bankfull_width_ft(12.8) < 35
+
+
+def test_land_cover_comes_as_one_grid_on_the_models_projection():
+    from pyproj import Transformer
+
+    to = Transformer.from_crs(4326, 2248, always_xy=True)
+    x, y = to.transform(-77.12, 39.10)
+
+    class Server:
+        def get_text(self, url, params):
+            lat, lon = ([float(v) for v in q.split("(")[1].rstrip(")").split(",")] for k, q in params if k == "subset")
+            a, c = 0.0003, -0.0003
+            c0, c1, r0, r1 = int(lon[0] / a) - 1 + 10**6, int(lon[1] / a) + 1 + 10**6, int((lat[1] - 50) / c) - 1, int((lat[0] - 50) / c) + 1
+            lo = a * (np.arange(c0, c1 + 1) - 10**6)
+            body = "\n".join(" ".join("41" if v < -77.12 else "21" for v in lo) for _ in range(r1 - r0 + 1))
+            return (f"Grid range: GeneralGridEnvelope[{c0}..{c1}, {r0}..{r1}]\n" + "".join(f'PARAMETER["{k}", {v}]' for k, v in
+                    (("elt_0_0", a), ("elt_0_2", -a * 10**6), ("elt_1_1", c), ("elt_1_2", 50.0))) + "\nBand 0:\n" + body)
+
+    codes = ras_cover.classes(Server(), 2248, x - 5000, y + 3000, 300, 1000, 10.0)
+    assert (codes[:, :490] == 41).mean() > 0.99 and (codes[:, 510:] == 21).mean() > 0.98 and not (codes == 0).any()
+
+
 def test_a_first_look_with_large_cells_sizes_the_mesh(dam, fake, monkeypatch):
     run = dam.hms_run(dam())
     cell = session.sheet(run, "ras").values()["cell_ft"]
@@ -415,7 +460,10 @@ def test_a_first_look_with_large_cells_sizes_the_mesh(dam, fake, monkeypatch):
     monkeypatch.setattr(ras_run, "compute", compute)
     monkeypatch.setattr(ground, "fetch", lambda *a, **k: (fetched.append(1), get(*a, **k))[1])
     meta = ras_model.run_model(run, lambda s: None, PROG, http=object())
-    assert [i for i, _ in computed] == [2, 3, 1, 2] and len(fetched) == 1  # the look, then the real runs, the quickest first; lidar once
+    # the look, a few minutes for the land cover, then the real runs, the quickest first; lidar once
+    assert [i for i, _ in computed] == [2, 1, 3, 1, 2] and len(fetched) == 1
+    dates = [next(ln for ln in text.splitlines() if ln.startswith("Simulation Date=")) for i, text in computed if i == 1]
+    assert dates[0] != dates[1]  # the short plan is put back as it was
     look, real = scenes[0], scenes[-1]
     assert look.cell_ft >= 2 * cell and real.cell_ft == cell and len(look.cells) < len(real.cells)
     wide, narrow = Polygon(look.perimeter), Polygon(real.perimeter)
@@ -485,7 +533,7 @@ def test_web_page_shows_both_lists(dam, monkeypatch):
     assert not at.exception, at.exception
     assert any("HEC models" in h.value for h in at.header)
     labels = {t.label for t in at.text_input} | {s.label for s in at.selectbox}
-    assert {"Curve number", "Storm type", "Cell size", "Computation interval", "Equations", "Manning's n"} <= labels
+    assert {"Curve number", "Storm type", "Cell size", "Computation interval", "Equations", "Manning's n, stream channel"} <= labels
     t = next(t for t in at.text_input if t.label == "Cell size")
     t.set_value("75").run()
     assert not at.exception and yaml.safe_load(dam.path.read_text())["models"]["ras"]["cell_ft"] == 75

@@ -17,3 +17,7 @@ classes:
   82: {name: Cultivated crops, low: 0.020, high: 0.05}
   90: {name: Woody wetlands, low: 0.045, high: 0.15}
   95: {name: Emergent wetlands, low: 0.05, high: 0.085}
+# The stream itself, which the 30 m land cover does not show.
+channel:
+  normal: 0.045
+  why: "A natural stream that winds, with pools and shoals, some weeds and stones: 0.035 to 0.050, usually 0.045 (Chow 1959; HEC-RAS Hydraulic Reference Manual, Manning's n table)."

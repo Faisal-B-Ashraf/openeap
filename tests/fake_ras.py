@@ -12,8 +12,30 @@ MPH = 4.0  # how fast the wave runs down the valley
 DEEP = {"sdf_no_breach": 6.0, "sdf": 14.0, "sunny_day": 9.0}
 
 
-def write(hdf: Path, built, pl) -> Path:
+def tables(geometry: Path) -> str:
+    """Face tables with the n values of the land cover layer the geometry points to, else one value."""
     import h5py
+
+    with h5py.File(geometry, "r+") as f:
+        a = f["Geometry"].attrs
+        n = [0.08]
+        if "Land Cover Filename" in a:
+            with h5py.File(geometry.parent / a["Land Cover Filename"].decode().replace("\\", "/")) as h:
+                n = list(h["Variables"]["ManningsN"])
+        k = f"Geometry/2D Flow Areas/{AREA}/Faces Area Elevation Values"
+        if k in f:
+            del f[k]
+        f[k] = np.array([[300.0, 0.0, 0.0, v] for v in n], "float32")
+    return ""
+
+
+def write(hdf: Path, built, pl, geometry: Path = None) -> Path:
+    import h5py
+
+    if geometry is not None:
+        with h5py.File(geometry, "w") as f:
+            f.create_group("Geometry")
+        tables(geometry)
 
     sc, gr = built.scene, built.ground
     c, cell = sc.cells, sc.cell_ft

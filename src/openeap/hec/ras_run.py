@@ -88,6 +88,17 @@ def make_terrain(prog: Program, tif: Path, prj: Path, out: Path, say: Callable[[
     return out
 
 
+def property_tables(prog: Program, geometry: Path) -> str:
+    """Have HEC-RAS work out the cell and face tables of a geometry file again, after its land cover changed. Returns what it said."""
+    cmd = [str(prog.folder / "RasProcess.exe"), "ComputePropertyTables", f"Geometry={geometry.resolve()}"]
+    try:
+        r = subprocess.run(cmd, cwd=str(prog.folder), env=_env(prog.folder), capture_output=True, text=True, errors="replace",
+                           timeout=TERRAIN_TIMEOUT_S, **QUIET)
+    except subprocess.TimeoutExpired:
+        raise HecError(f"HEC-RAS did not finish the tables of the mesh in {TERRAIN_TIMEOUT_S // 60} minutes.") from None
+    return f"{r.stdout}\n{r.stderr}".strip()
+
+
 def _last(text: str) -> str:
     lines = [x.strip() for x in text.splitlines() if x.strip()]
     return " ".join(lines[-3:])[:400] or "it gave no reason"

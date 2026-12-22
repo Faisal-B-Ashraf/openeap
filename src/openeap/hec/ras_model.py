@@ -18,7 +18,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from . import hms_model, ras_files, ras_read, ras_run
+from . import hms_model, ras_cover, ras_files, ras_read, ras_run
 from . import ras_settings as RS
 from .hms_model import HecError
 from .programs import Program, find_ras
@@ -167,7 +167,9 @@ def write_model(run, say: Callable[[str], None] = lambda s: None, version: str =
         raise HecError(f"The HEC-RAS geometry could not be made: {e}") from None
     plans, notes = make_plans(run, v, b, hms)
     out = folder(run) / "model"
-    prj = ras_files.write(b.scene, plans, out, version)
+    prj = ras_files.write(b.scene, plans, out, version, cover=b.cover is not None)
+    if b.cover is not None:
+        ras_cover.write_layer(out / ras_cover.FOLDER, b.cover.codes, b.cover.x0, b.cover.y1, b.cover.step, b.epsg, b.cover.table)
     (out / "Terrain").mkdir(exist_ok=True)
     (out / "Terrain" / "Projection.prj").write_text(CRS.from_epsg(b.epsg).to_wkt("WKT1_ESRI"))
     if wet is None:  # the first look already has the same ground
@@ -190,6 +192,7 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
                          prj.parent / "Terrain" / "Terrain.hdf", say)
     wet = _first_look(plans, b, v, prj, prog, timeout_s, say)
     b, plans, prj, notes = write_model(run, say, ras_run.version_text(prog), http, wet=wet)
+    notes += _land_cover(b, plans, prj, prog, timeout_s, say)
     wide: list[str] = []
 
     done: dict[str, ras_read.Plan] = {}
@@ -226,6 +229,30 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
             "project": str(prj)}
     (folder(run) / "openeap_run.json").write_text(json.dumps(meta, indent=1))
     return meta
+
+
+def _land_cover(b: Built, plans: list[Plan], prj: Path, prog: Program, timeout_s: float, say) -> list[str]:
+    """Have HEC-RAS work out Manning's n of every cell face from the land cover. HEC-RAS writes its own geometry file (.g01.hdf) when it first
+    computes a plan, and only that file can point to a land cover layer, so a plan of a few minutes goes first."""
+    if b.cover is None:
+        return []
+    say("HEC-RAS is working out Manning's n for every cell face from the land cover and the stream channel")
+    text = prj.with_suffix(".p01").read_bytes()
+    short = replace(plans[0], hours=2 * int(plans[0].mapping_interval.removesuffix("MIN")) / 60)
+    prj.with_suffix(".p01").write_bytes(ras_files.plan(short, 1, ras_run.version_text(prog)).replace("\n", "\r\n").encode("ascii", "replace"))
+    try:
+        ras_run.compute(prog, prj, 1, timeout_s, say)
+        g = prj.with_suffix(".g01.hdf")
+        ras_cover.associate(g, prj.parent / ras_cover.FOLDER / f"{ras_cover.LAYER}.hdf")
+        said = ras_run.property_tables(prog, g)
+        n = ras_cover.used(g, ras_files.AREA)
+    finally:
+        prj.with_suffix(".p01").write_bytes(text)
+    if n is None or n[1] == n[2] == n[0]:
+        raise HecError("HEC-RAS did not take Manning's n from the land cover layer. Choose one value for the whole valley on the HEC-RAS list to go on "
+                       f"without it. {said[-300:]}")
+    say(f"Manning's n over the cell faces: {n[0]:.3f} to {n[2]:.3f}, half of them under {n[1]:.3f}")
+    return []
 
 
 def _volume(pl: Plan) -> float:

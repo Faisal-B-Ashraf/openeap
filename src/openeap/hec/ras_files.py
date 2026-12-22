@@ -260,8 +260,13 @@ def project(title: str, plans: int) -> str:
     return "\n".join(out) + "\n"
 
 
-def mapper(title: str) -> str:
+def mapper(title: str, cover: bool = False) -> str:
     from xml.sax.saxutils import quoteattr
+
+    layers = """  <MapLayers Checked="True" Expanded="True">
+    <Layer Name="LandCover" Type="LandCoverLayer" Filename=".\\LandCover\\LandCover.hdf" SelectedParameterForSurfaceFillLabel="ManningsN" />
+  </MapLayers>
+""" if cover else ""
 
     return f"""<RASMapper>
   <Version>2.0.0</Version>
@@ -272,7 +277,7 @@ def mapper(title: str) -> str:
       <Layer Type="RASD2FlowArea" Checked="True" />
     </Layer>
   </Geometries>
-  <Terrains Checked="True" Expanded="True">
+{layers}  <Terrains Checked="True" Expanded="True">
     <Layer Name="Terrain" Type="TerrainLayer" Checked="True" Filename=".\\Terrain\\Terrain.hdf">
       <ResampleMethod>near</ResampleMethod>
       <Surface On="True" />
@@ -282,7 +287,7 @@ def mapper(title: str) -> str:
 """
 
 
-def write(sc: Scene, plans: list[Plan], out: Path, version: str = "6.20") -> Path:
+def write(sc: Scene, plans: list[Plan], out: Path, version: str = "6.20", cover: bool = False) -> Path:
     """All text files of the project, with the line ends HEC-RAS expects. Returns the .prj file."""
     out.mkdir(parents=True, exist_ok=True)
 
@@ -294,5 +299,5 @@ def write(sc: Scene, plans: list[Plan], out: Path, version: str = "6.20") -> Pat
         put(f"{NAME}.u{i:02d}", flow(sc, pl, version))
         put(f"{NAME}.p{i:02d}", plan(pl, i, version))
     put(f"{NAME}.prj", project(sc.title, len(plans)))
-    put(f"{NAME}.rasmap", mapper(sc.title))
+    put(f"{NAME}.rasmap", mapper(sc.title, cover))
     return out / f"{NAME}.prj"
