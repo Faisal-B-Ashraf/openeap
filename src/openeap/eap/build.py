@@ -323,8 +323,11 @@ def _impact_blocks(ms: dict) -> list[Block]:
     if len(imp.properties) > MAX_ROWS:
         out.append(("p", f"{len(imp.properties) - MAX_ROWS} more are in maps/impacted_properties.csv."))
     if imp.review:
-        out.append(("p", f"{len(imp.review)} dry buildings sit more than 150 ft from any road (a long driveway) and may be "
-                         "cut off: the last rows of maps/impacted_properties.csv. Check their driveways on the imagery."))
+        far, edge = len(imp.to_check("driveway")), len(imp.to_check("edge"))
+        out.append(("p", "Dry buildings that may also be cut off, to be checked on the imagery: " + "; ".join(
+            ([f"{far} more than 150 ft from any road (a long driveway)"] if far else [])
+            + ([f"{edge} whose way out is closed only if the flood reaches its drawn edge"] if edge else []))
+            + ". They are the last rows of maps/impacted_properties.csv."))
     return out
 
 
@@ -346,11 +349,16 @@ def _impact_gates(run, ms: dict, rep: GateReport) -> None:
         rep.add("eap.access_roads", "eap", Status.WARN, "No road network was fetched, so homes whose road is flooded or "
                 "cut off are not identified. Look up official sources again.", "Census TIGER/Line", value="none")
     if imp.review:
+        far, edge = imp.to_check("driveway"), imp.to_check("edge")
+        some = lambda rows: "; ".join(  # noqa: E731
+            f"RM {r['river_mile']:g} {r['address'] or 'near ' + (r['road'] or 'no named road')}" for r in rows[:5]) + (
+            "; ..." if len(rows) > 5 else "")
         rep.add("eap.access_check", "eap", Status.INFO if imp.screening else Status.WARN,
-                f"{len(imp.review)} dry buildings are more than 150 ft from any road, and the nearest road is flooded or cut "
-                "off, or lies across the flood: " + "; ".join(
-                    f"RM {r['river_mile']:g} {r['address'] or 'near ' + (r['road'] or 'no named road')}" for r in imp.review[:5])
-                + ("; ..." if len(imp.review) > 5 else "") + ". Follow each driveway on the imagery and record what you find "
+                " ".join(([f"{len(far)} dry buildings are more than 150 ft from any road, and the nearest road is flooded or "
+                           f"cut off, or lies across the flood: {some(far)}."] if far else [])
+                         + ([f"{len(edge)} dry buildings lose their way out only if the flood reaches its drawn edge "
+                             f"(a road or junction just inside it): {some(edge)}."] if edge else []))
+                + " Check each on the imagery (layer access_check of the interactive map) and record what you find "
                 "(mapping.access_checks in project.yaml: cut_off or not_cut_off).", ref, value=len(imp.review))
     if imp.uncovered_ac >= 1.0:
         rep.add("eap.impact_coverage", "eap", Status.WARN,

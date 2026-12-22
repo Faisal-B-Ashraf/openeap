@@ -8,7 +8,9 @@ Two questions, asked of every building near the flood, for each breach limit sep
    where it lies inside the limit, bridges and culverts included (a bridge the engineer has checked can be set
    open). A dry road is open only if it still connects to a road that leaves the mapped area: a dry street whose
    only way out is under water is cut off, and so are the homes on it. The 150 ft is the fire apparatus access
-   distance of the International Fire Code, Section 503.1.1.
+   distance of the International Fire Code, Section 503.1.1. The edge of the flood and the road lines are both
+   approximate, so the roads are tested twice: with the flood as drawn, and with its edge pulled back by that
+   uncertainty. A home that loses its way out only in the first is listed to check by hand, not marked cut off.
 
 The buildings are then grouped by property (the tax parcel they stand on, else the street address), numbered down
 the river, and each property gets one outline around its buildings, in one colour for impacted and another for cut
@@ -38,6 +40,7 @@ LOT_SETBACK_FT = 5.0  # and the outline stays this far inside the lot line
 SNAP_FT = 2.0  # road ends this close are the same junction
 EXIT_FT = 50.0  # a road this close to the edge of the mapped area leaves it
 DRIVEWAY_FT = 2000.0  # look this far for the road a long driveway leads to
+LINE_TOL_FT = 25.0  # how far off a TIGER road line can be: Census metadata reports RMSEs of 4.5 to 7.3 m against GPS
 CHECK_FT = 300.0  # an engineer's check applies to the building or closed road within this distance
 FREEWAY, RAMP = "S1100", "S1630"  # TIGER: limited-access highway, ramp
 NOT_BREACH = {"sdf_no_breach"}
@@ -73,6 +76,20 @@ def filled(geom):
     from shapely.ops import unary_union
 
     return unary_union([Polygon(g.exterior) for g in getattr(geom, "geoms", [geom]) if not g.is_empty])
+
+
+def pulled_back(full, tol_ft: float, river=None):
+    """The part of the limit that stays under water if its edge is up to tol_ft too far out. Reaches narrower than
+    twice that (a backwater up a side stream) are kept whole, and so is the river line itself, so that a road across
+    them stays closed."""
+    import shapely
+
+    core = full.buffer(-tol_ft)
+    thin = full.difference(core.buffer(tol_ft + 0.5))
+    keep = [g for g in shapely.get_parts(thin) if g.area > 4 * tol_ft**2]  # not the clipped corners
+    if river is not None:
+        keep.append(river.buffer(2.0).intersection(full))
+    return shapely.union_all([core, *keep]).buffer(0)
 
 
 # ------------------------------------------------------------------ roads
@@ -362,7 +379,7 @@ class Impacts:
     structures: list[dict] = field(default_factory=list)  # impacted or cut-off buildings
     roads_closed: dict[str, dict] = field(default_factory=dict)  # limit id -> MultiLineString under water
     roads_cut: dict[str, dict] = field(default_factory=dict)  # limit id -> dry roads with no way out
-    review: list[dict] = field(default_factory=list)  # long driveways to check by hand
+    review: list[dict] = field(default_factory=list)  # to check by hand: kind "driveway" or "edge"
     cases: list[str] = field(default_factory=list)
     screening: bool = False
     has_roads: bool = True
@@ -387,16 +404,21 @@ class Impacts:
                         f"({self.n_structures('access')} buildings)")
         return "; ".join(bits)
 
+    def to_check(self, kind: str) -> list[dict]:
+        return [r for r in self.review if r["kind"] == kind]
+
 
 def assess(footprints: list[dict], limits: dict[str, Any], roads: list[dict], area: Optional[dict],
            parcels: Optional[dict], line: list, dam: tuple[float, float], checks: Optional[list[dict]] = None,
-           screening: bool = False, zone: Optional[dict] = None) -> Impacts:
+           screening: bool = False, zone: Optional[dict] = None, edge_ft: float = 0.0) -> Impacts:
     """Judge every building against every breach limit.
 
-    footprints: {"geometry" (GeoJSON polygon), "id", "addr", "city", "occ", "pop"}; limits: {limit id: shapely
+    footprints: {"geometry" (GeoJSON polygon), "id", "addr", "city", "occ", "pop", "above": True for a building known
+    to stand above the water although the limit is drawn over it}; limits: {limit id: shapely
     geometry in lon/lat}; roads: {"name", "mtfcc", "coords"} inside `area` (GeoJSON polygon: where the roads were
     fetched); parcels: FeatureCollection or None; checks: the engineer's field checks (project.yaml,
-    mapping.access_checks); zone: where the footprints were fetched."""
+    mapping.access_checks); zone: where the footprints were fetched; edge_ft: the margin the limits are drawn with past
+    the computed edge of the water."""
     import shapely
     from shapely.geometry import mapping, shape
 
@@ -426,15 +448,17 @@ def assess(footprints: list[dict], limits: dict[str, Any], roads: list[dict], ar
         return out
     chk = [(shapely.Point(*fr.xy([(c["longitude"], c["latitude"])])[0]), c["finding"]) for c in checks or []]
     net = RoadNetwork(roads, to_xy(shape(area)), fr) if out.has_roads else None
+    above = np.array([bool(f.get("above")) for f in attrs])
+    river = shapely.LineString(fr.xy(line)) if len(line) > 1 else None
     reached: list[list[str]] = [[] for _ in range(n)]
     ringed: list[list[str]] = [[] for _ in range(n)]
     cut: list[dict[str, str]] = [{} for _ in range(n)]
-    check: list[dict[str, str]] = [{} for _ in range(n)]
+    check: list[dict[str, tuple[str, str]]] = [{} for _ in range(n)]  # limit id -> (kind, reason)
     for sid, w in wet.items():
         full = filled(w)
         shapely.prepare(full)
         shapely.prepare(w)
-        inside = shapely.intersects(feet, full)
+        inside = shapely.intersects(feet, full) & ~above
         touch = shapely.intersects(feet, w)
         for i in np.nonzero(inside)[0]:
             reached[i].append(sid)
@@ -442,17 +466,30 @@ def assess(footprints: list[dict], limits: dict[str, Any], roads: list[dict], ar
                 ringed[i].append(sid)
         if net is None:
             continue
-        cl = net.close(full, [p for p, what in chk if what == "bridge_open"])
-        for kind, store in (("closed", out.roads_closed), ("cut", out.roads_cut)):
-            v = getattr(cl, kind)
+        decks = [p for p, what in chk if what == "bridge_open"]
+        core = pulled_back(full, edge_ft + LINE_TOL_FT, river)
+        shapely.prepare(core)
+        cl, sure = net.close(full, decks), net.close(core, decks)
+        lost = cl.cut
+        if len(lost):  # a road with no way out in both
+            mid = shapely.line_interpolate_point(lost, 0.5, normalized=True)
+            both = np.unique(shapely.STRtree(sure.cut).query(mid, predicate="dwithin", distance=1.0)[0]) if len(sure.cut) else []
+            lost = lost[np.asarray(both, int)]
+        for v, store in ((cl.closed, out.roads_closed), (lost, out.roads_cut)):
             if len(v):
                 store[sid] = back(shapely.multilinestrings(v))
-        why, look = access(feet, ~inside, cl, full)
+        why, look = access(feet, ~inside & ~above, cl, full)
+        # a building known to be above the water is judged by the water, not by the margin it stands in
+        why2, look2 = access(feet, np.array([bool(w) for w in why]) | above, sure, core)
         for i in range(n):
-            if why[i]:
+            if above[i]:
+                why[i], look[i] = why2[i], look2[i]
+            if why[i] and (why2[i] or look2[i]):
                 cut[i][sid] = why[i]
-            if look[i]:
-                check[i][sid] = look[i]
+            elif why[i]:
+                check[i][sid] = ("edge", "the road is closed only if the flood reaches its drawn edge")
+            elif look[i]:
+                check[i][sid] = ("driveway", look[i])
     for p, what in chk:  # the engineer's word on a building stands
         if what == "bridge_open":
             continue
@@ -515,7 +552,9 @@ def assess(footprints: list[dict], limits: dict[str, Any], roads: list[dict], ar
             lon, lat = lonlat(k)
             out.review.append({"longitude": lon, "latitude": lat, "address": attrs[k].get("addr") or "",
                                "road": net.name_near(feet[k]) if net is not None else "",
-                               "why": "; ".join(sorted(set(check[k].values()))), "cases": [s for s in order if s in check[k]],
+                               "kind": "driveway" if any(q == "driveway" for q, _ in check[k].values()) else "edge",
+                               "occ": attrs[k].get("occ"), "why": "; ".join(sorted({t for _, t in check[k].values()})),
+                               "cases": [s for s in order if s in check[k]],
                                "river_mile": round(max(float(rms[k]), 0.0), 2)})
     out.review.sort(key=lambda r: r["river_mile"])
     return out

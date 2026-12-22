@@ -682,7 +682,8 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
 def _draw_impacts(ax, sheet: Sheet, layers: Layers, fr: Frame, clip, shown: set) -> list[tuple]:
     """The impacted and cut-off properties: an outline around each one's buildings (a hollow square where the outline
     would be too small to see), the affected buildings solid, and the roads the flood closes or cuts off. Returns
-    the property numbers to letter: (number, outline bounds in the local plane)."""
+    the property numbers to letter: (number, bounds of the piece of outline it goes beside, in the local plane). A
+    property in separate pieces gets its number at the largest, and again at any other half an inch or more away."""
     import shapely
     from shapely.geometry import shape
 
@@ -726,20 +727,28 @@ def _draw_impacts(ax, sheet: Sheet, layers: Layers, fr: Frame, clip, shown: set)
         ax.add_patch(_patch(g, fr, zorder=4.4, fc=c, ec="none", alpha=0.25))
         ax.add_patch(_patch(g, fr, zorder=4.8, fc="none", ec=c, lw=1.5, path_effects=halo))
         shown.add(f"property:{r['status']}")
-        xy = fr.xy(np.asarray(g.envelope.exterior.coords))
-        x0, y0, x1, y1 = xy[:, 0].min(), xy[:, 1].min(), xy[:, 0].max(), xy[:, 1].max()
-        if max(x1 - x0, y1 - y0) < 0.11 * sheet.scale:  # under about a tenth of an inch on paper
-            ax.plot((x0 + x1) / 2, (y0 + y1) / 2, "s", ms=8, mfc="none", mec=c, mew=1.4, zorder=4.8)
-            h = 0.056 * sheet.scale
-            x0, x1, y0, y1 = (x0 + x1) / 2 - h, (x0 + x1) / 2 + h, (y0 + y1) / 2 - h, (y0 + y1) / 2 + h
-        tags.append((r["no"], (x0, y0, x1, y1)))
+        boxes: list[tuple] = []
+        pieces = shapely.get_parts(g)
+        for piece in pieces[np.argsort(-shapely.area(pieces))]:
+            if not piece.intersects(clip):
+                continue
+            xy = fr.xy(np.asarray(piece.exterior.coords))
+            x0, y0, x1, y1 = xy[:, 0].min(), xy[:, 1].min(), xy[:, 0].max(), xy[:, 1].max()
+            if max(x1 - x0, y1 - y0) < 0.11 * sheet.scale:  # under about a tenth of an inch on paper
+                ax.plot((x0 + x1) / 2, (y0 + y1) / 2, "s", ms=8, mfc="none", mec=c, mew=1.4, zorder=4.8)
+                h = 0.056 * sheet.scale
+                x0, x1, y0, y1 = (x0 + x1) / 2 - h, (x0 + x1) / 2 + h, (y0 + y1) / 2 - h, (y0 + y1) / 2 + h
+            apart = [np.hypot(max(x0 - b[2], b[0] - x1, 0.0), max(y0 - b[3], b[1] - y1, 0.0)) for b in boxes]
+            if not boxes or min(apart) >= 0.5 * sheet.scale:
+                boxes.append((x0, y0, x1, y1))
+        tags += [(r["no"], b) for b in boxes]
     return tags
 
 
 def _tag_properties(ax, tags: list[tuple], sheet: Sheet, placed: list) -> int:
     """Each property's number beside its outline, where there is room; returns how many had none."""
     gw, gh = sheet.ground_ft
-    u, missed = sheet.scale, 0
+    u, lettered = sheet.scale, set()
     for no, (x0, y0, x1, y1) in tags:
         w, h, gap = (0.052 * len(str(no)) + 0.02) * u, 0.085 * u, 0.015 * u
         spots = [(x1 + gap, (y0 + y1 - h) / 2), (x0 - gap - w, (y0 + y1 - h) / 2), ((x0 + x1 - w) / 2, y1 + gap),
@@ -752,12 +761,11 @@ def _tag_properties(ax, tags: list[tuple], sheet: Sheet, placed: list) -> int:
             if any(not (r[2] < p[0] or r[0] > p[2] or r[3] < p[1] or r[1] > p[3]) for p in placed):
                 continue
             placed.append(r)
+            lettered.add(no)
             ax.text(x + w / 2, y + h / 2, str(no), fontsize=6, weight="bold", color="white", ha="center",
                     va="center_baseline", zorder=6.5, path_effects=[pe.withStroke(linewidth=1.8, foreground="black")])
             break
-        else:
-            missed += 1
-    return missed
+    return len({no for no, _ in tags} - lettered)
 
 
 def _shows(other: Sheet, fr: Frame, x: float, y: float) -> bool:

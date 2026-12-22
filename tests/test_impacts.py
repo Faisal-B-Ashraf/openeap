@@ -146,3 +146,67 @@ def test_no_road_data_means_no_access_answer():
     imp = IP.assess([house(0, -1000), house(1500, -4100)], {"sdf": SDF}, [], None, None, RIVER, (LON, LAT))
     assert not imp.has_roads and imp.count("impacted") == 1 and "road access" not in imp.summary()
     assert np.allclose(shape(imp.properties[0]["geometry"]).centroid.coords[0], FR.lonlat([(0, -1000)])[0], atol=1e-5)
+
+
+# ---- the edge of the flood is approximate
+
+def test_a_junction_the_flood_edge_only_clips_is_listed_to_check_not_marked_cut_off():
+    # Hill Rd runs beside the flood and leaves the area; Oak Ln meets it 10 ft inside the drawn edge
+    roads = [road("Hill Rd", (490, 3000), (490, -9000)), road("Oak Ln", (490, -3000), (1800, -3000))]
+    imp = judge([house(1700, -3060)], roads, limits={"sdf": SDF})
+    assert not imp.structures and not imp.roads_cut and "sdf" in imp.roads_closed
+    assert [(r["kind"], r["road"]) for r in imp.review] == [("edge", "Oak Ln")] and imp.to_check("edge") == imp.review
+    # the same junction 60 ft inside the edge: under water even if the edge is 25 ft out
+    roads = [road("Hill Rd", (440, 3000), (440, -9000)), road("Oak Ln", (440, -3000), (1800, -3000))]
+    imp = judge([house(1700, -3060)], roads, limits={"sdf": SDF})
+    assert one(imp, 1700, -3060)["why"] == "cut off" and not imp.review and "sdf" in imp.roads_cut
+    # but not if the limit is drawn with a margin past the water
+    imp = judge([house(1700, -3060)], roads, limits={"sdf": SDF}, edge_ft=200.0)
+    assert not imp.structures and len(imp.to_check("edge")) == 1
+
+
+def test_a_narrow_backwater_still_closes_the_road_across_it():
+    # 30 ft of water up a side stream, across the only road out: pulling the edge back must not dry it out
+    flood = shapely.union(SDF, geo(box(400, -4015, 3000, -3985)))
+    roads = [road("Side Rd", (2000, -3000), (2000, -5000)), road("Top Rd", (2000, -5000), (6000, -5000))]
+    imp = judge([house(2060, -3300), house(2060, -4600)], roads, limits={"sdf": flood})
+    assert one(imp, 2060, -3300)["why"] == "cut off" and one(imp, 2060, -4600) is None and not imp.review
+
+
+def test_a_home_on_high_ground_in_the_margin_is_dry_and_its_access_is_still_tested():
+    high = dict(above=True)
+    roads = ROADS + [road("Bench Rd", (450, -6000), (6000, -6000))]  # starts in the 200 ft margin, leads out dry
+    imp = judge([house(450, -6060, **high), house(450, -3000, **high), house(450, -1000)], roads, limits={"sdf": SDF},
+                edge_ft=200.0)
+    assert one(imp, 450, -6060) is None  # high and with a dry way out
+    assert one(imp, 450, -1000)["status"] == "impacted"
+    # River Rd in front of it is in the margin too, and only joins Main St there: open once the margin is off
+    assert one(imp, 450, -3000) is None
+    low = [road("River Rd", (250, -2900), (250, -5000))]  # under the water itself
+    imp = judge([house(380, -3000, **high)], low + [ROADS[0]], limits={"sdf": SDF}, edge_ft=200.0)
+    assert one(imp, 380, -3000)["status"] == "access"  # dry, never impacted
+
+
+def test_the_number_goes_beside_a_piece_of_outline_not_between_two():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from openeap.eap import sheets as SH
+
+    imp = judge([house(450, -1000, addr="5 Mill Rd"), house(450, -1450, 60, addr="5 Mill Rd")])
+    p, = imp.properties
+    lon, lat = FR.lonlat([(450, -1225)])[0]
+    sheet = SH.Sheet(1, "detail", 0.0, 0.5, (float(lon), float(lat)), 100, "landscape")
+    fr = SH.Frame(*sheet.center)
+    fig, ax = plt.subplots()
+    lay = SH.Layers(line=RIVER, floods={}, flood_labels={}, locations=[], impacts=imp)
+    tags = SH._draw_impacts(ax, sheet, lay, fr, shapely.union_all([geo(box(-2000, -3000, 2000, 0))]), set())
+    plt.close(fig)
+    assert [n for n, _ in tags] == [1, 1]  # 390 ft apart, 3.9 in on paper: numbered at both
+    for _, (x0, y0, x1, y1) in tags:
+        assert max(x1 - x0, y1 - y0) < 110  # one building with its margin, not the pair
+    sheet.scale = 1000  # 0.39 in apart: one number, at the larger piece
+    fig, ax = plt.subplots()
+    tags = SH._draw_impacts(ax, sheet, lay, fr, shapely.union_all([geo(box(-2000, -3000, 2000, 0))]), set())
+    plt.close(fig)
+    assert len(tags) == 1 and tags[0][1][1] < 0  # the south one

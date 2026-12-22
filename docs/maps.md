@@ -62,7 +62,8 @@ The outline goes around the **property**, not each building:
 - Buildings on one tax parcel are one property, and so are adjoining parcels with the same address. Where there
   are no parcels, buildings with the same street address are.
 - The outline stands 20 ft off the buildings, closer where a neighbour is near, and stays inside the lot line,
-  so two properties' outlines never cross. Buildings of one property over 100 ft apart get separate pieces.
+  so two properties' outlines never cross. Buildings of one property over 100 ft apart get separate pieces,
+  and pieces half an inch or more apart on the sheet each carry the number.
 - A property with any impacted building is impacted, and takes the worst case of its buildings.
 - Properties are numbered down the river. The number is beside the outline on the sheet and in the EAP table,
   with the address, parcel id, river mile, how many of its buildings are affected, by which breach, and the sheet.
@@ -70,7 +71,7 @@ The outline goes around the **property**, not each building:
 | Output | Where |
 |---|---|
 | Table in the draft EAP, Section 7 (the first 200) and all of them as a CSV | `out/maps/impacted_properties.csv` |
-| Layers in the interactive map and QGIS: properties, buildings, closed roads, cut-off roads | `out/maps/layers/` |
+| Layers in the interactive map and QGIS: properties, buildings, closed roads, cut-off roads, dry buildings to check | `out/maps/layers/` |
 | Shapefiles in the regulator's projection | `out/maps/gis/impacted_properties.shp`, `impacted_structures.shp` |
 
 What the data cannot tell, and how to correct it:
@@ -78,6 +79,11 @@ What the data cannot tell, and how to correct it:
 - **Bridges** inside the limit count as closed, and so do culverts. If a bridge deck stays above the water, say so.
 - **Long driveways**: a dry building more than 150 ft from any road is not counted as cut off. If its nearest road
   is flooded or cut off, or lies across the water, it goes on a list to check on the imagery (`eap.access_check`).
+- **Roads that only touch the edge of the flood**: neither the flood edge nor the road lines are exact (Census reports
+  errors of 4.5 to 7.3 m RMSE for TIGER roads). So each home is tested twice: with the flood as drawn, and with its
+  edge pulled back 25 ft (225 ft for the screening corridor, which is drawn with a 200 ft margin). Only homes cut off
+  both times are green. The others go on the same list. Side streams narrower than twice that distance, and the
+  river itself, are never pulled back, so a road across them stays closed.
 - A road that crosses another on an overpass looks like a junction in the road data. Interstates and other
   limited-access highways are handled (they connect only through their ramps); other overpasses are not.
 
@@ -92,7 +98,8 @@ mapping:
 Buildings are FEMA USA Structures footprints and roads are Census TIGER/Line, both national, so this works in any
 state. Research fetches them and keeps them in `research/footprints.geojson` and `research/roads.geojson`. Before
 HEC-RAS results the same test runs on the screening corridor and is labeled that way: it shows where to look,
-not who floods. Import the results, look up official sources again if the limit runs outside the area fetched
+not who floods. A home in the corridor whose ground is above the screening water surface is dry, and only its access
+is tested. Import the results, look up official sources again if the limit runs outside the area fetched
 (`eap.impact_coverage`), and sign off the list (`eap.impacted_properties`). Owner names are never kept.
 
 ## Other dams on the river

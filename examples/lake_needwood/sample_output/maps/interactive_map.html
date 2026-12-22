@@ -33,16 +33,17 @@ const names = {...DATA.limit_names,
                structures: 'Buildings impacted (red) or cut off (dark green)',
                roads_closed: DATA.screening ? 'Roads in the corridor' : 'Roads under water',
                roads_cut_off: 'Dry roads with no way out',
+               access_check: 'Dry buildings whose access is to be checked',
                locations: 'Downstream locations', buildings: 'Buildings (FEMA USA Structures)', parcels: 'Tax parcels',
                sheets: 'Map sheets', dam: 'Dam', other_dams: 'Other dams (orange: fails too)'};
 const colors = {'road crossing': '#fdd835', 'railroad crossing': '#fbc02d', 'buildings': '#ff7043'};
 let bounds = null;
 for (const [key, fc] of Object.entries(DATA.layers)) {
   let lyr;
-  if (key === 'locations' || key === 'dam' || key === 'other_dams' || key === 'buildings') {
+  if (key === 'locations' || key === 'dam' || key === 'other_dams' || key === 'buildings' || key === 'access_check') {
     lyr = L.geoJSON(fc, {pointToLayer: (f, ll) => L.circleMarker(ll, {
-        radius: key === 'dam' ? 9 : key === 'other_dams' ? 8 : key === 'buildings' ? 3 : 6, weight: 1, color: '#000',
-        fillColor: key === 'dam' ? '#d50000' : key === 'other_dams' ? (f.properties.in_this_flood === 'fails too' ? '#ff9100' : '#e0e0e0') : key === 'buildings' ? (f.properties.impacted ? '#d50000' : '#ff7043')
+        radius: key === 'dam' ? 9 : key === 'other_dams' ? 8 : key === 'buildings' ? 3 : key === 'access_check' ? 5 : 6, weight: 1, color: '#000',
+        fillColor: key === 'dam' ? '#d50000' : key === 'other_dams' ? (f.properties.in_this_flood === 'fails too' ? '#ff9100' : '#e0e0e0') : key === 'buildings' ? (f.properties.impacted ? '#d50000' : '#ff7043') : key === 'access_check' ? '#ffee58'
           : (colors[f.properties.kind] || '#ec407a'),
         fillOpacity: 0.95}),
       onEachFeature: (f, l) => l.bindPopup('<b>' + esc(f.properties.name || f.properties.addr || f.properties.occ || '') + '</b>' +

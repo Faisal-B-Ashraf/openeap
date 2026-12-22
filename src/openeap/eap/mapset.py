@@ -122,6 +122,7 @@ def impacts_for(run, floods: dict[str, Any], line: list, parcels: Optional[dict]
     from shapely.geometry import shape
 
     from ..research import access as AC
+    from ..research.downstream import EDGE_MARGIN_FT
 
     p, d = run.project, run.project.dam
     data = AC.load(run.evidence())
@@ -130,8 +131,8 @@ def impacts_for(run, floods: dict[str, Any], line: list, parcels: Optional[dict]
     limits = {sid: shape(g) for sid, g in floods.items()}
     feet = data["footprints"]
     if screening and feet:
-        # the corridor carries a margin, so a building in it counts only where research found its ground under the
-        # screening water surface; one on high ground in the margin is left out
+        # the corridor carries a margin, so a building in it is impacted only where research found its ground under the
+        # screening water surface; one on high ground is dry, and only its access is judged
         g = np.array([shape(f["geometry"]) for f in feet], dtype=object)
         inside = shapely.intersects(g, shapely.union_all(list(limits.values())))
         low = np.zeros(len(g), bool)
@@ -139,9 +140,10 @@ def impacts_for(run, floods: dict[str, Any], line: list, parcels: Optional[dict]
             i, _ = shapely.STRtree(shapely.points([(b["lon"], b["lat"]) for b in points])).query(
                 g, predicate="dwithin", distance=20.0 / 364_000.0)
             low[i] = True
-        feet = [f for f, a, b in zip(feet, inside, low) if b or not a]
+        feet = [{**f, "above": bool(a and not b)} for f, a, b in zip(feet, inside, low)]
     return IP.assess(feet, limits, data["roads"], data["area"], parcels, line, (d.longitude, d.latitude),
-                     [c.model_dump() for c in p.mapping.access_checks], screening, data.get("zone"))
+                     [c.model_dump() for c in p.mapping.access_checks], screening, data.get("zone"),
+                     edge_ft=EDGE_MARGIN_FT if screening else 0.0)
 
 
 def other_dams(run) -> list[dict]:
@@ -283,7 +285,7 @@ def property_row(r: dict) -> dict:
 
 
 def write_property_table(path: Path, imp: IP.Impacts) -> Path:
-    """The numbered properties as a CSV, then the driveways to check by hand."""
+    """The numbered properties as a CSV, then the dry buildings whose access is to be checked by hand."""
     import csv
 
     with open(path, "w", newline="", encoding="utf-8") as f:
@@ -294,7 +296,7 @@ def write_property_table(path: Path, imp: IP.Impacts) -> Path:
             row = property_row(r)
             w.writerow([r["no"], *["" if row[c] is None else row[c] for c in cols], r["latitude"], r["longitude"]])
         for r in imp.review:
-            row = {"status": "CHECK THE DRIVEWAY", "address": r["address"], "road": r["road"], "case": case_names(r["cases"]),
+            row = {"status": "CHECK THE DRIVEWAY" if r["kind"] == "driveway" else "CHECK THE ROAD", "address": r["address"], "road": r["road"], "case": case_names(r["cases"]),
                    "why_no_access": r["why"], "river_mile": r["river_mile"]}
             w.writerow(["", *[row.get(c, "") for c in cols], r["latitude"], r["longitude"]])
     return path
@@ -348,7 +350,7 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
     if layers.parcels:
         put("parcels", layers.parcels)
     imp = layers.impacts
-    for old in ("properties", "structures", "roads_closed", "roads_cut_off"):  # from an earlier run
+    for old in ("properties", "structures", "roads_closed", "roads_cut_off", "access_check"):  # from an earlier run
         (ldir / f"{old}.geojson").unlink(missing_ok=True)
     if imp is not None and imp.properties:
         put("properties", _fc([_feature(r["geometry"], number=r["no"], **property_row(r)) for r in imp.properties]))
@@ -360,6 +362,11 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
         for name, d_ in (("roads_closed", imp.roads_closed), ("roads_cut_off", imp.roads_cut)):
             if d_:
                 put(name, _fc([_feature(g, limit=case_names([sid])) for sid, g in d_.items()]))
+        if imp.review:
+            put("access_check", _fc([_feature({"type": "Point", "coordinates": [r["longitude"], r["latitude"]]},
+                                              name=r["address"] or None, road=r["road"] or None, use=r["occ"],
+                                              check=r["why"], limit=case_names(r["cases"]), river_mile=r["river_mile"])
+                                     for r in imp.review]))
     put("sheets", _fc([_feature({"type": "Polygon", "coordinates": [s.corners()]}, sheet=s.number, kind=s.kind,
                                 scale_ft_per_in=s.scale, orientation=s.orient, rm_from=s.rm_from, rm_to=s.rm_to,
                                 why=s.why) for s in sheets]))
