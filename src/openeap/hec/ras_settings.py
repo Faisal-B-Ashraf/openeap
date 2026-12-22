@@ -86,8 +86,8 @@ def ras(run) -> Sheet:
     miles = s.add("length_mi", "Length of river modeled", reach.length_mi, "The reach searched below the dam. Go on until the breach adds "
                   "less than 1 to 2 ft to the flood (FEMA P-946).", units="miles", low=0.25, high=100)
     width = area_sqft / max(reach.length_mi * FT_PER_MI, 1)
-    margin = s.add("margin_ft", "Room beside the screening flood", float(max(300, round(0.15 * width, -2))), "The mesh reaches this far past the "
-                   "screening flood on each side. Where the flood still reaches the edge, OpenEAP makes the mesh larger and says so.", units="ft",
+    margin = s.add("margin_ft", "Room beside the flood", float(max(300, round(0.15 * width, -2))), "The mesh reaches this far past the "
+                   "flood on each side. A first look with large cells finds how far the flood really spreads, and the mesh covers that plus this room.", units="ft",
                    low=0, high=20000)
     full = (area_sqft + 2 * margin * reach.length_mi * FT_PER_MI) * miles / max(reach.length_mi, 0.01)
     fits = [c for c in CELLS if full / c**2 <= MAX_CELLS and c >= width / 40]

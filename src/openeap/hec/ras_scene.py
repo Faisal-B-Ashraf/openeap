@@ -295,6 +295,11 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     river = here(np.column_stack([np.interp(ss, sta, lxy[:, 0]), np.interp(ss, sta, lxy[:, 1])]))
     valley, known = (shapely.transform(shape(DS._corridor(lxy, sta, s0, secs, fr, m)), lambda a: np.column_stack(to.transform(*a.T)))
                      for m in (margin, margin + ROOM_FT))
+    # the model ends on the last section: no ground past that line, however wide the room
+    mid, u, dn, half = _end(river, secs, to)
+    far_, deep = half + margin + ROOM_FT + 1000.0, margin + ROOM_FT + 1000.0
+    past = Polygon([mid + far_ * u, mid - far_ * u, mid - far_ * u + deep * dn, mid + far_ * u + deep * dn])
+    valley, known = (_piece_with(g.difference(past), river) for g in (valley, known))
     if look:
         valley, margin = known, margin + ROOM_FT
         cell = max(2.0 * cell, math.ceil(math.sqrt(known.area / LOOK_CELLS) / 10) * 10.0)
@@ -560,14 +565,26 @@ def _along(edge: LineString, c: float, half: float, out: float, mesh: Polygon) -
     return q + out * nrm
 
 
-def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], to, cell: float, room: float) -> np.ndarray:
-    """The downstream edge of the mesh: from where the river leaves it, both ways across the valley, until the edge turns up the valley or
-    has passed the ends of the last section (`room` feet past the screening flood)."""
+def _end(river: np.ndarray, secs: list[dict], to) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """The last section: its middle, the direction along it, the direction down the valley, and half its length."""
     a, b = (np.array(to.transform(*secs[-1][k])) for k in ("left_edge", "right_edge"))
     u = (a - b) / max(np.hypot(*(a - b)), 1e-9)
     down = np.array([u[1], -u[0]])
     d = river[-1] - river[max(len(river) - 4, 0)]
-    down = down if down @ d >= 0 else -down
+    return (a + b) / 2, u, (down if down @ d >= 0 else -down), float(np.hypot(*(a - b)) / 2)
+
+
+def _piece_with(g, river: np.ndarray) -> Polygon:
+    """The part of a shape that holds most of the river."""
+    parts = list(getattr(g, "geoms", [g]))
+    line = LineString(river)
+    return max(parts, key=lambda q: q.intersection(line).length)
+
+
+def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], to, cell: float, room: float) -> np.ndarray:
+    """The downstream edge of the mesh: from where the river leaves it, both ways across the valley, until the edge turns up the valley or
+    has passed the ends of the last section (`room` feet past the screening flood)."""
+    mid, u, down, half = _end(river, secs, to)
     edge = mesh.exterior
     inside = np.flatnonzero(shapely.contains_xy(mesh, river[:, 0], river[:, 1]))
     if not len(inside):
@@ -580,7 +597,7 @@ def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], to, cell: float,
     n = edge.length
     step = cell / 5
     at = lambda s: np.array([[g.x, g.y] for g in shapely.line_interpolate_point(edge, np.mod(np.atleast_1d(s), n))])  # noqa: E731
-    mid, most = (a + b) / 2, np.hypot(*(a - b)) / 2 + room + 0.5 * cell
+    most = half + room + 0.5 * cell
 
     def reach(sign: int) -> float:
         """How far along the edge it still runs across the valley (within 50 degrees of square, over a cell and a half)."""
