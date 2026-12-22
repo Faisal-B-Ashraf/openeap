@@ -84,7 +84,7 @@ own pool peaks lower than HEC-HMS's. All of this is noted in the gate report.
 ## What it does not do yet
 
 - Other dams that fail too (cascade) are not in these runs. The hydraulics gate says so; add them in HEC-RAS and bring the results.
-- Manning's n does not change with depth, and buildings are part of the "developed" classes, not separate blocks.
+- Buildings are part of the "developed" land cover classes, not separate blocks. Manning's n of one land cover class does not change with depth.
 - No breaklines along roads and levees. Look at the mesh near high road banks.
 - Bridges are openings in the terrain, not structures with a deck: OpenEAP cuts the bank open where there is a bridge in the National
   Bridge Inventory, a railroad, or a river that drains over 5 square miles, as wide as the stream beside it. Smaller culverts stay
