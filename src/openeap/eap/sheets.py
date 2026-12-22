@@ -387,10 +387,13 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             ax.annotate(f"RM {rm:g}", (x, y), xytext=(4, -9), textcoords="offset points", fontsize=7, color="white",
                         weight="bold", zorder=4, path_effects=[pe.withStroke(linewidth=2, foreground="#0d47a1")])
     # buildings
+    shown: set[str] = set()  # point symbols on this sheet; the legend lists only these
     blds = [q for q in layers.buildings if layers.screening or q.get("impacted")]
     if blds and sheet.kind == "detail":
         bx = fr.xy([(q["lon"], q["lat"]) for q in blds])
         k = (np.abs(bx[:, 0]) < gw / 2) & (np.abs(bx[:, 1]) < gh / 2)
+        if k.any():
+            shown.add("buildings")
         ax.plot(bx[k, 0], bx[k, 1], "s", ms=3.2 if sheet.scale <= 500 else 2.2,
                 color="#ff7043" if layers.screening else "#d50000", mec="#bf360c" if layers.screening else "white",
                 mew=0.4, zorder=5, ls="none")
@@ -399,6 +402,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     keep_out = [(-gw / 2, -gh / 2, -gw / 2 + bar + 1.6 * u, -gh / 2 + 0.9 * u),  # scale bar
                 (gw / 2 - 0.75 * u, gh / 2 - 1.1 * u, gw / 2, gh / 2)]  # north arrow
     placed: list[tuple] = list(keep_out)
+    match_lines: list = []  # labels keep off the match lines too, not only their tags
     # the index shows every detail sheet's frame and number; a detail sheet shows the match lines to its neighbours
     if sheet.kind == "index":
         for o in sheets:
@@ -413,7 +417,9 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     else:
         for o in sheets:
             if o.kind == "detail" and abs(o.number - sheet.number) == 1:
-                _match_line(ax, sheet, o, fr, lxy, sta, s0, placed)
+                seg = _match_line(ax, sheet, o, fr, lxy, sta, s0, placed)
+                if seg is not None:
+                    match_lines.append(seg)
     # labeled places, placed greedily so labels do not overlap
     listed: list[str] = []
     char_w, line_h = 0.075, 0.13  # inches at 7 pt, approximate
@@ -429,6 +435,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             m = None
         if m:
             ax.plot(x, y, m, ms=8 if m == "*" else 6, color=c, mec="black", mew=0.6, zorder=6)
+            shown.add(kind if kind in MARK else "facility")
         if sheet.kind == "index":  # the index shows where things are; the detail sheets name them
             continue
         txt = loc["name"] if kind != "buildings" else f"{loc.get('count') or ''} bldgs, RM {loc.get('river_mile', 0):g}"
@@ -441,14 +448,24 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         lines = txt.split("\n")
         tw, th = max(len(t) for t in lines) * char_w * sheet.scale, len(lines) * line_h * sheet.scale
         spot = None
-        for dx, dy, ha, va in ((1, 1, "left", "bottom"), (1, -1, "left", "top"), (-1, 1, "right", "bottom"),
-                               (-1, -1, "right", "top")):
-            x0 = x + dx * 0.08 * sheet.scale + (0 if dx > 0 else -tw)
-            y0 = y + dy * 0.06 * sheet.scale + (0 if dy > 0 else -th)
-            rect = (x0, y0, x0 + tw, y0 + th)
-            inside = rect[0] > -gw / 2 and rect[2] < gw / 2 and rect[1] > -gh / 2 and rect[3] < gh / 2
-            if inside and not any(not (rect[2] < p[0] or rect[0] > p[2] or rect[3] < p[1] or rect[1] > p[3]) for p in placed):
-                spot = (dx, dy, ha, va, rect)
+        pad = 0.04 * sheet.scale
+        # first a spot clear of other labels and of the match lines; failing that, one that only crosses a line
+        for avoid_lines in (True, False):
+            for dx, dy, ha, va in ((1, 1, "left", "bottom"), (1, -1, "left", "top"), (-1, 1, "right", "bottom"),
+                                   (-1, -1, "right", "top")):
+                x0 = x + dx * 0.08 * sheet.scale + (0 if dx > 0 else -tw)
+                y0 = y + dy * 0.06 * sheet.scale + (0 if dy > 0 else -th)
+                rect = (x0, y0, x0 + tw, y0 + th)
+                inside = rect[0] > -gw / 2 and rect[2] < gw / 2 and rect[1] > -gh / 2 and rect[3] < gh / 2
+                clear = not any(not (rect[2] < p[0] or rect[0] > p[2] or rect[3] < p[1] or rect[1] > p[3])
+                                for p in placed)
+                if avoid_lines and clear:
+                    grown = box(rect[0] - pad, rect[1] - pad, rect[2] + pad, rect[3] + pad)
+                    clear = not any(grown.intersects(ln) for ln in match_lines)
+                if inside and clear:
+                    spot = (dx, dy, ha, va, rect)
+                    break
+            if spot:
                 break
         if spot is None:  # no room: number it and list it in the title block
             listed.append(txt.replace("\n", ", "))
@@ -463,6 +480,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     dx_, dy_ = fr.xy([meta["dam_lonlat"]])[0]
     if abs(dx_) < gw / 2 and abs(dy_) < gh / 2:
         ax.plot(dx_, dy_, "^", ms=13, color="#d50000", mec="white", mew=1.2, zorder=8)
+        shown.add("dam")
         ax.annotate(meta["dam"], (dx_, dy_), xytext=(9, 6), textcoords="offset points", fontsize=9, weight="bold",
                     color="white", zorder=8, bbox=dict(boxstyle="round,pad=0.25", fc="#d50000", ec="none"))
     # north arrow and scale bar, inside the frame
@@ -484,14 +502,14 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                 va="center", fontsize=34, color="red", alpha=0.3, rotation=25, weight="bold", zorder=12)
     for sp in ax.spines.values():
         sp.set_linewidth(1.5)
-    _title_block(fig, sheet, sheets, layers, scenario, meta, credit, listed)
+    _title_block(fig, sheet, sheets, layers, scenario, meta, credit, listed, shown)
     return fig
 
 
 def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta: np.ndarray, s0: float,
-                placed: list) -> None:
+                placed: list):
     """The match line between two consecutive sheets: square to the river at the middle of their overlap,
-    across the part of the valley both sheets show. Both sheets draw the same line."""
+    across the part of the valley both sheets show. Both sheets draw the same line. Returns the line drawn."""
     from shapely.geometry import LineString, box
 
     first, second = (sheet, other) if sheet.number < other.number else (other, sheet)
@@ -508,7 +526,7 @@ def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta:
     big = 4 * max(gw, gh)
     seg = LineString([(px - nx * big, py - ny * big), (px + nx * big, py + ny * big)]).intersection(both)
     if seg.is_empty or seg.geom_type != "LineString":
-        return
+        return None
     (x0, y0), (x1, y1) = seg.coords[0], seg.coords[-1]
     ax.plot([x0, x1], [y0, y1], color="#f50057", lw=2.0, ls=(0, (6, 3)), zorder=9)
     ang = np.degrees(np.arctan2(y1 - y0, x1 - x0))
@@ -531,7 +549,8 @@ def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta:
             ax.text(lx, ly, lab, ha="center", va="center", rotation=ang, rotation_mode="anchor", fontsize=8,
                     weight="bold", color="#f50057", zorder=9, bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none",
                                                                          alpha=0.85))
-            return
+            break
+    return seg
 
 
 def _wrap(text: str, width_in: float, fontsize: float, bold: bool = False) -> list[str]:
@@ -542,7 +561,7 @@ def _wrap(text: str, width_in: float, fontsize: float, bold: bool = False) -> li
 
 
 def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict, credit: str,
-                 listed: list[str]) -> None:
+                 listed: list[str], shown: Optional[set] = None) -> None:
     pw, ph = PAGE[sheet.orient]
     tb = fig.add_axes([MARGIN / pw, MARGIN / ph, (pw - 2 * MARGIN) / pw, (TITLE_H - 0.15) / ph])
     tb.set_xlim(0, pw - 2 * MARGIN)
@@ -581,16 +600,22 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
         handles = [Line2D([], [], color=layers.limit_style.get(sid, {}).get("color", "#e53935"), lw=2.0,
                           ls=LINESTYLE.get(layers.limit_style.get(sid, {}).get("style", "solid"), "-"),
                           label=layers.flood_labels.get(sid, sid)) for sid in layers.printed]
-    handles += [
-               Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"),
-               Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam"),
-               Line2D([], [], marker="s", color="#fdd835", mec="black", ls="none", ms=6, label="Road crossing"),
-               Line2D([], [], marker="P", color="#fdd835", mec="black", ls="none", ms=6, label="Rail crossing"),
-               Line2D([], [], marker="*", color="#ec407a", mec="black", ls="none", ms=9, label="Critical facility")]
-    if layers.screening or not layers.printed:
+    # point symbols: only those on this sheet (all of them when the caller does not say)
+    on = (lambda key: True) if shown is None else (lambda key: key in shown)
+    handles.append(Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"))
+    for key, h in (("dam", Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam")),
+                   ("road crossing", Line2D([], [], marker="s", color="#fdd835", mec="black", ls="none", ms=6,
+                                            label="Road crossing")),
+                   ("railroad crossing", Line2D([], [], marker="P", color="#fdd835", mec="black", ls="none", ms=6,
+                                                label="Rail crossing")),
+                   ("facility", Line2D([], [], marker="*", color="#ec407a", mec="black", ls="none", ms=9,
+                                       label="Critical facility"))):
+        if on(key):
+            handles.append(h)
+    if (layers.screening or not layers.printed) and on("buildings"):
         handles.append(Line2D([], [], marker="s", color="#ff7043", mec="#bf360c", ls="none", ms=4,
                               label="Building (FEMA)"))
-    elif any(b.get("impacted") for b in layers.buildings or []):
+    elif any(b.get("impacted") for b in layers.buildings or []) and on("buildings"):
         handles.append(Line2D([], [], marker="s", color="#d50000", mec="white", ls="none", ms=4,
                               label="Impacted structure"))
     if layers.parcels:
