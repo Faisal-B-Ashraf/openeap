@@ -305,6 +305,22 @@ def _geoms(obj) -> list:
     return [shape(obj)]
 
 
+REACHED_FT = 0.1  # a place is inside a limit when the maximum depth there is over this (the limit's definition)
+
+
+def map_kind(kind: Optional[str]) -> str:
+    """The map symbol for a location type, however it was written: rail and road crossings (bridges and
+    culverts count as road crossings), building clusters, else a critical place."""
+    k = (kind or "").lower()
+    if "rail" in k:
+        return "railroad crossing"
+    if any(w in k for w in ("road", "bridge", "culvert", "crossing", "highway", "street")):
+        return "road crossing"
+    if k == "buildings":
+        return "buildings"
+    return "facility"
+
+
 def hmm(hr: Optional[float]) -> str:
     """Hours as h:mm, rounded to 5 minutes (FEMA P-946 Table 11-4 style rounding for map annotation)."""
     if hr is None:
@@ -427,15 +443,15 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         x, y = fr.xy([(loc["longitude"], loc["latitude"])])[0]
         if abs(x) > gw / 2 or abs(y) > gh / 2:
             continue
-        kind = loc.get("kind") or ""
+        kind = map_kind(loc.get("kind"))
         if sheet.kind == "index" and kind == "buildings":
             continue
-        m, c = MARK.get(kind, ("*", "#ec407a"))
+        m, c = MARK.get(kind, ("*", "#ec407a"))  # "facility" is the star
         if kind == "buildings" and layers.buildings:
             m = None
         if m:
             ax.plot(x, y, m, ms=8 if m == "*" else 6, color=c, mec="black", mew=0.6, zorder=6)
-            shown.add(kind if kind in MARK else "facility")
+            shown.add(kind)
         if sheet.kind == "index":  # the index shows where things are; the detail sheets name them
             continue
         txt = loc["name"] if kind != "buildings" else f"{loc.get('count') or ''} bldgs, RM {loc.get('river_mile', 0):g}"
@@ -444,7 +460,10 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             if r and sid != "sdf_no_breach":
                 lab = layers.limit_style.get(sid, {}).get("short", sid)
                 dep = r.get("max_depth_ft")
-                txt += f"\n{lab} {hmm(r.get('arrival_hr'))}" + (f", {dep:.1f} ft" if dep is not None else "")
+                if dep is not None and dep <= REACHED_FT:
+                    txt += f"\n{lab} not reached"
+                else:
+                    txt += f"\n{lab} {hmm(r.get('arrival_hr'))}" + (f", {dep:.1f} ft" if dep is not None else "")
         lines = txt.split("\n")
         tw, th = max(len(t) for t in lines) * char_w * sheet.scale, len(lines) * line_h * sheet.scale
         spot = None

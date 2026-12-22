@@ -159,3 +159,14 @@ def test_arrival_labels_round_to_five_minutes():
 
     assert hmm(0.0) == "0:00" and hmm(1.0) == "1:00" and hmm(1.24) == "1:15" and hmm(0.04) == "0:00"
     assert hmm(2.5) == "2:30" and hmm(None) == "-"
+
+
+def test_location_types_get_the_right_symbol_and_dry_places_read_not_reached():
+    from openeap.eap.build import _times
+    from openeap.eap.sheets import map_kind
+
+    assert map_kind("road") == map_kind("Road crossing") == map_kind("bridge") == "road crossing"
+    assert map_kind("railroad crossing") == map_kind("rail") == "railroad crossing"
+    assert map_kind("public facility") == map_kind("residential") == map_kind(None) == "facility"
+    assert _times({"max_depth_ft": 0.0, "arrival_hr": 0.75, "peak_hr": 1.25}) == ["not reached", "not reached"]
+    assert _times({"max_depth_ft": 1.4, "arrival_hr": 0.17, "peak_hr": 0.42}) == ["0:10", "0:25"]

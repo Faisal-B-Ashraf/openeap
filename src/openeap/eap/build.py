@@ -201,8 +201,7 @@ def default_sections(run) -> dict[str, list[Block]]:
                     else "times on the same clock as the breach run, for comparison")
             blocks.append(("p", f"{scen(sid)['label']}: critical locations ({when})"))
             blocks.append(("table", ["Location", "River mile", "Max depth (ft)", "Arrival (h:mm)", "Peak (h:mm)"],
-                           [[k, _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), hmm(v.get("arrival_hr")),
-                             hmm(v.get("peak_hr"))] for k, v in sres.items()]))
+                           [[k, _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), *_times(v)] for k, v in sres.items()]))
     if det:
         blocks.append(("table", ["Sheet", "River miles", "Scale (1 in =)", "Why this scale"],
                        [[str(s.number), f"{s.rm_from:g} to {s.rm_to:g}", f"{s.scale:,} ft", s.why] for s in det]))
@@ -435,3 +434,13 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
     dx = write_docx(run, sections, run.outdir / "EAP_draft.docx")
     run.cache["eap_files"] = {"markdown": md, "docx": dx}
     return run.cache["eap_files"]
+
+
+def _times(row: dict) -> list[str]:
+    """Arrival and peak in h:mm, or "not reached" where the water stays within the limit's 0.1 ft definition."""
+    from .sheets import REACHED_FT, hmm
+
+    dep = row.get("max_depth_ft")
+    if dep is not None and dep <= REACHED_FT:
+        return ["not reached", "not reached"]
+    return [hmm(row.get("arrival_hr")), hmm(row.get("peak_hr"))]

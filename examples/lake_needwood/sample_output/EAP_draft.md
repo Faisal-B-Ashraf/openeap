@@ -162,7 +162,7 @@ Sunny-day breach: critical locations (times from the start of the breach)
 | Road crossing A | 1.00 | 1.4 | 0:10 | 0:25 |
 | Residential area B | 2.20 | 0.9 | 0:20 | 0:45 |
 | Road crossing C | 3.40 | 0.4 | 0:35 | 1:00 |
-| Park facility D | 4.60 | 0.0 | 0:45 | 1:15 |
+| Park facility D | 4.60 | 0.0 | not reached | not reached |
 
 SDF, dam intact: critical locations (times on the same clock as the breach run, for comparison)
 
@@ -293,7 +293,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-22 | Initial draft (OpenEAP 0.8.2) | OpenEAP demo |
+| 0 | 2026-12-22 | Initial draft (OpenEAP 0.8.3) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 
