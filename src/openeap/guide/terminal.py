@@ -75,6 +75,12 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
                  prompt_fn=click.prompt, confirm_fn=click.confirm) -> E.Draft:
     from .assistant import chat, extract_from_document, make_provider
 
+    from ..hec.programs import find_all
+    from ..hec.session import INTRO
+
+    click.echo(INTRO)
+    for prog in find_all():
+        click.secho(f"  {'✓' if prog.usable else '✗'} {prog.message()}", fg="green" if prog.usable else "yellow")
     project = Path(project)
     if project.exists():
         draft = E.Draft.load(project)

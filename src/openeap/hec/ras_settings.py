@@ -15,7 +15,7 @@ from .settings import Sheet
 FT_PER_MI = 5280.0
 SECONDS = [0.1, 0.2, 0.3, 0.4, 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 36, 40, 60]  # computation intervals HEC-RAS offers
 CELLS = [20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 400, 500]
-MAX_CELLS = 60_000  # keeps one plan to minutes on an ordinary computer
+MAX_CELLS = 25_000  # keeps one run to minutes on an ordinary computer
 EQUATIONS = {1: "Full equations, SWE-ELM", 2: "Full equations, SWE-EM (stricter)", 0: "Diffusion wave (faster)"}
 METHODS = {"froehlich_2008": "Froehlich 2008", "froehlich_1995": "Froehlich 1995", "von_thun_1990": "Von Thun and Gillette 1990"}
 WORDS = {"sdf": "Design flood breach", "sunny_day": "Sunny-day breach"}
@@ -71,7 +71,7 @@ def ras(run) -> Sheet:
 
     s.group = "Ground and projection"
     epsg, name = reach.default_epsg
-    s.add("epsg", "Map projection (EPSG code)", epsg, f"{name}: the usual one here, in feet.", low=1024, high=999999, advanced=True)
+    s.add("epsg", "Map projection (EPSG code)", epsg, f"{name}: the usual one here, in feet.", low=1024, high=999999, advanced=True, plain=True)
     off, why = datum(run)
     s.input("datum_offset_ft", "NAVD88 minus project elevations", why + " HEC-RAS uses NAVD88, like the lidar.", units="ft",
             low=-3000, high=30000, computed=off)
@@ -90,7 +90,7 @@ def ras(run) -> Sheet:
                    "screening flood on each side. If the flood still touches the edge, OpenEAP widens the mesh and says so.", units="ft",
                    low=0, high=20000)
     full = (area_sqft + 2 * margin * reach.length_mi * FT_PER_MI) * miles / max(reach.length_mi, 0.01)
-    fits = [c for c in CELLS if full / c**2 <= MAX_CELLS and c >= width / 60]
+    fits = [c for c in CELLS if full / c**2 <= MAX_CELLS and c >= width / 40]
     cell = s.add("cell_ft", "Cell size", float(fits[0] if fits else CELLS[-1]), "", units="ft", low=5, high=2000)
     v = s.var("cell_ft")
     v.why = (f"About {full / cell**2:,.0f} cells. The flood is about {width:,.0f} ft wide, so that is {width / cell:.0f} cells across; the "
@@ -118,15 +118,14 @@ def ras(run) -> Sheet:
     for sid in ("sdf", "sunny_day"):
         if rec.get(f"breach.{sid}.selected_method") is None:
             continue
-        w, m = WORDS[sid], str(rec.get(f"breach.{sid}.suggested_method") or rec.get(f"breach.{sid}.selected_method"))
-        m = METHODS.get(m, m)
+        w, m = WORDS[sid], METHODS.get(str(rec.get(f"breach.{sid}.selected_method")), "")
         got = rec.get(f"breach.{sid}.suggested") or {}
         s.add(f"{sid}_bottom_width_ft", f"{w}: bottom width", got.get("bottom_width_ft", rec.get(f"breach.{sid}.selected_bottom_width_ft")),
               f"{m}: average width less the side slopes.", units="ft", low=0, high=d.crest_length_ft)
         s.add(f"{sid}_side_slope", f"{w}: side slopes", got.get("z", rec.get(f"breach.{sid}.selected_z")), f"{m}, horizontal to 1 vertical.", low=0, high=5)
         s.add(f"{sid}_formation_hr", f"{w}: time to form", got.get("tf_hr", rec.get(f"breach.{sid}.selected_tf_hr")), f"{m}. Shorter gives a higher peak.",
               units="hr", low=0.02, high=48)
-        mode = rec.get(f"breach.{sid}.mode")
+        mode = rec.get(f"breach.{sid}.suggested_mode") or rec.get(f"breach.{sid}.mode")
         s.add(f"{sid}_mode", f"{w}: how it fails", mode, "The design flood goes over the dam." if mode == "overtopping" else
               ("Fair weather, so water erodes a pipe through the dam." if sid == "sunny_day" else "The design flood stays below the crest, so it fails by piping."),
               kind="choice", choices={"overtopping": "Overtopping", "piping": "Piping"})

@@ -144,10 +144,11 @@ def high_stretches(roads: list[dict], cor: DS.Corridor, sampler, fr: DS.Frame) -
 
 
 def ras_limits(project) -> list:
-    """The inundation limits already imported from HEC-RAS, if any (shapely, lon/lat)."""
+    """The HEC-RAS inundation limits there are so far, if any (shapely, lon/lat): the engineer's own, else OpenEAP's runs."""
     from shapely.geometry import shape
 
-    rdir = project.path(project.ras_results_dir) if getattr(project, "ras_results_dir", None) else None
+    rdir = project.path(project.ras_results_dir) if getattr(project, "ras_results_dir", None) else (
+        Path(project.root) / "out" / "hec" / "ras" / "results" if getattr(project, "root", None) else None)
     out = []
     for p in sorted(rdir.glob("inundation_*.geojson")) if rdir and rdir.exists() else []:
         d = json.loads(p.read_text())

@@ -113,10 +113,114 @@ def run(project, outdir, offline, limits, through, verbose):
     if "breach" in r.reports:
         files = hms.write_setup(r, r.outdir / "hec") + ras.write_setup(r, r.outdir / "hec")
         click.echo(f"\nHEC setup sheets: {', '.join(f.name for f in files)}")
+        if not r.cache.get("ras"):
+            click.echo(f"Next: `openeap models {project}` shows every HEC-HMS and HEC-RAS variable and runs both programs.")
     if "eap_files" in r.cache:
         click.echo(f"Draft EAP: {r.cache['eap_files']['docx']}")
     click.echo(f"Calculation record: {r.outdir / 'calc_record.json'}")
     click.secho(DISCLAIMER, fg="red")
+
+
+def _print_programs() -> bool:
+    from .hec.programs import find_all
+    from .hec.session import INTRO
+
+    click.echo(INTRO)
+    good = True
+    for p in find_all():
+        good &= p.usable
+        click.secho(f"  {'✓' if p.usable else '✗'} {p.message()}", fg="green" if p.usable else "red")
+    return good
+
+
+def _print_sheet(s, advanced: bool = True) -> None:
+    from .hec.session import PROGRAMS
+
+    click.secho(f"\n== {PROGRAMS[s.program]}: the variables OpenEAP will use ==", bold=True)
+    group = None
+    for i, v in enumerate(s.vars, 1):
+        if v.advanced and not advanced:
+            continue
+        if v.group != group:
+            group = v.group
+            click.secho(f"\n{group}", bold=True)
+        units = f" {v.units}" if v.units else ""
+        click.secho(f"  {i:>3}. {v.label}: {v.shown or 'not set'}{units}" + (f"   (you changed it; suggested {v.shown_suggestion}{units})" if v.changed else ""),
+                    fg="cyan" if v.changed else None)
+        click.echo(f"       {v.why}" + (f" Choices: {'; '.join(map(str, v.choices.values()))}." if v.kind == "choice" else ""))
+
+
+@main.command()
+@click.argument("project", type=click.Path(exists=True))
+@click.option("-o", "--outdir", type=click.Path())
+@click.option("--offline", is_flag=True, help="never call public web services")
+@click.option("--list", "show", type=click.Choice(["hms", "ras"]), help="only show the variable list of one program")
+@click.option("--set", "sets", multiple=True, metavar="PROGRAM:NAME=VALUE", help="change a variable, e.g. --set ras:cell_ft=75 (repeatable)")
+@click.option("--reset", "resets", multiple=True, metavar="PROGRAM:NAME", help="back to OpenEAP's suggestion (repeatable)")
+@click.option("--run", "what", type=click.Choice(["hms", "ras", "all"]), help="run without questions")
+@click.option("--done-file", type=click.Path(), hidden=True)
+def models(project, outdir, offline, show, sets, resets, what, done_file):
+    """HEC-HMS and HEC-RAS: look over every variable, change what you want, and let OpenEAP run them.
+
+    With no options it goes through both programs: the list first, your changes, then the run."""
+    import time
+
+    from .hec import session as HS
+    from .hec.hms_model import HecError
+
+    out = Path(outdir or Path(Project.load(project).root) / "out")
+
+    def fresh():
+        r = HS.open_run(project, out, offline)
+        why = HS.prepare(r)
+        if why:
+            raise click.ClickException(why)
+        return r
+
+    try:
+        for item in [(*x.split(":", 1), "set") for x in sets] + [(*x.split(":", 1), "reset") for x in resets]:
+            if len(item) != 3 or item[0] not in HS.PROGRAMS or (item[2] == "set" and "=" not in item[1]):
+                raise click.ClickException("Write a change as hms:name=value or ras:name=value")
+            k, _, val = item[1].partition("=")
+            click.echo("\n".join(HS.edit(Path(project), fresh(), item[0], {k: val if item[2] == "set" else None})))
+        if show:
+            _print_sheet(HS.sheet(fresh(), show))
+        if what:
+            HS.run_programs(Path(project), what, click.echo, out, offline)
+            click.echo("Done.")
+        if done_file:
+            Path(done_file).write_text(json.dumps({"ok": True, "ended": time.time()}))
+        if sets or resets or show or what:
+            return
+        ready = _print_programs()
+        for program in HS.PROGRAMS:
+            while True:
+                s = HS.sheet(fresh(), program)
+                _print_sheet(s, advanced=False)
+                more = sum(v.advanced for v in s.vars)
+                click.echo(f"\n{more} more settings are at the program's own defaults: `openeap models {project} --list {program}` shows them." if more else "")
+                a = click.prompt("Type 'number=value' to change a line, 'number=' for the suggestion, or press Enter to go on", default="", show_default=False)
+                if not a.strip():
+                    break
+                k, eq, val = a.partition("=")
+                try:
+                    if not eq:
+                        raise ValueError("write it as number=value")
+                    click.secho("\n".join(HS.edit(Path(project), fresh(), program, {k.strip(): val.strip() or None})), fg="cyan")
+                except ValueError as e:
+                    click.secho(str(e), fg="red")
+            if not ready:
+                click.secho(f"{HS.PROGRAMS[program]} was not run: install what is missing first.", fg="yellow")
+            elif click.confirm(f"Run {HS.PROGRAMS[program]} now?", default=True):
+                HS.run_programs(Path(project), program, click.echo, out, offline)
+    except (HecError, ValueError) as e:
+        if done_file:
+            Path(done_file).write_text(json.dumps({"ok": False, "error": str(e), "ended": time.time()}))
+        raise click.ClickException(str(e)) from None
+    except Exception as e:
+        if done_file:
+            Path(done_file).write_text(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}", "ended": time.time()}))
+        raise
 
 
 @main.command()

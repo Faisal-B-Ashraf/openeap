@@ -221,4 +221,5 @@ def _reach_trigger(pl: Plan, intact: ras_read.Plan, b: Built, prj: Path, number:
     v = ras_run.version_text(prog)
     prj.with_suffix(f".p{number:02d}").write_bytes(ras_files.plan(pl, number, v).replace("\n", "\r\n").encode("ascii", "replace"))
     return [f"The pool in HEC-RAS peaks at {top - b.datum:.2f} ft, so the breach starts at {pl.breach.trigger_elev - b.datum:.2f} ft instead of "
-            f"{old - b.datum:.2f} ft."]
+            f"{old - b.datum:.2f} ft." + ("" if old - top < 0.5 else " That is well under the HEC-HMS pool: compare the spillway and the inflow in the two "
+                                          "models before using the results.")]

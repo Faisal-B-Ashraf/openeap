@@ -33,6 +33,7 @@ class Var:
     high: Optional[float] = None
     is_input: bool = False  # a project input: `key` is its path in project.yaml
     advanced: bool = False
+    plain: bool = False  # a code, shown without a thousands separator
     value: Any = None
     changed: bool = False
     source: str = ""
@@ -54,6 +55,10 @@ def show(v: Var, x: Any) -> str:
     if isinstance(x, bool) or x is None:
         return "" if x is None else str(x)
     if isinstance(x, (int, float)):
+        if v.plain:
+            return str(x)
+        if v.units.startswith("ft") and abs(x) >= 1:
+            x = round(x, 2)
         return f"{x:,.0f}" if abs(x) >= 1000 and float(x).is_integer() else f"{x:g}" if abs(x) < 1e5 else f"{x:,.1f}"
     return str(x)
 

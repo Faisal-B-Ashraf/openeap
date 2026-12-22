@@ -199,21 +199,20 @@ class Axis:
 def find_axis(gr: G.Ground, at: np.ndarray, down: np.ndarray, crest_ft: float, length: float) -> Axis:
     """The straight line that best follows the crest in the lidar. Square to the river when the crest cannot be seen."""
     t = np.arange(-length / 2, length / 2 + 1, max(length / 60, 5.0))
-    best = (-1.0, 0.0, 0.0, 0.0)
+    best = (-1.0, 0.0, 0.0, 0.0, 0.0)
     for deg in range(-60, 61, 5):
         a = math.radians(deg)
         dn = np.array([down[0] * math.cos(a) - down[1] * math.sin(a), down[0] * math.sin(a) + down[1] * math.cos(a)])
         lf = np.array([-dn[1], dn[0]])
         for shift in range(-150, 151, 15):
-            for mid in np.linspace(-0.4, 0.4, 9) * length:
-                z = gr.at(at + shift * dn + (t + mid)[:, None] * lf)
+            for mid in np.linspace(-0.4, 0.4, 9):
+                z = gr.at(at + shift * dn + (t + mid * length)[:, None] * lf)
                 fit = float(np.mean(np.abs(z - crest_ft) < 2.0))
-                # among equal fits, the one nearest to where research put the crest
-                score = fit - 1e-4 * (abs(deg) + abs(shift) / 5 + abs(mid) / length * 20)
+                # a line near the place and the direction research found wins over a slightly better fit far from it
+                score = fit - 0.001 * abs(deg) - 0.0005 * abs(shift) - 0.6 * abs(mid)
                 if score > best[0]:
-                    best = (score, deg, shift, mid)
-    score, deg, shift, mid = best
-    fit = score + 1e-4 * (abs(deg) + abs(shift) / 5 + abs(mid) / length * 20)
+                    best = (score, fit, deg, shift, mid * length)
+    _, fit, deg, shift, mid = best
     if fit < 0.4:
         deg = shift = mid = 0
     a = math.radians(deg)
