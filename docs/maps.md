@@ -63,9 +63,9 @@ its own:
 5. **Neighbouring sheets barely overlap.** Each sheet shows only what the sheets before it do not: the
    next one starts where the previous page ends, repeating just a half-inch strip along its edge
    (`overlap_in`), and slides downstream so its spare room goes to new river (unless that would crowd it
-   with more labels). When only a sliver of the flood would be left for one more page, the sheet takes it,
-   one scale step out if the flood still fills that page; otherwise the last page zooms in on what is left.
-   The last page keeps its spare room off the empty ground past the end of the flood. Overlap is a few percent of a page where the river runs north-south or
+   with more labels). When only a sliver of the flood would be left for one more page, the sheet takes it:
+   at the same scale if it can, else one scale step out if the flood fills that bigger page at least 60% as
+   well; otherwise the last page zooms in on what is left. Overlap is a few percent of a page where the river runs north-south or
    east-west; where it runs diagonally, north-up pages share a corner triangle (up to about 20%).
 6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
    what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH

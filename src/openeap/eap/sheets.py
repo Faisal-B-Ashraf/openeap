@@ -108,6 +108,19 @@ def _step_out(scale: int) -> int:
     return bigger[0] if bigger else scale
 
 
+def _flood_union(floods: list, fr: Frame):
+    """The flood polygons as one shape in the local plane, or None."""
+    import shapely
+    from shapely.geometry import shape
+    from shapely.ops import unary_union
+
+    parts = []
+    for g in floods:
+        geom = shape(g) if isinstance(g, dict) else g
+        parts.append(shapely.transform(geom, lambda a: fr.xy(a)).buffer(0))
+    return unary_union(parts) if parts else None
+
+
 def _flood_points(floods: list, fr: Frame, step_ft: float = 100.0) -> np.ndarray:
     """Vertices of the flood polygons in the local plane, densified so a long straight edge counts everywhere."""
     import shapely
@@ -192,6 +205,16 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                 return int(o["scale"])
         return None
 
+    flood_area = _flood_union(floods, fr)
+
+    def fill(cx: float, cy: float, hw: float, hh: float) -> float:
+        """Share of a page that is flood (1 when there is no flood polygon to measure)."""
+        from shapely.geometry import box as _box
+
+        if flood_area is None:
+            return 1.0
+        return flood_area.intersection(_box(cx - hw, cy - hh, cx + hw, cy + hh)).area / (4 * hw * hh)
+
     def place(a: float, b: float, pts: np.ndarray, sc: int, orient: str) -> tuple[float, float, float, float]:
         """Centre and half-size of the frame for the points pts (the river from a to b). After the first sheet
         the frame slides downstream: its upstream edge overlap_in back over the sheet before, so the spare room
@@ -208,15 +231,10 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         nd = float(np.hypot(*d)) or 1.0
         pad = st.overlap_in * sc
         tx_, ty_ = cx, cy
-        last = b >= s_end - 1.0  # nothing new lies downstream: no spare room past the end of the flood
         if abs(d[0]) > 0.3 * nd:
             tx_ = lo_[0] - pad + hw if d[0] > 0 else hi_p[0] + pad - hw
-            if last:
-                tx_ = max(cx, min(tx_, hi_p[0] + pad - hw)) if d[0] > 0 else min(cx, max(tx_, lo_[0] - pad + hw))
         if abs(d[1]) > 0.3 * nd:
             ty_ = lo_[1] - pad + hh if d[1] > 0 else hi_p[1] + pad - hh
-            if last:
-                ty_ = max(cy, min(ty_, hi_p[1] + pad - hh)) if d[1] > 0 else min(cy, max(ty_, lo_[1] - pad + hh))
 
         def shows(x, y):
             return int(((np.abs(lab[:, 0] - x) <= hw) & (np.abs(lab[:, 1] - y) <= hh)).sum()) if len(lab) else 0
@@ -269,11 +287,6 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
             if pick is None:  # even the largest scale cannot hold a mile: use the one that holds the most
                 pick = max(opts, key=lambda o: (o[1], -o[0]))
                 why = "widest flood: the most river the largest detail scale holds"
-            elif not forced and pick[1] < s_end - 1.0 and s_end - pick[1] < 0.5 * st.min_cover_ft:
-                # a sliver would be left for one more sheet: take the next scale out if it finishes the flood
-                last = [o for o in opts if o[1] >= s_end - 1.0 and o[2] <= st.label_limit and o[0] <= _step_out(pick[0])]
-                if last:
-                    pick, why = min(last, key=lambda o: o[0]), "holds the rest of the flood rather than leave a sliver"
             if forced:
                 why = "scale set in project.yaml"
             # a sheet whose labels fit beats a crowded one; then the finer scale; then the longer reach
@@ -292,18 +305,20 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         small = (float(S[left].max() - S[left].min()) < 0.4 * st.min_cover_ft
                  or lspan[0] * lspan[1] < 0.3 * (2 * hw) * (2 * hh)) if left.any() else False
         if left.any() and not forced and small:
-            # only a sliver of the flood would be left for one more page: this page takes all of it, one
-            # scale step out if it must and the flood fills that page; otherwise the last page zooms in on
-            # what is left
+            # only a sliver of the flood would be left for one more page: this page takes it, at the same
+            # scale if it can, else one scale step out if the flood fills that bigger page at least 60% as well
+            # as this one; otherwise the last page zooms in on what is left
             rest = P[pending]
+            here = fill(cx, cy, hw, hh)
             for sc2, o2 in sorted(((x, o) for x in (sc, _step_out(sc)) for o in ("portrait", "landscape")
                                    if x <= max(st.max_detail_scale, sc)), key=lambda t: (t[0], t[1] != orient)):
                 _, _, w2, h2 = frame_in(o2)
-                span = rest.max(axis=0) - rest.min(axis=0)
-                filled = max(span[0] / (w2 * sc2), span[1] / (h2 * sc2)) >= 0.7  # a coarser page must be worth it
-                if fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit) and (sc2 == sc or filled):
+                if not (fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit)):
+                    continue
+                c2 = place(a, s_end, rest, sc2, o2)
+                if sc2 == sc or fill(*c2) >= 0.6 * here:
                     sc, orient, b = sc2, o2, s_end
-                    cx, cy, hw, hh = place(a, b, rest, sc, orient)  # the spare room goes downstream, as above
+                    cx, cy, hw, hh = c2
                     why = "holds the rest of the flood rather than leave a sliver"
                     inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
                     done = pending & (S <= b)
@@ -573,7 +588,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         lines = txt.split("\n")
         tw, th = max(len(t) for t in lines) * char_w * sheet.scale, len(lines) * line_h * sheet.scale
         spot = None
-        pad = 0.08 * sheet.scale
+        pad = 0.12 * sheet.scale
         # first a spot clear of other labels and of the match lines; failing that, one that only crosses a line
         for avoid_lines in (True, False):
             for dx, dy, ha, va in ((1, 1, "left", "bottom"), (1, -1, "left", "top"), (-1, 1, "right", "bottom"),
