@@ -305,7 +305,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-22 | Initial draft (OpenEAP 0.7.1) | OpenEAP demo |
+| 0 | 2026-12-22 | Initial draft (OpenEAP 0.7.2) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 

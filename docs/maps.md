@@ -62,7 +62,9 @@ ArcGIS REST services. The state's own imagery comes first when it is sharper, th
 | New York | NYS orthoimagery, latest (NYS ITS) | about 12 in |
 | Everywhere else, and the fallback | USDA NAIP via USGS The National Map (public domain) | about 1 m |
 
-The state is matched by name or code ("Maryland" or "MD"). If a service is busy it is asked once more, and
+Each sheet's photo is requested in Web Mercator with the sheet's own ground shape, so it lines up with the
+markers to the edge of the sheet. Where the state's imagery stops (at the state line), the next source
+fills the gap. The state is matched by name or code ("Maryland" or "MD"). If a service is busy it is asked once more, and
 if it is down the next one is used; each sheet credits the source it used. The sheets' imagery is
 downloaded four at a time and cached in `out/maps/cache`. The PDF keeps text and lines as vectors and
 stores the imagery as JPEG, which keeps it a fraction of the size. `imagery: naip` skips the state services, and `imagery: none` draws without imagery.

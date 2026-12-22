@@ -85,7 +85,7 @@ def test_imagery_prefers_the_state_service_and_falls_back_to_naip(tmp_path):
         asked.append(url)
         if "mdgeodata" in url:
             raise ConnectionError("down")
-        assert params["bboxSR"] == 4326 and params["imageSR"] == 4326 and params["f"] == "image"
+        assert params["bboxSR"] == 3857 and params["imageSR"] == 3857 and params["f"] == "image"
         return _png()
 
     # NID gives the state's full name; the registries are keyed by its code
@@ -96,6 +96,51 @@ def test_imagery_prefers_the_state_service_and_falls_back_to_naip(tmp_path):
     assert "Maryland" in problems[0] and len(problems) == 1
     assert [s.id for s in IM.for_state("New York")][0] == "ny_latest" == IM.for_state("NY")[0].id
     assert IM.for_state(None)[0].id == "usgs_naip" and IM.for_state("Ohio")[0].id == "usgs_naip"
+
+
+def test_imagery_lines_up_with_the_sheet():
+    """The photo is asked for in Web Mercator with the sheet's ground shape, so a point lands at the same place
+    on the photo as on the sheet, edges included (a lon/lat request came back squashed north-south)."""
+    import math
+
+    from openeap.research.downstream import Frame
+
+    for lat in (39.1, 42.3, 47.0):
+        for scale, orient in ((400, "portrait"), (600, "landscape"), (4000, "portrait")):
+            sh = SH.Sheet(1, "detail", scale, orient, (-77.0, lat), 0, 1, 0, "")
+            bbox, w, h = sh.imagery_request()
+            x0, y0, x1, y1 = IM.mercator_box(bbox)
+            assert (x1 - x0) / (y1 - y0) == pytest.approx(w / h, rel=1e-3)  # square pixels, no stretch
+            gw, gh = sh.ground_ft
+            fr = Frame(*sh.center)
+            for fx, fy in ((0.1, 0.95), (0.9, 0.05), (0.5, 0.5)):  # points near the corners, in sheet fractions
+                lon, lat_ = fr.lonlat([[(fx - 0.5) * gw, (fy - 0.5) * gh]])[0]
+                mx = IM.R_MERC * math.radians(lon)
+                my = IM.R_MERC * math.log(math.tan(math.pi / 4 + math.radians(lat_) / 2))
+                # where the point is on the photo, as a fraction, against where the sheet draws it
+                err_x = ((mx - x0) / (x1 - x0) - fx) * gw
+                err_y = ((my - y0) / (y1 - y0) - fy) * gh
+                assert abs(err_x) < 0.02 * scale and abs(err_y) < 0.02 * scale, (lat, scale, fx, fy, err_x, err_y)
+
+
+def test_a_state_photo_that_stops_at_the_state_line_is_filled_from_naip(tmp_path):
+    def getter(url, params):
+        w, h = map(int, params["size"].split(","))
+        a = np.zeros((h, w, 4), np.uint8)
+        a[..., :3] = (40, 120, 60) if "mdgeodata" in url else (150, 90, 30)
+        a[::5, :, :3] = 200
+        a[..., 3] = 255
+        if "mdgeodata" in url:
+            a[h // 2:, :, 3] = 0  # south half is outside Maryland: transparent
+        buf = io.BytesIO()
+        import matplotlib.pyplot as plt
+
+        plt.imsave(buf, a, format="png")
+        return buf.getvalue()
+
+    img, credit, problems = IM.fetch((LON, LAT, LON + 0.01, LAT + 0.01), 400, 300, "Maryland", tmp_path, getter)
+    assert tuple(img[61, 201]) == (40, 120, 60) and tuple(img[251, 201]) == (150, 90, 30)
+    assert credit.startswith("Imagery: Maryland six-inch") and "NAIP" in credit and not problems
 
 
 def test_state_names_and_codes():

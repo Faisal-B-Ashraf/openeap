@@ -369,9 +369,10 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                 continue
             pts = fr.xy(o.corners())
             ax.plot(pts[:, 0], pts[:, 1], color="white", lw=1.4, zorder=9)
-            cx, cy = pts[:4].mean(axis=0)
-            ax.text(cx, cy, f"{o.number}", ha="center", va="center", fontsize=12, weight="bold", color="white",
-                    zorder=9, bbox=dict(boxstyle="round,pad=0.2", fc="#212121", ec="none", alpha=0.8))
+            # the number in the frame's upper-left corner, away from the river through its middle
+            ax.text(pts[:4, 0].min() + 0.06 * u, pts[:4, 1].max() - 0.06 * u, f"{o.number}", ha="left", va="top",
+                    fontsize=11, weight="bold", color="white", zorder=9,
+                    bbox=dict(boxstyle="round,pad=0.15", fc="#212121", ec="none", alpha=0.8))
     else:
         for o in sheets:
             if o.kind == "detail" and abs(o.number - sheet.number) == 1:
