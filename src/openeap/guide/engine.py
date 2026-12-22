@@ -389,6 +389,10 @@ def _parcels_state(req: Requirement, draft: Draft, ev, src: str, need: str) -> I
     state = st.get("state") or draft.get("dam.state") or "this state"
     county = st.get("county") or draft.get("dam.county")
     where = f"{county} County, {state}" if county else state
+    if st.get("service") and st.get("covered") is None:
+        return ItemState(req, "will_fetch", None, src, need,
+                         f"{st['service']} did not answer when research ran ({st.get('note')}). Look up official "
+                         "sources again to pull the parcels; nothing to upload.")
     if st.get("service"):
         msg = (f"{st['service']} has no parcels for {where} (the state shares only some counties). Download "
                f"{county + ' County' if county else 'the county'}'s tax parcel file from the county and upload it here "

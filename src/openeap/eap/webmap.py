@@ -11,7 +11,6 @@ from pathlib import Path
 LEAFLET = "https://unpkg.com/leaflet@1.9.4/dist"
 TILES = {
     "USGS aerial imagery": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}",
-    "USGS imagery with labels": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryTopo/MapServer/tile/{z}/{y}/{x}",
     "USGS topo": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
 }
 
@@ -57,7 +56,7 @@ for (const [key, fc] of Object.entries(DATA.layers)) {
         fillColor: key === 'dam' ? '#d50000' : key === 'buildings' ? '#ff7043' : (colors[f.properties.kind] || '#ec407a'),
         fillOpacity: 0.95}),
       onEachFeature: (f, l) => l.bindPopup('<b>' + esc(f.properties.name || f.properties.addr || f.properties.occ || '') + '</b>' +
-        table(f.properties, ['kind', 'river_mile', 'count', 'population', 'max_depth_ft', 'arrival_hr', 'occ', 'addr', 'depth_ft', 'note', 'nid']))});
+        table(f.properties, ['kind', 'river_mile', 'count', 'population', 'max_depth_ft', 'arrival_hr', 'occ', 'addr', 'depth_ft', 'note', 'reviewed', 'nid']))});
   } else {
     lyr = L.geoJSON(fc, {style: style[key] || {}, onEachFeature: (f, l) => {
       if (key === 'sheets') l.bindTooltip('Sheet ' + esc(f.properties.sheet) + ': 1 in = ' + esc(f.properties.scale_ft_per_in) + ' ft');

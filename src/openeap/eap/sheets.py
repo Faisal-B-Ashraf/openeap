@@ -89,6 +89,11 @@ class Sheet:
         (x0, y0), (x1, y1) = fr.lonlat([[-w / 2, -h / 2], [w / 2, h / 2]])
         return float(x0), float(y0), float(x1), float(y1)
 
+    def imagery_request(self) -> tuple[tuple, int, int]:
+        """(lon/lat box, width px, height px) of the imagery this sheet is drawn on."""
+        _, _, w, h = frame_in(self.orient)
+        return self.bbox(), int(w * DPI), int(h * DPI)
+
     def corners(self) -> list[list[float]]:
         x0, y0, x1, y1 = self.bbox()
         return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
@@ -193,7 +198,9 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
             for sc, b, n in opts:
                 if b - a >= need:
                     if n <= st.label_limit:
-                        pick, why = (sc, b, n), "most zoomed-in scale that holds a mile of river"
+                        pick, why = (sc, b, n), ("most zoomed-in scale that holds a mile of river"
+                                                 if need >= st.min_cover_ft - 1.0 else
+                                                 "most zoomed-in scale that holds the rest of the flood")
                     else:  # busy: zoom in until the labels fit, holding at least 1,000 ft of river
                         dense = [o for o in opts if o[0] < sc and o[1] - a >= min(1000.0, need) and o[2] <= st.label_limit]
                         pick = max(dense, key=lambda o: o[0]) if dense else (sc, b, n)
@@ -313,7 +320,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     clip = box(*bb)
     credit = ""
     if imagery is not None:
-        img, credit = imagery(bb, int(w * DPI), int(h * DPI))
+        img, credit = imagery(*sheet.imagery_request())
         if img is not None:
             ax.imshow(img, extent=(-gw / 2, gw / 2, -gh / 2, gh / 2), origin="upper", zorder=0, interpolation="bilinear")
     if not credit:
@@ -340,7 +347,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     for rm in np.arange(step, (sta[-1] - s0) / 5280.0, step):
         s = s0 + rm * 5280.0
         x, y = np.interp(s, sta, lxy[:, 0]), np.interp(s, sta, lxy[:, 1])
-        if abs(x) < gw / 2 and abs(y) < gh / 2:
+        if abs(x) < gw / 2 - 0.55 * sheet.scale and abs(y) < gh / 2 - 0.25 * sheet.scale:
             ax.plot(x, y, "o", ms=3, color="white", mec="#0d47a1", zorder=4)
             ax.annotate(f"RM {rm:g}", (x, y), xytext=(4, -9), textcoords="offset points", fontsize=7, color="white",
                         weight="bold", zorder=4, path_effects=[pe.withStroke(linewidth=2, foreground="#0d47a1")])
@@ -350,8 +357,26 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         k = (np.abs(bx[:, 0]) < gw / 2) & (np.abs(bx[:, 1]) < gh / 2)
         ax.plot(bx[k, 0], bx[k, 1], "s", ms=3.2 if sheet.scale <= 500 else 2.2, color="#ff7043", mec="#bf360c",
                 mew=0.4, zorder=5, ls="none")
+    u = sheet.scale  # ground feet per inch of paper
+    bar = _nice_bar(sheet.scale)
+    keep_out = [(-gw / 2, -gh / 2, -gw / 2 + bar + 1.6 * u, -gh / 2 + 0.9 * u),  # scale bar
+                (gw / 2 - 0.75 * u, gh / 2 - 1.1 * u, gw / 2, gh / 2)]  # north arrow
+    placed: list[tuple] = list(keep_out)
+    # the index shows every detail sheet's frame and number; a detail sheet shows the match lines to its neighbours
+    if sheet.kind == "index":
+        for o in sheets:
+            if o.kind != "detail":
+                continue
+            pts = fr.xy(o.corners())
+            ax.plot(pts[:, 0], pts[:, 1], color="white", lw=1.4, zorder=9)
+            cx, cy = pts[:4].mean(axis=0)
+            ax.text(cx, cy, f"{o.number}", ha="center", va="center", fontsize=12, weight="bold", color="white",
+                    zorder=9, bbox=dict(boxstyle="round,pad=0.2", fc="#212121", ec="none", alpha=0.8))
+    else:
+        for o in sheets:
+            if o.kind == "detail" and abs(o.number - sheet.number) == 1:
+                _match_line(ax, sheet, o, fr, lxy, sta, s0, placed)
     # labeled places, placed greedily so labels do not overlap
-    placed: list[tuple] = []
     listed: list[str] = []
     char_w, line_h = 0.075, 0.13  # inches at 7 pt, approximate
     for loc in sorted(layers.locations, key=lambda q: q.get("river_mile") or 0):
@@ -366,6 +391,8 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             m = None
         if m:
             ax.plot(x, y, m, ms=8 if m == "*" else 6, color=c, mec="black", mew=0.6, zorder=6)
+        if sheet.kind == "index":  # the index shows where things are; the detail sheets name them
+            continue
         txt = loc["name"] if kind != "buildings" else f"{loc.get('count') or ''} bldgs, RM {loc.get('river_mile', 0):g}"
         r = loc.get("result")
         if r:
@@ -397,29 +424,11 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         ax.plot(dx_, dy_, "^", ms=13, color="#d50000", mec="white", mew=1.2, zorder=8)
         ax.annotate(meta["dam"], (dx_, dy_), xytext=(9, 6), textcoords="offset points", fontsize=9, weight="bold",
                     color="white", zorder=8, bbox=dict(boxstyle="round,pad=0.25", fc="#d50000", ec="none"))
-    # neighbouring sheets: match lines; on the index, every sheet's frame
-    for o in sheets:
-        if o.kind != "detail" or o.number == sheet.number:
-            continue
-        if sheet.kind == "detail" and abs(o.number - sheet.number) != 1:
-            continue
-        pts = fr.xy(o.corners())
-        ax.plot(pts[:, 0], pts[:, 1], color="white" if sheet.kind == "index" else "#f50057",
-                lw=1.4 if sheet.kind == "index" else 1.2, ls="-" if sheet.kind == "index" else "--", zorder=9)
-        cx, cy = pts[:4].mean(axis=0)
-        lab = f"{o.number}" if sheet.kind == "index" else f"MATCH LINE: SEE SHEET {o.number}"
-        tx, ty = (cx, cy) if sheet.kind == "index" else (np.clip(cx, -gw / 2 * 0.85, gw / 2 * 0.85),
-                                                          np.clip(cy, -gh / 2 * 0.9, gh / 2 * 0.9))
-        ax.text(tx, ty, lab, ha="center", va="center", fontsize=12 if sheet.kind == "index" else 8, weight="bold",
-                color="white" if sheet.kind == "index" else "#f50057", zorder=9,
-                bbox=dict(boxstyle="round,pad=0.2", fc="#212121" if sheet.kind == "index" else "white", ec="none",
-                          alpha=0.8))
     # north arrow and scale bar, inside the frame
     ax.annotate("N", xy=(0.965, 0.965), xytext=(0.965, 0.895), xycoords="axes fraction", ha="center", va="center",
                 fontsize=13, weight="bold", color="black", zorder=10,
                 arrowprops=dict(arrowstyle="-|>", color="black", lw=2),
                 bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
-    bar = _nice_bar(sheet.scale)
     x0, y0 = -gw / 2 + 0.35 * sheet.scale, -gh / 2 + 0.35 * sheet.scale
     ax.add_patch(Rectangle((x0 - 0.15 * sheet.scale, y0 - 0.15 * sheet.scale), bar + 0.3 * sheet.scale + 0.9 * sheet.scale,
                            0.62 * sheet.scale, fc="white", ec="none", alpha=0.85, zorder=10))
@@ -438,6 +447,56 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     return fig
 
 
+def _match_line(ax, sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta: np.ndarray, s0: float,
+                placed: list) -> None:
+    """The match line between two consecutive sheets: square to the river at the middle of their overlap,
+    across the part of the valley both sheets show. Both sheets draw the same line."""
+    from shapely.geometry import LineString, box
+
+    first, second = (sheet, other) if sheet.number < other.number else (other, sheet)
+    s_m = s0 + 5280.0 * (second.rm_from + first.rm_to) / 2.0
+    px, py = np.interp(s_m, sta, lxy[:, 0]), np.interp(s_m, sta, lxy[:, 1])
+    tx = np.interp(s_m + 150, sta, lxy[:, 0]) - np.interp(s_m - 150, sta, lxy[:, 0])
+    ty = np.interp(s_m + 150, sta, lxy[:, 1]) - np.interp(s_m - 150, sta, lxy[:, 1])
+    n = np.hypot(tx, ty) or 1.0
+    nx, ny = -ty / n, tx / n
+    gw, gh = sheet.ground_ft
+    ow, oh = other.ground_ft
+    ocx, ocy = fr.xy([other.center])[0]
+    both = box(-gw / 2, -gh / 2, gw / 2, gh / 2).intersection(box(ocx - ow / 2, ocy - oh / 2, ocx + ow / 2, ocy + oh / 2))
+    big = 4 * max(gw, gh)
+    seg = LineString([(px - nx * big, py - ny * big), (px + nx * big, py + ny * big)]).intersection(both)
+    if seg.is_empty or seg.geom_type != "LineString":
+        return
+    (x0, y0), (x1, y1) = seg.coords[0], seg.coords[-1]
+    ax.plot([x0, x1], [y0, y1], color="#f50057", lw=2.0, ls=(0, (6, 3)), zorder=9)
+    ang = np.degrees(np.arctan2(y1 - y0, x1 - x0))
+    if ang > 90:
+        ang -= 180
+    elif ang <= -90:
+        ang += 180
+    u = sheet.scale
+    lab = f"MATCH LINE: SEE SHEET {other.number}"
+    half = (len(lab) * 0.072 + 0.12) * u / 2  # 8 pt bold, with its box
+    for t in (0.5, 0.25, 0.75, 0.12, 0.88):
+        lx, ly = x0 + t * (x1 - x0), y0 + t * (y1 - y0)
+        rect = (lx - half, ly - 0.12 * u, lx + half, ly + 0.12 * u)
+        inside = rect[0] > -gw / 2 and rect[2] < gw / 2 and rect[1] > -gh / 2 and rect[3] < gh / 2
+        if inside and not any(not (rect[2] < q[0] or rect[0] > q[2] or rect[3] < q[1] or rect[1] > q[3]) for q in placed):
+            placed.append(rect)
+            ax.text(lx, ly, lab, ha="center", va="center", rotation=ang, rotation_mode="anchor", fontsize=8,
+                    weight="bold", color="#f50057", zorder=9, bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none",
+                                                                         alpha=0.85))
+            return
+
+
+def _wrap(text: str, width_in: float, fontsize: float, bold: bool = False) -> list[str]:
+    import textwrap
+
+    per = fontsize * (0.60 if bold else 0.54) / 72.0  # inches per character, approximate
+    return textwrap.wrap(text, max(10, int(width_in / per)))
+
+
 def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict, credit: str,
                  listed: list[str]) -> None:
     pw, ph = PAGE[sheet.orient]
@@ -448,14 +507,20 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     tb.set_yticks([])
     W = pw - 2 * MARGIN
     n_det = sum(1 for s in sheets if s.kind == "detail")
-    left = W * 0.36
-    tb.text(0.12, TITLE_H - 0.35, "EMERGENCY ACTION PLAN: INUNDATION MAP", fontsize=11, weight="bold")
-    tb.text(0.12, TITLE_H - 0.62, f"{meta['dam']}" + (f" (NID {meta['nid']})" if meta.get("nid") else ""), fontsize=10)
-    tb.text(0.12, TITLE_H - 0.87, layers.flood_labels.get(scenario, scenario), fontsize=9)
-    status = ("SCREENING CORRIDOR, NOT AN INUNDATION MAP: HEC-RAS results not yet imported" if layers.screening else
-              "Flood boundary from engineer-supplied HEC-RAS results")
-    tb.text(0.12, TITLE_H - 1.12, status, fontsize=8, color="#b71c1c" if layers.screening else "black",
-            weight="bold" if layers.screening else "normal")
+    left = W * 0.38
+    colw = left - 0.25
+    tb.text(0.12, TITLE_H - 0.35, "EMERGENCY ACTION PLAN: INUNDATION MAP", fontsize=10.5 if colw < 3.6 else 11,
+            weight="bold")
+    y = TITLE_H - 0.60
+    for txt, fs, kw in ((f"{meta['dam']}" + (f" (NID {meta['nid']})" if meta.get("nid") else ""), 10, {}),
+                        (layers.flood_labels.get(scenario, scenario), 8.5, {}),
+                        ("SCREENING CORRIDOR, NOT AN INUNDATION MAP: HEC-RAS results not yet imported" if layers.screening
+                         else "Flood boundary from engineer-supplied HEC-RAS results", 8,
+                         {"color": "#b71c1c", "weight": "bold"} if layers.screening else {})):
+        for line in _wrap(txt, colw, fs, bool(kw.get("weight")))[:3]:
+            tb.text(0.12, y, line, fontsize=fs, **kw)
+            y -= fs * 1.25 / 72.0
+        y -= 0.06
     tb.text(0.12, 0.12, f"DRAFT for PE review. Prepared {meta.get('prepared', date.today().isoformat())} with OpenEAP.",
             fontsize=7, color="#444")
     # legend
@@ -471,38 +536,67 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     if layers.parcels:
         handles.append(Patch(fc="none", ec="#c0a000", label="Tax parcel"))
     rx = W * 0.70
-    tb.legend(handles=handles, loc="center", bbox_to_anchor=((left + rx - 0.15) / 2 / W, 0.58), ncol=2, fontsize=7.5,
+    tb.legend(handles=handles, loc="center", bbox_to_anchor=((left + rx - 0.15) / 2 / W, 0.62 if listed else 0.55),
+              ncol=2, fontsize=7.5,
               frameon=False, columnspacing=1.2, handletextpad=0.5)
     if listed:
         txt = "Numbered places: " + "; ".join(f"{i}. {t}" for i, t in enumerate(listed, 1))
-        tb.text(left + 0.1, 0.1, txt[:420], fontsize=6, wrap=True)
+        lines = _wrap(txt, rx - 0.15 - left - 0.2, 6)
+        if len(lines) > 4:
+            lines = lines[:4]
+            lines[-1] += " ... (all in the location table)"
+        tb.text(left + 0.1, 0.08, "\n".join(lines), fontsize=6, va="bottom")
     # sheet number, scale, sources
     tb.text(rx, TITLE_H - 0.38, (f"INDEX SHEET (sheets 1 to {n_det})" if sheet.kind == "index"
                                  else f"SHEET {sheet.number} OF {n_det}"), fontsize=11, weight="bold")
-    tb.text(rx, TITLE_H - 0.62, f"Scale 1 in = {sheet.scale:,} ft on 11 x 17"
-            + (f"   RM {sheet.rm_from:g} to {sheet.rm_to:g}" if sheet.kind == "detail" else ""), fontsize=8.5)
+    tb.text(rx, TITLE_H - 0.62, f"Scale 1 in = {sheet.scale:,} ft (11 x 17 print)", fontsize=8.5)
+    tb.text(rx, TITLE_H - 0.80, f"River miles {sheet.rm_from:.1f} to {sheet.rm_to:.1f} below the dam", fontsize=8.5)
     srcs = [credit or "Imagery: none available", "Flow path: USGS NHDPlus (NLDI)", "Roads: Census TIGER/Line",
             "Bridges: FHWA NBI", "Buildings: FEMA USA Structures", "Facilities: USGS National Structures Dataset"]
     if layers.parcels:
         srcs.append(meta.get("parcel_credit") or "Parcels: county or state tax parcels")
-    tb.text(rx, 0.12, "\n".join(srcs), fontsize=6, va="bottom", color="#333")
+    lines = [ln for t in srcs for ln in _wrap(t, W - rx - 0.15, 6)]
+    tb.text(rx, 0.12, "\n".join(lines), fontsize=6, va="bottom", color="#333")
     for x in (left, rx - 0.15):
         tb.axvline(x, color="black", lw=0.8)
 
 
 def write_pdf(path: Path, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict,
-              imagery: Optional[Callable] = None, png_dir: Optional[Path] = None) -> list[Path]:
-    """All sheets for one scenario into one PDF; PNG copies (for the Word document) when png_dir is given."""
+              imagery: Optional[Callable] = None, img_dir: Optional[Path] = None) -> list[Path]:
+    """All sheets for one scenario into one PDF; JPEG copies (for the Word document) when img_dir is given."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    pngs = []
+    imgs = []
     with PdfPages(path) as pdf:
         for sh in sheets:
             fig = draw_sheet(sh, sheets, layers, scenario, meta, imagery)
             pdf.savefig(fig, dpi=DPI)
-            if png_dir is not None:
-                png_dir.mkdir(parents=True, exist_ok=True)
-                p = png_dir / f"{scenario}_{'index' if sh.kind == 'index' else f'sheet{sh.number:02d}'}.png"
-                fig.savefig(p, dpi=90)
-                pngs.append(p)
+            if img_dir is not None:
+                img_dir.mkdir(parents=True, exist_ok=True)
+                p = img_dir / f"{scenario}_{'index' if sh.kind == 'index' else f'sheet{sh.number:02d}'}.jpg"
+                fig.savefig(p, dpi=110, pil_kwargs={"quality": 85, "optimize": True})
+                imgs.append(p)
             plt.close(fig)
-    return pngs
+    jpeg_images(path)
+    return imgs
+
+
+def jpeg_images(path: Path, quality: int = 80) -> None:
+    """Store the aerial imagery in the PDF as JPEG (matplotlib stores it lossless: about 6 MB a sheet, against
+    about 0.5 MB). Text and lines stay vector. Skipped if pypdf is not installed."""
+    try:
+        from pypdf import PdfWriter
+    except ImportError:
+        return
+    w = PdfWriter(clone_from=str(path))
+    done = set()
+    for page in w.pages:
+        for im in page.images:  # matplotlib shares one image dictionary across pages: convert each image once
+            ref = getattr(im.indirect_reference, "idnum", None)
+            if ref in done:
+                continue
+            done.add(ref)
+            if im.image is not None and im.image.width * im.image.height > 250_000:
+                im.replace(im.image.convert("RGB"), quality=quality)
+    tmp = path.with_suffix(".tmp.pdf")
+    w.write(str(tmp))
+    tmp.replace(path)

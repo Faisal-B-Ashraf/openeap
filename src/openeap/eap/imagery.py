@@ -40,7 +40,9 @@ def sources() -> list[Source]:
 
 def for_state(state: Optional[str]) -> list[Source]:
     """The sources to try for a dam in this state, sharpest first, NAIP last."""
-    st = (state or "").strip().upper()
+    from ..states import code
+
+    st = code(state) or ""
     srcs = sources()
     mine = [s for s in srcs if st and st in [x.upper() for x in s.states]]
     national = [s for s in srcs if "*" in s.states]
@@ -80,7 +82,10 @@ def fetch(bbox: tuple, w: int, h: int, state: Optional[str] = None, cache_dir: O
             if path and path.exists():
                 data = path.read_bytes()
             else:
-                data = getter(url, params)
+                try:
+                    data = getter(url, params)
+                except Exception:  # noqa: BLE001 - busy servers time out or answer 502/504: once more
+                    data = getter(url, params)
                 if path:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(data)

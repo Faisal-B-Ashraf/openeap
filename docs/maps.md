@@ -26,13 +26,18 @@ its own:
    of river. A town gets more, smaller-area sheets; open farmland gets fewer.
 4. If even 1 in = 2,000 ft (`max_detail_scale`) cannot hold a mile of a very wide flood, the sheet takes the
    scale that holds the most river.
-5. Each sheet overlaps the next by 400 ft and shows its neighbours' match lines ("MATCH LINE: SEE SHEET 3").
-   The **index sheet** shows the whole flood at the most zoomed-in scale that holds it, with every sheet's
-   frame numbered.
+5. Each sheet overlaps the next by 400 ft. The match line between two sheets is drawn square to the river in
+   the middle of the overlap, the same line on both sheets ("MATCH LINE: SEE SHEET 3"). The **index sheet**
+   shows the whole flood at the most zoomed-in scale that holds it, with every sheet's frame numbered; it
+   marks the downstream places and leaves their names to the detail sheets.
 
 The sheet table in the EAP lists each sheet's river miles, scale and the reason for it ("most zoomed-in
 scale that holds a mile of river", "zoomed in for 24 labeled places", "scale set in project.yaml"). Labels
 that would collide are numbered and listed in the title block instead.
+
+The sheets label the downstream locations in `project.yaml` and, until you have reviewed research's list,
+the road and rail crossings, critical facilities and building groups research found (in the interactive
+map they are marked "reviewed: false").
 
 You can set any stretch by hand in `project.yaml`:
 
@@ -57,8 +62,10 @@ ArcGIS REST services. The state's own imagery comes first when it is sharper, th
 | New York | NYS orthoimagery, latest (NYS ITS) | about 12 in |
 | Everywhere else, and the fallback | USDA NAIP via USGS The National Map (public domain) | about 1 m |
 
-If a service is down, the next one is used; each sheet credits the source it used. Downloads are cached in
-`out/maps/cache`. `imagery: naip` skips the state services, and `imagery: none` draws without imagery.
+The state is matched by name or code ("Maryland" or "MD"). If a service is busy it is asked once more, and
+if it is down the next one is used; each sheet credits the source it used. The sheets' imagery is
+downloaded four at a time and cached in `out/maps/cache`. The PDF keeps text and lines as vectors and
+stores the imagery as JPEG, which keeps it a fraction of the size. `imagery: naip` skips the state services, and `imagery: none` draws without imagery.
 Another state's imagery is one entry in `src/openeap/config/imagery.yaml`.
 
 ## Roads, buildings and tax parcels in every state
@@ -73,7 +80,8 @@ its own. OpenEAP keeps a registry, `src/openeap/config/parcels.yaml`:
 - **New York**: the state's public service covers 38 of the 62 counties. Those are pulled automatically.
   Columbia, Dutchess, Saratoga, Monroe, Nassau and the other counties publish their own files.
 
-When the dam's county is not covered, guided setup asks one question: it names the county, links the
+If the state's service is down when research runs, nothing is asked: the next research run pulls the
+parcels. When the dam's county is not covered, guided setup asks one question: it names the county, links the
 state's parcel page, and takes the file you download (a zipped shapefile with its `.prj`, a GeoPackage or
 GeoJSON, in any coordinate system). The question can be skipped; the maps then show building footprints
 without parcel lines. Only parcel ids and addresses are kept on the map layer, never owner names.

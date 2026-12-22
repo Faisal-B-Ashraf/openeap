@@ -836,8 +836,10 @@ def _esri_polygon(rings: list):
 def parcels(http: S.Http, cor: Corridor, flood: dict, state: Optional[str]) -> dict:
     """Tax parcels touching the corridor from the state's public service: {"covered", "source", "page",
     "features" (GeoJSON), "note"}. covered is False when the state has no service in the registry, or the
-    service returned no parcels here (its county is not shared)."""
-    reg = parcel_registry().get((state or "").upper())
+    service returned no parcels here (its county is not shared); None when the service did not answer."""
+    from ..states import code
+
+    reg = parcel_registry().get(code(state) or "")
     if not reg:
         return {"covered": False, "source": None, "page": None, "features": [],
                 "note": f"no public statewide parcel service known for {state or 'this state'}"}
@@ -849,16 +851,23 @@ def parcels(http: S.Http, cor: Corridor, flood: dict, state: Optional[str]) -> d
     poly = cor.poly if cor.poly is not None else shape(corridor_polygon(flood))
     seen, feats = set(), []
     want = [x.upper() for x in reg.get("fields") or []]
+    out = {"covered": None, "source": reg["name"], "page": reg.get("page"), "features": feats, "note": reg.get("note") or ""}
 
     def keep(attrs: dict) -> dict:  # parcel id and address; never owner names
         a = {k: v for k, v in attrs.items() if k.upper() in want}
         return a or {k: v for k, v in attrs.items()
                      if re.search(r"PARCEL|ACCT|PRINT_KEY|SBL|ADDR|TAX_?ID|CITY|COUNTY", k.upper()) and "OWN" not in k.upper()}
 
-    for bb in cor.bbox_chunks(flood=flood):
-        for f in _arcgis(http, reg["url"], {"geometry": ",".join(f"{v:.6f}" for v in bb),
+    try:
+        pages = [_arcgis(http, reg["url"], {"geometry": ",".join(f"{v:.6f}" for v in bb),
                                             "geometryType": "esriGeometryEnvelope", "outFields": "*",
-                                            "returnGeometry": "true", "resultRecordCount": reg.get("max_records", 1000)}):
+                                            "returnGeometry": "true", "resultRecordCount": reg.get("max_records", 1000)})
+                 for bb in cor.bbox_chunks(flood=flood)]
+    except Exception as e:  # noqa: BLE001 - a service down for maintenance is not "no service"
+        out["note"] = f"the service did not answer ({type(e).__name__}: {str(e)[:120]})"
+        return out
+    for page in pages:
+        for f in page:
             g = _esri_polygon((f.get("geometry") or {}).get("rings") or [])
             if g is None or g.is_empty:
                 continue
@@ -868,5 +877,5 @@ def parcels(http: S.Http, cor: Corridor, flood: dict, state: Optional[str]) -> d
             seen.add(key)
             feats.append({"type": "Feature", "geometry": json.loads(json.dumps(mapping(g))),
                           "properties": keep(f.get("attributes") or {})})
-    return {"covered": bool(feats), "source": reg["name"], "page": reg.get("page"), "features": feats,
-            "note": reg.get("note") or ""}
+    out["covered"] = bool(feats)
+    return out

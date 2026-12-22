@@ -116,31 +116,31 @@ General responsibilities under this EAP:
 
 Inundation maps show the area expected to flood for each failure scenario, from engineer-supplied HEC-RAS results. Arrival times are measured from the start of breach formation. The map set is an index sheet and 6 detail sheets on 11 x 17 paper, each at its own scale (1 in = 500 to 600 ft): maps/inundation_<scenario>.pdf, with the GIS layers, an interactive map and a QGIS project in the same folder.
 
-![Sunny-day (fair weather) piping failure at normal pool: index sheet](figures/sheets/sunny_day_index.png)
+![Sunny-day (fair weather) piping failure at normal pool: index sheet](figures/sheets/sunny_day_index.jpg)
 
 *Sunny-day (fair weather) piping failure at normal pool: index sheet*
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 1](figures/sheets/sunny_day_sheet01.png)
+![Sunny-day (fair weather) piping failure at normal pool: sheet 1](figures/sheets/sunny_day_sheet01.jpg)
 
 *Sunny-day (fair weather) piping failure at normal pool: sheet 1*
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 2](figures/sheets/sunny_day_sheet02.png)
+![Sunny-day (fair weather) piping failure at normal pool: sheet 2](figures/sheets/sunny_day_sheet02.jpg)
 
 *Sunny-day (fair weather) piping failure at normal pool: sheet 2*
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 3](figures/sheets/sunny_day_sheet03.png)
+![Sunny-day (fair weather) piping failure at normal pool: sheet 3](figures/sheets/sunny_day_sheet03.jpg)
 
 *Sunny-day (fair weather) piping failure at normal pool: sheet 3*
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 4](figures/sheets/sunny_day_sheet04.png)
+![Sunny-day (fair weather) piping failure at normal pool: sheet 4](figures/sheets/sunny_day_sheet04.jpg)
 
 *Sunny-day (fair weather) piping failure at normal pool: sheet 4*
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 5](figures/sheets/sunny_day_sheet05.png)
+![Sunny-day (fair weather) piping failure at normal pool: sheet 5](figures/sheets/sunny_day_sheet05.jpg)
 
 *Sunny-day (fair weather) piping failure at normal pool: sheet 5*
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 6](figures/sheets/sunny_day_sheet06.png)
+![Sunny-day (fair weather) piping failure at normal pool: sheet 6](figures/sheets/sunny_day_sheet06.jpg)
 
 *Sunny-day (fair weather) piping failure at normal pool: sheet 6*
 
@@ -151,31 +151,31 @@ Inundation maps show the area expected to flood for each failure scenario, from 
 | Road crossing C | 3.40 | 0.4 | 0.57 | 0.98 |
 | Park facility D | 4.60 | 0.0 | 0.77 | 1.24 |
 
-![Hydrologic overtopping failure during the SDF: index sheet](figures/sheets/sdf_index.png)
+![Hydrologic overtopping failure during the SDF: index sheet](figures/sheets/sdf_index.jpg)
 
 *Hydrologic overtopping failure during the SDF: index sheet*
 
-![Hydrologic overtopping failure during the SDF: sheet 1](figures/sheets/sdf_sheet01.png)
+![Hydrologic overtopping failure during the SDF: sheet 1](figures/sheets/sdf_sheet01.jpg)
 
 *Hydrologic overtopping failure during the SDF: sheet 1*
 
-![Hydrologic overtopping failure during the SDF: sheet 2](figures/sheets/sdf_sheet02.png)
+![Hydrologic overtopping failure during the SDF: sheet 2](figures/sheets/sdf_sheet02.jpg)
 
 *Hydrologic overtopping failure during the SDF: sheet 2*
 
-![Hydrologic overtopping failure during the SDF: sheet 3](figures/sheets/sdf_sheet03.png)
+![Hydrologic overtopping failure during the SDF: sheet 3](figures/sheets/sdf_sheet03.jpg)
 
 *Hydrologic overtopping failure during the SDF: sheet 3*
 
-![Hydrologic overtopping failure during the SDF: sheet 4](figures/sheets/sdf_sheet04.png)
+![Hydrologic overtopping failure during the SDF: sheet 4](figures/sheets/sdf_sheet04.jpg)
 
 *Hydrologic overtopping failure during the SDF: sheet 4*
 
-![Hydrologic overtopping failure during the SDF: sheet 5](figures/sheets/sdf_sheet05.png)
+![Hydrologic overtopping failure during the SDF: sheet 5](figures/sheets/sdf_sheet05.jpg)
 
 *Hydrologic overtopping failure during the SDF: sheet 5*
 
-![Hydrologic overtopping failure during the SDF: sheet 6](figures/sheets/sdf_sheet06.png)
+![Hydrologic overtopping failure during the SDF: sheet 6](figures/sheets/sdf_sheet06.jpg)
 
 *Hydrologic overtopping failure during the SDF: sheet 6*
 
@@ -193,7 +193,7 @@ Inundation maps show the area expected to flood for each failure scenario, from 
 | 3 | 2.16 to 3.22 | 600 ft | most zoomed-in scale that holds a mile of river |
 | 4 | 3.14 to 4.56 | 600 ft | most zoomed-in scale that holds a mile of river |
 | 5 | 4.48 to 5.68 | 600 ft | most zoomed-in scale that holds a mile of river |
-| 6 | 5.6 to 6.58 | 500 ft | most zoomed-in scale that holds a mile of river |
+| 6 | 5.6 to 6.58 | 500 ft | most zoomed-in scale that holds the rest of the flood |
 
 ## 8. Appendices
 
@@ -305,7 +305,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-22 | Initial draft (OpenEAP 0.7.0) | OpenEAP demo |
+| 0 | 2026-12-22 | Initial draft (OpenEAP 0.7.1) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 

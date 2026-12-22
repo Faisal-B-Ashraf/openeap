@@ -88,10 +88,25 @@ def test_imagery_prefers_the_state_service_and_falls_back_to_naip(tmp_path):
         assert params["bboxSR"] == 4326 and params["imageSR"] == 4326 and params["f"] == "image"
         return _png()
 
-    img, credit, problems = IM.fetch((LON, LAT, LON + 0.01, LAT + 0.01), 400, 300, "MD", tmp_path, getter)
+    # NID gives the state's full name; the registries are keyed by its code
+    img, credit, problems = IM.fetch((LON, LAT, LON + 0.01, LAT + 0.01), 400, 300, "Maryland", tmp_path, getter)
     assert img is not None and img.dtype == np.uint8 and "NAIP" in credit
-    assert "mdgeodata" in asked[0] and "nationalmap" in asked[1] and "Maryland" in problems[0]
-    assert [s.id for s in IM.for_state("NY")][0] == "ny_latest" and IM.for_state(None)[0].id == "usgs_naip"
+    # the state service is tried twice (busy servers time out), then NAIP
+    assert ["mdgeodata" in u for u in asked] == [True, True, False] and "nationalmap" in asked[2]
+    assert "Maryland" in problems[0] and len(problems) == 1
+    assert [s.id for s in IM.for_state("New York")][0] == "ny_latest" == IM.for_state("NY")[0].id
+    assert IM.for_state(None)[0].id == "usgs_naip" and IM.for_state("Ohio")[0].id == "usgs_naip"
+
+
+def test_state_names_and_codes():
+    from openeap import states
+    from openeap.hydrology import profile_for_state
+    from openeap.research.downstream import parcel_registry
+
+    assert states.code("New York") == "NY" == states.code("ny") and states.code("maryland") == "MD"
+    assert states.code("Atlantis") is None and states.name("MD") == "Maryland"
+    assert profile_for_state("New York") == profile_for_state("NY") == "new_york_existing"
+    assert {"MD", "NY"} <= set(parcel_registry())
 
 
 def test_a_sheet_prints_at_its_exact_scale():
@@ -165,6 +180,13 @@ def test_parcels_are_asked_for_only_where_no_state_service_covers_the_county(res
     draft = E.Draft.load(run.project.path("project.yaml"))
     st = E.assess_item(req, draft, ev)
     assert st.status == "missing" and st.ask and "no public statewide parcel service" in st.message
+    # the state has a service but it was down for maintenance: research tries again, nothing is asked
+    ev.add(key="downstream.parcels_status", origin="derived", source="Maryland parcel boundaries",
+           url="https://planning.maryland.gov/", value={"covered": None, "state": "Maryland", "county": "Montgomery",
+                                                        "service": "Maryland parcel boundaries", "count": 0,
+                                                        "note": "the service did not answer (HTTPError: 503)"})
+    st = E.assess_item(req, draft, ev)
+    assert st.status == "will_fetch" and not st.ask and "503" in st.message
     ev.add(key="downstream.parcels_status", origin="derived", source="NYS Tax Parcels Public", url="https://gis.ny.gov/parcels",
            value={"covered": False, "state": "NY", "county": "Columbia", "page": "https://gis.ny.gov/parcels",
                   "service": "NYS Tax Parcels Public", "count": 0})
@@ -174,3 +196,42 @@ def test_parcels_are_asked_for_only_where_no_state_service_covers_the_county(res
            url="https://planning.maryland.gov/", value={"type": "FeatureCollection", "features": [{"type": "Feature"}]})
     st = E.assess_item(req, draft, ev)
     assert st.status == "not_needed" and not st.ask
+
+
+@pytest.mark.parametrize("down", [False, True])
+def test_research_pulls_parcels_from_the_state_service(tmp_path, monkeypatch, down):
+    """NID gives "Maryland": the parcels come from Maryland's service, owner names left out; a service that is
+    down is reported as down (research tries again), not as a state with no service."""
+    import requests
+    from test_research import LAT as RLAT, LON as RLON, FakeHttp, make_project
+
+    from openeap.data import nid
+    from openeap.pipeline import Run
+    from openeap.research.collect import collect
+
+    monkeypatch.setattr(nid, "fetch_inventory", lambda i, c=None: {"nidId": i, "damHeight": 50, "drainageArea": 5.0})
+    asked = []
+
+    class Http(FakeHttp):
+        def get_json(self, url, params=None):
+            if url.startswith("https://geodata.md.gov/"):
+                asked.append(url)
+                if down:
+                    raise requests.HTTPError("503 Server Error: Service Unavailable")
+                x0, x1, y0, y1 = RLON - 0.001, RLON + 0.001, RLAT - 0.011, RLAT - 0.009
+                ring = [[x0, y0], [x0, y1], [x1, y1], [x1, y0], [x0, y0]]  # clockwise: an outer ring
+                return {"features": [{"attributes": {"ACCTID": "16-001", "ADDRESS": "1 MAIN ST", "OWNNAME1": "A PERSON"},
+                                      "geometry": {"rings": [ring]}}]}
+            return super().get_json(url, params)
+
+    p = make_project(tmp_path, normal_pool_elev_ft=20.0, state="Maryland", county="Montgomery")
+    ev = Run(p, tmp_path / "out", offline=True).evidence()
+    collect(p, ev, Http(), printer=lambda s: None)
+    assert asked
+    st = ev.first("downstream.parcels_status")
+    if down:
+        assert st["covered"] is None and "503" in st["note"] and not ev.get("downstream.parcels")
+    else:
+        feats = ev.first("downstream.parcels")["features"]
+        assert st["covered"] is True and len(feats) == 1
+        assert feats[0]["properties"] == {"ACCTID": "16-001", "ADDRESS": "1 MAIN ST"}

@@ -53,6 +53,30 @@ def parcels_for(run) -> tuple[Optional[dict], str, list[str]]:
     return None, "", problems
 
 
+def research_locations(ev, have: list[dict], near_ft: float = 300.0) -> list[dict]:
+    """Downstream locations research found that the project does not list yet (not the same name, nor within
+    near_ft of one it lists), so the maps show them before the engineer has reviewed the list."""
+    import math
+
+    found = (ev.first("downstream.locations") if ev is not None else None) or []
+    names = {str(x.get("name", "")).strip().lower() for x in have}
+    out = []
+    for f in found:
+        try:
+            lon, lat = float(f["longitude"]), float(f["latitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if str(f.get("name", "")).strip().lower() in names:
+            continue
+        kx = 364_000.0 * math.cos(math.radians(lat))
+        if any(math.hypot((lon - x["longitude"]) * kx, (lat - x["latitude"]) * 364_000.0) < near_ft for x in have):
+            continue
+        loc = {k: f.get(k) for k in ("name", "kind", "latitude", "longitude", "river_mile", "count", "population", "note")}
+        loc["from_research"] = True
+        out.append(loc)
+    return out
+
+
 def collect_layers(run, scenario: str) -> SH.Layers:
     from ..research.downstream import corridor_polygon
 
@@ -90,6 +114,7 @@ def collect_layers(run, scenario: str) -> SH.Layers:
         if s.name in res:
             loc["result"] = res[s.name]
         locs.append(loc)
+    locs += research_locations(ev, locs)
     bpts = (ev.first("downstream.building_points") if ev is not None else None) or []
     parcels, _, _ = parcels_for(run)
     return SH.Layers(line=line, floods=floods, flood_labels=labels, locations=locs, buildings=bpts,
@@ -119,6 +144,7 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
     put("locations", _fc([_feature({"type": "Point", "coordinates": [x["longitude"], x["latitude"]]},
                                    name=x["name"], kind=x.get("kind"), river_mile=x.get("river_mile"),
                                    count=x.get("count"), population=x.get("population"), note=x.get("note"),
+                                   reviewed=not x.get("from_research"),
                                    max_depth_ft=(x.get("result") or {}).get("max_depth_ft"),
                                    arrival_hr=(x.get("result") or {}).get("arrival_hr"))
                           for x in layers.locations]))
@@ -135,7 +161,7 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
 
 
 def build_maps(run, imagery_getter=None) -> dict[str, Any]:
-    """Everything under out/maps; returns {scenario: {"pdf", "pngs"}, "sheets", "layers", "web", "qgis",
+    """Everything under out/maps; returns {scenario: {"pdf", "images"}, "sheets", "layers", "web", "qgis",
     "problems", "is_screening"}."""
     p, d = run.project, run.project.dam
     mdir = run.outdir / "maps"
@@ -149,17 +175,35 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     labels = [(x["longitude"], x["latitude"]) for x in base.locations]
     plan = SH.plan(base.line, all_floods, labels, (d.longitude, d.latitude), SH.Settings.from_project(p))
     credits: dict[str, str] = {}
+    fetched: dict[tuple, tuple] = {}
 
-    def imagery(bbox, w, h):
-        if p.mapping.imagery == "none" or (run.offline and imagery_getter is None):
-            return None, ""
+    def fetch(req):
+        bbox, w, h = req
         state = d.state if p.mapping.imagery == "auto" else None
         kw = {"getter": imagery_getter} if imagery_getter else {}
         img, credit, probs = IM.fetch(bbox, w, h, state, mdir / "cache", **kw)
         problems.extend(probs)
+        return img, credit
+
+    def imagery(bbox, w, h):
+        if p.mapping.imagery == "none" or (run.offline and imagery_getter is None):
+            return None, ""
+        key = (tuple(bbox), w, h)
+        if key not in fetched:
+            fetched[key] = fetch(key)
+        img, credit = fetched[key]
         if credit:
             credits[credit] = credit
         return img, credit
+
+    if not (p.mapping.imagery == "none" or (run.offline and imagery_getter is None)):
+        # every sheet's imagery at once, a few at a time: the services take 10 to 60 s per sheet
+        from concurrent.futures import ThreadPoolExecutor
+
+        reqs = list({(tuple(b), w, h) for b, w, h in (s.imagery_request() for s in plan)})
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for key, res in zip(reqs, pool.map(fetch, reqs)):
+                fetched[key] = res
 
     _, parcel_credit, pprob = parcels_for(run)
     problems += pprob
@@ -168,9 +212,9 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     sids = list(base.floods) if base.screening else [s for s in SCENARIOS if s in base.floods]
     for sid in sids:
         lay = base if sid == "sunny_day" or base.screening else collect_layers(run, sid)
-        pngs = SH.write_pdf(mdir / f"inundation_{sid}.pdf", plan, lay, sid, meta, imagery,
+        imgs = SH.write_pdf(mdir / f"inundation_{sid}.pdf", plan, lay, sid, meta, imagery,
                             run.outdir / "figures" / "sheets")
-        out[sid] = {"pdf": mdir / f"inundation_{sid}.pdf", "pngs": pngs}
+        out[sid] = {"pdf": mdir / f"inundation_{sid}.pdf", "images": imgs}
     out["layers"] = write_layers(mdir, base, plan, d)
     from . import qgis, webmap
 

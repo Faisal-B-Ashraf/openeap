@@ -56,17 +56,16 @@ class SDFRequirement:
         return self.value if self.kind == "pmf_fraction" else self.multiplier
 
 
-STATE_CODES = {"NY": "New York"}
-
-
 def profile_for_state(state: Optional[str]) -> Optional[str]:
     """The profile listed for a state (two-letter code or name), if any."""
     if not state:
         return None
-    s = str(state).strip().lower()
+    from .states import code
+
+    want = code(state) or str(state).strip().upper()
     for name, p in load_profiles().items():
         for st in p.get("states") or []:
-            if s == str(st).lower() or s == STATE_CODES.get(str(st), "").lower():
+            if want == (code(st) or str(st).strip().upper()):
                 return name
     return None
 

@@ -182,7 +182,7 @@ def default_sections(run) -> dict[str, list[Block]]:
     for sid in (["screening"] if ms.get("is_screening") else ["sunny_day", "sdf"]):
         label = g(f"breach.{sid}.label", sid) if sid != "screening" else "Screening corridor"
         sres = {r["structure"]: r for r in (R.structures if R else []) if r["scenario"] == sid}
-        for fp in (ms.get(sid) or {}).get("pngs", []):
+        for fp in (ms.get(sid) or {}).get("images", []):
             blocks.append(("img", fp, f"{label}: {'index sheet' if fp.stem.endswith('index') else 'sheet ' + fp.stem[-2:].lstrip('0')}"))
         if sres:
             blocks.append(("table", ["Location", "River mile", "Max depth (ft)", "Arrival (hr)", "Peak (hr)"],
