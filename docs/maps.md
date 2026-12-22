@@ -64,7 +64,7 @@ its own:
    next one starts where the previous page ends, repeating just a half-inch strip along its edge
    (`overlap_in`), and slides downstream so its spare room goes to new river (unless that would crowd it
    with more labels). The last sheet takes the rest of the flood rather than leave a sliver for one more.
-   Typical overlap is 4 to 12% of a page.
+   Typical overlap is 2 to 15% of a page, on straight reaches and around bends.
 6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
    what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH
    LINE: SEE SHEET 3"), with its tag beside the flood. A place in the strip is labeled on the sheet that has

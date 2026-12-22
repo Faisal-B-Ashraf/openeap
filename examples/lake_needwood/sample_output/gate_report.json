@@ -850,7 +850,7 @@
         "id": "eap.map.sdf",
         "stage": "eap",
         "status": "PASS",
-        "message": "SDF breach limit (required by MDE Dam Safety) drawn from the imported HEC-RAS limit on the index and 4 detail sheets.",
+        "message": "SDF breach limit (required by MDE Dam Safety) drawn from the imported HEC-RAS limit on the index and 5 detail sheets.",
         "reference": "MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans",
         "value": null,
         "expected": ""
@@ -859,7 +859,7 @@
         "id": "eap.map.sunny_day",
         "stage": "eap",
         "status": "PASS",
-        "message": "Sunny-day breach limit (required by MDE Dam Safety) drawn from the imported HEC-RAS limit on the index and 4 detail sheets.",
+        "message": "Sunny-day breach limit (required by MDE Dam Safety) drawn from the imported HEC-RAS limit on the index and 5 detail sheets.",
         "reference": "MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans",
         "value": null,
         "expected": ""

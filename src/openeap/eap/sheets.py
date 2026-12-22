@@ -137,8 +137,8 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
     s_end = min(s_end, float(sta[-1]))
 
     # what the detail sheets must show, each point with its station down the river: the river from just above
-    # the dam to the end of the flood, the flood limits and the dam. A point is pending until a sheet shows it
-    # away from that sheet's edge; the next sheet starts at the first pending point.
+    # the dam to the end of the flood, the flood limits and the dam. A point is pending until a sheet shows it;
+    # the next sheet starts at the first pending point.
     rs = np.arange(s_dam - 300.0, s_end, 50.0)
     rs = np.append(rs, s_end)
     keep = fs >= s_dam - 300.0 if len(fp) else np.zeros(0, bool)
@@ -245,14 +245,14 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         cx, cy = (hi_p + lo_) / 2
         _, _, wi, hi = frame_in(orient)
         hw, hh = wi * sc / 2, hi * sc / 2
-        # slide the frame downstream: its upstream edge just past the strip it repeats from the sheet before,
-        # so the spare room goes to new river (along each axis the river runs in, not across it). It slides
+        # slide the frame downstream: its upstream edge overlap_in back over the sheet before, so the spare
+        # room goes to new river (along each axis the river runs in, not across it). It slides
         # only as far as it brings in no more labeled places than it already shows, so a busy sheet stays legible.
         if sheets:
             d = np.array([np.interp(b, sta, lxy[:, 0]) - np.interp(a, sta, lxy[:, 0]),
                           np.interp(b, sta, lxy[:, 1]) - np.interp(a, sta, lxy[:, 1])])
             nd = float(np.hypot(*d)) or 1.0
-            pad = 0.15 * sc
+            pad = st.overlap_in * sc
             tx_, ty_ = cx, cy
             if abs(d[0]) > 0.3 * nd:
                 tx_ = lo_[0] - pad + hw if d[0] > 0 else hi_p[0] + pad - hw
@@ -268,17 +268,18 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                 if shows(x, y) <= max(n0, st.label_limit):
                     cx, cy = x, y
                     break
+        # everything on this page is done; the next page starts just past its edge and, sliding back by
+        # overlap_in, repeats only that thin strip, for the match line
         inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
-        ring = st.overlap_in * sc  # a thin strip along the edge that the next sheet repeats, for the match line
-        clear = (np.abs(P[:, 0] - cx) <= hw - ring) & (np.abs(P[:, 1] - cy) <= hh - ring)
         done = pending & (S <= b)  # this sheet's own stretch
         shown |= inside | done
-        pending &= ~(clear | done)
+        pending &= ~(inside | done)
         on = inside[: len(rs)]  # the river on this sheet, for its river-mile range
         rm_to = min(max(b, float(rs[on].max()) if on.any() else b), s_end)
+        rm_from = min(a, float(rs[on].min()) if on.any() else a)
         lon, lat = fr.lonlat([[cx, cy]])[0]
         sheets.append(Sheet(len(sheets) + 1, "detail", sc, orient, (float(lon), float(lat)),
-                            round(max(a - s_dam, 0) / 5280.0, 2), round((rm_to - s_dam) / 5280.0, 2), n, why))
+                            round(max(rm_from - s_dam, 0) / 5280.0, 2), round((rm_to - s_dam) / 5280.0, 2), n, why))
         if len(sheets) > 200:  # a runaway plan is a bug, not a map set
             raise RuntimeError("map sheet planning did not converge")
 
