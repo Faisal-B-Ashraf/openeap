@@ -72,7 +72,8 @@ Results go into the maps (limits, depths), the arrival times and the downstream 
 Manning's n comes from the National Land Cover Database (30 m), with the stream drawn into it: OpenEAP follows the lowest ground in the
 lidar near the mapped river, and makes the channel as wide as its drainage area suggests (the nationwide curve of Bieger and others, 2015).
 Each class starts at the middle of the range in the HEC-RAS 2D manual. The model has it as a normal RAS Mapper land cover layer, so you can
-see it, and edit it, in HEC-RAS. If the land cover service does not answer, the ground beside the stream has one value, and the notes say so.
+see it, and edit it, in HEC-RAS. If the land cover server is down, OpenEAP takes USGS's Annual NLCD of the same year. If that is down too, it
+uses the land cover at the nearest of about 400 points it looked up before, or else one value beside the stream. The notes say which.
 
 The spillway goes where the ground below the dam is low enough to take its flow, clear of the breach where there is room
 (HEC-RAS refuses a dam whose top is lower than the ground it pours onto). If the sunny-day flood has not passed the end of the valley when

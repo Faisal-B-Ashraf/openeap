@@ -791,3 +791,36 @@ def test_side_stream_hydrographs_are_summed_in_time_not_by_peak():
     by = {x["river_mile"]: x["side_cfs"] for x in fl["sections"]}
     assert by[0.2] == 0 and by[0.45] == 10_000 and by[0.7] == pytest.approx(10_000, abs=1)  # not 20,000
     assert "hydrograph_cfs" not in fl["side_flows"][0]
+
+
+def test_land_cover_comes_from_usgs_when_the_mrlc_server_is_down():
+    import numpy as np
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_origin
+
+    from openeap.research import landcover as LC
+
+    class Down:
+        up = True
+
+        def get_text(self, url, params=None):
+            raise OSError("500 Proxy Error")
+
+        def get_bytes(self, url, params=None):
+            assert url == LC.ANNUAL_WCS and dict(params)["time"].startswith("2021")
+            if not self.up:
+                return b"<html>Proxy Error</html>"
+            z = np.full((40, 40), 41, "uint8")
+            z[:, 20:] = 21
+            z[0] = LC.ANNUAL_NONE
+            with MemoryFile() as m:
+                with m.open(driver="GTiff", height=40, width=40, count=1, dtype="uint8", crs="EPSG:4326", transform=from_origin(-77.105, 39.105, 0.00025, 0.00025)) as f:
+                    f.write(z, 1)
+                return m.read()
+
+    http, used = Down(), {}
+    assert LC.nlcd_at(http, [(-77.104, 39.1), (-77.0969, 39.1), (-77.104, 39.10495)], used=used) == [41, 21, None]
+    assert list(used) == ["USGS Annual NLCD 2021 (Collection 1)"]
+    http.up = False
+    with pytest.raises(OSError, match="500"):  # both down: the first server's error is the one that is told
+        LC.class_grid(http, (-77.11, 39.09, -77.10, 39.10))

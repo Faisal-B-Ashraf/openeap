@@ -47,6 +47,7 @@ class Reach:
     side_streams: list[dict] = field(default_factory=list)
     crossings: list[dict] = field(default_factory=list)
     crest_at: Optional[tuple[float, float]] = None  # lon, lat of the crest point lidar found
+    cover_source: str = "NLCD 2021"
 
     @classmethod
     def of(cls, run) -> "Reach":
@@ -164,6 +165,7 @@ class Reach:
         try:
             old = json.loads(store.read_text())
             if old["key"] == key:
+                self.cover_source = old["source"]
                 return old["classes"], ""
         except (OSError, ValueError, KeyError):
             pass
@@ -171,9 +173,11 @@ class Reach:
             return None, " (offline)"
         for wait in (3, 8, None):  # a busy server answers with an error page now and then
             try:
-                classes = landcover.nlcd_at(Http(), self._sample_points())
+                used: dict[str, str] = {}
+                classes = landcover.nlcd_at(Http(), self._sample_points(), used=used)
+                self.cover_source = " and ".join(used)
                 store.parent.mkdir(parents=True, exist_ok=True)
-                store.write_text(json.dumps({"key": key, "source": landcover.NLCD_NAME, "classes": classes}))
+                store.write_text(json.dumps({"key": key, "source": self.cover_source, "classes": classes}))
                 return classes, ""
             except Exception as e:  # noqa: BLE001 (a service that is down must not stop the list)
                 failed = f" ({type(e).__name__})"
@@ -184,7 +188,6 @@ class Reach:
     @cached_property
     def roughness(self) -> tuple[float, str]:
         """(Manning's n, reason), averaged from the land cover over the corridor."""
-        from ..research import landcover
         from .ras_settings import manning, manning_table
 
         classes, failed = self.cover_classes
@@ -194,7 +197,7 @@ class Reach:
             return 0.08, (f"The land cover service did not answer{failed}, so this is a middle value for a brushy or wooded flood plain. OpenEAP "
                           "asks again the next time it opens this list.")
         top = ", ".join(f"{k.lower()} {v:.0f}%" for k, v in list(share.items())[:3])
-        return n, f"Average over the valley from {landcover.NLCD_NAME} land cover ({top}). {manning_table()['source']}."
+        return n, f"Average over the valley from {self.cover_source} land cover ({top}). {manning_table()['source']}."
 
     def _sample_points(self, n: int = 400) -> list[tuple[float, float]]:
         d = self.run.project.dam
@@ -407,6 +410,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
 
 def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int, v: dict, http, say, notes: list[str]) -> Cover:
     """The land cover over the mesh with the stream channel drawn into it."""
+    from ..research import landcover as LC
     from ..research.sources import Http
     from . import ras_cover as RC
     from .ras_settings import manning_table
@@ -429,6 +433,9 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
             if failed is None:
                 store.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(store, codes=codes)
+                other = sorted({g.source[0] for g in got.values()} - {LC.MRLC[0]})
+                if other:
+                    notes.append(f"MRLC's land cover server was down, so Manning's n uses {other[0]} there, a close relative of NLCD 2021.")
                 break
             if wait:
                 say(f"The land cover service did not answer ({_brief(failed)}); asking again in {wait} seconds")

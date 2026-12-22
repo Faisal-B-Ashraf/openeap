@@ -6,6 +6,7 @@
   USGS 3DEP elevation ImageServer        https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer
       Bare-earth lidar samples (meters, NAVD88), batch multipoint.
   MRLC NLCD land cover (WCS)             https://www.mrlc.gov/geoserver/ows
+  USGS Annual NLCD, when MRLC is down    https://dmsdata.cr.usgs.gov/geoserver/mrlc_Land-Cover-Native_conus_year_data/wcs
       30 m National Land Cover Database classes over the basin (research/landcover.py).
   NRCS Soil Data Access                  https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest
       SSURGO map units and hydrologic soil groups at points in the basin.

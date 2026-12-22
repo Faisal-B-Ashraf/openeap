@@ -107,7 +107,7 @@ def classes(http, epsg: int, x0: float, y1: float, nr: int, nc: int, step: float
             box = (max(lon.min() - m, i * T), max(lat.min() - m, j * T), min(lon.max() + m, (i + 1) * T), min(lat.max() + m, (j + 1) * T))
             if box[2] - box[0] > 0.0005 and box[3] - box[1] > 0.0005 and box not in got:
                 try:
-                    got[box] = LC.nlcd_grid(http, box)
+                    got[box] = LC.class_grid(http, box)
                 except AttributeError:  # no web access in this run
                     raise
                 except Exception as e:  # noqa: BLE001 (the other parts may still arrive)

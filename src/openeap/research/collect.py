@@ -251,18 +251,20 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         if not geom:
             raise ValueError("needs the NHDPlus basin")
         pts = S.grid_in_polygon(geom, 150)
-        classes = LC.nlcd_at(http, pts)
+        used: dict[str, str] = {}
+        classes = LC.nlcd_at(http, pts, used=used)
+        cover, address = " and ".join(used), next(iter(used.values()), "")
         groups = LC.soil_groups_at(http, pts)
         c = LC.composite_cn(classes, groups)
-        src = f"MRLC {LC.NLCD_NAME} land cover + NRCS SSURGO soil groups, TR-55 Table 2-2"
-        ev.add(key="hydrology.curve_number", value=c.cn, source=src, url=f"{LC.MRLC_WCS}?coverageId={LC.NLCD_COVERAGE}",
+        src = f"{cover} land cover + NRCS SSURGO soil groups, TR-55 Table 2-2"
+        ev.add(key="hydrology.curve_number", value=c.cn, source=src, url=address,
                origin="derived",
                method=f"area-weighted SCS curve number (ARC II) at {c.points} grid points in the NHDPlus basin: the TR-55 "
                       "Table 2-2 value for the NLCD class and the SSURGO hydrologic soil group at each point (dominant "
                       "soil group of the map unit; dual groups use D, undrained). Table in config/curve_numbers.yaml",
                note=c.summary())
         ev.add(key="watershed.land_cover_pct", value={k: round(v, 1) for k, v in c.land_cover_pct.items()}, units="%",
-               source=f"MRLC {LC.NLCD_NAME}", url=f"{LC.MRLC_WCS}?coverageId={LC.NLCD_COVERAGE}", origin="derived",
+               source=cover, url=address, origin="derived",
                method=f"share of {c.points} grid points in the NHDPlus basin")
         ev.add(key="watershed.soil_group_pct", value={k: round(v, 1) for k, v in c.soil_group_pct.items()}, units="%",
                source="NRCS SSURGO via Soil Data Access", url=LC.SDA, origin="derived",
