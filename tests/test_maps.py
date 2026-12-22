@@ -413,6 +413,76 @@ def test_many_homes_zoom_the_sheets_in():
     assert [s.scale for s in few] == [s.scale for s in far]
 
 
+@pytest.mark.parametrize("seed", [100, 105, 111])
+def test_a_winding_river_with_many_homes_still_gets_sheets_that_barely_overlap(seed):
+    """Tight bends put a zoomed-in page inside its neighbour; the planner pulls the two apart and loses no flood."""
+    import shapely
+    from shapely.geometry import LineString, Polygon, mapping
+
+    from openeap.research.downstream import Frame
+
+    r = np.random.default_rng(seed)
+    head = np.clip(np.cumsum(r.normal(0, 0.2, 400)) + r.uniform(-1, 1), -2.2, 2.2)
+    xy = np.vstack([[0, 0], np.cumsum(np.column_stack([np.sin(head), -np.cos(head)]) * 180, axis=0)])
+    w = np.interp(np.arange(len(xy)), np.linspace(0, len(xy), 9), r.uniform(400, 2200, 9))
+    lump = shapely.union_all([LineString(xy[i:i + 2]).buffer(w[i] / 2 + 100) for i in range(len(xy) - 1)])
+    flood = Polygon(lump.exterior).simplify(20)
+    at = [r.integers(20, len(xy) - 20) for _ in range(9)]
+    homes = np.vstack([xy[i] + r.normal(0, 1, (r.integers(20, 150), 2)) * 600 for i in at])
+    plan = SH.plan([ll(*p) for p in xy], [mapping(shapely.transform(flood, lambda a: np.array([ll(*p) for p in a])))], [],
+                   (LON, LAT), SH.Settings(), [tuple(ll(*p)) for p in homes])
+    fr = Frame(LON, LAT)
+    det = [s for s in plan if s.kind == "detail"]
+    assert [s.number for s in det] == list(range(1, len(det) + 1))
+    river = [s for s in det if not s.access]
+    boxes = [SH._frame_box(s, fr) for s in river]
+    shares = [SH._share(a, b) for i, a in enumerate(boxes) for b in boxes[:i]]
+    assert max(shares) <= SH.MAX_OVERLAP, sorted(shares)[-3:]
+    assert all(SH._share(a, b) > 0 for a, b in zip(boxes, boxes[1:]))  # each still joins the next
+    assert flood.difference(shapely.union_all([shapely.box(*b) for b in boxes])).area < 1e-4 * flood.area
+    assert all(s.rm_from < s.rm_to for s in river)
+
+
+def test_cut_off_homes_outside_the_flood_sheets_get_their_own():
+    line = [ll(0, y) for y in range(0, -25001, -500)]
+    poly = {"type": "Polygon", "coordinates": [[ll(-500, 0), ll(500, 0), ll(500, -25000), ll(-500, -25000), ll(-500, 0)]]}
+    rng = np.random.default_rng(4)
+    street = [tuple(ll(x, y)) for x, y in zip(rng.uniform(9000, 11000, 40), rng.uniform(-13000, -12000, 40))]
+    lone = [tuple(ll(-12000, -5000))]
+    base = SH.plan(line, [poly], [], (LON, LAT), SH.Settings())
+    plan = SH.plan(line, [poly], [], (LON, LAT), SH.Settings(), street + lone)
+    extra = [s for s in plan if s.access]
+    assert len(extra) == 1 and extra[0].number == len(plan) - 1 and "40 properties that lose road access" in extra[0].why
+    assert [(s.scale, s.center) for s in plan[1:-1]] == [(s.scale, s.center) for s in base[1:]]  # the flood's sheets are as they were
+    b = extra[0].bbox()
+    assert all(b[0] < x < b[2] and b[1] < y < b[3] for x, y in street)
+    i = plan[0].bbox()  # the index holds the new frame too
+    assert i[0] < b[0] and i[2] > b[2] and i[1] < b[1] and i[3] > b[3]
+    many = [tuple(ll(x, y)) for x, y in zip(rng.uniform(9000, 21000, 700), rng.uniform(-20000, -8000, 700))]
+    split = [s for s in SH.plan(line, [poly], [], (LON, LAT), SH.Settings(), many) if s.access]
+    bb = [s.bbox() for s in split]
+    off = [p for p in many if not any(c[0] < p[0] < c[2] and c[1] < p[1] < c[3] for c in bb)]
+    assert len(split) > 3 and len(off) <= 5, len(off)
+
+
+def test_a_sheet_of_cut_off_homes_lists_no_limit_it_does_not_show():
+    import matplotlib.pyplot as plt
+
+    line = [ll(0, y) for y in range(0, -25001, -500)]
+    poly = {"type": "Polygon", "coordinates": [[ll(-500, 0), ll(500, 0), ll(500, -25000), ll(-500, -25000), ll(-500, 0)]]}
+    lay = SH.Layers(line=line, floods={"sdf": poly}, flood_labels={"sdf": "SDF BREACH LIMIT"}, locations=[], screening=False,
+                    printed=["sdf"])
+    for x, names in ((9000, set()), (1500, {"SDF BREACH LIMIT", "Flow path (NHDPlus)"})):  # well clear of the flood, beside it
+        sheet = SH.Sheet(4, "detail", 300, "landscape", tuple(ll(x, -5000)), 0.9, 1.0, access=True)
+        fig = plt.figure(figsize=SH.PAGE["landscape"])
+        SH._title_block(fig, sheet, [sheet], lay, "sdf", {"dam": "Test Dam"}, "", [], {"property:access"})
+        leg = fig.axes[0].get_legend()
+        got = {t.get_text() for t in leg.get_texts()} if leg else set()
+        assert got == names, (x, got)
+        assert any("lose road access" in t.get_text() for t in fig.axes[0].texts)
+        plt.close(fig)
+
+
 def test_the_title_block_text_never_overlaps(researched, monkeypatch):
     """Everything on at once: long credits, all symbols, a second dam, numbered places and untagged homes."""
     import matplotlib.pyplot as plt

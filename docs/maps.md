@@ -125,7 +125,8 @@ its own:
 3. **Busy reaches zoom in.** If more than 18 labeled places (`label_limit`: crossings, critical facilities,
    locations from your list) fall on that mile, the sheet zooms in until they fit, holding at least 1,000 ft
    of river. A town gets more, smaller-area sheets; open farmland gets fewer. More than 120 numbered properties
-   (`home_limit`) zoom it in the same way, as far as the width of the flood lets it.
+   (`home_limit`) zoom it in the same way, as far as the width of the flood lets it, and only where the finer
+   page does not end up on top of its neighbour.
 4. If even 1 in = 2,000 ft (`max_detail_scale`) cannot hold a mile of a very wide flood, the sheet takes the
    scale that holds the most river.
 5. **Neighbouring sheets barely overlap.** Each sheet shows only what the sheets before it do not: the
@@ -134,13 +135,21 @@ its own:
    with more labels). When only a sliver of the flood would be left for one more page, the sheet takes it:
    at the same scale if it can, else one scale step out if the flood fills that bigger page at least 60% as
    well; otherwise the last page zooms in on what is left. Overlap is a few percent of a page where the river runs north-south or
-   east-west; where it runs diagonally, north-up pages share a corner triangle (up to about 20%).
+   east-west; where it runs diagonally, north-up pages share a corner triangle (up to about 20%). On tight
+   bends a page can still land on its neighbour, so once the river is covered, each page that shares more than
+   20% with another is moved (or zoomed in) to where it shares least, keeping what only it shows, the strip,
+   and the join to the sheets before and after it.
 6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
    what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH
    LINE: SEE SHEET 3"), with its tag beside the flood (or a short "SEE SHEET 3" where the line is short). The scale bar moves to
    another corner when a match line runs through its usual one. A place in the strip is labeled on the sheet that has
    room. The **index sheet** shows the whole flood and every sheet's frame, whole, at the most zoomed-in scale
    that holds them, each frame numbered; it marks the downstream places and leaves their names to the detail sheets.
+
+7. **Cut-off homes outside the flood get their own sheets.** Three or more homes close together that stay dry
+   but lose their road, and that no sheet of the flood shows, get a sheet after the river sheets ("Homes that
+   lose road access, near river mile 5.4 to 5.7"), at 1 in = 300 to 1,000 ft. It has no match lines; its frame
+   is on the index. One or two such homes on their own are marked on the index and listed in the table.
 
 The sheet table in the EAP lists each sheet's river miles, scale and the reason for it ("most zoomed-in
 scale that holds a mile of river", "zoomed in for 24 labeled places", "scale set in project.yaml"). Labels

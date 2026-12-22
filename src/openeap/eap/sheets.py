@@ -18,6 +18,7 @@ ground, so the printed scale bar and "1 in = X ft" are true on an 11 x 17 print.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -81,6 +82,9 @@ class Sheet:
     rm_to: float = 0.0
     labels: int = 0
     why: str = ""
+    access: bool = False  # homes that lose their road, outside the sheets of the flood
+    moved: bool = False  # pulled away from a neighbour
+    start: float = 0.0  # the station along the river it was started at (ft)
 
     @property
     def ground_ft(self) -> tuple[float, float]:
@@ -140,6 +144,142 @@ def _flood_points(floods: list, fr: Frame, step_ft: float = 100.0) -> np.ndarray
     return np.vstack(pts) if pts else np.zeros((0, 2))
 
 
+MAX_OVERLAP = 0.3  # share of the smaller page two sheets may have in common before the plan is changed
+MIN_CUT_OFF = 3  # this many cut-off homes close together, on no sheet of the flood, get one of their own
+
+
+def _frame_box(o: Sheet, fr: Frame) -> tuple[float, float, float, float]:
+    (x, y), (w, h) = fr.xy([o.center])[0], o.ground_ft
+    return x - w / 2, y - h / 2, x + w / 2, y + h / 2
+
+
+def _share(a: tuple, b: tuple) -> float:
+    """What two frames have in common, as a share of the smaller one."""
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    return w * h / min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+
+
+def _flood_grid(area) -> np.ndarray:
+    """Points spread evenly over the flood (at most a few thousand): with its outline, what the sheets have to show."""
+    import shapely
+
+    if area is None or area.is_empty:
+        return np.zeros((0, 2))
+    step = max(200.0, math.sqrt(area.area / 4000.0))
+    x0, y0, x1, y1 = area.bounds
+    gx, gy = np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step))
+    shapely.prepare(area)
+    k = shapely.contains_xy(area, gx.ravel(), gy.ravel())
+    return np.column_stack([gx.ravel()[k], gy.ravel()[k]])
+
+
+def _spread(sheets: list[Sheet], fr: Frame, pts: np.ndarray, lab: np.ndarray, hom: np.ndarray, st: Settings) -> None:
+    """Move (or zoom in) the sheets that lie largely over another one, so that they share as little as they can. What
+    only this sheet shows stays on it, with the strip for the match line; nothing falls off the set."""
+
+    def within(f, q=pts):
+        return (q[:, 0] >= f[0]) & (q[:, 0] <= f[2]) & (q[:, 1] >= f[1]) & (q[:, 1] <= f[3])
+
+    for _ in range(3):
+        changed = False
+        for o in sorted(sheets, key=lambda q: -q.scale):  # the coarsest first: it has the most room to give
+            f = _frame_box(o, fr)
+            rest = [_frame_box(x, fr) for x in sheets if x is not o]
+            now = max((_share(f, r) for r in rest), default=0.0)
+            if now <= 0.2:
+                continue
+            next_to = [r for x, r in zip([x for x in sheets if x is not o], rest)
+                       if abs(x.number - o.number) == 1 and _share(f, r) > 0]  # it stays joined to these
+            others = np.zeros(len(pts), bool)
+            for r in rest:
+                others |= within(r)
+            need = pts[within(f) & ~others]
+            if not len(need):  # the others show all of it
+                sheets.remove(o)
+                changed = True
+                break
+            lo, hi = need.min(axis=0), need.max(axis=0)
+            n0, m0 = int(within(f, lab).sum()) if len(lab) else 0, int(within(f, hom).sum()) if len(hom) else 0
+            best = (now - 0.05, None)
+            fixed = "project.yaml" in o.why
+            for sc in [x for x in SCALES if x == o.scale or (200 <= x < o.scale and not fixed)][::-1]:
+                for orient in ("portrait", "landscape"):
+                    _, _, wi, hi_ = frame_in(orient)
+                    hw, hh, pad = wi * sc / 2, hi_ * sc / 2, st.overlap_in * sc
+                    ax_, bx_, ay_, by_ = hi[0] + pad - hw, lo[0] - pad + hw, hi[1] + pad - hh, lo[1] - pad + hh
+                    if ax_ > bx_ or ay_ > by_:
+                        continue
+                    for x in np.linspace(ax_, bx_, 7):
+                        for y in np.linspace(ay_, by_, 7):
+                            g = (x - hw, y - hh, x + hw, y + hh)
+                            v = max(_share(g, r) for r in rest) + (0.03 if sc != o.scale else 0.0)
+                            if v >= best[0] or not all(_share(g, r) > 0 for r in next_to):
+                                continue
+                            if len(lab) and within(g, lab).sum() > max(n0, st.label_limit):
+                                continue
+                            if len(hom) and within(g, hom).sum() > max(m0, st.home_limit):
+                                continue
+                            best = (v, (sc, orient, float(x), float(y)))
+            if best[1]:
+                o.scale, o.orient, x, y = best[1]
+                lon, lat = fr.lonlat([[x, y]])[0]
+                o.center, o.moved, changed = (float(lon), float(lat)), True, True
+        if not changed:
+            break
+    for k, o in enumerate(sheets, 1):
+        o.number = k
+
+
+def _access_sheets(hom: np.ndarray, rm: np.ndarray, sheets: list[Sheet], fr: Frame, st: Settings) -> list[Sheet]:
+    """Sheets for the homes that lose their road but stand outside every sheet of the flood, neighbourhood by
+    neighbourhood. A home or two on their own stay on the index and in the table."""
+    import shapely
+
+    seen = np.zeros(len(hom), bool)
+    for o in sheets:
+        x0, y0, x1, y1 = _frame_box(o, fr)
+        seen |= (hom[:, 0] > x0) & (hom[:, 0] < x1) & (hom[:, 1] > y0) & (hom[:, 1] < y1)
+    left = np.nonzero(~seen)[0]
+    if len(left) < MIN_CUT_OFF:
+        return []
+    lump = shapely.get_parts(shapely.union_all(shapely.buffer(shapely.points(hom[left]), 750.0)))
+    groups = [left[shapely.intersects(g, shapely.points(hom[left]))] for g in lump]
+
+    def page(ks: np.ndarray):
+        span = np.ptp(hom[ks], axis=0) + 600.0  # with the ground around them
+        for sc in [x for x in SCALES if 300 <= x <= min(1000, st.max_detail_scale)]:
+            for orient in ("landscape", "portrait"):
+                _, _, wi, hi = frame_in(orient)
+                if span[0] <= wi * sc and span[1] <= hi * sc and (len(ks) <= st.home_limit or sc == 300):
+                    return sc, orient
+        return None
+
+    out: list[Sheet] = []
+    todo = [g for g in groups if len(g) >= MIN_CUT_OFF]
+    while todo:
+        ks = todo.pop(0)
+        at = page(ks)
+        if at is None:  # too wide for one page, or too many homes: split it across its longer side
+            ax = int(np.argmax(np.ptp(hom[ks], axis=0)))
+            ks = ks[np.argsort(hom[ks, ax])]
+            gap = np.diff(hom[ks, ax])
+            a, b = len(ks) // 4, max(len(ks) - len(ks) // 4 - 1, len(ks) // 4 + 1)
+            cut = a + int(np.argmax(gap[a:b])) + 1
+            todo = [g for g in (ks[:cut], ks[cut:]) if len(g) >= MIN_CUT_OFF] + todo
+            continue
+        c = (hom[ks].min(axis=0) + hom[ks].max(axis=0)) / 2
+        lon, lat = fr.lonlat([c])[0]
+        out.append(Sheet(0, "detail", at[0], at[1], (float(lon), float(lat)), round(max(float(rm[ks].min()), 0.0), 2),
+                         round(float(rm[ks].max()), 2), 0, f"{len(ks)} properties that lose road access, outside the flood",
+                         access=True))
+    out.sort(key=lambda o: (o.rm_from, o.rm_to))
+    for k, o in enumerate(out, len(sheets) + 1):
+        o.number = k
+    return out
+
+
 def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple[float, float],
          settings: Optional[Settings] = None, homes: Optional[list[tuple[float, float]]] = None) -> list[Sheet]:
     """Index sheet plus detail sheets down the river. line: the flow path (lon, lat) from the dam down;
@@ -150,7 +290,8 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
     lxy = fr.xy(line)
     sta = _stations(lxy)
     s_dam = float(project_to_line(fr.xy([dam]), lxy, sta)[0][0])
-    fp = _flood_points(floods, fr)
+    flood_area = _flood_union(floods, fr)
+    fp = np.vstack([_flood_points(floods, fr), _flood_grid(flood_area)])  # its outline and, where it is wide, its middle
     if len(fp):
         fs, _ = project_to_line(fp, lxy, sta)
     else:
@@ -224,8 +365,6 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                 return int(o["scale"])
         return None
 
-    flood_area = _flood_union(floods, fr)
-
     def fill(cx: float, cy: float, hw: float, hh: float) -> float:
         """Share of a page that is flood (1 when there is no flood polygon to measure)."""
         from shapely.geometry import box as _box
@@ -266,101 +405,131 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         return cx, cy, hw, hh
 
     sheets: list[Sheet] = []
-    while (~shown).any() and pending.any():
-        a = float(S[pending].min())
-        best = None
-        forced = override(max(a, s_dam))
-        for orient in ("landscape", "portrait"):
-            opts = []
-            for sc in SCALES:
-                if forced and sc != forced:
-                    continue
-                if not forced and sc > st.max_detail_scale:
-                    break
-                b = reach(a, sc, orient)
-                opts.append((sc, b, nlab(a, b), nhom(a, b)))
-            if not opts:
-                continue
-            need = min(st.min_cover_ft, s_end - a - 1.0)
-            pick, why = None, ""
-            for sc, b, n, m in opts:
-                if b - a >= need:
-                    if not busy(n, m):
-                        pick, why = (sc, b, n, m), ("most zoomed-in scale that holds a mile of river"
-                                                 if need >= st.min_cover_ft - 1.0 else
-                                                 "most zoomed-in scale that holds the rest of the flood")
-                    else:  # busy: zoom in until the labels fit, holding at least 1,000 ft of river; a finer
-                        # sheet may end before the label that would crowd it, and the next sheet takes the rest
-                        def cut(o):
-                            if o[2] <= st.label_limit:
-                                return o
-                            lsa = np.sort(ls[ls >= a])
-                            b2 = min(o[1], float(lsa[st.label_limit]) - 50.0)
-                            return (o[0], b2, nlab(a, b2), nhom(a, b2))
 
-                        dense = [c for c in map(cut, opts)
-                                 if c[0] < sc and c[1] - a >= min(1000.0, need) and not busy(*c[2:])]
-                        what = f"{n} labeled places" if n > st.label_limit else f"{m} numbered properties"
-                        if n <= st.label_limit:  # only homes crowd it: zoom in no further than the flood's width allows
-                            dense = [c for c in dense if whole(a, c[1], c[0], orient)]
-                        near = [c for c in opts if c[0] < sc and c[1] - a >= min(2000.0, need) and whole(a, c[1], c[0], orient)]
-                        if dense:
-                            pick, why = max(dense, key=lambda o: o[0]), f"zoomed in for {what}"
-                        elif n <= st.label_limit and near:  # homes too close together for the limit: the closest look
-                            pick, why = near[0], f"zoomed in for {what} (crowded)"
-                        else:
-                            pick, why = (sc, b, n, m), f"{what} (crowded)"
-                    break
-            if pick is None:  # even the largest scale cannot hold a mile: use the one that holds the most
-                pick = max(opts, key=lambda o: (o[1], -o[0]))
-                why = "widest flood: the most river the largest detail scale holds"
-            if forced:
-                why = "scale set in project.yaml"
-            # a sheet whose labels fit beats a crowded one; then the finer scale; then the longer reach
-            cand = (busy(*pick[2:]) and not forced, pick[0], -(pick[1] - a), orient, pick, why)
-            if best is None or cand[:3] < best[:3]:
-                best = cand
-        _, sc, _, orient, (sc, b, n, m), why = best
-        b = max(b, a + 500.0)
-        cx, cy, hw, hh = place(a, b, band(a, b), sc, orient)
-        # everything on this page is done; the next page starts just past its edge and, sliding back by
-        # overlap_in, repeats only that thin strip, for the match line
-        inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
-        done = pending & (S <= b)  # this sheet's own stretch
-        left = pending & ~(inside | done)
-        lspan = (P[left].max(axis=0) - P[left].min(axis=0)) if left.any() else np.zeros(2)
-        small = (float(S[left].max() - S[left].min()) < 0.4 * st.min_cover_ft
-                 or lspan[0] * lspan[1] < 0.3 * (2 * hw) * (2 * hh)) if left.any() else False
-        if left.any() and not forced and small:
-            # only a sliver of the flood would be left for one more page: this page takes it, at the same
-            # scale if it can, else one scale step out if the flood fills that bigger page at least 60% as well
-            # as this one; otherwise the last page zooms in on what is left
-            rest = P[pending]
-            here = fill(cx, cy, hw, hh)
-            for sc2, o2 in sorted(((x, o) for x in (sc, _step_out(sc)) for o in ("portrait", "landscape")
-                                   if x <= max(st.max_detail_scale, sc)), key=lambda t: (t[0], t[1] != orient)):
-                _, _, w2, h2 = frame_in(o2)
-                if not (fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit)
-                        and nhom(a, s_end) <= max(m, st.home_limit)):
+    def lay_out(banned: list[float]) -> None:
+        """Fill `sheets` down the river. banned: the stations of sheets that are not to zoom in for homes."""
+        nonlocal pending, shown
+        pending, shown = np.ones(len(P), bool), np.zeros(len(P), bool)
+        sheets.clear()
+        while (~shown).any() and pending.any():
+            a = float(S[pending].min())
+            calm = any(abs(a - q) < 300.0 for q in banned)
+            best = None
+            forced = override(max(a, s_dam))
+            for orient in ("landscape", "portrait"):
+                opts = []
+                for sc in SCALES:
+                    if forced and sc != forced:
+                        continue
+                    if not forced and sc > st.max_detail_scale:
+                        break
+                    b = reach(a, sc, orient)
+                    opts.append((sc, b, nlab(a, b), 0 if calm else nhom(a, b)))
+                if not opts:
                     continue
-                c2 = place(a, s_end, rest, sc2, o2)
-                if sc2 == sc or fill(*c2) >= 0.6 * here:
-                    sc, orient, b = sc2, o2, s_end
-                    cx, cy, hw, hh = c2
-                    why = "holds the rest of the flood rather than leave a sliver"
-                    inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
-                    done = pending & (S <= b)
-                    break
-        shown |= inside | done
-        pending &= ~(inside | done)
-        on = inside[: len(rs)]  # the river on this sheet, for its river-mile range
-        rm_to = min(max(b, float(rs[on].max()) if on.any() else b), s_end)
-        rm_from = min(a, float(rs[on].min()) if on.any() else a)
-        lon, lat = fr.lonlat([[cx, cy]])[0]
-        sheets.append(Sheet(len(sheets) + 1, "detail", sc, orient, (float(lon), float(lat)),
-                            round(max(rm_from - s_dam, 0) / 5280.0, 2), round((rm_to - s_dam) / 5280.0, 2), n, why))
-        if len(sheets) > 200:  # a runaway plan is a bug, not a map set
-            raise RuntimeError("map sheet planning did not converge")
+                need = min(st.min_cover_ft, s_end - a - 1.0)
+                pick, why = None, ""
+                for sc, b, n, m in opts:
+                    if b - a >= need:
+                        if not busy(n, m):
+                            pick, why = (sc, b, n, m), ("most zoomed-in scale that holds a mile of river"
+                                                     if need >= st.min_cover_ft - 1.0 else
+                                                     "most zoomed-in scale that holds the rest of the flood")
+                        else:  # busy: zoom in until the labels fit, holding at least 1,000 ft of river; a finer
+                            # sheet may end before the label that would crowd it, and the next sheet takes the rest
+                            def cut(o):
+                                if o[2] <= st.label_limit:
+                                    return o
+                                lsa = np.sort(ls[ls >= a])
+                                b2 = min(o[1], float(lsa[st.label_limit]) - 50.0)
+                                return (o[0], b2, nlab(a, b2), nhom(a, b2))
+
+                            dense = [c for c in map(cut, opts)
+                                     if c[0] < sc and c[1] - a >= min(1000.0, need) and not busy(*c[2:])]
+                            what = f"{n} labeled places" if n > st.label_limit else f"{m} numbered properties"
+                            if n <= st.label_limit:  # only homes crowd it: zoom in no further than the flood's width allows
+                                dense = [c for c in dense if whole(a, c[1], c[0], orient)]
+                            near = [c for c in opts if c[0] < sc and c[1] - a >= min(2000.0, need) and whole(a, c[1], c[0], orient)]
+                            if dense:
+                                pick, why = max(dense, key=lambda o: o[0]), f"zoomed in for {what}"
+                            elif n <= st.label_limit and near:  # homes too close together for the limit: the closest look
+                                pick, why = near[0], f"zoomed in for {what} (crowded)"
+                            else:
+                                pick, why = (sc, b, n, m), f"{what} (crowded)"
+                        break
+                if pick is None:  # even the largest scale cannot hold a mile: use the one that holds the most
+                    pick = max(opts, key=lambda o: (o[1], -o[0]))
+                    why = "widest flood: the most river the largest detail scale holds"
+                if forced:
+                    why = "scale set in project.yaml"
+                # a sheet whose labels fit beats a crowded one; then the finer scale; then the longer reach
+                cand = (busy(*pick[2:]) and not forced, pick[0], -(pick[1] - a), orient, pick, why)
+                if best is None or cand[:3] < best[:3]:
+                    best = cand
+            _, sc, _, orient, (sc, b, n, m), why = best
+            b = max(b, a + 500.0)
+            cx, cy, hw, hh = place(a, b, band(a, b), sc, orient)
+            # everything on this page is done; the next page starts just past its edge and, sliding back by
+            # overlap_in, repeats only that thin strip, for the match line
+            inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
+            done = pending & (S <= b)  # this sheet's own stretch
+            left = pending & ~(inside | done)
+            lspan = (P[left].max(axis=0) - P[left].min(axis=0)) if left.any() else np.zeros(2)
+            small = (float(S[left].max() - S[left].min()) < 0.4 * st.min_cover_ft
+                     or lspan[0] * lspan[1] < 0.3 * (2 * hw) * (2 * hh)) if left.any() else False
+            if left.any() and not forced and small:
+                # only a sliver of the flood would be left for one more page: this page takes it, at the same
+                # scale if it can, else one scale step out if the flood fills that bigger page at least 60% as well
+                # as this one; otherwise the last page zooms in on what is left
+                rest = P[pending]
+                here = fill(cx, cy, hw, hh)
+                for sc2, o2 in sorted(((x, o) for x in (sc, _step_out(sc)) for o in ("portrait", "landscape")
+                                       if x <= max(st.max_detail_scale, sc)), key=lambda t: (t[0], t[1] != orient)):
+                    _, _, w2, h2 = frame_in(o2)
+                    if not (fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit)
+                            and (calm or nhom(a, s_end) <= max(m, st.home_limit))):
+                        continue
+                    c2 = place(a, s_end, rest, sc2, o2)
+                    if sc2 == sc or fill(*c2) >= 0.6 * here:
+                        sc, orient, b = sc2, o2, s_end
+                        cx, cy, hw, hh = c2
+                        why = "holds the rest of the flood rather than leave a sliver"
+                        inside = (np.abs(P[:, 0] - cx) <= hw) & (np.abs(P[:, 1] - cy) <= hh)
+                        done = pending & (S <= b)
+                        break
+            shown |= inside | done
+            pending &= ~(inside | done)
+            on = inside[: len(rs)]  # the river on this sheet, for its river-mile range
+            rm_to = min(max(b, float(rs[on].max()) if on.any() else b), s_end)
+            rm_from = min(a, float(rs[on].min()) if on.any() else a)
+            lon, lat = fr.lonlat([[cx, cy]])[0]
+            sheets.append(Sheet(len(sheets) + 1, "detail", sc, orient, (float(lon), float(lat)),
+                                round(max(rm_from - s_dam, 0) / 5280.0, 2), round((rm_to - s_dam) / 5280.0, 2), n, why))
+            sheets[-1].start = a
+            if len(sheets) > 200:  # a runaway plan is a bug, not a map set
+                raise RuntimeError("map sheet planning did not converge")
+
+    # A finer page beside a river that bends back can end up inside its neighbour. Pull such pages apart; where that
+    # does not help, leave out the zoom that caused it.
+    banned: list[float] = []
+    for _ in range(12):
+        lay_out(banned)
+        _spread(sheets, fr, P, lab, hom, st)
+        f = [_frame_box(o, fr) for o in sheets]
+        bad = [o.start for i, o in enumerate(sheets) if "numbered properties" in o.why
+               and max((_share(f[i], f[j]) for j in range(len(f)) if j != i), default=0.0) > MAX_OVERLAP]
+        if not bad:
+            break
+        banned += bad
+    for o in sheets:  # the river miles of a page that moved
+        x0, y0, x1, y1 = _frame_box(o, fr)
+        r = P[: len(rs)]
+        on = np.nonzero((r[:, 0] >= x0) & (r[:, 0] <= x1) & (r[:, 1] >= y0) & (r[:, 1] <= y1))[0]
+        if o.moved and len(on):
+            run = max(np.split(on, np.nonzero(np.diff(on) > 1)[0] + 1), key=len)  # not the far side of a bend
+            o.rm_from, o.rm_to = (round(max(float(rs[k]) - s_dam, 0) / 5280.0, 2) for k in (run[0], run[-1]))
+    if len(hom):
+        sheets += _access_sheets(hom, (hs - s_dam) / 5280.0, sheets, fr, st)
 
     # index sheet: the whole reach at the most zoomed-in scale that holds it
     corners = [fr.xy(np.asarray(o.corners())) for o in sheets]
@@ -565,7 +734,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     matches = []
     if sheet.kind == "detail":
         for o in sheets:
-            if o.kind == "detail" and abs(o.number - sheet.number) == 1:
+            if o.kind == "detail" and abs(o.number - sheet.number) == 1 and not (o.access or sheet.access):
                 g = _match_geom(sheet, o, fr, lxy, sta, s0)
                 if g is not None:
                     matches.append((o, *g))
@@ -574,7 +743,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     bar_at = next((c for c in corners if not any(box(c[0], c[1], c[0] + bw, c[1] + bh).intersects(m[1])
                                                  for m in matches)), corners[0])
     keep_out = [(bar_at[0], bar_at[1], bar_at[0] + bw, bar_at[1] + bh),  # scale bar
-                (gw / 2 - 0.75 * u, gh / 2 - 1.1 * u, gw / 2, gh / 2)]  # north arrow
+                (gw / 2 - max(0.75 * u, 0.065 * gw), gh / 2 - max(1.1 * u, 0.125 * gh), gw / 2, gh / 2)]  # north arrow
     placed: list[tuple] = list(keep_out)
     match_lines: list = []  # labels keep off the match lines too, not only their tags
     # the index shows every detail sheet's frame and number; a detail sheet shows the match lines to its neighbours
@@ -643,7 +812,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             if spot:
                 break
         if spot is None and any(_shows(o, fr, x, y) for o in sheets
-                                if o.kind == "detail" and abs(o.number - sheet.number) == 1):
+                                if o.kind == "detail" and abs(o.number - sheet.number) == 1 and not o.access):
             continue  # on the edge strip and labeled on the neighbouring sheet: the marker is enough here
         if spot is None:  # no room: number it and list it in the title block
             listed.append(txt.replace("\n", ", "))
@@ -902,6 +1071,8 @@ def _wrap(text: str, width_in: float, fontsize: float, bold: bool = False) -> li
 
 def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict, credit: str,
                  listed: list[str], shown: Optional[set] = None, untagged: int = 0) -> None:
+    from shapely.geometry import LineString, box
+
     pw, ph = PAGE[sheet.orient]
     tb = fig.add_axes([MARGIN / pw, MARGIN / ph, (pw - 2 * MARGIN) / pw, (TITLE_H - 0.15) / ph])
     tb.set_xlim(0, pw - 2 * MARGIN)
@@ -933,18 +1104,25 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
         y -= 0.025 if layers.cascade_line else 0.06
     tb.text(0.12, 0.12, f"DRAFT for PE review. Prepared {meta.get('prepared', date.today().isoformat())} with OpenEAP.",
             fontsize=7, color="#444")
-    # legend
+    # legend. A sheet of cut-off homes may lie clear of the flood: it lists only the limits that cross it.
+    page = box(*sheet.bbox())
+
+    def here(geoms) -> bool:
+        return not sheet.access or any(g.intersects(page) for g in geoms)
+
     if layers.screening or not layers.printed:
-        handles = [Patch(**({k: v for k, v in (STYLE["flood_screening"] if layers.screening else STYLE["flood"]).items()
+        handles = [] if not here(_geoms(layers.floods.get(scenario))) else [Patch(**({k: v for k, v in (STYLE["flood_screening"] if layers.screening else STYLE["flood"]).items()
                              if k in ("fc", "ec", "alpha", "lw", "ls")}),
                          label="Screening corridor" if layers.screening else "Inundated area")]
     else:
         handles = [Line2D([], [], color=layers.limit_style.get(sid, {}).get("color", "#e53935"), lw=2.0,
                           ls=LINESTYLE.get(layers.limit_style.get(sid, {}).get("style", "solid"), "-"),
-                          label=layers.flood_labels.get(sid, sid)) for sid in layers.printed]
+                          label=layers.flood_labels.get(sid, sid)) for sid in layers.printed
+                   if here(_geoms(layers.floods.get(sid)))]
     # point symbols: only those on this sheet (all of them when the caller does not say)
     on = (lambda key: True) if shown is None else (lambda key: key in shown)
-    handles.append(Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"))
+    if len(layers.line) < 2 or here([LineString(layers.line)]):
+        handles.append(Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"))
     for key, h in (("dam", Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam")),
                    ("dam:fails", Line2D([], [], marker="^", color=DAM_COLOR[True], mec="black", ls="none", ms=8,
                                         label="Dam that fails too")),
@@ -1010,7 +1188,9 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     tb.text(rx, TITLE_H - 0.38, (f"INDEX SHEET (sheets 1 to {n_det})" if sheet.kind == "index"
                                  else f"SHEET {sheet.number} OF {n_det}"), fontsize=11, weight="bold")
     tb.text(rx, TITLE_H - 0.62, f"Scale 1 in = {sheet.scale:,} ft (11 x 17 print)", fontsize=8.5)
-    tb.text(rx, TITLE_H - 0.80, f"River miles {sheet.rm_from:.1f} to {sheet.rm_to:.1f} below the dam", fontsize=8.5)
+    where = f"{sheet.rm_from:.1f} to {sheet.rm_to:.1f}" if f"{sheet.rm_from:.1f}" != f"{sheet.rm_to:.1f}" else f"{sheet.rm_to:.1f}"
+    tb.text(rx, TITLE_H - 0.80, f"Homes that lose road access, near river mile {where}" if sheet.access else
+            f"River miles {where} below the dam", fontsize=8.5 if not sheet.access or W > 12 else 7.5)
     srcs = [credit or "Imagery: none available", "Flow path: USGS NHDPlus (NLDI)", "Roads: Census TIGER/Line",
             "Bridges: FHWA NBI", "Buildings: FEMA USA Structures", "Facilities: USGS National Structures Dataset"]
     if layers.parcels:
