@@ -30,6 +30,7 @@ class Inflow:
     name: str
     line: np.ndarray
     slope: float = 0.01  # energy slope HEC-RAS uses to spread the flow along the line
+    streams: list[dict] = field(default_factory=list)  # the side streams that enter here
 
 
 @dataclass
@@ -231,7 +232,7 @@ def plan(pl: Plan, number: int, version: str) -> str:
             "DSS File=dss", "Write IC File= 0 ", "Write IC File at Fixed DateTime=0", "IC Time=,,", "Write IC File Reoccurance=",
             "Write IC File at Sim End=0", "Echo Input=False", "Echo Parameters=False", "Echo Output=False", "Write Detailed= 0 ",
             "HDF Write Warmup=0", "HDF Write Time Slices=0", "HDF Flush=0", "HDF Face Node Velocities=0", "HDF Compression= 1 ",
-            "HDF Chunk Size= 1 ", "HDF Spatial Parts= 1 ", "HDF Use Max Rows=0", "HDF Fixed Rows= 1 "]
+            "HDF Chunk Size= 1 ", "HDF Spatial Parts= 1 ", "HDF Use Max Rows=0", "HDF Fixed Rows= 1 ", "HDF Additional Output Variable=Face Flow"]
     if pl.breach:
         b = pl.breach
         steps = [(0, 0), (1, 1)] if b.progression == "linear" else [(x, 0.5 * (1 - np.cos(np.pi * x))) for x in np.linspace(0, 1, 21)]

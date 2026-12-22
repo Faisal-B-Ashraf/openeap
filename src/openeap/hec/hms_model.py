@@ -126,7 +126,7 @@ def plan(run, sheet: Optional[ST.Sheet] = None) -> dict:
                      "rain": [round(float(x) * f, 6) for x in storm.incr_in]})
     res = run.reservoir()
     start_pool = d.normal_pool_elev_ft if h.starting_pool == "normal" else min(o.crest_elev_ft for o in d.outlets)
-    elev, stor, out = _curves(res, d, float(v["table_step_ft"]), float(start_pool), run.record.get("sdf.peak_pool_elev_ft"))
+    elev, stor, out = _curves(res, d, float(v["table_step_ft"]), float(start_pool), (run.record.get("sdf.screening") or {}).get("peak_pool_elev_ft"))
     t0 = _start(s)
     return {"dam": d.name, "storm": storm.label, "dt_min": dt, "start": t0.strftime("%Y-%m-%d"), "duration_hr": float(v["duration_hr"]),
             "subbasins": subs, "reservoir": {"name": res_name, "start_elev": round(float(start_pool), 3), "elev": elev, "storage": stor,
@@ -248,7 +248,6 @@ def write_project(plan_: dict, out: Path, version: str = "4.13") -> Path:
                         "names": ["STORAGE", "FLOW"]}],
             "runs": [{"name": RUN, "dss": "Design_flood.dss", "out": "results.json", "columns": cols}]}
     (out / "openeap_spec.json").write_text(json.dumps(spec))
-    (out / "openeap_inputs.json").write_text(json.dumps({"fingerprint": fingerprint(plan_), "plan": plan_}, indent=1))
     body = (Path(__file__).with_name("hms_script.py")).read_text()
     # the path as an escaped literal, so any folder name works in Jython
     (out / "openeap_script.py").write_text(f"SPEC_FILE = u{json.dumps(str((out / 'openeap_spec.json').resolve()))}\n{body}")
@@ -333,6 +332,7 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
         raise HecError(f"HEC-HMS could not start: {e}") from None
     (out / "hec_hms_console.txt").write_text((r.stdout or "") + "\n" + (r.stderr or ""), encoding="utf-8")
     rep = _json(out / "script_report.json") or {}
+    (out / "openeap_inputs.json").write_text(json.dumps({"fingerprint": fingerprint(pl), "version": prog.version, "plan": pl}, indent=1))
     if rep.get("runs", {}).get(RUN) != "ok" or not (out / "results.json").exists():
         raise HecError("HEC-HMS did not compute the model. " + _why(out, rep, r.stdout or ""))
     res = load(out)

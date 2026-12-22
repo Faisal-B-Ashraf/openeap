@@ -61,6 +61,8 @@ def coincident_inflows(streams: list[dict], dam, storm_incr_in, storm_label: str
         if t["comid"] in want and L and cn and slope:
             storm, depth, area, how = storm_for(t)
             lag = float(t["lag_hr"]) if t.get("lag_hr") else scs_lag_hr(float(L), float(cn), float(slope))
+            row["suggested_lag_hr"] = round(scs_lag_hr(float(L), float(cn), float(slope)), 2)
+            row["suggested_cn"] = t.get("suggested_cn", cn)
             uh = scs_unit_hydrograph(float(t["drainage_area_sqmi"]), lag, dt)
             q = runoff_hydrograph(scs_excess(storm, float(cn)), uh) * ratio
             a = float(t["drainage_area_sqmi"])

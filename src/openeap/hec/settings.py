@@ -352,10 +352,9 @@ def hms(run) -> Sheet:
         s.group = "Side streams below the dam"
         for r in rows:
             nm, k = f"{r['name']} (river mile {r['river_mile']:g})", f"side_{r['comid']}"
-            own = p.models.hms
-            s.add(f"{k}_cn", f"{nm}: curve number", r["curve_number"] if f"{k}_cn" not in own else r.get("suggested_cn", r["curve_number"]),
+            s.add(f"{k}_cn", f"{nm}: curve number", r.get("suggested_cn") or r["curve_number"],
                   "Land cover and soils over its basin.", low=30, high=100)
-            s.add(f"{k}_lag_hr", f"{nm}: lag time", r["lag_hr"] if f"{k}_lag_hr" not in own else r.get("suggested_lag_hr", r["lag_hr"]),
+            s.add(f"{k}_lag_hr", f"{nm}: lag time", r.get("suggested_lag_hr") or r["lag_hr"],
                   f"NRCS lag equation. Its basin is {r['drainage_area_sqmi']:g} sq mi.", units="hr", low=0.05, high=200)
 
     s.group = "Run"

@@ -1,0 +1,352 @@
+"""Read a finished HEC-RAS plan (.p##.hdf) and turn it into what the EAP needs: limits, depths, arrival times, flows.
+
+Depth is the water surface less the lidar ground, so a cell that is partly dry shows its dry part as dry. Between cells
+the water surface is sloped, as RAS Mapper draws it.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+import shapely
+import yaml
+from shapely.geometry import LineString, MultiPolygon, Polygon, mapping, shape
+
+from ..research import downstream as DS
+from .hms_model import HecError
+from .ras_files import AREA, DAM, OUTLET, POOL
+
+GEO = f"Geometry/2D Flow Areas/{AREA}"
+BASE = "Results/Unsteady/Output/Output Blocks/Base Output"
+SERIES = f"{BASE}/Unsteady Time Series"
+WET_FT = 0.1  # the limit on the maps: ground under more water than this
+ARRIVAL_FT = 1.0  # FEMA P-946 Section 11.3.2.5: water 1 ft above the run with the dam intact
+MAX_PIXELS = 25e6
+
+
+@dataclass
+class Mesh:
+    centers: np.ndarray
+    low: np.ndarray  # lowest ground in each cell
+    face_cells: np.ndarray
+    toward: np.ndarray  # +1 where flow on a face is positive from its first cell to its second
+    real: np.ndarray  # False for the ghost cells HEC-RAS adds outside the edge
+
+    @property
+    def edge(self) -> np.ndarray:
+        """Real cells on the edge of the mesh."""
+        a, b = self.face_cells.T
+        out = np.zeros(len(self.centers), bool)
+        out[a[~self.real[b]]] = True
+        out[b[~self.real[a]]] = True
+        return out & self.real
+
+
+@dataclass
+class Plan:
+    """One finished plan. Times are hours from the start of the run."""
+    sid: str
+    mesh: Mesh
+    t_hr: np.ndarray
+    wse: np.ndarray  # time by cell, dry cells at their lowest ground
+    top: np.ndarray  # highest water surface in each cell
+    top_hr: np.ndarray
+    face_flow: Optional[np.ndarray]
+    dam_flow: np.ndarray
+    pool: np.ndarray
+    breach_hr: Optional[float]
+    breach_width: Optional[np.ndarray]
+    outlet_flow: np.ndarray
+    volume_error_pct: float
+    ws_error_ft: float
+    seconds: str = ""
+    side: dict[str, np.ndarray] = field(default_factory=dict)
+
+
+def _attr(x, name, default=None):
+    v = x.attrs.get(name, default)
+    v = v[0] if isinstance(v, np.ndarray) and v.shape == (1,) else v
+    return v.decode(errors="replace") if isinstance(v, bytes) else v
+
+
+def _num(v, default: float = float("nan")) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def read(hdf: Path, sid: str) -> Plan:
+    import h5py
+
+    try:
+        with h5py.File(hdf, "r") as f:
+            c = f[f"{GEO}/Cells Center Coordinate"][()]
+            low = f[f"{GEO}/Cells Minimum Elevation"][()].astype(float)
+            fc = f[f"{GEO}/Faces Cell Indexes"][()].astype(int)
+            nv = f[f"{GEO}/Faces NormalUnitVector and Length"][()]
+            real = np.isfinite(low)
+            fp = f.get(f"{GEO}/Cells FacePoint Indexes")
+            if fp is not None:  # a ghost cell has only the two ends of its face
+                real &= (fp[()] >= 0).sum(axis=1) > 2
+            toward = np.where(((c[fc[:, 1]] - c[fc[:, 0]]) * nv[:, :2]).sum(axis=1) >= 0, 1.0, -1.0)
+            mesh = Mesh(c, low, fc, toward, real)
+            t = f[f"{SERIES}/Time"][()].astype(float) * 24.0
+            a = f[f"{SERIES}/2D Flow Areas/{AREA}"]
+            wse = a["Water Surface"][()].astype("float32")
+            top = f[f"{BASE}/Summary Output/2D Flow Areas/{AREA}/Maximum Water Surface"][()]
+            q = a["Face Flow"][()].astype("float32") if "Face Flow" in a else None
+            dam = f[f"{SERIES}/SA 2D Area Conn/{DAM}"]
+            total = dam["Structure Variables"][()][:, 0].astype(float)
+            br, width = None, None
+            if "Breaching Variables" in dam:
+                b = dam["Breaching Variables"]
+                width = np.nan_to_num(b[()][:, 2].astype(float))
+                br = _num(_attr(b, "Breach at Time (Days)")) * 24.0
+                if not np.isfinite(br):
+                    open_ = np.flatnonzero(np.nan_to_num(b[()][:, 6].astype(float)) > 0)
+                    br = float(t[max(open_[0] - 1, 0)]) if len(open_) else None
+            pool = f[f"{SERIES}/Storage Areas/Water Surface"][()][:, 0].astype(float)
+            bcs = a.get("Boundary Conditions") or f.get(f"{SERIES}/Boundary Conditions")
+            flows = {k: bcs[k][()][:, 1].astype(float) for k in (bcs or {}) if " - " not in k}
+            s = f["Results/Unsteady/Summary"]
+            vol = s.get("Volume Accounting")
+            err = _num(_attr(vol, "Error Percent")) if vol is not None else float("nan")
+            took = _attr(s, "Computation Time Total", "")
+            ws_err = _num(_attr(s, "Maximum WSEL Error"))
+    except KeyError as e:
+        raise HecError(f"The HEC-RAS result file {hdf.name} does not hold what is expected: {e}") from None
+    except OSError as e:
+        raise HecError(f"The HEC-RAS result file {hdf.name} cannot be read ({e}).") from None
+    wse = np.where(np.isnan(low), np.nan, np.fmax(wse, low))
+    return Plan(sid, mesh, t, wse, np.fmax(top[0].astype(float), low), top[1].astype(float) * 24.0, q, total, pool, br, width,
+                flows.get(OUTLET, np.zeros(len(t))), err, ws_err, str(took or ""), {k: v for k, v in flows.items() if k != OUTLET})
+
+
+# ------------------------------------------------------------------ depth on the ground
+
+
+class Depth:
+    """The highest water of one plan over the terrain grid."""
+
+    def __init__(self, pl: Plan, ground, area: Polygon):
+        from scipy.spatial import cKDTree
+
+        self.pl, self.ground = pl, ground
+        m = pl.mesh
+        self.idx = np.flatnonzero(m.real)
+        self.tree = cKDTree(m.centers[self.idx])
+        self.wet = pl.top[self.idx] > m.low[self.idx] + 0.01
+        self.area = area
+        shapely.prepare(self.area)
+        a, b = m.face_cells.T
+        two = m.real[a] & m.real[b]
+        self.near = np.sqrt(np.median(np.sum((m.centers[a[two]] - m.centers[b[two]]) ** 2, axis=1))) if two.any() else 100.0
+
+    def cell(self, xy) -> np.ndarray:
+        """Mesh cell at each point (-1 outside the flow area)."""
+        p = np.asarray(xy, float).reshape(-1, 2)
+        i = self.tree.query(p)[1]
+        return np.where(shapely.contains_xy(self.area, p[:, 0], p[:, 1]), self.idx[i], -1)
+
+    def surface(self, p: np.ndarray) -> np.ndarray:
+        """Highest water surface at points: sloped between the wet cells around; NaN in a dry cell."""
+        d, i = self.tree.query(p, k=min(4, len(self.idx)))
+        w = np.where(self.wet[i] & (d < 1.6 * self.near), 1.0 / np.maximum(d, 1.0) ** 2, 0.0)
+        w[:, 0] = np.where(self.wet[i[:, 0]], np.maximum(w[:, 0], 1e-9), 0.0)
+        tot = w.sum(axis=1)
+        z = self.pl.top[self.idx][i]
+        out = np.where(tot > 0, (w * np.where(w > 0, z, 0.0)).sum(axis=1) / np.maximum(tot, 1e-30), np.nan)
+        return np.where(self.wet[i[:, 0]], out, np.nan)
+
+    def at(self, xy) -> np.ndarray:
+        """Greatest depth over the ground at points, 0 where it stays dry, NaN outside the flow area."""
+        p = np.asarray(xy, float).reshape(-1, 2)
+        inside = shapely.contains_xy(self.area, p[:, 0], p[:, 1])
+        d = self.surface(p) - self.ground.at(p)
+        return np.where(inside, np.nan_to_num(np.fmax(d, 0.0)), np.nan)
+
+    def limit(self, least: float = WET_FT):
+        """The flooded ground as one shape, in the model's feet."""
+        from rasterio import features
+        from rasterio.transform import from_origin
+
+        x0, y0, x1, y1 = self.area.bounds
+        g = self.ground
+        k = max(int(np.ceil(np.sqrt((x1 - x0) * (y1 - y0) / g.step**2 / MAX_PIXELS))), int(np.ceil(5.0 / g.step)))
+        s = g.step * k
+        xs, ys = np.arange(x0 + s / 2, x1, s), np.arange(y1 - s / 2, y0, -s)
+        wet = np.zeros((len(ys), len(xs)), "uint8")
+        rows = max(int(2e6 // max(len(xs), 1)), 1)
+        for r in range(0, len(ys), rows):
+            Y, X = np.meshgrid(ys[r:r + rows], xs, indexing="ij")
+            p = np.column_stack((X.ravel(), Y.ravel()))
+            ok = np.flatnonzero(shapely.contains_xy(self.area, p[:, 0], p[:, 1]))
+            if len(ok):
+                q = p[ok]
+                z = g.at(q)
+                hit = np.nan_to_num(self.surface(q) - z, nan=-1.0) > least
+                flat = np.zeros(len(p), "uint8")
+                flat[ok[hit]] = 1
+                wet[r:r + rows] = flat.reshape(X.shape)
+        polys = [shape(j) for j, v in features.shapes(wet, mask=wet == 1, connectivity=8, transform=from_origin(x0, y1, s, s)) if v == 1]
+        least_area = (self.near / 2) ** 2
+        polys = [Polygon(q.exterior, [h for h in q.interiors if Polygon(h).area > least_area]) for q in polys if q.area > least_area]
+        if not polys:
+            return MultiPolygon()
+        g2 = shapely.unary_union([q.simplify(0.75 * s).buffer(0) for q in polys])
+        return g2
+
+
+# ------------------------------------------------------------------ times and flows
+
+
+def arrival(pl: Plan, base: Optional[Plan], cells: np.ndarray, ground: np.ndarray) -> np.ndarray:
+    """Hours after the breach starts until the water stands 1 ft above what the run without the breach has at that time (or above
+    the ground, where that is dry). NaN where it never does."""
+    t0 = pl.breach_hr if pl.breach_hr is not None else (base.breach_hr if base is not None and base.breach_hr is not None else 0.0)
+    out = np.full(len(cells), np.nan)
+    for j, (c, g) in enumerate(zip(cells, ground)):
+        if c < 0:
+            continue
+        w = pl.wse[:, c].astype(float)
+        if base is not None:
+            b = np.interp(pl.t_hr, base.t_hr, base.wse[:, c])
+        else:
+            b = np.full(len(w), float(np.interp(t0, pl.t_hr, w)))
+        over = w - np.fmax(b, g if np.isfinite(g) else -np.inf) - ARRIVAL_FT
+        k = np.flatnonzero((over >= 0) & (pl.t_hr >= t0))
+        if not len(k):
+            continue
+        k = int(k[0])
+        t = pl.t_hr[k]
+        if k and over[k - 1] < 0:  # between two outputs
+            t = pl.t_hr[k - 1] + (pl.t_hr[k] - pl.t_hr[k - 1]) * (-over[k - 1]) / (over[k] - over[k - 1])
+        out[j] = max(float(t) - t0, 0.0)
+    return out
+
+
+class Cuts:
+    """Flow down the valley past any distance from the dam: the sum over every face between the cells above it and below it."""
+
+    def __init__(self, mesh: Mesh, river: np.ndarray):
+        self.mesh = mesh
+        self.sta = DS.project(mesh.centers, river, DS._stations(river))[0]
+
+    def flow(self, pl: Plan, s: float) -> np.ndarray:
+        if pl.face_flow is None:
+            raise HecError("HEC-RAS did not write the flow through the cell faces, so flows down the valley cannot be read.")
+        a, b = self.mesh.face_cells.T
+        both = self.mesh.real[a] & self.mesh.real[b]
+        up = self.sta < s
+        sign = np.where(both & up[a] & ~up[b], 1.0, np.where(both & ~up[a] & up[b], -1.0, 0.0)) * self.mesh.toward
+        use = sign != 0
+        return pl.face_flow[:, use].astype(float) @ sign[use]
+
+
+def channel_cell(mesh: Mesh, river: np.ndarray, s: float, reach: float) -> int:
+    """The cell with the lowest ground next to the river at a distance from the dam."""
+    sta = DS._stations(river)
+    p = np.array([np.interp(s, sta, river[:, 0]), np.interp(s, sta, river[:, 1])])
+    d = np.hypot(*(mesh.centers - p).T)
+    near = np.flatnonzero(mesh.real & (d <= max(reach, d[mesh.real].min() * 1.01)))
+    return int(near[np.argmin(mesh.low[near])])
+
+
+def touches_edge(pl: Plan, scene, least: float = 0.5) -> np.ndarray:
+    """Cells on the edge where the flood stands against the end of the mesh and would spread further. The dam's side, the downstream
+    end and the inflow lines do not count."""
+    m = pl.mesh
+    e = np.flatnonzero(m.edge & (pl.top > m.low + least))
+    if not len(e):
+        return e
+    skip = [LineString(scene.outlet_line).buffer(4 * scene.cell_ft)] + [LineString(i.line).buffer(4 * scene.cell_ft) for i in scene.inflows]
+    d = scene.dam_line
+    mid = d[len(d) // 2]
+    skip.append(shapely.Point(mid).buffer(np.hypot(*(d[-1] - d[0])) + 6 * scene.cell_ft))
+    out = shapely.contains_xy(shapely.unary_union(skip), m.centers[e, 0], m.centers[e, 1])
+    return e[~out]
+
+
+# ------------------------------------------------------------------ the results folder
+
+
+def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, notes: list[str]) -> dict:
+    """The results in the format of docs/ras_results_format.md, water surfaces back on the project's elevations. Returns a summary."""
+    from pyproj import Transformer
+
+    from .ras_scene import Reach
+
+    out.mkdir(parents=True, exist_ok=True)
+    for f in out.iterdir():
+        if f.is_file():
+            f.unlink()
+    sc, gr, off, river = built.scene, built.ground, built.datum, built.river
+    area = Polygon(sc.perimeter)
+    fwd = Transformer.from_crs(4326, built.epsg, always_xy=True)
+    back = Transformer.from_crs(built.epsg, 4326, always_xy=True)
+    base = plans.get("sdf_no_breach")
+    rows, places, summary = [], [], {}
+    end = DS._stations(river)[-1]
+    toe = float(np.hypot(*(river[0] - built.axis.at))) if len(river) else 0.0
+    secs = [(x["river_mile"], x["station_ft"]) for x in Reach.of(run).sections if x["station_ft"] <= end + 1.0]
+    at = [(s, np.array(fwd.transform(s.longitude, s.latitude))) for s in run.project.downstream]
+    t_breach = {k: v.breach_hr for k, v in plans.items()}
+    for sid, pl in plans.items():
+        ref = base if sid == "sdf" else None
+        zero = pl.breach_hr if pl.breach_hr is not None else (t_breach.get("sdf") if sid == "sdf_no_breach" else None)
+        zero = 0.0 if zero is None else float(zero)
+        dep = Depth(pl, gr, area)
+        cuts = Cuts(pl.mesh, river)
+        k = int(pl.dam_flow.argmax())
+        first = channel_cell(pl.mesh, river, toe + 2.0 * sc.cell_ft, 3 * sc.cell_ft)
+        cells = [first] + [channel_cell(pl.mesh, river, s, max(300.0, 2 * sc.cell_ft)) for _, s in secs]
+        arr = arrival(pl, ref, np.array(cells), pl.mesh.low[cells]) if sid != "sdf_no_breach" else np.full(len(cells), np.nan)
+        for i, c in enumerate(cells):
+            rm, q = (0.0, pl.dam_flow) if i == 0 else (secs[i - 1][0], cuts.flow(pl, secs[i - 1][1]))
+            rows.append({"scenario": sid, "xs": "Dam" if i == 0 else f"RM {rm:.2f}", "river_mile": round(rm, 2), "peak_flow_cfs": round(float(q.max())),
+                         "peak_wse_ft": round(float(pl.top[c]) - off, 2), "max_depth_ft": round(float(pl.top[c] - pl.mesh.low[c]), 2),
+                         "arrival_hr": "" if np.isnan(arr[i]) else round(float(arr[i]), 3), "peak_hr": round(float(pl.top_hr[c]) - zero, 3)})
+        if at:
+            xy = np.array([q for _, q in at])
+            c, z, d = dep.cell(xy), gr.at(xy), dep.at(xy)
+            a = arrival(pl, ref, c, z) if sid != "sdf_no_breach" else np.full(len(c), np.nan)
+            for i, (s, _) in enumerate(at):
+                if s.river_mile is not None and s.river_mile > secs[-1][0] + 0.25:
+                    continue  # below the end of the model: no answer, not a dry one
+                wet = c[i] >= 0 and d[i] > WET_FT
+                places.append({"structure": s.name, "scenario": sid, "river_mile": s.river_mile if s.river_mile is not None else "",
+                               "max_depth_ft": round(float(d[i]), 2) if wet else 0.0,
+                               "arrival_hr": round(float(a[i]), 3) if wet and np.isfinite(a[i]) else "",
+                               "peak_hr": round(float(pl.top_hr[c[i]]) - zero, 3) if wet else ""})
+        _csv(out / f"hydrograph_{sid}.csv", [{"time_hr": round(float(t) - zero, 4), "flow_cfs": round(float(q), 1)} for t, q in zip(pl.t_hr, pl.dam_flow)])
+        lim = dep.limit()
+        ll = shapely.transform(lim, lambda x: np.column_stack(back.transform(*x.T)))
+        ll = shapely.set_precision(ll, 1e-6)
+        (out / f"inundation_{sid}.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"scenario": sid, "depth_over_ft": WET_FT, "acres": round(lim.area / 43560, 1)}, "geometry": mapping(ll)}]}))
+        summary[sid] = {"peak_dam_flow_cfs": round(float(pl.dam_flow[k])), "peak_pool_ft": round(float(pl.pool.max()) - off, 2),
+                        "breach_start_hr": None if pl.breach_hr is None else round(float(pl.breach_hr), 3), "flooded_acres": round(lim.area / 43560, 1),
+                        "volume_error_pct": None if np.isnan(pl.volume_error_pct) else round(pl.volume_error_pct, 3),
+                        "ws_error_ft": None if np.isnan(pl.ws_error_ft) else round(pl.ws_error_ft, 4), "compute_time": pl.seconds}
+    _csv(out / "profiles.csv", rows)
+    if places:
+        _csv(out / "structures.csv", places)
+    (out / "model.yaml").write_text(yaml.safe_dump({"software": software, "synthetic": False, "run_by": "OpenEAP", "notes": " ".join(notes),
+                                                    "summary": summary}, sort_keys=False))
+    return summary
+
+
+def _csv(path: Path, rows: list[dict]) -> None:
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+
+
+__all__ = ["read", "write_results", "Plan", "Depth", "Cuts", "arrival", "touches_edge", "POOL"]

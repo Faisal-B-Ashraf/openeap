@@ -87,6 +87,27 @@ def fetch(area, epsg: int, step: float, http, say: Callable[[str], None] = lambd
     return Ground(z, float(x0), float(y1), step, epsg)
 
 
+def from_file(path: Path, area, epsg: int, step: float) -> Ground:
+    """The engineer's own terrain (feet, NAVD88) over the area, moved to the model's projection."""
+    import rasterio
+    from rasterio.transform import from_origin
+    from rasterio.vrt import WarpedVRT
+
+    x0, y0, x1, y1 = area.bounds
+    x0, y1 = float(np.floor(x0 / step) * step), float(np.ceil(y1 / step) * step)
+    nc, nr = int(np.ceil((x1 - x0) / step)), int(np.ceil((y1 - y0) / step))
+    with rasterio.open(path) as f:
+        if f.crs is None:
+            raise ValueError(f"{path.name} has no map projection in it")
+        with WarpedVRT(f, crs=f"EPSG:{epsg}", transform=from_origin(x0, y1, step, step), width=nc, height=nr, nodata=NODATA,
+                       resampling=rasterio.enums.Resampling.bilinear) as v:
+            z = v.read(1).astype("float32")
+    z[(z <= -1000) | ~np.isfinite(z)] = np.nan
+    if np.isnan(z).all():
+        raise ValueError(f"{path.name} does not cover the valley below the dam")
+    return Ground(z, x0, y1, step, epsg)
+
+
 def _tile(http, b, w: int, h: int, epsg: int) -> np.ndarray:
     from rasterio.io import MemoryFile
 

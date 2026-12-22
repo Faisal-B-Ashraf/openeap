@@ -6,8 +6,10 @@ RAS Mapper terrain, and Ras.exe -c computes a plan, building the 2D mesh on the 
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -33,6 +35,36 @@ def _env(root: Path) -> dict:
     rest = [p for p in env.get("PATH", "").split(os.pathsep) if p and "gdal" not in p.lower() and "qgis" not in p.lower()]
     env["PATH"] = os.pathsep.join(own + rest)
     return env
+
+
+def _wmic(folder: Path) -> Optional[Path]:
+    """HEC-RAS 6.0 to 6.3 asks Windows about the processor with `wmic`, which Windows 11 no longer has, and stops without an
+    answer. Where it is missing, a small stand-in that gives the same five answers goes on the path of the HEC-RAS started
+    here, and nowhere else. Returns its folder, or None when Windows still has wmic."""
+    if sys.platform != "win32" or shutil.which("wmic"):
+        return None
+    logical = os.cpu_count() or 1
+    says = {"NumberOfCores": max(logical // 2, 1), "NumberOfLogicalProcessors": logical, "SocketDesignation": "CPU0", "DeviceID": "CPU0",
+            "Name": os.environ.get("PROCESSOR_IDENTIFIER", "CPU")}
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            "Get-CimInstance Win32_Processor | Select-Object -First 1 " + ",".join(says) + " | ConvertTo-Json"],
+                           capture_output=True, text=True, timeout=60, **QUIET)
+        got = json.loads(r.stdout)
+        says.update({k: got[k] for k in says if got.get(k)})
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass  # the guesses above do: HEC-RAS only sets its number of threads from them
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "wmic.cmd").write_text(wmic_script(says), encoding="ascii", errors="replace")
+    return folder
+
+
+def wmic_script(says: dict) -> str:
+    rows = ["@echo off", "rem Written by OpenEAP for HEC-RAS 6.0 to 6.3, which needs wmic; Windows 11 no longer has it."]
+    for k, v in says.items():
+        text = re.sub(r"[^A-Za-z0-9 .,@()_-]", " ", str(v)).strip()
+        rows.append(f'if /I "%~3"=="{k}" (echo {k.replace(")", "^)")}& echo {text.replace("(", "^(").replace(")", "^)")})')
+    return "\r\n".join(rows + ["exit /b 0", ""])
 
 
 def make_terrain(prog: Program, tif: Path, prj: Path, out: Path, say: Callable[[str], None] = lambda s: None) -> Path:
@@ -71,8 +103,12 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     for old in (hdf, msgs, prj.with_suffix(f".bco{number:02d}"), plan.with_name(plan.name + ".tmp.hdf")):
         if old.exists():
             old.unlink()
+    env = _env(prog.folder)
+    stand_in = _wmic(prj.parent / "wmic")
+    if stand_in:
+        env["PATH"] = str(stand_in.resolve()) + os.pathsep + env["PATH"]
     t0 = time.time()
-    p = subprocess.Popen([str(prog.folder / "Ras.exe"), "-c", str(prj.resolve()), str(plan.resolve())], cwd=str(prj.parent), env=_env(prog.folder))
+    p = subprocess.Popen([str(prog.folder / "Ras.exe"), "-c", str(prj.resolve()), str(plan.resolve())], cwd=str(prj.parent), env=env)
     told = t0
     while p.poll() is None:
         time.sleep(1.0)

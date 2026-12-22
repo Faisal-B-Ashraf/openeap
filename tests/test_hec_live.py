@@ -4,9 +4,10 @@ import os
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from openeap.hec import ras_files, ras_run
+from openeap.hec import ras_files, ras_read, ras_run
 from openeap.hec.programs import find_hms, find_ras
 
 live = os.environ.get("OPENEAP_LIVE") == "1"
@@ -32,8 +33,13 @@ def test_ras_computes_a_made_up_valley(tmp_path):
         hdf = ras_run.compute(prog, prj, i, 900, print)
         with h5py.File(hdf, "r") as f:
             ws = f["Results/Unsteady/Output/Output Blocks/Base Output/Summary Output/2D Flow Areas/Valley/Maximum Water Surface"][0]
-            print(pl.sid, "cells", len(ws), "highest water", float(ws.max()))
             assert len(ws) >= len(valley.scene().cells)
+        r = ras_read.read(hdf, pl.sid)
+        cut = ras_read.Cuts(r.mesh, np.array([[valley.X0, valley.Y0], [valley.X0 + valley.LENGTH, valley.Y0]]))
+        flows = [round(float(cut.flow(r, s).max())) for s in (500.0, 3000.0, 6500.0, 11000.0)]
+        print(pl.sid, "breach at", r.breach_hr, "hr; dam", round(float(r.dam_flow.max())), "cfs; down the valley", flows, "volume error", r.volume_error_pct)
+        assert (r.breach_hr is not None) == (pl.breach is not None)
+        assert flows[0] == pytest.approx(float(r.dam_flow.max()), rel=0.15) and flows[-1] < 1.1 * flows[0]
 
 
 @pytest.mark.skipif(not (live and find_hms().usable), reason="needs OPENEAP_LIVE=1 and HEC-HMS")

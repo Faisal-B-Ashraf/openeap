@@ -590,6 +590,14 @@ def stage_hydrology(run: Run) -> GateReport:
     else:
         rep.add("hydrology.attenuation", "hydrology", Status.PASS,
                 f"Peak outflow {rr.peak_outflow:,.0f} cfs <= peak inflow {rr.peak_inflow:,.0f} cfs.")
+    if info.get("lag_method", "").startswith("NRCS lag equation") and d.drainage_area_sqmi > LAG_EQ_MAX_SQMI:
+        rep.add("hydrology.lag_range", "hydrology", Status.WARN,
+                f"The lag ({info['lag_hr']:.2f} hr) comes from the NRCS lag equation, developed on watersheds up to 9.2 sq "
+                f"mi (a reasonable upper limit may be about {LAG_EQ_MAX_SQMI:g} sq mi); this basin is "
+                f"{d.drainage_area_sqmi:g} sq mi. Check it with the velocity method (TR-55 travel time) or a calibrated "
+                "HEC-HMS model.", "NRCS NEH 630 Ch. 15", value=d.drainage_area_sqmi)
+    _side_streams(run, rep, info, dt, req)
+    rr = _hms_results(run, rep, rr)
     over = rr.peak_elev - d.crest
     rec.put("sdf.overtopping_depth_ft", round(max(over, 0.0), 2), "ft")
     rec.put("sdf.freeboard_ft", round(max(-over, 0.0), 2), "ft")
@@ -601,16 +609,57 @@ def stage_hydrology(run: Run) -> GateReport:
         rep.add("hydrology.overtopping", "hydrology", Status.PASS,
                 f"The SDF passes with {-over:.2f} ft of freeboard; the hydrologic breach is modeled as piping at peak pool.",
                 value=round(-over, 2))
-    if info.get("lag_method", "").startswith("NRCS lag equation") and d.drainage_area_sqmi > LAG_EQ_MAX_SQMI:
-        rep.add("hydrology.lag_range", "hydrology", Status.WARN,
-                f"The lag ({info['lag_hr']:.2f} hr) comes from the NRCS lag equation, developed on watersheds up to 9.2 sq "
-                f"mi (a reasonable upper limit may be about {LAG_EQ_MAX_SQMI:g} sq mi); this basin is "
-                f"{d.drainage_area_sqmi:g} sq mi. Check it with the velocity method (TR-55 travel time) or a calibrated "
-                "HEC-HMS model.", "NRCS NEH 630 Ch. 15", value=d.drainage_area_sqmi)
     _write_hydrograph(run.outdir / "sdf_routing.csv", rr)
-    _side_streams(run, rep, info, dt, req)
     run.reports["hydrology"] = rep
     return rep
+
+
+def _hms_results(run: Run, rep: GateReport, own):
+    """HEC-HMS's design flood in place of OpenEAP's own routing, once HEC-HMS has run with today's inputs; OpenEAP's
+    stays as the check. Returns the routing that governs."""
+    from .hec import hms_model
+    from .hydrology import RoutingResult
+
+    rec, h = run.record, run.project.hydrology
+    rec.put("sdf.screening", {"peak_inflow_cfs": round(own.peak_inflow), "peak_outflow_cfs": round(own.peak_outflow),
+                              "peak_pool_elev_ft": round(own.peak_elev, 2)}, "", "OpenEAP's own SCS runoff and level-pool routing")
+    res, why = hms_model.current(run)
+    run.cache["hms"] = res
+    if res is None:
+        rep.add("hydrology.hms", "hydrology", Status.WARN,
+                (why or "HEC-HMS has not run yet.") + " Until it does, OpenEAP's own calculation of the design flood stands in: peak "
+                f"inflow {own.peak_inflow:,.0f} cfs, peak pool {own.peak_elev:.2f} ft. Look over the HEC-HMS list and run it "
+                "(HEC models page, or `openeap models`).", value="stale" if why else "not run")
+        return own
+    dq, dz = 100 * (res.outflow.max() / max(own.peak_outflow, 1e-9) - 1), res.elev.max() - own.peak_elev
+    version = res.meta.get("version") or ""
+    vin, vout = (float(np.trapezoid(q, res.t_hr)) * 3600 / 43560 for q in (res.inflow, res.outflow))
+    err = 100 * (vin - vout - (res.storage_acft[-1] - res.storage_acft[0])) / max(vin, 1e-9)
+    rr = RoutingResult(res.t_hr, res.inflow, res.outflow, res.elev, res.storage_acft, float(err))
+    run.cache["sdf_routing"] = rr
+    by = f"HEC-HMS {version}".strip()
+    rec.put("sdf.peak_inflow_cfs", round(rr.peak_inflow), "cfs", by, "USACE HEC-HMS")
+    rec.put("sdf.peak_outflow_cfs", round(rr.peak_outflow), "cfs", by, "USACE HEC-HMS")
+    rec.put("sdf.peak_pool_elev_ft", round(rr.peak_elev, 2), "ft", by, "USACE HEC-HMS")
+    rec.put("sdf.time_of_peak_pool_hr", round(float(rr.t_hr[rr.elev.argmax()]), 2), "hr", by)
+    ss = run.cache.get("side_streams")
+    if ss and res.side:
+        for r in ss["rows"]:
+            q = res.side.get(str(r["comid"]))
+            if q is not None:
+                r["peak_cfs"], r["time_to_peak_hr"] = round(float(q.max())), round(float(res.t_hr[q.argmax()]), 2)
+                ss["hydrographs"][f"{r['name']} (RM {r['river_mile']:g})"] = q
+        _write_side_streams(run.outdir / "side_stream_inflows.csv", ss["hydrographs"], ss["dt_hr"])
+    ok = abs(dq) <= 10 and abs(dz) <= 1.0
+    other = [t for k, t in (("loss_method", "loss"), ("transform_method", "transform")) if run.project.models.hms.get(k, "scs") != "scs"]
+    rep.add("hydrology.hms", "hydrology", Status.PASS if ok else Status.WARN,
+            f"{by} computed the design flood: peak inflow {rr.peak_inflow:,.0f} cfs, peak outflow {rr.peak_outflow:,.0f} cfs, peak pool "
+            f"{rr.peak_elev:.2f} ft. OpenEAP's own check gives {own.peak_outflow:,.0f} cfs and {own.peak_elev:.2f} ft"
+            + (" (the two agree)." if ok else f", so they differ by {dq:+.0f}% and {dz:+.2f} ft. "
+               + (f"HEC-HMS uses another {' and '.join(other)} method than the check, which keeps the SCS ones: a difference is expected, "
+                  "confirm that it makes sense." if other else "Look for the reason before going on.")),
+            "USACE HEC-HMS", value=f"{rr.peak_outflow:.0f}:{rr.peak_elev:.2f}")
+    return rr
 
 
 LAG_EQ_MAX_SQMI = 19.0  # NEH 630 Ch. 15: lag equation data 1.3 ac to 9.2 sq mi; upper limit perhaps 19 sq mi
@@ -641,20 +690,15 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
     ratio = float(info["flow_ratio"])
     pmf = req.kind == "pmf_fraction"
     own = run.project.models.hms  # curve numbers and lags the engineer changed on the HEC-HMS list
-    first = {t["comid"]: t for t in streams}
     streams = [{**t, "curve_number": own.get(f"side_{t['comid']}_cn", t.get("curve_number")),
+                "suggested_cn": t.get("curve_number"),
                 "lag_hr": own.get(f"side_{t['comid']}_lag_hr", t.get("lag_hr"))} for t in streams]
     rows, hydro, skipped = coincident_inflows(streams, d, info["storm_increments_in"], info["storm"], info["rain_in"],
                                               ratio, pmf, dt)
     run.cache["side_streams"] = {"rows": rows, "hydrographs": hydro, "dt_hr": dt}
     path = run.outdir / "side_stream_inflows.csv"
     if hydro:
-        n = max(len(q) for q in hydro.values())
-        with open(path, "w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["time_hr"] + [f"{k} cfs" for k in hydro])
-            for i in range(n):
-                w.writerow([f"{i * dt:.4f}"] + [f"{q[i]:.1f}" if i < len(q) else "0.0" for q in hydro.values()])
+        _write_side_streams(path, hydro, dt)
     elif path.exists():
         path.unlink()
     rec.put("side_streams", rows, "", "NHDPlus side streams; coincident design storm, SCS CN, SCS lag and unit hydrograph",
@@ -676,11 +720,11 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
                 f"{len(hydro)} side streams below the dam get the design storm ({info['storm']}) at the same time as the "
                 f"dam's watershed: {depth}scaled like the dam's flood (x{ratio:g}). Largest: {big['name']} at RM "
                 f"{big['river_mile']:g}, {big['drainage_area_sqmi']:g} sq mi, {big.get('storm_in', 0):g} in, peak "
-                f"{big['peak_cfs']:,} cfs.{bigger} Enter them in HEC-RAS as lateral inflow hydrographs "
-                "(hec/ras_side_streams.md, ras_side_stream_inflows.csv); their peaks come at different times, so they "
-                "are not added here. Run the design flood twice with the same side-stream inflows, with and without the "
-                "breach: the difference in depth and arrival time is what the breach adds (incremental hazard), and that "
-                "is what the inundation maps must show.",
+                f"{big['peak_cfs']:,} cfs.{bigger} They go into the HEC-RAS model where each "
+                "stream meets the valley (hec/ras_side_streams.md); their peaks come at different times, so they are not "
+                "added here. The design flood runs twice with the same side-stream inflows, with and without the breach: "
+                "the difference in depth and arrival time is what the breach adds (incremental hazard), and that is what "
+                "the inundation maps must show.",
                 "FEMA P-946 (2013); NRCS NEH 630", value=len(hydro))
         wide = [r for r in rows if r.get("peak_cfs") and r["drainage_area_sqmi"] > LAG_EQ_MAX_SQMI]
         if wide:
@@ -717,6 +761,15 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
     if skipped:
         rep.add("hydrology.side_streams_not_modeled", "hydrology", Status.INFO,
                 "Listed but not given a storm: " + "; ".join(skipped) + ".")
+
+
+def _write_side_streams(path: Path, hydro: dict, dt: float) -> None:
+    n = max(len(q) for q in hydro.values())
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["time_hr"] + [f"{k} cfs" for k in hydro])
+        for i in range(n):
+            w.writerow([f"{i * dt:.4f}"] + [f"{q[i]:.1f}" if i < len(q) else "0.0" for q in hydro.values()])
 
 
 def _write_hydrograph(path: Path, rr) -> None:
