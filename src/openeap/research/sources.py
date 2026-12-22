@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import math
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
@@ -293,13 +294,23 @@ def miles_along(line: list[tuple[float, float]], lon: float, lat: float) -> tupl
 # --------------------------------------------------------------------------- 3DEP
 
 
-def dep_sampler(http: Http, batch: int = 250) -> Callable[[list[tuple[float, float]]], list[Optional[float]]]:
-    """Return z(points) -> elevations in ft NAVD88 (None where no data)."""
+def dep_sampler(http: Http, batch: int = 250, workers: int = 4, saved: Optional[dict[str, float]] = None
+                ) -> Callable[[list[tuple[float, float]]], list[Optional[float]]]:
+    """Return z(points) -> elevations in ft NAVD88 (None where no data). Long lists go out in batches, `workers` at a
+    time. saved: samples already taken ("lon,lat" -> ft), used and added to."""
 
     def z(points: list[tuple[float, float]]) -> list[Optional[float]]:
-        out: list[Optional[float]] = []
-        for k in range(0, len(points), batch):
-            chunk = points[k:k + batch]
+        if saved is None:
+            return fetch(points)
+        keys = [f"{p[0]:.6f},{p[1]:.6f}" for p in points]
+        new = {k: p for k, p in zip(keys, points) if k not in saved}
+        got = dict(zip(new, fetch(list(new.values()))))
+        saved.update({k: round(v, 3) for k, v in got.items() if v is not None})
+        return [saved.get(k) for k in keys]
+
+    def fetch(points: list[tuple[float, float]]) -> list[Optional[float]]:
+        def one(chunk: list[tuple[float, float]]) -> list[Optional[float]]:
+            out: list[Optional[float]] = []
             d = http.post_json(f"{DEP}/getSamples", {
                 "geometry": json.dumps({"points": [list(p) for p in chunk], "spatialReference": {"wkid": 4326}}),
                 "geometryType": "esriGeometryMultipoint",
@@ -315,7 +326,13 @@ def dep_sampler(http: Http, batch: int = 250) -> Callable[[list[tuple[float, flo
                     out.append(v / 0.3048 if v > -1000 else None)
                 except (TypeError, ValueError):
                     out.append(None)
-        return out
+            return out
+
+        chunks = [points[k:k + batch] for k in range(0, len(points), batch)]
+        if len(chunks) < 2:
+            return [v for c in chunks for v in one(c)]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return [v for part in pool.map(one, chunks) for v in part]
 
     return z
 

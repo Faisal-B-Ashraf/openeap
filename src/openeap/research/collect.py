@@ -7,7 +7,9 @@ finds on the web (state records, inspection reports, surveys, PMP studies, FEMA 
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlencode
 
@@ -20,6 +22,7 @@ from .terrain import analyze_crest, flow_direction
 
 # bump when the collected facts change meaning or new steps are added; the guided setup refreshes older logs
 COLLECTOR_VERSION = 8
+SAMPLES_FILE = "lidar_samples.json"
 
 # every fact the lidar step writes, including keys from earlier versions (removed on refresh)
 LIDAR_KEYS = {"dam.lidar_crest_check", "dam.crest_elev_navd88_ft", "dam.toe_surface_navd88_ft", "dam.crest_above_toe_ft",
@@ -82,8 +85,9 @@ def crest_candidates(flowline: list[tuple[float, float]], lon: float, lat: float
     return out[:limit]
 
 
-# the steps that a cascade decision changes: the flow path (needed by the rest), then the flood corridor and what is in it
-FLOOD_STEPS = ("USGS NLDI flow path", "Side streams below the dam (NHDPlus)", "Sizeable dams up- and downstream (NID)",
+# the steps that a cascade decision changes: the flow path (needed by the rest), then the flood corridor and what is in
+# it. The side streams stay as they are.
+FLOOD_STEPS = ("USGS NLDI flow path", "Sizeable dams up- and downstream (NID)",
                "Downstream locations (roads, buildings, facilities)", "Homes and road access around the flood")
 
 
@@ -93,6 +97,16 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     http = http or S.Http()
     d = project.dam
     lon, lat = d.longitude, d.latitude
+    # lidar samples below the dam, kept beside the facts: a cascade decision redraws the flood over the same ground
+    kept = Path(ev.path).parent / SAMPLES_FILE if ev.path else None
+    samples: dict[str, float] = {}
+    if only is not None and kept is not None and kept.exists():
+        try:
+            samples = json.loads(kept.read_text())
+        except ValueError:
+            pass
+    if only is not None and ev.first("downstream.mainstem_names") is None:  # a log from before that fact was kept
+        only = (*only, "Side streams below the dam (NHDPlus)")
     before = list(ev.facts)  # held so that their ids are not reused by new facts
     earlier = {id(f) for f in before}
 
@@ -387,11 +401,15 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                        "to the divide, 3DEP land slope and NLCD/SSURGO curve number, as for the dam's watershed"),
                note=(f"{len(streams)} side streams, {total:.1f} sq mi in all; the mainstem drains "
                      f"{found['reach_end_area_sqmi']:.1f} sq mi at the end of the reach"))
+        ev.add(key="downstream.mainstem_names", value=state["mainstem_names"], source="USGS NHDPlus V2 (GNIS names)",
+               url=TR.ITEMS, origin="derived", method="stream names of the mainstem flowlines below the dam")
         ev.add(key="downstream.reach_end_area_sqmi", value=found["reach_end_area_sqmi"], units="sq mi",
                source="USGS NHDPlus V2 (Hydrologic Geospatial Fabric)", url=TR.ITEMS, origin="derived",
                method=f"total drainage area of the last mainstem flowline within {reach_mi:g} mi")
 
     step("Side streams below the dam (NHDPlus)", side_streams)
+    if "mainstem_names" not in state:
+        state["mainstem_names"] = ev.first("downstream.mainstem_names") or []
 
     # ---- other dams that could fail with this one (cascade.py): their NID records ----------
     def other_dams():
@@ -445,17 +463,10 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
 
             side, side_basis, _ = DS.flood_day_side_flows(project, streams, ddf_loader=ddf)
             side = [t for t in side if t["river_mile"] <= reach_mi]
-        z = S.dep_sampler(http)
-        seen: dict[tuple, list] = {}
-
-        def sections(pts):  # the same lidar sections for every pass
-            k = tuple(pts)
-            if k not in seen:
-                seen[k] = z(pts)
-            return seen[k]
+        z = S.dep_sampler(http, saved=samples)
 
         def flood_with(domino: list[dict]) -> dict:
-            return DS.screening_flood(sections, line, lon, lat, {k: v[0] for k, v in regs.items()}, reach_mi,
+            return DS.screening_flood(z, line, lon, lat, {k: v[0] for k, v in regs.items()}, reach_mi,
                                       volume_acft=vol, base_cfs=base, side_flows=side, cascade=domino)
 
         flood = flood_with([])
@@ -588,8 +599,6 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
 
     # ---- footprints and the road network around the flood: which homes it reaches and which it cuts off --------
     def homes_and_access():
-        from pathlib import Path
-
         from shapely.geometry import shape
 
         from . import access as AC
@@ -618,6 +627,9 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     # steps that failed this time, and the web agent's and the engineer's facts, stay
     fresh = {(f.key, f.origin) for f in ev.facts if id(f) not in earlier and f.origin in ("official_api", "derived")}
     ev.facts = [f for f in ev.facts if id(f) not in earlier or (f.key, f.origin) not in fresh]
+    if samples and kept is not None:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text(json.dumps(samples))
     if only is None:
         ev.collector = COLLECTOR_VERSION
     ev.note("official-source collection finished")

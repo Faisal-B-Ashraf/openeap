@@ -216,3 +216,49 @@ def test_imported_runs_must_say_which_cascade_they_include(river):
         rep = GateReport("hydraulics")
         _cascade_results(run, rep, meta)
         assert [c.status for c in rep.checks] == [status]
+
+
+def test_a_yes_reuses_the_lidar_and_the_side_streams(river):
+    sent = []
+
+    class Counting(FakeHttp):
+        def get_json(self, url, params=None):
+            sent.append(url)
+            return super().get_json(url, params)
+
+        def post_json(self, url, data):
+            sent.append(url)
+            return super().post_json(url, data)
+
+    before = reload(river).evidence()
+    saved = json.loads((river / "research" / "lidar_samples.json").read_text())
+    assert len(saved) > 500
+    d = yaml.safe_load((river / "project.yaml").read_text())
+    d["cascade_dams"] = {"XX00002": {"include": True}}
+    (river / "project.yaml").write_text(yaml.safe_dump(d))
+    run = reload(river)
+    ev = run.evidence()
+    collect(run.project, ev, Counting(), printer=lambda s: None, only=FLOOD_STEPS)
+    assert not [u for u in sent if "nhdflowline_network" in u or u.endswith("/getSamples")]  # same ground, same streams
+    assert ev.first("downstream.side_streams") == before.first("downstream.side_streams")
+    a, b = (x.first("downstream.screening_flood")["sections"] for x in (before, ev))
+    assert b[-1]["q_cfs"] > a[-1]["q_cfs"] and [x["river_mile"] for x in a] == [x["river_mile"] for x in b]
+
+
+def test_lidar_batches_come_back_in_order():
+    from openeap.research import sources as S
+
+    class H:
+        def post_json(self, url, data):
+            import time
+
+            pts = json.loads(data["geometry"])["points"]
+            time.sleep(0.02 if pts[0][0] == 0 else 0.0)  # the first batch answers last
+            return {"samples": [{"locationId": i, "value": str(p[0] * 0.3048)} for i, p in enumerate(pts) if p[0] != 7]}
+
+    pts = [(float(k), 1.0) for k in range(23)]
+    want = [None if k == 7 else pytest.approx(k) for k in range(23)]
+    assert S.dep_sampler(H(), batch=5)(pts) == want
+    saved = {"3.000000,1.000000": -99.0}
+    assert S.dep_sampler(H(), batch=5, saved=saved)(pts) == want[:3] + [-99.0] + want[4:]
+    assert "7.000000,1.000000" not in saved and len(saved) == 22  # a gap is asked for again next time

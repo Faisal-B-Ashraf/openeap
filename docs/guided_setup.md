@@ -145,7 +145,7 @@ failure by itself, and the AI helper cannot answer this question.
 
 **What a yes does.** The flood corridor is computed again: a downstream dam's own breach is routed from there down and
 added to the flood, and an upstream dam's storage is added to the volume your dam releases. The places, homes and roads
-in the corridor are looked up again too. `hec/ras_plans.md` and `hec/ras_breach_data.md` then carry the second dam's
+in the corridor are looked up again too; the lidar samples and side streams already in the research folder are reused. `hec/ras_plans.md` and `hec/ras_breach_data.md` then carry the second dam's
 breach, triggered when the water reaches its crest, so HEC-RAS confirms or refutes the overtopping. The maps mark the
 dam and say that its failure is included, and the EAP gate checks that its owner is in the notification contacts.
 
