@@ -471,7 +471,7 @@ def test_a_first_look_with_large_cells_sizes_the_mesh(dam, fake, monkeypatch):
     # everything the flood reached in the look is inside, with the room beside it
     pl = ras_read.read(Path(meta["project"]).with_suffix(".p02.hdf"), "sdf")
     assert len(ras_read.touches_edge(pl, real)) <= 3 and meta["cells"] == len(real.cells)
-    assert computed[0][1] != computed[3][1] == Path(meta["project"]).with_suffix(".p02").read_text()
+    assert computed[0][1] != computed[4][1] == Path(meta["project"]).with_suffix(".p02").read_text()
 
 
 def test_ras_needs_a_current_hms_run_and_research(dam, tmp_path):

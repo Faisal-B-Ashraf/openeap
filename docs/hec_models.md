@@ -50,8 +50,8 @@ or III), PMP depth, where the heaviest rain falls, areal reduction; drainage are
 abstraction, impervious area, transform method, lag, peak rate factor, base flow; starting pool, normal pool, crest,
 weir coefficients, every outlet, storage curve; curve number and lag of each side stream; time step, length and start of the run.
 
-**HEC-RAS** (57 variables): map projection, datum, terrain; river length, room beside the flood, cell size, Manning's n,
-cell and face filters; crest width and weir coefficient; breach formula, width, side slopes, time to form, overtopping
+**HEC-RAS** (60 variables, plus one for each kind of land cover in the valley): map projection, datum, terrain; river length, room
+beside the flood, cell size, cell and face filters; Manning's n of the stream channel and of each kind of land cover, width of the channel; crest width and weir coefficient; breach formula, width, side slopes, time to form, overtopping
 or piping, trigger pool for each failure; inflow, side streams, downstream slope, culverts; equations, computation
 interval, Courant limits, output interval, start and length of each run, tolerances, iterations, turbulence, cores.
 
@@ -69,6 +69,11 @@ valley on USGS 3DEP lidar in NAVD88 feet. The side streams enter where each one 
 Results go into the maps (limits, depths), the arrival times and the downstream table. Everything is in `out/hec/`: open
 `out/hec/hms` in HEC-HMS and `out/hec/ras` in HEC-RAS to look at the models or keep working on them.
 
+Manning's n comes from the National Land Cover Database (30 m), with the stream drawn into it: OpenEAP follows the lowest ground in the
+lidar near the mapped river, and makes the channel as wide as its drainage area suggests (the nationwide curve of Bieger and others, 2015).
+Each class starts at the middle of the range in the HEC-RAS 2D manual. The model has it as a normal RAS Mapper land cover layer, so you can
+see it, and edit it, in HEC-RAS. If the land cover service does not answer, the ground beside the stream has one value, and the notes say so.
+
 The spillway goes where the ground below the dam is low enough to take its flow, clear of the breach where there is room
 (HEC-RAS refuses a dam whose top is lower than the ground it pours onto). If the sunny-day flood has not passed the end of the valley when
 its run ends, OpenEAP runs it again for longer. A first look at the largest flood,
@@ -79,8 +84,7 @@ own pool peaks lower than HEC-HMS's. All of this is noted in the gate report.
 ## What it does not do yet
 
 - Other dams that fail too (cascade) are not in these runs. The hydraulics gate says so; add them in HEC-RAS and bring the results.
-- One Manning's n for the whole valley, the average over its land cover. The river itself is smoother, so near the channel the
-  flood can arrive somewhat earlier than the model says. Try a lower value to see how much it matters.
+- Manning's n does not change with depth, and buildings are part of the "developed" classes, not separate blocks.
 - No breaklines along roads and levees. Look at the mesh near high road banks.
 - Bridges are openings in the terrain, not structures with a deck: OpenEAP cuts the bank open where there is a bridge in the National
   Bridge Inventory, a railroad, or a river that drains over 5 square miles, as wide as the stream beside it. Smaller culverts stay

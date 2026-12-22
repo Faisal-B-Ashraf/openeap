@@ -280,6 +280,7 @@ class Cover:
     y1: float
     step: float
     table: list[tuple[int, str, float]]
+    line: np.ndarray  # the middle of the stream channel in the lidar
 
 
 ROOM_FT = 2500.0  # the terrain, and the mesh of the first look, reach this much further past the screening flood
@@ -400,11 +401,11 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     sc = Scene(d.name, P, cells, cell, float(v["manning_n"]), _pool(ax, mesh, L), ev, dam.line, dam.profile, float(v["dam_width_ft"]),
                float(d.crest_coefficient), out_line, float(v["outlet_slope"]), inflows, float(v["volume_tol"]), float(v["area_fraction"]),
                float(v["profile_tol"]), float(v["face_area_tol"]), float(v["conveyance_ratio"]), float(v["laminar_depth"]))
-    cover = _cover(rc, gr, river, mesh, epsg, v, http, notes) if str(v["n_by"]) == "cover" and not look else None
+    cover = _cover(rc, gr, river, mesh, epsg, v, http, say, notes) if str(v["n_by"]) == "cover" and not look else None
     return Built(sc, gr, epsg, float(off), float(breach_sta), dam_from, dam_from + L, low, river, ax, notes, cover)
 
 
-def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int, v: dict, http, notes: list[str]) -> Cover:
+def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int, v: dict, http, say, notes: list[str]) -> Cover:
     """The land cover over the mesh with the stream channel drawn into it."""
     from ..research.sources import Http
     from . import ras_cover as RC
@@ -419,7 +420,7 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
     if store.exists():
         codes = np.load(store)["codes"]
     elif not (getattr(rc.run, "offline", False) and http is None):
-        for wait in (3, 8, 20, None):
+        for wait in (5, 15, 40, 90, None):  # the service has breaks of a few minutes
             try:
                 codes = RC.classes(http or Http(), epsg, x0, y1, nr, nc, step)
                 store.parent.mkdir(parents=True, exist_ok=True)
@@ -428,6 +429,7 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
             except Exception as e:  # noqa: BLE001 (the model can do without)
                 failed = f"{type(e).__name__}: {e}"[:160]
                 if wait and not isinstance(e, AttributeError):
+                    say(f"The land cover service did not answer; asking again in {wait} seconds")
                     time.sleep(wait)
                     continue
                 notes.append(f"The land cover service did not answer ({failed}), so everything outside the stream channel has a Manning's n of "
@@ -442,7 +444,7 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
     here = [int(k) for k in np.unique(codes) if k in t]
     table = [(RC.UNKNOWN, "NoData", float(v["manning_n"])), (RC.CHANNEL, "Stream channel", float(v["channel_n"]))]
     table += [(k, t[k]["name"], float(v.get(f"n_{k}") or (t[k]["low"] + t[k]["high"]) / 2)) for k in here]
-    return Cover(codes, x0, y1, step, table)
+    return Cover(codes, x0, y1, step, table, line)
 
 
 def _ahead(line, lon: float, lat: float) -> tuple[float, float]:
@@ -863,6 +865,8 @@ def outline(b: Built, lonlat: bool = True) -> dict:
              ("Reservoir", "Polygon", [f(np.vstack([sc.pool_polygon, sc.pool_polygon[:1]]))]),
              ("Dam", "LineString", f(sc.dam_line)), ("Downstream end", "LineString", f(sc.outlet_line)),
              ("River", "LineString", f(b.river))]
+    if b.cover is not None:
+        feats.append(("Stream channel in the lidar", "LineString", f(b.cover.line)))
     feats += [(" and ".join(t["name"] for t in i.streams), "LineString", f(i.line)) for i in sc.inflows]
     return {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": n}, "geometry": {"type": t, "coordinates": c}}
                                                       for n, t, c in feats]}

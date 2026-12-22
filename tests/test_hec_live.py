@@ -65,7 +65,7 @@ def test_ras_takes_manning_n_from_the_land_cover(tmp_path):
     codes[:, 620:] = 71  # grass in the lower half
     codes = ras_cover.draw_channel(codes, np.array([[valley.X0, valley.Y0], [valley.X0 + valley.LENGTH + 100, valley.Y0]]), lambda s: 100.0, x0, y1, 10.0)
     table = [(0, "NoData", 0.06), (1, "Stream channel", 0.045), (41, "Deciduous forest", 0.15), (71, "Grassland", 0.03)]
-    b = SimpleNamespace(cover=Cover(codes, x0, y1, 10.0, table), scene=sc)
+    b = SimpleNamespace(cover=Cover(codes, x0, y1, 10.0, table, None), scene=sc)
     prj = ras_files.write(sc, plans, out, ras_run.version_text(prog), cover=True)
     hdf = ras_cover.write_layer(out / ras_cover.FOLDER, codes, x0, y1, 10.0, valley.EPSG, table)
     tif = valley.ground().save(out / "Terrain" / "ground_ft.tif")
