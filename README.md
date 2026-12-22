@@ -43,7 +43,7 @@ The full list of checks and their limits is in [docs/validation_checks.md](docs/
 | **Hydrology** | SDF by hazard class and size (the state's rule, e.g. NYSDEC, or the FEMA P-94 default; percentages applied to the flow), PMP read from the HMR-51 maps at the dam for the drainage area, Atlas 14 balanced storm or PMP, coincident side-stream inflows below the dam (one storm over the dam's watershed and each side stream: the HMR-51 PMP for the combined area at the confluence; HEC-RAS lateral inflow hydrographs, run with and without the breach), SCS CN runoff, SCS unit hydrograph, level-pool routing | Atlas 14 table sanity, PMP figures signed off, stippled HMR-51 regions, entered PMP vs HMR-51, PMP vs 1000-yr ratio, unit hydrograph volume, routing mass balance < 1%, overtopping |
 | **Breach** | Froehlich (2008), Froehlich (1995), MacDonald & Langridge-Monopolis (1984), Von Thun & Gillette (1990); peak-flow regressions; a DAMBRK-style breach hydrograph for sunny-day and SDF failures | Width/height, side slope and formation time against FERC ranges (Wahl 1998), spread across methods, simulated peak vs regressions, PE selection |
 | **Hydraulics** | Writes HEC-HMS and HEC-RAS setup sheets; imports your RAS results | 100-yr no-breach run vs FEMA's effective 1% profile at lettered cross sections, arrival order, attenuation, RAS peak vs screening peak, volume balance, inundation boundary present, every downstream location covered, incremental consequence vs hazard class |
-| **EAP** | FEMA P-64 basic elements: notification flowcharts for Levels 1 to 3, purpose, project description, response process, responsibilities, preparedness, inundation maps, appendices (analysis summary, gate report with sign-offs, revision record, distribution, contact log) | Contact phones, 911 on Level 3, every section present, maps for each breach scenario, all upstream gates open, final PE approval |
+| **EAP** | FEMA P-64 basic elements: notification flowcharts for Levels 1 to 3, purpose, project description, response process, responsibilities, preparedness, inundation maps (an index and detail sheets on 11 x 17, each at its own standard scale and zoomed in where places are dense, on aerial imagery: the state's own where sharper, else USDA NAIP; tax parcels from the state's service or the county file; plus GIS layers, an interactive map and a QGIS project; [maps](docs/maps.md)), appendices (analysis summary, gate report with sign-offs, revision record, distribution, contact log) | Contact phones, 911 on Level 3, every section present, maps for each breach scenario, all upstream gates open, final PE approval |
 
 HEC-HMS and HEC-RAS are free, but they run on the engineer's machine. OpenEAP prepares their inputs and checks their outputs ([results format](docs/ras_results_format.md)); it does not replace them.
 
@@ -80,7 +80,7 @@ openeap agent mydam/project.yaml                   # research (if not done) and 
 openeap ui
 ```
 
-Outputs land in `out/`: `EAP_draft.docx`, `EAP_draft.md`, `calc_record.json`, `gate_report.json`, `figures/`, routed and breach hydrographs, and `hec/` setup sheets.
+Outputs land in `out/`: `EAP_draft.docx`, `EAP_draft.md`, `calc_record.json`, `gate_report.json`, `figures/`, `maps/` (map sheet PDFs, GIS layers, interactive map, QGIS project), routed and breach hydrographs, and `hec/` setup sheets.
 
 ## Worked example: Lake Needwood Dam
 
@@ -109,7 +109,7 @@ Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in
 | No reservoir survey since 1965 | (searched) | WARN: for the engineer, or for `--agent` to look for |
 | No state or site-specific PMP study recorded, so HMR-51 is used | (searched) | INFO |
 
-Run `pytest` to reproduce: 83 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam and the crest search off a hillside NID point, the NLCD grid reader and TR-55 curve number, cascade dams, FEMA cross sections, the agent's citation rules), the HMR-51 PMP lookup and state design flood rules, guided setup (automatic fill from official data, file readers, the quote check on AI-read values, the terminal and web flows), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, the full example, and the agent loop (with a fake client).
+Run `pytest` to reproduce: 90 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam and the crest search off a hillside NID point, the NLCD grid reader and TR-55 curve number, cascade dams, FEMA cross sections, the agent's citation rules), the HMR-51 PMP lookup and state design flood rules, guided setup (automatic fill from official data, file readers, the quote check on AI-read values, the terminal and web flows), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, map sheet scale choice (a narrow gorge, a wide valley, a town) and exact print scale, imagery fallback, parcel files in a state plane projection, the full example, and the agent loop (with a fake client).
 
 ## Repository layout
 
@@ -123,14 +123,14 @@ src/openeap/
   gates/       gate framework and sign-off log
   pipeline.py  the five stages and their checks
   hec/         HEC-HMS and HEC-RAS setup sheets, RAS results import
-  eap/         FEMA P-64 assembly, flowcharts, maps, number provenance, DOCX/Markdown
+  eap/         FEMA P-64 assembly, flowcharts, map sheets, imagery, web map, QGIS project, number provenance, DOCX/Markdown
   agent.py     Claude agent (tool loop with human-in-the-loop sign-offs)
   cli.py       `openeap` command
   webui.py     Streamlit app
-  config/      requirements catalog, SDF profiles by hazard class, gate limits (each with its source)
+  config/      requirements catalog, SDF profiles by hazard class, gate limits (each with its source), imagery and parcel services by state
 examples/lake_needwood/   worked example
 tools/                    HMR-51 map digitizing (method and checks), sample output generator
-docs/                     guided setup, design, validation checks, RAS results format
+docs/                     guided setup, maps, design, validation checks, RAS results format
 ```
 
 ## Limitations and roadmap
@@ -141,7 +141,8 @@ docs/                     guided setup, design, validation checks, RAS results f
 - Side streams get the dam's storm at the same time (a coincident storm, its depth set by the area at each confluence). A storm centered on a large side stream instead of the dam, which can give higher water below that confluence, is not searched; the with/without-breach runs keep the breach's own effect visible either way.
 - Screening breach hydraulics are level-pool with a DAMBRK breach weir. Downstream routing and mapping come from HEC-RAS.
 - Embankment dams only; concrete dams need structure-specific failure modes.
-- Roadmap: HEC-RAS HDF5 result reader, DSS export for HMS, NOAA Atlas 15 when published, basemap tiles on inundation maps, state profiles contributed by users.
+- Tax parcels come from a state service where one exists (Maryland; 38 New York counties); elsewhere you supply the county file, or the maps show buildings without parcel lines.
+- Roadmap: HEC-RAS HDF5 result reader (depth grids and arrival times on the maps), DSS export for HMS, NOAA Atlas 15 when published, state profiles, imagery and parcel services contributed by users.
 
 ## References
 

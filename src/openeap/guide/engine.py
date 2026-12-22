@@ -322,6 +322,8 @@ def assess_item(req: Requirement, draft: Draft, ev=None) -> ItemState:
     fb = req.fallback
     if need == "not_needed":
         return ItemState(req, "not_needed", value, src, need, "Not needed for this dam.")
+    if req.path == "mapping.parcels_file" and value is None:
+        return _parcels_state(req, draft, ev, src, need)
     sugg = _fact_suggestions(req, draft, ev)
 
     if value is not None:
@@ -366,6 +368,36 @@ def assess_item(req: Requirement, draft: Draft, ev=None) -> ItemState:
     if fb.text:
         msg += " " + fb.text
     return ItemState(req, "missing", None, src, need, _explain(req, draft, ev, msg), sugg)
+
+
+def _parcels_state(req: Requirement, draft: Draft, ev, src: str, need: str) -> ItemState:
+    """Tax parcels: pulled by research where a state service covers the county; asked (by county, with the
+    official page) only where none does."""
+    if src.startswith("assumed:"):
+        return ItemState(req, "assumed", None, src, need, src[8:].strip())
+    facts = ev.get("downstream.parcels") if ev is not None else []
+    if facts and (facts[-1].value or {}).get("features"):
+        n = len(facts[-1].value["features"])
+        return ItemState(req, "not_needed", None, src, need, f"Pulled from {facts[-1].source}: {n:,} parcels along the flood.")
+    ran = bool(ev is not None and ev.get("downstream.screening_flood"))
+    if not ran:
+        return ItemState(req, "will_fetch", None, src, need,
+                         "Look up official sources pulls the parcels from the state's public parcel service where one "
+                         "covers the county, and asks for the county's file only where none does.")
+    stf = ev.get("downstream.parcels_status")
+    st = stf[-1].value if stf else {}
+    state = st.get("state") or draft.get("dam.state") or "this state"
+    county = st.get("county") or draft.get("dam.county")
+    where = f"{county} County, {state}" if county else state
+    if st.get("service"):
+        msg = (f"{st['service']} has no parcels for {where} (the state shares only some counties). Download "
+               f"{county + ' County' if county else 'the county'}'s tax parcel file from the county and upload it here "
+               f"(zipped shapefile, GeoPackage or GeoJSON). Which counties the state carries: {st.get('page')}")
+    else:
+        msg = (f"OpenEAP knows no public statewide parcel service for {state}. Download "
+               f"{county + ' County' if county else 'the county'}'s tax parcel file from the county's GIS or real "
+               "property office and upload it here (zipped shapefile, GeoPackage or GeoJSON).")
+    return ItemState(req, "missing", None, src, need, msg + " Skip it and the maps show building footprints only.")
 
 
 def _label(path: str) -> str:

@@ -38,7 +38,8 @@ def _has(model, parts):
         return False
     if len(parts) == 1:
         return True
-    sub = {"project": P.ProjectMeta, "dam": P.Dam, "hydrology": P.Hydrology, "breach": P.BreachConfig}[parts[0]]
+    sub = {"project": P.ProjectMeta, "dam": P.Dam, "hydrology": P.Hydrology, "breach": P.BreachConfig,
+           "mapping": P.Mapping}[parts[0]]
     return _has(sub, parts[1:])
 
 

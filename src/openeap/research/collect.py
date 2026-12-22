@@ -476,9 +476,30 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
                    method=("buildings inside the screening corridor whose ground (3DEP bare earth at the building) is "
                            f"below its water surface, grouped by {DS.BIN_MI:g} mi and bank, with the population estimate"),
                    note=f"{len(bl)} buildings in {len(groups)} groups")
+            ev.add(key="downstream.building_points", origin="derived",
+                   value=[{"lon": round(b["lon"], 6), "lat": round(b["lat"], 6), "occ": b["occ"], "pop": b.get("pop"),
+                           "addr": b.get("addr"), "river_mile": round(b["river_mile"], 2),
+                           "depth_ft": None if b["depth_ft"] is None else round(b["depth_ft"], 1)} for b in bl],
+                   source="FEMA USA Structures (ORNL / FEMA Geospatial Response Office)", url=DS.USA_STRUCTURES,
+                   method="the buildings in the groups above, one point each, for the map sheets")
             found += groups
         except Exception as e:  # noqa: BLE001
             errors.append(f"buildings: {type(e).__name__}: {e}")
+        try:
+            pc = DS.parcels(http, cor, flood, d.state)
+            if pc["covered"]:
+                ev.add(key="downstream.parcels", value={"type": "FeatureCollection", "features": pc["features"]},
+                       origin="official_api", source=pc["source"], url=pc["page"],
+                       method="tax parcels touching the screening corridor, from the state's public parcel service "
+                              "(config/parcels.yaml); parcel id and address kept, owner names left out",
+                       note=f"{len(pc['features'])} parcels")
+            if pc["page"]:
+                ev.add(key="downstream.parcels_status", origin="derived", source=pc["source"], url=pc["page"],
+                       method="whether the state's public parcel service covers the corridor",
+                       value={"covered": pc["covered"], "state": d.state, "county": d.county, "page": pc["page"],
+                              "service": pc["source"], "count": len(pc["features"]), "note": pc["note"]})
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"parcels: {type(e).__name__}: {e}")
         found = DS.unique_names(sorted(found, key=lambda x: x["river_mile"]))
         ev.add(key="downstream.locations", value=found, origin="derived",
                source="Census TIGER/Line, FEMA USA Structures, USGS National Structures Dataset, in a 3DEP screening "

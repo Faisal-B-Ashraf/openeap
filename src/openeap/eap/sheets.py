@@ -1,0 +1,508 @@
+"""EAP inundation map sheets on aerial imagery: an index sheet of the whole reach, then detail sheets down
+the river, each at its own standard engineering scale.
+
+How a detail sheet's scale is chosen. Sheets are laid down the flow path from the dam. For each sheet
+OpenEAP tries the standard scales from the most zoomed in (1 in = 100 ft) outward, in both orientations,
+and finds how much river each one can hold: the stretch of river whose flood (the HEC-RAS boundary, or the
+screening corridor before there are results) fits the map frame with a margin. It takes the most
+zoomed-in scale that holds at least `min_cover_ft` of river (a mile by default, so a 15-mile reach is not
+a hundred sheets) and has no more than `label_limit` labeled places. Where a stretch is busier than that
+(a town), it zooms in further until the labels fit. Sheets overlap, carry match lines to their
+neighbours, and the engineer can fix any stretch's scale in project.yaml (`mapping.overrides`).
+
+Every sheet is north up at an exact scale: the frame is W inches wide on paper and W x scale feet on the
+ground, so the printed scale bar and "1 in = X ft" are true on an 11 x 17 print.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.patheffects as pe
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch, PathPatch, Rectangle
+from matplotlib.path import Path as MPath
+
+from ..research.downstream import Frame, _stations, project as project_to_line
+
+SCALES = [100, 200, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 4000, 5000, 8000, 10000, 20000, 40000]
+PAGE = {"landscape": (17.0, 11.0), "portrait": (11.0, 17.0)}
+MARGIN, TITLE_H = 0.4, 1.75
+DPI = 150
+
+
+def frame_in(orient: str) -> tuple[float, float, float, float]:
+    """Map frame on the page (left, bottom, width, height) in inches."""
+    pw, ph = PAGE[orient]
+    bottom = MARGIN + TITLE_H
+    return MARGIN, bottom, pw - 2 * MARGIN, ph - bottom - MARGIN
+
+
+@dataclass
+class Settings:
+    min_cover_ft: float = 5280.0
+    label_limit: int = 18
+    max_detail_scale: int = 2000
+    overlap_ft: float = 400.0
+    margin_frac: float = 0.06
+    overrides: list[dict] = field(default_factory=list)  # {from_rm, to_rm, scale}
+
+    @classmethod
+    def from_project(cls, project) -> "Settings":
+        m = getattr(project, "mapping", None)
+        if m is None:
+            return cls()
+        return cls(min_cover_ft=m.min_cover_ft, label_limit=m.label_limit, max_detail_scale=m.max_detail_scale,
+                   overrides=[o.model_dump() for o in m.overrides])
+
+
+@dataclass
+class Sheet:
+    number: int
+    kind: str  # index | detail
+    scale: int  # feet per inch
+    orient: str
+    center: tuple[float, float]  # lon, lat
+    rm_from: float = 0.0
+    rm_to: float = 0.0
+    labels: int = 0
+    why: str = ""
+
+    @property
+    def ground_ft(self) -> tuple[float, float]:
+        _, _, w, h = frame_in(self.orient)
+        return w * self.scale, h * self.scale
+
+    def bbox(self) -> tuple[float, float, float, float]:
+        """lon/lat box of the frame."""
+        fr = Frame(*self.center)
+        w, h = self.ground_ft
+        (x0, y0), (x1, y1) = fr.lonlat([[-w / 2, -h / 2], [w / 2, h / 2]])
+        return float(x0), float(y0), float(x1), float(y1)
+
+    def corners(self) -> list[list[float]]:
+        x0, y0, x1, y1 = self.bbox()
+        return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+
+
+# ------------------------------------------------------------------ planning
+
+def _flood_points(floods: list, fr: Frame, step_ft: float = 100.0) -> np.ndarray:
+    """Vertices of the flood polygons in the local plane, densified so a long straight edge counts everywhere."""
+    import shapely
+    from shapely.geometry import shape
+
+    pts = []
+    for g in floods:
+        geom = shape(g) if isinstance(g, dict) else g
+        geom = shapely.transform(geom, lambda a: fr.xy(a))
+        geom = shapely.segmentize(geom, step_ft)
+        for part in getattr(geom, "geoms", [geom]):
+            pts.append(np.asarray(part.exterior.coords))
+    return np.vstack(pts) if pts else np.zeros((0, 2))
+
+
+def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple[float, float],
+         settings: Optional[Settings] = None) -> list[Sheet]:
+    """Index sheet plus detail sheets down the river. line: the flow path (lon, lat) from the dam down;
+    floods: GeoJSON geometries; labels: places that get a label (crossings, facilities, building groups)."""
+    st = settings or Settings()
+    fr = Frame(*dam)
+    lxy = fr.xy(line)
+    sta = _stations(lxy)
+    s_dam = float(project_to_line(fr.xy([dam]), lxy, sta)[0][0])
+    fp = _flood_points(floods, fr)
+    if len(fp):
+        fs, _ = project_to_line(fp, lxy, sta)
+    else:
+        fs = np.zeros(0)
+    lab = fr.xy(labels) if labels else np.zeros((0, 2))
+    ls = project_to_line(lab, lxy, sta)[0] if len(lab) else np.zeros(0)
+    s_end = float(max(fs.max() if len(fs) else s_dam, s_dam + 1000.0))
+    s_end = min(s_end, float(sta[-1]))
+
+    def band(a: float, b: float) -> np.ndarray:
+        k = (sta >= a) & (sta <= b)
+        chan = np.vstack([np.column_stack([np.interp([a, b], sta, lxy[:, 0]), np.interp([a, b], sta, lxy[:, 1])]),
+                          lxy[k]])
+        pts = [chan] + ([fp[(fs >= a) & (fs <= b)]] if len(fp) else [])
+        if a <= s_dam + 1.0:
+            pts.append(fr.xy([dam]))
+        return np.vstack(pts)
+
+    def fits(pts: np.ndarray, w: float, h: float) -> bool:
+        span = pts.max(axis=0) - pts.min(axis=0)
+        return span[0] <= w * (1 - 2 * st.margin_frac) and span[1] <= h * (1 - 2 * st.margin_frac)
+
+    def reach(a: float, scale: int, orient: str) -> float:
+        """Furthest station b such that the river from a to b fits the frame at this scale."""
+        _, _, wi, hi = frame_in(orient)
+        w, h = wi * scale, hi * scale
+        if not fits(band(a, min(a + 200.0, s_end)), w, h):
+            return a
+        lo, hi_ = a + 200.0, s_end
+        if fits(band(a, s_end), w, h):
+            return s_end
+        for _ in range(30):
+            mid = 0.5 * (lo + hi_)
+            if fits(band(a, mid), w, h):
+                lo = mid
+            else:
+                hi_ = mid
+            if hi_ - lo < 50.0:
+                break
+        return lo
+
+    def nlab(a: float, b: float) -> int:
+        return int(((ls >= a) & (ls <= b)).sum())
+
+    def override(a: float) -> Optional[int]:
+        rm = (a - s_dam) / 5280.0
+        for o in st.overrides:
+            if float(o.get("from_rm", 0)) <= rm + 1e-6 < float(o.get("to_rm", 1e9)):
+                return int(o["scale"])
+        return None
+
+    sheets: list[Sheet] = []
+    a = s_dam - 300.0
+    while a < s_end - 1.0:
+        best = None
+        forced = override(max(a, s_dam))
+        for orient in ("landscape", "portrait"):
+            opts = []
+            for sc in SCALES:
+                if forced and sc != forced:
+                    continue
+                if not forced and sc > st.max_detail_scale:
+                    break
+                b = reach(a, sc, orient)
+                opts.append((sc, b, nlab(a, b)))
+            if not opts:
+                continue
+            need = min(st.min_cover_ft, s_end - a - 1.0)
+            pick, why = None, ""
+            for sc, b, n in opts:
+                if b - a >= need:
+                    if n <= st.label_limit:
+                        pick, why = (sc, b, n), "most zoomed-in scale that holds a mile of river"
+                    else:  # busy: zoom in until the labels fit, holding at least 1,000 ft of river
+                        dense = [o for o in opts if o[0] < sc and o[1] - a >= min(1000.0, need) and o[2] <= st.label_limit]
+                        pick = max(dense, key=lambda o: o[0]) if dense else (sc, b, n)
+                        why = f"zoomed in for {n} labeled places" if dense else f"{n} labeled places (crowded)"
+                    break
+            if pick is None:  # even the largest scale cannot hold a mile: use the one that holds the most
+                pick = max(opts, key=lambda o: (o[1], -o[0]))
+                why = "widest flood: the most river the largest detail scale holds"
+            if forced:
+                why = "scale set in project.yaml"
+            # a sheet whose labels fit beats a crowded one; then the finer scale; then the longer reach
+            cand = (pick[2] > st.label_limit and not forced, pick[0], -(pick[1] - a), orient, pick, why)
+            if best is None or cand[:3] < best[:3]:
+                best = cand
+        _, sc, _, orient, (sc, b, n), why = best
+        b = max(b, a + 500.0)
+        pts = band(a, b)
+        cx, cy = (pts.max(axis=0) + pts.min(axis=0)) / 2
+        lon, lat = fr.lonlat([[cx, cy]])[0]
+        sheets.append(Sheet(len(sheets) + 1, "detail", sc, orient, (float(lon), float(lat)),
+                            round(max(a - s_dam, 0) / 5280.0, 2), round((b - s_dam) / 5280.0, 2), n, why))
+        if b >= s_end - 1.0:
+            break
+        a = max(b - st.overlap_ft, a + 500.0)
+
+    # index sheet: the whole reach at the most zoomed-in scale that holds it
+    allp = band(s_dam - 300.0, s_end)
+    idx = None
+    for orient in ("landscape", "portrait"):
+        _, _, wi, hi = frame_in(orient)
+        for sc in SCALES:
+            if fits(allp, wi * sc, hi * sc):
+                if idx is None or sc < idx[0]:
+                    idx = (sc, orient)
+                break
+    sc, orient = idx or (SCALES[-1], "landscape")
+    cx, cy = (allp.max(axis=0) + allp.min(axis=0)) / 2
+    lon, lat = fr.lonlat([[cx, cy]])[0]
+    index = Sheet(0, "index", sc, orient, (float(lon), float(lat)), 0.0, round((s_end - s_dam) / 5280.0, 2),
+                  len(ls), "the whole reach")
+    return [index] + sheets
+
+
+# ------------------------------------------------------------------ drawing
+
+def _patch(geom, fr: Frame, **kw):
+    """A matplotlib patch for a shapely (Multi)Polygon in lon/lat, holes included."""
+    verts, codes = [], []
+    for part in getattr(geom, "geoms", [geom]):
+        for ring in [part.exterior, *part.interiors]:
+            xy = fr.xy(np.asarray(ring.coords))
+            verts += list(xy)
+            codes += [MPath.MOVETO] + [MPath.LINETO] * (len(xy) - 2) + [MPath.CLOSEPOLY]
+    return PathPatch(MPath(verts, codes), **kw)
+
+
+def _nice_bar(scale: int) -> int:
+    """A round scale bar length near 2 inches."""
+    target = 2.0 * scale
+    for v in (50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000):
+        if v >= target * 0.6:
+            return v
+    return int(target)
+
+
+@dataclass
+class Layers:
+    """Everything a sheet draws, in lon/lat."""
+    line: list
+    floods: dict[str, Any]  # scenario id -> GeoJSON geometry (or FeatureCollection)
+    flood_labels: dict[str, str]
+    locations: list[dict]  # name, kind, lat, lon, river_mile, count, result (depth/arrival)
+    buildings: list[dict] = field(default_factory=list)  # lon, lat, occ
+    parcels: Optional[dict] = None  # GeoJSON FeatureCollection
+    screening: bool = False  # True: the flood is the screening corridor, not HEC-RAS results
+    synthetic: bool = False
+
+
+STYLE = {
+    "flood": dict(fc="#1e88e5", ec="#0d47a1", alpha=0.42, lw=1.2),
+    "flood_screening": dict(fc="#ffb300", ec="#e65100", alpha=0.28, lw=1.4, ls="--"),
+    "line": dict(color="#4fc3f7", lw=1.0),
+    "parcel": dict(fc="none", ec="#fff176", lw=0.4, alpha=0.8),
+}
+MARK = {"road crossing": ("s", "#fdd835"), "railroad crossing": ("P", "#fdd835"), "buildings": ("o", "#ff7043")}
+
+
+def _geoms(obj) -> list:
+    from shapely.geometry import shape
+
+    if obj is None:
+        return []
+    if obj.get("type") == "FeatureCollection":
+        return [shape(f["geometry"]) for f in obj["features"] if f.get("geometry")]
+    if obj.get("type") == "Feature":
+        return [shape(obj["geometry"])]
+    return [shape(obj)]
+
+
+def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict,
+               imagery: Optional[Callable] = None) -> plt.Figure:
+    """One map sheet. meta: dam, nid, scenario label, prepared, credits; imagery(bbox, w, h) -> (img, credit)."""
+    from shapely.geometry import box, shape
+
+    pw, ph = PAGE[sheet.orient]
+    fig = plt.figure(figsize=(pw, ph))
+    l, b, w, h = frame_in(sheet.orient)
+    ax = fig.add_axes([l / pw, b / ph, w / pw, h / ph])
+    fr = Frame(*sheet.center)
+    gw, gh = sheet.ground_ft
+    ax.set_xlim(-gw / 2, gw / 2)
+    ax.set_ylim(-gh / 2, gh / 2)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    bb = sheet.bbox()
+    clip = box(*bb)
+    credit = ""
+    if imagery is not None:
+        img, credit = imagery(bb, int(w * DPI), int(h * DPI))
+        if img is not None:
+            ax.imshow(img, extent=(-gw / 2, gw / 2, -gh / 2, gh / 2), origin="upper", zorder=0, interpolation="bilinear")
+    if not credit:
+        ax.set_facecolor("#e8eef2")
+        ax.text(0.5, 0.02, "aerial imagery unavailable for this sheet", transform=ax.transAxes, ha="center",
+                fontsize=8, color="#555", zorder=9)
+    if layers.parcels:
+        for g in _geoms(layers.parcels):
+            if g.intersects(clip):
+                ax.add_patch(_patch(g, fr, zorder=1, **STYLE["parcel"]))
+    style = STYLE["flood_screening"] if layers.screening else STYLE["flood"]
+    for g in _geoms(layers.floods.get(scenario)):
+        g = g.intersection(clip.buffer(0.01))
+        if not g.is_empty:
+            ax.add_patch(_patch(g, fr, zorder=2, **style))
+    lxy = fr.xy(layers.line)
+    ax.plot(lxy[:, 0], lxy[:, 1], zorder=3, **STYLE["line"])
+    # river miles along the flow path
+    sta = _stations(lxy)
+    s0 = float(project_to_line(fr.xy([meta["dam_lonlat"]]), lxy, sta)[0][0])
+    step = 1.0 if sheet.scale >= 400 else 0.5
+    if sheet.kind == "index":
+        step = 1.0 if sheet.scale < 3000 else 2.0
+    for rm in np.arange(step, (sta[-1] - s0) / 5280.0, step):
+        s = s0 + rm * 5280.0
+        x, y = np.interp(s, sta, lxy[:, 0]), np.interp(s, sta, lxy[:, 1])
+        if abs(x) < gw / 2 and abs(y) < gh / 2:
+            ax.plot(x, y, "o", ms=3, color="white", mec="#0d47a1", zorder=4)
+            ax.annotate(f"RM {rm:g}", (x, y), xytext=(4, -9), textcoords="offset points", fontsize=7, color="white",
+                        weight="bold", zorder=4, path_effects=[pe.withStroke(linewidth=2, foreground="#0d47a1")])
+    # buildings
+    if layers.buildings and sheet.kind == "detail":
+        bx = fr.xy([(q["lon"], q["lat"]) for q in layers.buildings])
+        k = (np.abs(bx[:, 0]) < gw / 2) & (np.abs(bx[:, 1]) < gh / 2)
+        ax.plot(bx[k, 0], bx[k, 1], "s", ms=3.2 if sheet.scale <= 500 else 2.2, color="#ff7043", mec="#bf360c",
+                mew=0.4, zorder=5, ls="none")
+    # labeled places, placed greedily so labels do not overlap
+    placed: list[tuple] = []
+    listed: list[str] = []
+    char_w, line_h = 0.075, 0.13  # inches at 7 pt, approximate
+    for loc in sorted(layers.locations, key=lambda q: q.get("river_mile") or 0):
+        x, y = fr.xy([(loc["longitude"], loc["latitude"])])[0]
+        if abs(x) > gw / 2 or abs(y) > gh / 2:
+            continue
+        kind = loc.get("kind") or ""
+        if sheet.kind == "index" and kind == "buildings":
+            continue
+        m, c = MARK.get(kind, ("*", "#ec407a"))
+        if kind == "buildings" and layers.buildings:
+            m = None
+        if m:
+            ax.plot(x, y, m, ms=8 if m == "*" else 6, color=c, mec="black", mew=0.6, zorder=6)
+        txt = loc["name"] if kind != "buildings" else f"{loc.get('count') or ''} bldgs, RM {loc.get('river_mile', 0):g}"
+        r = loc.get("result")
+        if r:
+            txt += f"\n{r['max_depth_ft']:.1f} ft deep, arrives {r['arrival_hr']:.2f} hr"
+        lines = txt.split("\n")
+        tw, th = max(len(t) for t in lines) * char_w * sheet.scale, len(lines) * line_h * sheet.scale
+        spot = None
+        for dx, dy, ha, va in ((1, 1, "left", "bottom"), (1, -1, "left", "top"), (-1, 1, "right", "bottom"),
+                               (-1, -1, "right", "top")):
+            x0 = x + dx * 0.08 * sheet.scale + (0 if dx > 0 else -tw)
+            y0 = y + dy * 0.06 * sheet.scale + (0 if dy > 0 else -th)
+            rect = (x0, y0, x0 + tw, y0 + th)
+            inside = rect[0] > -gw / 2 and rect[2] < gw / 2 and rect[1] > -gh / 2 and rect[3] < gh / 2
+            if inside and not any(not (rect[2] < p[0] or rect[0] > p[2] or rect[3] < p[1] or rect[1] > p[3]) for p in placed):
+                spot = (dx, dy, ha, va, rect)
+                break
+        if spot is None:  # no room: number it and list it in the title block
+            listed.append(txt.replace("\n", ", "))
+            ax.annotate(str(len(listed)), (x, y), xytext=(3, 3), textcoords="offset points", fontsize=7, weight="bold",
+                        color="black", bbox=dict(boxstyle="circle,pad=0.15", fc="white", ec="black", lw=0.5), zorder=7)
+            continue
+        dx, dy, ha, va, rect = spot
+        placed.append(rect)
+        ax.annotate(txt, (x, y), xytext=(dx * 0.08 * 72, dy * 0.06 * 72), textcoords="offset points", fontsize=7,
+                    ha=ha, va=va, zorder=7, bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
+    # the dam
+    dx_, dy_ = fr.xy([meta["dam_lonlat"]])[0]
+    if abs(dx_) < gw / 2 and abs(dy_) < gh / 2:
+        ax.plot(dx_, dy_, "^", ms=13, color="#d50000", mec="white", mew=1.2, zorder=8)
+        ax.annotate(meta["dam"], (dx_, dy_), xytext=(9, 6), textcoords="offset points", fontsize=9, weight="bold",
+                    color="white", zorder=8, bbox=dict(boxstyle="round,pad=0.25", fc="#d50000", ec="none"))
+    # neighbouring sheets: match lines; on the index, every sheet's frame
+    for o in sheets:
+        if o.kind != "detail" or o.number == sheet.number:
+            continue
+        if sheet.kind == "detail" and abs(o.number - sheet.number) != 1:
+            continue
+        pts = fr.xy(o.corners())
+        ax.plot(pts[:, 0], pts[:, 1], color="white" if sheet.kind == "index" else "#f50057",
+                lw=1.4 if sheet.kind == "index" else 1.2, ls="-" if sheet.kind == "index" else "--", zorder=9)
+        cx, cy = pts[:4].mean(axis=0)
+        lab = f"{o.number}" if sheet.kind == "index" else f"MATCH LINE: SEE SHEET {o.number}"
+        tx, ty = (cx, cy) if sheet.kind == "index" else (np.clip(cx, -gw / 2 * 0.85, gw / 2 * 0.85),
+                                                          np.clip(cy, -gh / 2 * 0.9, gh / 2 * 0.9))
+        ax.text(tx, ty, lab, ha="center", va="center", fontsize=12 if sheet.kind == "index" else 8, weight="bold",
+                color="white" if sheet.kind == "index" else "#f50057", zorder=9,
+                bbox=dict(boxstyle="round,pad=0.2", fc="#212121" if sheet.kind == "index" else "white", ec="none",
+                          alpha=0.8))
+    # north arrow and scale bar, inside the frame
+    ax.annotate("N", xy=(0.965, 0.965), xytext=(0.965, 0.895), xycoords="axes fraction", ha="center", va="center",
+                fontsize=13, weight="bold", color="black", zorder=10,
+                arrowprops=dict(arrowstyle="-|>", color="black", lw=2),
+                bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
+    bar = _nice_bar(sheet.scale)
+    x0, y0 = -gw / 2 + 0.35 * sheet.scale, -gh / 2 + 0.35 * sheet.scale
+    ax.add_patch(Rectangle((x0 - 0.15 * sheet.scale, y0 - 0.15 * sheet.scale), bar + 0.3 * sheet.scale + 0.9 * sheet.scale,
+                           0.62 * sheet.scale, fc="white", ec="none", alpha=0.85, zorder=10))
+    for i in range(4):
+        ax.add_patch(Rectangle((x0 + i * bar / 4, y0), bar / 4, 0.08 * sheet.scale, fc="black" if i % 2 == 0 else "white",
+                               ec="black", lw=0.6, zorder=11))
+    unit = (f"{bar:,} ft" if bar < 5280 else f"{bar / 5280:g} mi")
+    ax.text(x0 + bar + 0.1 * sheet.scale, y0, unit, fontsize=8, va="bottom", zorder=11)
+    ax.text(x0, y0 + 0.17 * sheet.scale, f"1 in = {sheet.scale:,} ft (11 x 17 print)", fontsize=8, zorder=11)
+    if layers.synthetic:
+        ax.text(0.5, 0.5, "SYNTHETIC DEMO DATA\nNOT AN ENGINEERING RESULT", transform=ax.transAxes, ha="center",
+                va="center", fontsize=34, color="red", alpha=0.3, rotation=25, weight="bold", zorder=12)
+    for sp in ax.spines.values():
+        sp.set_linewidth(1.5)
+    _title_block(fig, sheet, sheets, layers, scenario, meta, credit, listed)
+    return fig
+
+
+def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict, credit: str,
+                 listed: list[str]) -> None:
+    pw, ph = PAGE[sheet.orient]
+    tb = fig.add_axes([MARGIN / pw, MARGIN / ph, (pw - 2 * MARGIN) / pw, (TITLE_H - 0.15) / ph])
+    tb.set_xlim(0, pw - 2 * MARGIN)
+    tb.set_ylim(0, TITLE_H - 0.15)
+    tb.set_xticks([])
+    tb.set_yticks([])
+    W = pw - 2 * MARGIN
+    n_det = sum(1 for s in sheets if s.kind == "detail")
+    left = W * 0.36
+    tb.text(0.12, TITLE_H - 0.35, "EMERGENCY ACTION PLAN: INUNDATION MAP", fontsize=11, weight="bold")
+    tb.text(0.12, TITLE_H - 0.62, f"{meta['dam']}" + (f" (NID {meta['nid']})" if meta.get("nid") else ""), fontsize=10)
+    tb.text(0.12, TITLE_H - 0.87, layers.flood_labels.get(scenario, scenario), fontsize=9)
+    status = ("SCREENING CORRIDOR, NOT AN INUNDATION MAP: HEC-RAS results not yet imported" if layers.screening else
+              "Flood boundary from engineer-supplied HEC-RAS results")
+    tb.text(0.12, TITLE_H - 1.12, status, fontsize=8, color="#b71c1c" if layers.screening else "black",
+            weight="bold" if layers.screening else "normal")
+    tb.text(0.12, 0.12, f"DRAFT for PE review. Prepared {meta.get('prepared', date.today().isoformat())} with OpenEAP.",
+            fontsize=7, color="#444")
+    # legend
+    handles = [Patch(**({k: v for k, v in (STYLE["flood_screening"] if layers.screening else STYLE["flood"]).items()
+                         if k in ("fc", "ec", "alpha", "lw", "ls")}),
+                     label="Screening corridor" if layers.screening else "Inundated area"),
+               Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"),
+               Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam"),
+               Line2D([], [], marker="s", color="#fdd835", mec="black", ls="none", ms=6, label="Road crossing"),
+               Line2D([], [], marker="P", color="#fdd835", mec="black", ls="none", ms=6, label="Rail crossing"),
+               Line2D([], [], marker="*", color="#ec407a", mec="black", ls="none", ms=9, label="Critical facility"),
+               Line2D([], [], marker="s", color="#ff7043", mec="#bf360c", ls="none", ms=4, label="Building (FEMA)")]
+    if layers.parcels:
+        handles.append(Patch(fc="none", ec="#c0a000", label="Tax parcel"))
+    rx = W * 0.70
+    tb.legend(handles=handles, loc="center", bbox_to_anchor=((left + rx - 0.15) / 2 / W, 0.58), ncol=2, fontsize=7.5,
+              frameon=False, columnspacing=1.2, handletextpad=0.5)
+    if listed:
+        txt = "Numbered places: " + "; ".join(f"{i}. {t}" for i, t in enumerate(listed, 1))
+        tb.text(left + 0.1, 0.1, txt[:420], fontsize=6, wrap=True)
+    # sheet number, scale, sources
+    tb.text(rx, TITLE_H - 0.38, (f"INDEX SHEET (sheets 1 to {n_det})" if sheet.kind == "index"
+                                 else f"SHEET {sheet.number} OF {n_det}"), fontsize=11, weight="bold")
+    tb.text(rx, TITLE_H - 0.62, f"Scale 1 in = {sheet.scale:,} ft on 11 x 17"
+            + (f"   RM {sheet.rm_from:g} to {sheet.rm_to:g}" if sheet.kind == "detail" else ""), fontsize=8.5)
+    srcs = [credit or "Imagery: none available", "Flow path: USGS NHDPlus (NLDI)", "Roads: Census TIGER/Line",
+            "Bridges: FHWA NBI", "Buildings: FEMA USA Structures", "Facilities: USGS National Structures Dataset"]
+    if layers.parcels:
+        srcs.append(meta.get("parcel_credit") or "Parcels: county or state tax parcels")
+    tb.text(rx, 0.12, "\n".join(srcs), fontsize=6, va="bottom", color="#333")
+    for x in (left, rx - 0.15):
+        tb.axvline(x, color="black", lw=0.8)
+
+
+def write_pdf(path: Path, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict,
+              imagery: Optional[Callable] = None, png_dir: Optional[Path] = None) -> list[Path]:
+    """All sheets for one scenario into one PDF; PNG copies (for the Word document) when png_dir is given."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pngs = []
+    with PdfPages(path) as pdf:
+        for sh in sheets:
+            fig = draw_sheet(sh, sheets, layers, scenario, meta, imagery)
+            pdf.savefig(fig, dpi=DPI)
+            if png_dir is not None:
+                png_dir.mkdir(parents=True, exist_ok=True)
+                p = png_dir / f"{scenario}_{'index' if sh.kind == 'index' else f'sheet{sh.number:02d}'}.png"
+                fig.savefig(p, dpi=90)
+                pngs.append(p)
+            plt.close(fig)
+    return pngs

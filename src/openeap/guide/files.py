@@ -22,6 +22,7 @@ FILE_KINDS = {
     "contacts": "Notification contacts (CSV or Excel): role, organization, name, phone, levels, notifies",
     "atlas14": "NOAA Atlas 14 precipitation-depth CSV from PFDS",
     "ras_results": "HEC-RAS results exported in the OpenEAP format, zipped (see docs/ras_results_format.md)",
+    "parcels": "County tax parcels: a zipped shapefile (with its .prj), a GeoPackage or GeoJSON",
     "document": "A report, drawing index or letter (PDF, Word or text) to read values from",
 }
 
@@ -391,11 +392,45 @@ TABLE_PARSERS = {"stage_storage": parse_stage_storage, "outlets": parse_outlets,
                  "contacts": parse_contacts}
 
 
+def save_parcels(data: bytes, filename: str, root: Path, dam: Optional[dict] = None) -> FileResult:
+    """Keep the county's parcel file in inputs/ and check that it reads (coordinate system included)."""
+    from ..eap import gisfiles
+
+    res = FileResult("parcels")
+    name = Path(filename).name
+    if Path(name).suffix.lower() not in (".zip", ".gpkg", ".geojson", ".json"):
+        res.problems.append("Upload a zipped shapefile (.zip with the .shp, .dbf, .shx and .prj), a GeoPackage (.gpkg) or GeoJSON.")
+        return res
+    dest = root / "inputs" / f"parcels_{name}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    try:
+        bbox = None
+        if dam and dam.get("longitude") is not None:
+            lon, lat = float(dam["longitude"]), float(dam["latitude"])
+            bbox = (lon - 0.4, lat - 0.4, lon + 0.4, lat + 0.4)
+        fc = gisfiles.read(dest, bbox)
+    except Exception as e:  # noqa: BLE001
+        dest.unlink(missing_ok=True)
+        res.problems.append(f"Could not read it: {e}")
+        return res
+    n = len(fc["features"])
+    if not n:
+        res.problems.append("The file reads, but none of its parcels are within about 25 miles of the dam. Is it the right county?")
+        dest.unlink(missing_ok=True)
+        return res
+    res.value = res.saved_as = dest.relative_to(root).as_posix()
+    res.notes.append(f"{n:,} parcels near the dam (coordinates converted to WGS84). Saved as {res.value}.")
+    return res
+
+
 def read_file(kind: str, data: bytes, filename: str, root: Path, dam: Optional[dict] = None) -> FileResult:
     if kind == "atlas14":
         return save_atlas14(data, filename, root)
     if kind == "ras_results":
         return save_ras_results(data, filename, root)
+    if kind == "parcels":
+        return save_parcels(data, filename, root, dam)
     if kind in TABLE_PARSERS:
         try:
             rows = read_rows(data, filename)

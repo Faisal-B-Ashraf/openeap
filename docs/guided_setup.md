@@ -107,6 +107,18 @@ The corridor is a screening one, wider than the breach flood will be: it finds w
 report asks the PE to review the list on a map and add what public data misses, and the HEC-RAS results
 replace the screening depths.
 
+## Tax parcels: pulled by state, or one question
+
+The inundation maps show tax parcels where they can be had. There is no free national parcel layer, so
+OpenEAP keeps a registry of state services (`config/parcels.yaml`: Maryland statewide; New York's public
+service, which covers 38 of its 62 counties). Research pulls the parcels inside the corridor from the
+dam's state service when it covers the county, and nothing is asked.
+
+When it does not (Columbia County, NY, for example), setup asks one question: it names the county, links
+the state's parcel page (https://gis.ny.gov/parcels for New York), and takes the county file you download:
+a zipped shapefile with its `.prj`, a GeoPackage or GeoJSON, in any coordinate system. The question can be
+skipped; the maps then show building footprints without parcel lines. See [maps](maps.md).
+
 ## When it does ask: four ways to answer
 
 1. **From official sources**: values the research found (NID, USGS NLDI, 3DEP lidar, FEMA NFHL), each

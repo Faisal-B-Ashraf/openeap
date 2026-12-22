@@ -451,6 +451,17 @@ items:
     facts: [watershed.downstream_dams]
     fallback: {kind: assume, text: Taken as none; the research gate reports any dams USGS NLDI finds.}
 
+  - path: mapping.parcels_file
+    group: Downstream
+    label: County tax parcels (for the maps)
+    kind: file
+    need: recommended
+    used_by: [eap]
+    why: Tax parcels on the inundation map sheets show whose land floods. OpenEAP pulls them from the state's public parcel service where one covers the county, so this is asked only where none does.
+    get: The county's real property tax or GIS office (a zipped shapefile, GeoPackage or GeoJSON of the county's parcels).
+    files: [parcels]
+    fallback: {kind: none, text: Without it the map sheets show building footprints only and say that parcels were not available.}
+
   # ------------------------------------------------------------------ Contacts
   - path: contacts
     group: Notification contacts

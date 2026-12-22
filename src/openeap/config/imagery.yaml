@@ -1,0 +1,37 @@
+# Aerial imagery for the map sheets. Each entry is an open ArcGIS REST service. `states` lists the
+# two-letter states it covers ("*" = nationwide fallback). A state's own service is tried first (sharpest
+# first), then the national one. `kind`: image = ImageServer (exportImage), map = MapServer (export).
+# resolution_ft is the source pixel size, used only to order the sources.
+sources:
+  md_six_inch:
+    name: Maryland six-inch imagery (MD iMAP)
+    url: https://mdgeodata.md.gov/imagery/rest/services/SixInch/SixInchImagery/ImageServer
+    kind: image
+    credit: "Imagery: Maryland six-inch orthoimagery 2023-2025, MD iMAP"
+    states: [MD]
+    max_px: 4000
+    resolution_ft: 0.5
+  ny_latest:
+    name: New York State latest orthoimagery (NYS ITS)
+    url: https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer
+    kind: map
+    credit: "Imagery: New York State orthoimagery 2022-2025, NYS ITS Geospatial Services"
+    states: [NY]
+    max_px: 4000
+    resolution_ft: 1.0
+  usgs_naip:
+    name: USDA NAIP (USGS The National Map)
+    url: https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer
+    kind: image
+    credit: "Imagery: USDA NAIP via USGS The National Map"
+    states: ["*"]
+    max_px: 4000
+    resolution_ft: 3.3
+  usgs_imagery_only:
+    name: USGS Imagery Only base map (The National Map)
+    url: https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer
+    kind: map
+    credit: "Imagery: USDA NAIP via USGS The National Map"
+    states: ["*"]
+    max_px: 4000
+    resolution_ft: 3.4

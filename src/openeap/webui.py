@@ -40,7 +40,8 @@ with st.sidebar:
     engineer = st.text_input("Your name for sign-offs (e.g. Jane Doe, PE)")
 
 UPLOAD_TYPES = {"stage_storage": ["csv", "txt", "xlsx"], "outlets": ["csv", "txt", "xlsx"], "downstream": ["csv", "txt", "xlsx"],
-                "contacts": ["csv", "txt", "xlsx"], "atlas14": ["csv"], "ras_results": ["zip"]}
+                "contacts": ["csv", "txt", "xlsx"], "atlas14": ["csv"], "ras_results": ["zip"],
+                "parcels": ["zip", "gpkg", "geojson", "json"]}
 
 
 def flash(msg: str, kind: str = "success") -> None:
@@ -446,7 +447,7 @@ def review_page(path: Path) -> None:
         ok = rep and rep.is_open(log)
         col.metric(s.capitalize(), "OPEN" if ok else "CLOSED", rep.summary().split(": ")[1] if rep else "")
 
-    tabs = st.tabs([s.capitalize() for s in STAGES] + ["Draft EAP", "Calculation record"])
+    tabs = st.tabs([s.capitalize() for s in STAGES] + ["Draft EAP", "Maps", "Calculation record"])
     colors = {"PASS": "🟢", "WARN": "🟡", "FAIL": "🔴", "SIGNOFF": "🔵", "INFO": "⚪"}
     for tab, s in zip(tabs, STAGES):
         with tab:
@@ -493,7 +494,54 @@ def review_page(path: Path) -> None:
             st.success("Narrative drafted. Press 'Run pipeline' to rebuild the EAP.")
 
     with tabs[len(STAGES) + 1]:
+        maps_tab(r)
+
+    with tabs[len(STAGES) + 2]:
         st.json(r.record.values, expanded=False)
+
+
+def maps_tab(r: Run) -> None:
+    import io
+    import zipfile
+
+    import streamlit.components.v1 as components
+
+    ms = r.cache.get("maps")
+    mdir = r.outdir / "maps"
+    if st.button("Build map sheets now" if not ms else "Rebuild map sheets",
+                 help="Uses the HEC-RAS inundation boundaries when imported, else the screening corridor."):
+        from openeap.eap import mapset
+
+        with st.spinner("Drawing the sheets on aerial imagery (the first build downloads the imagery)"):
+            ms = mapset.build_maps(r)
+        r.cache["maps"] = ms
+    if not ms or not ms.get("sheets"):
+        st.info("No map sheets yet. They are built with the draft EAP, or press the button above.")
+        for pr in (ms or {}).get("problems", []):
+            st.warning(pr)
+        return
+    if ms.get("is_screening"):
+        st.warning("HEC-RAS results are not imported yet: the sheets show the screening corridor, not an inundation map.")
+    det = [x for x in ms["sheets"] if x.kind == "detail"]
+    st.dataframe(pd.DataFrame([{"sheet": x.number, "river miles": f"{x.rm_from:g} to {x.rm_to:g}",
+                                "scale (1 in =)": f"{x.scale:,} ft", "orientation": x.orient, "labeled places": x.labels,
+                                "why this scale": x.why} for x in det]), width="stretch", hide_index=True)
+    st.caption("Fix any stretch's scale in project.yaml: mapping: overrides: [{from_rm: 2, to_rm: 4, scale: 200}]")
+    cols = st.columns(3)
+    for i, pdf in enumerate(sorted(mdir.glob("inundation_*.pdf"))):
+        cols[i % 3].download_button(f"Map sheets: {pdf.stem.removeprefix('inundation_')} (PDF)", pdf.read_bytes(),
+                                    file_name=pdf.name, key=f"dl-{pdf.name}")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in [mdir / "openeap_maps.qgs", mdir / "interactive_map.html", *sorted((mdir / "layers").glob("*.geojson"))]:
+            if f.exists():
+                z.write(f, f.relative_to(mdir).as_posix())
+    cols[2].download_button("QGIS project and GIS layers (.zip)", buf.getvalue(), file_name="openeap_maps.zip", key="dl-qgis")
+    for pr in ms.get("problems", []):
+        st.caption(f"Note: {pr}")
+    web = mdir / "interactive_map.html"
+    if web.exists():
+        components.html(web.read_text(encoding="utf-8"), height=720, scrolling=False)
 
 
 if page.startswith("1"):

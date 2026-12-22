@@ -841,7 +841,7 @@
         "id": "eap.map.sunny_day",
         "stage": "eap",
         "status": "PASS",
-        "message": "Inundation map for 'sunny_day' rendered from imported boundary.",
+        "message": "Inundation map for 'sunny_day' drawn from the imported boundary: index and 6 detail sheets (maps/inundation_sunny_day.pdf).",
         "reference": "",
         "value": null,
         "expected": ""
@@ -850,7 +850,7 @@
         "id": "eap.map.sdf",
         "stage": "eap",
         "status": "PASS",
-        "message": "Inundation map for 'sdf' rendered from imported boundary.",
+        "message": "Inundation map for 'sdf' drawn from the imported boundary: index and 6 detail sheets (maps/inundation_sdf.pdf).",
         "reference": "",
         "value": null,
         "expected": ""

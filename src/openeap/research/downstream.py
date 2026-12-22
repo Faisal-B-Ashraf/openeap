@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 import numpy as np
@@ -795,3 +796,77 @@ def unique_names(locs: list[dict]) -> list[dict]:
         if seen[x["name"]] > 1:
             x["name"] = f"{x['name']} (RM {x['river_mile']:g})"
     return locs
+
+
+# ------------------------------------------------------------------ tax parcels
+
+def parcel_registry() -> dict:
+    import yaml
+
+    return yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "parcels.yaml").read_text())["states"]
+
+
+def _esri_polygon(rings: list):
+    """ArcGIS rings to a shapely (Multi)Polygon: clockwise rings are outer boundaries, counter-clockwise ones
+    are holes in the outer ring that contains them."""
+    import shapely
+    from shapely.geometry import MultiPolygon, Polygon
+
+    outer, holes = [], []
+    for r in rings:
+        if len(r) < 4:
+            continue
+        a = np.asarray(r, float)
+        area2 = float(np.sum(a[:-1, 0] * a[1:, 1] - a[1:, 0] * a[:-1, 1]))
+        (outer if area2 < 0 else holes).append(r)
+    if not outer:
+        outer, holes = holes, []
+    polys = [[Polygon(o), []] for o in outer]
+    for h in holes:
+        hp = Polygon(h)
+        for pp in polys:
+            if pp[0].contains(hp.representative_point()):
+                pp[1].append(h)
+                break
+    parts = [Polygon(p.exterior.coords, hs) for p, hs in polys]
+    g = parts[0] if len(parts) == 1 else MultiPolygon(parts)
+    return g if g.is_valid else shapely.make_valid(g)
+
+
+def parcels(http: S.Http, cor: Corridor, flood: dict, state: Optional[str]) -> dict:
+    """Tax parcels touching the corridor from the state's public service: {"covered", "source", "page",
+    "features" (GeoJSON), "note"}. covered is False when the state has no service in the registry, or the
+    service returned no parcels here (its county is not shared)."""
+    reg = parcel_registry().get((state or "").upper())
+    if not reg:
+        return {"covered": False, "source": None, "page": None, "features": [],
+                "note": f"no public statewide parcel service known for {state or 'this state'}"}
+    import shapely
+    from shapely.geometry import mapping, shape
+
+    import re
+
+    poly = cor.poly if cor.poly is not None else shape(corridor_polygon(flood))
+    seen, feats = set(), []
+    want = [x.upper() for x in reg.get("fields") or []]
+
+    def keep(attrs: dict) -> dict:  # parcel id and address; never owner names
+        a = {k: v for k, v in attrs.items() if k.upper() in want}
+        return a or {k: v for k, v in attrs.items()
+                     if re.search(r"PARCEL|ACCT|PRINT_KEY|SBL|ADDR|TAX_?ID|CITY|COUNTY", k.upper()) and "OWN" not in k.upper()}
+
+    for bb in cor.bbox_chunks(flood=flood):
+        for f in _arcgis(http, reg["url"], {"geometry": ",".join(f"{v:.6f}" for v in bb),
+                                            "geometryType": "esriGeometryEnvelope", "outFields": "*",
+                                            "returnGeometry": "true", "resultRecordCount": reg.get("max_records", 1000)}):
+            g = _esri_polygon((f.get("geometry") or {}).get("rings") or [])
+            if g is None or g.is_empty:
+                continue
+            key = g.wkb
+            if key in seen or not g.intersects(poly):
+                continue
+            seen.add(key)
+            feats.append({"type": "Feature", "geometry": json.loads(json.dumps(mapping(g))),
+                          "properties": keep(f.get("attributes") or {})})
+    return {"covered": bool(feats), "source": reg["name"], "page": reg.get("page"), "features": feats,
+            "note": reg.get("note") or ""}

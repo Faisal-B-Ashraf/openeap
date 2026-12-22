@@ -1,0 +1,21 @@
+# Public tax parcel services by state, for the inundation maps. Research pulls the parcels inside the
+# screening corridor from the state's service; where the state has none, or its service does not cover the
+# dam's county, guided setup asks for the county's parcel file and links `page`.
+# Add a state with one entry: an ArcGIS REST polygon layer that answers queries. `fields` are kept on the map
+# layer (parcel id and address; owner names are left out).
+states:
+  MD:
+    name: Maryland parcel boundaries (Maryland Department of Planning, MD iMAP)
+    url: https://geodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0
+    page: https://planning.maryland.gov/Pages/OurProducts/DownloadFiles.aspx
+    max_records: 1000
+    fields: [ACCTID, ADDRESS, CITY]
+  NY:
+    name: NYS Tax Parcels Public (NYS ITS Geospatial Services)
+    url: https://nysgeohub.ny.gov/arcgis/rest/services/Parcels/NYS_Tax_Parcels_Public/FeatureServer/1
+    page: https://gis.ny.gov/parcels
+    max_records: 2000
+    fields: [PRINT_KEY, PARCEL_ADDR, CITYTOWN_NAME, COUNTY_NAME]
+    note: >-
+      The state's public service carries 38 of the 62 counties; for the others (Columbia, Dutchess, Saratoga,
+      Monroe, Nassau and more, listed on the page) the county releases its own parcel file.

@@ -115,6 +115,22 @@ class ProjectMeta(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class SheetOverride(BaseModel):
+    from_rm: float = Field(description="river mile where the fixed scale starts")
+    to_rm: float = Field(description="river mile where it ends")
+    scale: int = Field(description="feet per inch on an 11 x 17 sheet, e.g. 400")
+
+
+class Mapping(BaseModel):
+    """Inundation map sheets (eap/sheets.py)."""
+    imagery: Literal["auto", "naip", "none"] = "auto"
+    min_cover_ft: float = Field(5280.0, description="river each detail sheet holds at least, unless crowded")
+    label_limit: int = Field(18, description="labeled places per sheet before it zooms in")
+    max_detail_scale: int = Field(2000, description="largest detail-sheet scale, feet per inch")
+    overrides: list[SheetOverride] = Field(default_factory=list)
+    parcels_file: Optional[str] = Field(None, description="county tax parcel file (shapefile .zip/.shp, GeoPackage or GeoJSON)")
+
+
 class Project(BaseModel):
     project: ProjectMeta
     dam: Dam
@@ -124,6 +140,7 @@ class Project(BaseModel):
     downstream_dams_reviewed: Optional[list[str]] = None
     contacts: list[Contact] = Field(default_factory=list)
     ras_results_dir: Optional[str] = None
+    mapping: Mapping = Field(default_factory=Mapping)
     research_dir: str = "research"
     datum_offset_ft: Optional[float] = Field(None, description="NAVD88 elevation = project elevation + offset")
     input_sources: dict[str, str] = Field(

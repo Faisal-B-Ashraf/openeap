@@ -21,7 +21,7 @@ from typing import Any
 
 from .. import DISCLAIMER, __version__
 from ..gates import GateReport, Status
-from . import flowchart, maps
+from . import flowchart
 from .provenance import PHONE_RE, untraced_numbers
 
 Block = tuple  # ("p", text) | ("h3", text) | ("table", headers, rows) | ("img", path, caption) | ("bullets", [..])
@@ -160,18 +160,37 @@ def default_sections(run) -> dict[str, list[Block]]:
 
     # 7 maps
     R = run.cache.get("ras")
+    ms = run.cache.get("maps")
+    if ms is None:
+        from . import mapset
+
+        try:
+            ms = mapset.build_maps(run)
+        except Exception as e:  # noqa: BLE001 - the gate reports it
+            ms = {"problems": [f"map sheets failed: {type(e).__name__}: {e}"], "sheets": [], "is_screening": True}
+        run.cache["maps"] = ms
+    det = [s for s in ms.get("sheets", []) if s.kind == "detail"]
     blocks = [("p", "Inundation maps show the area expected to flood for each failure scenario, from engineer-supplied "
-                    "HEC-RAS results. Arrival times are measured from the start of breach formation.")]
-    for sid in ("sunny_day", "sdf"):
-        label = g(f"breach.{sid}.label", sid)
-        gj = R.inundation.get(sid) if R else None
+                    "HEC-RAS results. Arrival times are measured from the start of breach formation. The map set is an "
+                    f"index sheet and {len(det)} detail sheets on 11 x 17 paper, each at its own scale"
+                    + (f" (1 in = {min(s.scale for s in det):,} to {max(s.scale for s in det):,} ft)" if det else "")
+                    + ": maps/inundation_<scenario>.pdf, with the GIS layers, an interactive map and a QGIS project "
+                    "in the same folder.")]
+    if ms.get("is_screening"):
+        blocks.append(("p", "HEC-RAS results are not imported yet, so these sheets show the research stage's screening "
+                            "corridor, which is wider than the breach flood. They are not inundation maps."))
+    for sid in (["screening"] if ms.get("is_screening") else ["sunny_day", "sdf"]):
+        label = g(f"breach.{sid}.label", sid) if sid != "screening" else "Screening corridor"
         sres = {r["structure"]: r for r in (R.structures if R else []) if r["scenario"] == sid}
-        fp = maps.draw(p, sid, label, gj, figs / f"inundation_{sid}.png", bool(R and R.meta.get("synthetic")), sres)
-        blocks.append(("img", fp, f"Inundation map: {label}"))
+        for fp in (ms.get(sid) or {}).get("pngs", []):
+            blocks.append(("img", fp, f"{label}: {'index sheet' if fp.stem.endswith('index') else 'sheet ' + fp.stem[-2:].lstrip('0')}"))
         if sres:
             blocks.append(("table", ["Location", "River mile", "Max depth (ft)", "Arrival (hr)", "Peak (hr)"],
                            [[k, _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), _fmt(v.get("arrival_hr"), 2),
                              _fmt(v.get("peak_hr"), 2)] for k, v in sres.items()]))
+    if det:
+        blocks.append(("table", ["Sheet", "River miles", "Scale (1 in =)", "Why this scale"],
+                       [[str(s.number), f"{s.rm_from:g} to {s.rm_to:g}", f"{s.scale:,} ft", s.why] for s in det]))
     out["maps"] = blocks
 
     # 8 appendices
@@ -375,12 +394,17 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
         rep.add("eap.sections", "eap", Status.FAIL, "Missing FEMA P-64 sections: " + ", ".join(missing), "FEMA P-64 (2013)")
     else:
         rep.add("eap.sections", "eap", Status.PASS, f"All {len(SECTIONS)} FEMA P-64 basic elements are present.", "FEMA P-64 (2013)")
+    ms = run.cache.get("maps") or {}
+    R = run.cache.get("ras")
     for sid in ("sunny_day", "sdf"):
-        f = run.outdir / "figures" / f"inundation_{sid}.png"
-        R = run.cache.get("ras")
-        ok = f.exists() and R is not None and sid in R.inundation
+        ok = R is not None and sid in R.inundation and bool((ms.get(sid) or {}).get("pdf"))
+        n = sum(1 for s in ms.get("sheets", []) if s.kind == "detail")
         rep.add(f"eap.map.{sid}", "eap", Status.PASS if ok else Status.FAIL,
-                f"Inundation map for '{sid}' " + ("rendered from imported boundary." if ok else "has no inundation boundary."))
+                f"Inundation map for '{sid}' " + (f"drawn from the imported boundary: index and {n} detail sheets "
+                                                  f"(maps/inundation_{sid}.pdf)." if ok else
+                                                  "has no inundation boundary (HEC-RAS results not imported)."))
+    for i, pr in enumerate(ms.get("problems", [])[:5]):
+        rep.add(f"eap.map_problem_{i + 1}", "eap", Status.WARN, pr)
     # upstream gates must be open for the EAP to be final
     for st in ("research", "intake", "hydrology", "breach", "hydraulics"):
         r = run.reports.get(st)

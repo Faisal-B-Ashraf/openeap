@@ -46,4 +46,6 @@ flowchart LR
 
 - State rules: copy `state_template` in `config/hazard_profiles.yaml`, list the state under `states:` so the guided setup picks it, and use `size:` with `small`/`large` entries where the rule depends on dam size (see `new_york`).
 - Agency breach limits: copy `config/gate_limits.yaml` and pass `--limits`.
+- Map imagery for a state: add its ArcGIS ImageServer or MapServer to `config/imagery.yaml`; parcels: add its
+  parcel layer and download page to `config/parcels.yaml` (see [maps](maps.md)).
 - New checks: add to the stage function in `pipeline.py`; every check needs an id, a status, a plain-language message and a reference.
