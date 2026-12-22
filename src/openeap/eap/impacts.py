@@ -264,6 +264,15 @@ class RoadNetwork:
         way_out = self._connected(pieces) if len(pieces) else np.zeros(0, bool)
         return Closure(pieces[way_out & known], pieces[~way_out & known], wet, pieces[~known], self._highways)
 
+    def name_at(self, point) -> str:
+        """What the street at this point is called."""
+        import shapely
+
+        d = shapely.distance(self.lines, point)
+        d[self._kinds == FREEWAY] = np.inf
+        k = int(np.argmin(d))
+        return self.names[k] or ("a ramp" if self._kinds[k] == RAMP else "an unnamed road")
+
     def name_near(self, geom) -> str:
         """The name of the named road nearest to a geometry."""
         import shapely
@@ -674,9 +683,11 @@ def _links_out(links: list, net: Closure) -> list:
 def _gap_words(link, net: RoadNetwork, fr: Frame) -> str:
     import shapely
 
-    a, b = (net.name_near(shapely.get_point(link, k)) or "an unnamed road" for k in (0, -1))
+    unnamed = ("a ramp", "an unnamed road")
+    a, b = sorted((net.name_at(shapely.get_point(link, k)) for k in (0, -1)), key=lambda s: s in unnamed)
     lon, lat = fr.lonlat([link.interpolate(0.5, normalized=True).coords[0]])[0]
-    return (f"the road data have a {link.length:.0f} ft gap " + (f"in {a}" if a == b else f"between {a} and {b}")
+    return (f"the road data have a {link.length:.0f} ft gap "
+            + (f"in {a}" if a == b and a not in unnamed else f"between {a} and {b}")
             + f" at {lat:.5f}, {lon:.5f}")
 
 

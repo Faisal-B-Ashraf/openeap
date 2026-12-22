@@ -112,6 +112,9 @@ def test_a_small_gap_in_the_road_data_is_listed_to_check_until_the_engineer_sett
     # 80 ft is a real break, and a freeway beside the home is no way out
     assert one(judge(home, ROADS + [road("Glen Rd", (1500, -3920), (1500, -2000))]), 1560, -4600)["why"] == "cut off"
     assert one(judge(home, ROADS + [road("I-99", (1530, -9000), (1530, 3000), mtfcc="S1100")]), 1560, -4600)["why"] == "cut off"
+    ramp = [road("", (1500, -3971), (1500, -2000), mtfcc="S1630"), road("I-99", (1540, -9000), (1540, 3000), mtfcc="S1100")]
+    (r,) = judge(home, ROADS + ramp).to_check("gap")
+    assert "between Glen Rd and a ramp" in r["why"]  # not the highway beside it
     # a street the data leave on its own joins across its gap, here under water
     wet = [road("Glen Rd", (440, -5000), (1500, -5000), (1500, -4000)), road("Mill Ln", (410, -5000), (410, 3000))]
     assert one(judge(home, wet), 1560, -4600)["why"] == "cut off"

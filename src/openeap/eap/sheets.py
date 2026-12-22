@@ -270,14 +270,19 @@ def _access_sheets(hom: np.ndarray, rm: np.ndarray, sheets: list[Sheet], fr: Fra
             cut = a + int(np.argmax(gap[a:b])) + 1
             todo = [g for g in (ks[:cut], ks[cut:]) if len(g) >= MIN_CUT_OFF] + todo
             continue
-        # these homes in the middle of the page, unless off center keeps it clearer of the other sheets
+        # these homes in the middle of the page, moved off center only as far as it takes to clear the other sheets
         lo, hi = hom[ks].min(axis=0) - 300.0, hom[ks].max(axis=0) + 300.0
         c = (lo + hi) / 2
         hw, hh = frame_in(at[1])[2] * at[0] / 2, frame_in(at[1])[3] * at[0] / 2
         spots = [c] + [np.array([x, y]) for x in np.linspace(hi[0] - hw, lo[0] + hw, 7)
                        for y in np.linspace(hi[1] - hh, lo[1] + hh, 7)]
-        c = min(spots, key=lambda q: round(max((_share((q[0] - hw, q[1] - hh, q[0] + hw, q[1] + hh), r) for r in taken),
-                                               default=0.0), 2))
+
+        def cost(q) -> float:
+            v = max((_share((q[0] - hw, q[1] - hh, q[0] + hw, q[1] + hh), r) for r in taken), default=0.0)
+            return max(v - 0.2, 0.0) + 0.2 * max(abs(q[0] - mid[0]) / hw, abs(q[1] - mid[1]) / hh)
+
+        mid = c
+        c = min(spots, key=cost)
         taken.append((c[0] - hw, c[1] - hh, c[0] + hw, c[1] + hh))
         lon, lat = fr.lonlat([c])[0]
         out.append(Sheet(0, "detail", at[0], at[1], (float(lon), float(lat)), round(max(float(rm[ks].min()), 0.0), 2),
@@ -948,11 +953,14 @@ def _draw_impacts(ax, sheet: Sheet, layers: Layers, fr: Frame, clip, shown: set)
         pieces = shapely.get_parts(g)
         for piece in pieces[np.argsort(-shapely.area(pieces))]:
             seen = piece.intersection(clip)  # a property across the page edge: the part on this sheet
-            seen = max((q for q in shapely.get_parts(seen) if q.geom_type == "Polygon"), key=lambda q: q.area, default=None)
+            seen = max((q for q in shapely.get_parts(seen) if q.geom_type == "Polygon" and not q.is_empty),
+                       key=lambda q: q.area, default=None)
             if seen is None:
                 continue
             xy = fr.xy(np.asarray(seen.exterior.coords))
             x0, y0, x1, y1 = xy[:, 0].min(), xy[:, 1].min(), xy[:, 0].max(), xy[:, 1].max()
+            if seen.area < 0.5 * piece.area and min(x1 - x0, y1 - y0) < 0.03 * sheet.scale:
+                continue  # a sliver along the page edge: the next sheet shows the property
             small = max(x1 - x0, y1 - y0) < 0.11 * sheet.scale
             if small:  # under about a tenth of an inch on paper
                 ax.plot((x0 + x1) / 2, (y0 + y1) / 2, "s", ms=8, mfc="none", mec=c, mew=1.4, zorder=4.8)

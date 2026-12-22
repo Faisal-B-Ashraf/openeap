@@ -458,11 +458,42 @@ def test_cut_off_homes_outside_the_flood_sheets_get_their_own():
     assert all(b[0] < x < b[2] and b[1] < y < b[3] for x, y in street)
     i = plan[0].bbox()  # the index holds the new frame too
     assert i[0] < b[0] and i[2] > b[2] and i[1] < b[1] and i[3] > b[3]
+    # a street beside the flood's sheets: moved off center only as far as it takes, the homes well inside the page
+    beside = [tuple(ll(x, y)) for x, y in zip(rng.uniform(3300, 4000, 30), rng.uniform(-13000, -12400, 30))]
+    p2 = SH.plan(line, [poly], [], (LON, LAT), SH.Settings(), beside)
+    from openeap.research.downstream import Frame
+
+    fr, last = Frame(LON, LAT), p2[-1]
+    if last.access:
+        f, h = SH._frame_box(last, fr), fr.xy(beside)
+        assert max(SH._share(f, SH._frame_box(s, fr)) for s in p2[1:-1]) <= 0.25
+        off = np.abs(h.mean(axis=0) - [(f[0] + f[2]) / 2, (f[1] + f[3]) / 2]) / [(f[2] - f[0]) / 2, (f[3] - f[1]) / 2]
+        assert off.max() < 0.6, off
     many = [tuple(ll(x, y)) for x, y in zip(rng.uniform(9000, 21000, 700), rng.uniform(-20000, -8000, 700))]
     split = [s for s in SH.plan(line, [poly], [], (LON, LAT), SH.Settings(), many) if s.access]
     bb = [s.bbox() for s in split]
     off = [p for p in many if not any(c[0] < p[0] < c[2] and c[1] < p[1] < c[3] for c in bb)]
     assert len(split) > 3 and len(off) <= 5, len(off)
+
+
+def test_a_property_mostly_off_the_page_gets_no_number_there():
+    import matplotlib.pyplot as plt
+    from shapely.geometry import MultiPolygon, box, mapping
+    from shapely import transform
+
+    from openeap.eap.impacts import Impacts
+    from openeap.research.downstream import Frame
+
+    sheet = SH.Sheet(7, "detail", 300, "landscape", (LON, LAT))
+    fr, (gw, gh) = Frame(LON, LAT), sheet.ground_ft
+    # one piece wholly off the page, one with a 4 ft sliver on it, and one on it
+    off, sliver, on = (box(-gw / 2 - 900, 0, -gw / 2 - 500, 300), box(gw / 2 - 4, 0, gw / 2 + 300, 300), box(0, 0, 200, 200))
+    row = {"no": 474, "status": "impacted", "geometry": mapping(transform(MultiPolygon([off, sliver, on]), fr.lonlat))}
+    lay = SH.Layers(line=[], floods={}, flood_labels={}, locations=[], impacts=Impacts(properties=[row]))
+    fig, ax = plt.subplots()
+    tags = SH._draw_impacts(ax, sheet, lay, fr, box(*sheet.bbox()), set())
+    plt.close(fig)
+    assert len(tags) == 1 and tags[0][1] == pytest.approx((0, 0, 200, 200), abs=1)
 
 
 def test_a_property_number_stands_beside_its_outline_and_never_alone():
