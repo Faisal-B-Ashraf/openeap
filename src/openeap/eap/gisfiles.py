@@ -34,14 +34,14 @@ def _shapefile(shp: Path) -> tuple[list, list, Optional[str]]:
     import shapefile
     from shapely.geometry import shape
 
-    r = shapefile.Reader(str(shp))
-    fields = [f[0] for f in r.fields[1:]]
     geoms, props = [], []
-    for sr in r.iterShapeRecords():
-        if sr.shape.shapeType == 0:
-            continue
-        geoms.append(shape(sr.shape.__geo_interface__))
-        props.append(dict(zip(fields, sr.record)))
+    with shapefile.Reader(str(shp)) as r:  # closed at once: Windows cannot delete an open file
+        fields = [f[0] for f in r.fields[1:]]
+        for sr in r.iterShapeRecords():
+            if sr.shape.shapeType == 0:
+                continue
+            geoms.append(shape(sr.shape.__geo_interface__))
+            props.append(dict(zip(fields, sr.record)))
     prj = shp.with_suffix(".prj")
     if not prj.exists():
         prj = next((p for p in shp.parent.glob("*.prj") if p.stem.lower() == shp.stem.lower()), prj)
@@ -88,19 +88,18 @@ def read(path: str | Path, bbox: Optional[tuple] = None, max_features: int = 200
 
     path = Path(path)
     suf = path.suffix.lower()
-    tmp = None
     if suf == ".zip":
-        tmp = tempfile.TemporaryDirectory()
-        with zipfile.ZipFile(path) as z:
-            z.extractall(tmp.name)
-        shps = sorted(Path(tmp.name).rglob("*.shp"))
-        gpkgs = sorted(Path(tmp.name).rglob("*.gpkg"))
-        if shps:
-            geoms, props, crs = _shapefile(shps[0])
-        elif gpkgs:
-            geoms, props, crs = _geopackage(gpkgs[0])
-        else:
-            raise ValueError("the zip holds no shapefile or GeoPackage")
+        with tempfile.TemporaryDirectory() as tmp:
+            with zipfile.ZipFile(path) as z:
+                z.extractall(tmp)
+            shps = sorted(Path(tmp).rglob("*.shp"))
+            gpkgs = sorted(Path(tmp).rglob("*.gpkg"))
+            if shps:
+                geoms, props, crs = _shapefile(shps[0])
+            elif gpkgs:
+                geoms, props, crs = _geopackage(gpkgs[0])
+            else:
+                raise ValueError("the zip holds no shapefile or GeoPackage")
     elif suf == ".shp":
         geoms, props, crs = _shapefile(path)
     elif suf == ".gpkg":
@@ -117,8 +116,6 @@ def read(path: str | Path, bbox: Optional[tuple] = None, max_features: int = 200
     if crs is None:
         raise ValueError("the shapefile has no .prj, so its coordinate system is unknown")
     geoms = _to_wgs84(geoms, crs)
-    if tmp is not None:
-        tmp.cleanup()
     clip = box(*bbox) if bbox else None
     out = []
     for g, pr in zip(geoms, props):
