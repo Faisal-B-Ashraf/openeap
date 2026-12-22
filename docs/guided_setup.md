@@ -127,7 +127,8 @@ whether to count on it. So OpenEAP looks for those dams itself and asks one ques
 **Finding them.** Downstream: the dams USGS NLDI lists on the flow path, plus National Inventory of Dams (NID) dams
 that sit on it (not one just up a side stream, even if it carries the river's name). Upstream: the dams on the mainstem, plus NID dams inside the watershed (within 15 miles). Each is
 matched to its NID record by name and place, which gives its type, height, storage, spillway capacity and hazard
-class. Saddle dams and dikes of your own dam are left out.
+class. Saddle dams and dikes on the same reservoir are left out: they
+carry your dam's NID ID with a suffix, or their own ID with the same storage.
 
 **Which ones are asked about.** All of these have to hold:
 
@@ -152,7 +153,9 @@ dam and say that its failure is included, and the EAP gate checks that its owner
 
 Breach of the second dam: Froehlich (2008) for earth and rockfill; for concrete, masonry and timber dams the ranges of
 FERC Engineering Guidelines Chapter 2, Appendix II-A, Table 1 (arch: the whole crest; gravity: half the crest length;
-both in 0.1 hour). These come from NID numbers: replace them with the dam's drawings where you can.
+both in 0.1 hour). For a gravity or masonry dam that is an upper bound, and it can be far too much for a long crest: enter
+the width of the monoliths that would go (`breach_width_ft`) and the time (`breach_time_hr`). The rest comes from NID
+numbers: replace them with the dam's drawings where you can.
 
 ```yaml
 cascade_dams:
@@ -161,6 +164,7 @@ cascade_dams:
     include: true          # true: it fails too; false: it holds
     note: Earth dam with no overflow protection
     max_discharge_cfs: 2100   # optional: any value here replaces the NID's
+    breach_width_ft: 90       # optional: in place of the estimate, and breach_time_hr
   old_mill:                # a dam research missed: enter it in full
     include: true
     river_mile: 3.4

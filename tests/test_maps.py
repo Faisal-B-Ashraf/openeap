@@ -391,3 +391,59 @@ def test_a_match_line_on_the_page_edge_still_gets_its_tag():
     tags = [t.get_text() for t in ax.texts]
     plt.close(fig)
     assert tags and "SEE SHEET 12" in tags[0]
+
+
+def test_many_homes_zoom_the_sheets_in():
+    line = [ll(0, y) for y in range(0, -25001, -500)]  # a straight river with a flood 1,000 ft wide
+    poly = {"type": "Polygon", "coordinates": [[ll(-500, 0), ll(500, 0), ll(500, -25000), ll(-500, -25000), ll(-500, 0)]]}
+    far = SH.plan(line, [poly], [], (LON, LAT), SH.Settings())
+    rng = np.random.default_rng(3)
+    homes = [tuple(ll(x, y)) for x, y in zip(rng.uniform(-450, 450, 300), rng.uniform(-14000, -8000, 300))]
+    near = SH.plan(line, [poly], [], (LON, LAT), SH.Settings(), homes)
+
+    def on(plan):
+        h = np.array(homes)
+        return [((h[:, 0] > b[0]) & (h[:, 0] < b[2]) & (h[:, 1] > b[1]) & (h[:, 1] < b[3])).sum() for b in (s.bbox() for s in plan[1:])]
+
+    assert max(on(far)) > 200 and max(on(near)) <= 140  # about the limit of 120: a page shows a little past its stretch
+    zoomed = [s for s in near[1:] if "numbered properties" in s.why]
+    assert zoomed and max(s.scale for s in zoomed) < max(s.scale for s in far[1:])
+    assert near[1].scale == far[1].scale  # no homes there, no zoom
+    few = SH.plan(line, [poly], [], (LON, LAT), SH.Settings(), homes[:60])
+    assert [s.scale for s in few] == [s.scale for s in far]
+
+
+def test_the_title_block_text_never_overlaps(researched, monkeypatch):
+    """Everything on at once: long credits, all symbols, a second dam, numbered places and untagged homes."""
+    import matplotlib.pyplot as plt
+
+    from openeap.eap.impacts import Impacts
+
+    sheet = SH.Sheet(7, "detail", 600, "portrait", (LON, LAT), 7.5, 10.0)
+    for orient in ("portrait", "landscape"):
+        sheet.orient = orient
+        for screening in (True, False):
+            lay = SH.Layers(line=[], floods={}, flood_labels={"screening": "Screening corridor", "sdf": "SDF BREACH LIMIT",
+                                                              "sunny_day": "SUNNY DAY BREACH LIMIT", "sdf_no_breach": "SDF, DAM INTACT, LIMIT"},
+                            locations=[], screening=screening, printed=[] if screening else ["sdf", "sunny_day", "sdf_no_breach"],
+                            buildings=[{"impacted": True}], impacts=Impacts(screening=screening), parcels={"features": []},
+                            rule_line="Limits required by NYSDEC TOGS 3.1.5, Class C dam",
+                            cascade_line="Includes the cascade failure of Croton Falls Dam and Muscoot Dam.")
+            on = {"dam", "dam:fails", "dam:holds", "road crossing", "railroad crossing", "facility", "buildings",
+                  "property:impacted", "property:access", "road:closed", "road:cut"}
+            fig = plt.figure(figsize=SH.PAGE[orient])
+            SH._title_block(fig, sheet, [sheet], lay, "screening", {"dam": "West Branch Dam", "nid": "NY00029",
+                            "parcel_credit": "Parcels: NYS Tax Parcels Public (NYS ITS Geospatial Services)"},
+                            "Imagery: Maryland six-inch aerial imagery (MD iMAP), with USGS NAIP where it has no coverage",
+                            [f"{k} bldgs, RM {k}.{k}, a place with a long name" for k in range(2, 14)], on, untagged=27)
+            r = fig.canvas.get_renderer()
+            ax = fig.axes[0]
+            boxes = [(t.get_text()[:40], t.get_window_extent(r)) for t in ax.texts]
+            boxes += [("legend", ax.get_legend().get_window_extent(r))]
+            page = ax.get_window_extent(r)
+            for i, (a, p) in enumerate(boxes):
+                assert p.x0 >= page.x0 and p.x1 <= page.x1 + 1 and p.y0 >= page.y0 - 1 and p.y1 <= page.y1 + 1, (orient, screening, a)
+                for b, q in boxes[i + 1:]:
+                    assert min(p.x1, q.x1) - max(p.x0, q.x0) <= 1 or min(p.y1, q.y1) - max(p.y0, q.y0) <= 1.5, (orient, screening, a, b)
+            assert any("27 had no room here" in t.get_text() for t in ax.texts)
+            plt.close(fig)

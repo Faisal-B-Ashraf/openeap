@@ -124,7 +124,8 @@ its own:
    gorge gets 1 in = 400 ft; a wide valley gets 1 in = 800 or 1,000 ft.
 3. **Busy reaches zoom in.** If more than 18 labeled places (`label_limit`: crossings, critical facilities,
    locations from your list) fall on that mile, the sheet zooms in until they fit, holding at least 1,000 ft
-   of river. A town gets more, smaller-area sheets; open farmland gets fewer.
+   of river. A town gets more, smaller-area sheets; open farmland gets fewer. More than 120 numbered properties
+   (`home_limit`) zoom it in the same way, as far as the width of the flood lets it.
 4. If even 1 in = 2,000 ft (`max_detail_scale`) cannot hold a mile of a very wide flood, the sheet takes the
    scale that holds the most river.
 5. **Neighbouring sheets barely overlap.** Each sheet shows only what the sheets before it do not: the
@@ -157,6 +158,7 @@ mapping:
     - {from_rm: 2.0, to_rm: 3.5, scale: 300}   # the village: 1 in = 300 ft
   min_cover_ft: 5280      # river per sheet, unless crowded
   label_limit: 18         # labeled places per sheet before it zooms in
+  home_limit: 120         # numbered properties per sheet before it zooms in
   max_detail_scale: 2000  # coarsest detail sheet, ft per inch
   imagery: auto           # auto | naip | none
 ```

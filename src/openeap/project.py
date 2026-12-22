@@ -147,6 +147,9 @@ class CascadeDam(BaseModel):
     max_storage_acft: Optional[float] = Field(None, gt=0)
     surface_area_acres: Optional[float] = Field(None, gt=0)
     max_discharge_cfs: Optional[float] = Field(None, ge=0, description="spillway capacity with the pool at the top of dam")
+    breach_width_ft: Optional[float] = Field(None, gt=0, description="average breach width, in place of the estimate "
+                                                                     "(e.g. the monoliths that would go)")
+    breach_time_hr: Optional[float] = Field(None, gt=0, description="breach formation time, in place of the estimate")
 
 
 class Mapping(BaseModel):
@@ -157,6 +160,7 @@ class Mapping(BaseModel):
     imagery: Literal["auto", "naip", "none"] = "auto"
     min_cover_ft: float = Field(5280.0, description="river each detail sheet holds at least, unless crowded")
     label_limit: int = Field(18, description="labeled places per sheet before it zooms in")
+    home_limit: int = Field(120, description="numbered properties per sheet before it zooms in")
     max_detail_scale: int = Field(2000, description="largest detail-sheet scale, feet per inch")
     overrides: list[SheetOverride] = Field(default_factory=list)
     access_checks: list[AccessCheck] = Field(default_factory=list, description="field checks of road access: bridges "

@@ -474,7 +474,8 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     shown = list(base.floods) if base.screening else (base.printed or list(base.floods))
     all_floods = [g for sid in shown for g in SH._geoms(base.floods[sid])]
     labels = [(x["longitude"], x["latitude"]) for x in base.locations]
-    plan = SH.plan(base.line, all_floods, labels, (d.longitude, d.latitude), SH.Settings.from_project(p))
+    homes = [(r["longitude"], r["latitude"]) for r in base.impacts.properties] if base.impacts is not None else []
+    plan = SH.plan(base.line, all_floods, labels, (d.longitude, d.latitude), SH.Settings.from_project(p), homes)
     credits: dict[str, str] = {}
     fetched: dict[tuple, tuple] = {}
 

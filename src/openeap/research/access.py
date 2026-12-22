@@ -106,8 +106,8 @@ def footprints(http, zone_xy, fr: DS.Frame) -> list[dict]:
 
 
 def high_stretches(roads: list[dict], cor: DS.Corridor, sampler, fr: DS.Frame) -> list[list]:
-    """The stretches of road inside the screening corridor whose ground is above the screening water surface (by the
-    same test as the buildings), as lon/lat lines. Ground that lidar does not give counts as low."""
+    """The stretches of road inside the screening corridor whose ground is above the screening water surface, as
+    lon/lat lines. Ground that lidar does not give counts as low."""
     import shapely
     from shapely.ops import substring
 
@@ -125,7 +125,7 @@ def high_stretches(roads: list[dict], cor: DS.Corridor, sampler, fr: DS.Frame) -
            for q in fr.lonlat(shapely.get_coordinates(shapely.line_interpolate_point(g, s)))]
     ground = np.array([np.nan if v is None else v for v in sampler(pts)], float)
     _, _, _, depth = cor.test(pts, list(ground))
-    high = depth < -DS.EDGE_TOL_FT  # False where the ground is unknown
+    high = depth < 0.0  # False where the ground is unknown
     out, k = [], 0
     for g, s in zip(parts, at):
         h, k = high[k:k + len(s)], k + len(s)

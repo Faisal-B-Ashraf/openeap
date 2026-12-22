@@ -46,7 +46,8 @@ REF = ("FERC Engineering Guidelines Ch. 2, Sections 2-3.1.4 and 2-4.1.5, and Ch.
 FERC_BREACH = "FERC Engineering Guidelines Ch. 2, Appendix II-A, Table 1 (p. 2-A-8)"
 EMBANKMENT = ("earth", "rockfill")
 FIELDS = ("name", "position", "river_mile", "latitude", "longitude", "dam_type", "height_ft", "crest_length_ft",
-          "normal_storage_acft", "max_storage_acft", "surface_area_acres", "max_discharge_cfs")
+          "normal_storage_acft", "max_storage_acft", "surface_area_acres", "max_discharge_cfs", "breach_width_ft",
+          "breach_time_hr")
 
 
 # ------------------------------------------------------------------ one dam's record
@@ -108,8 +109,21 @@ def _rigid(t: str) -> Optional[str]:
 # ------------------------------------------------------------------ its breach
 
 def geometry(row: dict) -> br.BreachEstimate:
-    """The breach of another dam, overtopped with its pool at the crest: Froehlich (2008) for an embankment, the
-    FERC table for concrete, masonry and timber (the wide, fast end of each range)."""
+    """The breach of another dam, with the engineer's width and time laid over the estimate."""
+    e = _estimate(row)
+    w, t = row.get("breach_width_ft"), row.get("breach_time_hr")
+    if w:
+        e.bavg_ft, e.z = float(w), min(e.z, round(float(w) / float(row["height_ft"]), 2))
+    if t:
+        e.tf_hr = float(t)
+    if w or t:
+        e.notes = " and ".join(["width"] * bool(w) + ["time"] * bool(t)) + " entered by the engineer"
+    return e
+
+
+def _estimate(row: dict) -> br.BreachEstimate:
+    """Overtopped with its pool at the crest: Froehlich (2008) for an embankment, the FERC table for concrete,
+    masonry and timber (the wide, fast end of each range)."""
     h, vol = float(row["height_ft"]), storage(row)
     crest = float(row.get("crest_length_ft") or 0.0)
     kind = None if is_embankment(row) else _rigid(row["dam_type"].lower())
@@ -153,6 +167,8 @@ def breach_peaks(row: dict) -> dict[str, float]:
     simulated breach for a concrete, masonry or timber dam (the regressions are from embankments)."""
     from .research.downstream import screening_peaks
 
+    if row.get("breach_width_ft") or row.get("breach_time_hr"):
+        return {"engineer": float(simulate(row).peak_cfs)}
     if is_embankment(row):
         return {k: v for k, (v, _) in screening_peaks(float(row["height_ft"]), storage(row)).items()}
     return {"ferc_table_weir": float(simulate(row).peak_cfs)}
@@ -324,7 +340,10 @@ def finding(r: dict, dam_name: str = "this dam") -> str:
     if not r["overtops"]:
         return s + "should pass the flood without being overtopped"
     s += "would likely be overtopped" + (", on a fair-weather day too" if r["overtops_fair"] else " on the flood day")
-    s += f". If it fails, it adds up to {r['breach_peak_cfs']:,} cfs, "
+    s += f". If it fails, it adds up to {r['breach_peak_cfs']:,} cfs"
+    if _rigid(str(r.get("dam_type") or "").lower()) == "gravity" and not is_embankment(r) and not r.get("breach_width_ft"):
+        s += " (an upper bound: half its crest gone at once)"
+    s += ", "
     wet = f"{r['effect_pct']}% of the flood-day flow there"
     if r["overtops_fair"] or not r["storm_cfs"]:
         s += f"{r['effect_fair_pct']}% of the breach flood there" + (f" ({wet})" if r["storm_cfs"] else "")

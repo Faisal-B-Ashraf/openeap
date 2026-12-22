@@ -7,7 +7,8 @@ and finds how much river each one can hold: the stretch of river whose flood (th
 screening corridor before there are results) fits the map frame with a margin. It takes the most
 zoomed-in scale that holds at least `min_cover_ft` of river (a mile by default, so a 15-mile reach is not
 a hundred sheets) and has no more than `label_limit` labeled places. Where a stretch is busier than that
-(a town), it zooms in further until the labels fit. Each sheet then shows only what the sheets before it
+(a town), it zooms in further until the labels fit, and so it does for more than `home_limit` numbered
+properties. Each sheet then shows only what the sheets before it
 do not, so neighbouring sheets overlap by a thin strip (`overlap_in`, half an inch on paper) that carries
 the match line. The engineer can fix any stretch's scale in project.yaml (`mapping.overrides`).
 
@@ -53,6 +54,7 @@ def frame_in(orient: str) -> tuple[float, float, float, float]:
 class Settings:
     min_cover_ft: float = 5280.0
     label_limit: int = 18
+    home_limit: int = 120  # numbered properties
     max_detail_scale: int = 2000
     overlap_in: float = 0.5  # how far, on paper, each sheet runs onto the next: a thin strip for the match line
     margin_frac: float = 0.06
@@ -63,7 +65,8 @@ class Settings:
         m = getattr(project, "mapping", None)
         if m is None:
             return cls()
-        return cls(min_cover_ft=m.min_cover_ft, label_limit=m.label_limit, max_detail_scale=m.max_detail_scale,
+        return cls(min_cover_ft=m.min_cover_ft, label_limit=m.label_limit, home_limit=m.home_limit,
+                   max_detail_scale=m.max_detail_scale,
                    overrides=[o.model_dump() for o in m.overrides])
 
 
@@ -138,9 +141,10 @@ def _flood_points(floods: list, fr: Frame, step_ft: float = 100.0) -> np.ndarray
 
 
 def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple[float, float],
-         settings: Optional[Settings] = None) -> list[Sheet]:
+         settings: Optional[Settings] = None, homes: Optional[list[tuple[float, float]]] = None) -> list[Sheet]:
     """Index sheet plus detail sheets down the river. line: the flow path (lon, lat) from the dam down;
-    floods: GeoJSON geometries; labels: places that get a label (crossings, facilities, building groups)."""
+    floods: GeoJSON geometries; labels: places that get a label (crossings, facilities, building groups);
+    homes: the outlined properties, which get a number."""
     st = settings or Settings()
     fr = Frame(*dam)
     lxy = fr.xy(line)
@@ -153,6 +157,8 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         fs = np.zeros(0)
     lab = fr.xy(labels) if labels else np.zeros((0, 2))
     ls = project_to_line(lab, lxy, sta)[0] if len(lab) else np.zeros(0)
+    hom = fr.xy(homes) if homes else np.zeros((0, 2))
+    hs = project_to_line(hom, lxy, sta)[0] if len(hom) else np.zeros(0)
     s_end = float(max(fs.max() if len(fs) else s_dam, s_dam + 1000.0))
     s_end = min(s_end, float(sta[-1]))
 
@@ -199,6 +205,18 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
     def nlab(a: float, b: float) -> int:
         return int(((ls >= a) & (ls <= b)).sum())
 
+    def nhom(a: float, b: float) -> int:
+        return int(((hs >= a) & (hs <= b)).sum())
+
+    def whole(a: float, b: float, scale: int, orient: str) -> bool:
+        """True when the page holds the flood's full width from a to b, not only what no sheet shows yet."""
+        _, _, wi, hi = frame_in(orient)
+        k = (S >= a) & (S <= b)
+        return bool(k.any()) and fits(P[k], wi * scale, hi * scale)
+
+    def busy(n: int, m: int) -> bool:
+        return n > st.label_limit or m > st.home_limit
+
     def override(a: float) -> Optional[int]:
         rm = (a - s_dam) / 5280.0
         for o in st.overrides:
@@ -237,13 +255,13 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         if abs(d[1]) > 0.3 * nd:
             ty_ = lo_[1] - pad + hh if d[1] > 0 else hi_p[1] + pad - hh
 
-        def shows(x, y):
-            return int(((np.abs(lab[:, 0] - x) <= hw) & (np.abs(lab[:, 1] - y) <= hh)).sum()) if len(lab) else 0
+        def shows(x, y, q=lab):
+            return int(((np.abs(q[:, 0] - x) <= hw) & (np.abs(q[:, 1] - y) <= hh)).sum()) if len(q) else 0
 
-        n0 = shows(cx, cy)
+        n0, m0 = shows(cx, cy), shows(cx, cy, hom)
         for f in (1.0, 0.75, 0.5, 0.25):
             x, y = cx + f * (tx_ - cx), cy + f * (ty_ - cy)
-            if shows(x, y) <= max(n0, st.label_limit):
+            if shows(x, y) <= max(n0, st.label_limit) and shows(x, y, hom) <= max(m0, st.home_limit):
                 return x, y, hw, hh
         return cx, cy, hw, hh
 
@@ -260,15 +278,15 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                 if not forced and sc > st.max_detail_scale:
                     break
                 b = reach(a, sc, orient)
-                opts.append((sc, b, nlab(a, b)))
+                opts.append((sc, b, nlab(a, b), nhom(a, b)))
             if not opts:
                 continue
             need = min(st.min_cover_ft, s_end - a - 1.0)
             pick, why = None, ""
-            for sc, b, n in opts:
+            for sc, b, n, m in opts:
                 if b - a >= need:
-                    if n <= st.label_limit:
-                        pick, why = (sc, b, n), ("most zoomed-in scale that holds a mile of river"
+                    if not busy(n, m):
+                        pick, why = (sc, b, n, m), ("most zoomed-in scale that holds a mile of river"
                                                  if need >= st.min_cover_ft - 1.0 else
                                                  "most zoomed-in scale that holds the rest of the flood")
                     else:  # busy: zoom in until the labels fit, holding at least 1,000 ft of river; a finer
@@ -278,12 +296,20 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                                 return o
                             lsa = np.sort(ls[ls >= a])
                             b2 = min(o[1], float(lsa[st.label_limit]) - 50.0)
-                            return (o[0], b2, nlab(a, b2))
+                            return (o[0], b2, nlab(a, b2), nhom(a, b2))
 
                         dense = [c for c in map(cut, opts)
-                                 if c[0] < sc and c[1] - a >= min(1000.0, need) and c[2] <= st.label_limit]
-                        pick = max(dense, key=lambda o: o[0]) if dense else (sc, b, n)
-                        why = f"zoomed in for {n} labeled places" if dense else f"{n} labeled places (crowded)"
+                                 if c[0] < sc and c[1] - a >= min(1000.0, need) and not busy(*c[2:])]
+                        what = f"{n} labeled places" if n > st.label_limit else f"{m} numbered properties"
+                        if n <= st.label_limit:  # only homes crowd it: zoom in no further than the flood's width allows
+                            dense = [c for c in dense if whole(a, c[1], c[0], orient)]
+                        near = [c for c in opts if c[0] < sc and c[1] - a >= min(2000.0, need) and whole(a, c[1], c[0], orient)]
+                        if dense:
+                            pick, why = max(dense, key=lambda o: o[0]), f"zoomed in for {what}"
+                        elif n <= st.label_limit and near:  # homes too close together for the limit: the closest look
+                            pick, why = near[0], f"zoomed in for {what} (crowded)"
+                        else:
+                            pick, why = (sc, b, n, m), f"{what} (crowded)"
                     break
             if pick is None:  # even the largest scale cannot hold a mile: use the one that holds the most
                 pick = max(opts, key=lambda o: (o[1], -o[0]))
@@ -291,10 +317,10 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
             if forced:
                 why = "scale set in project.yaml"
             # a sheet whose labels fit beats a crowded one; then the finer scale; then the longer reach
-            cand = (pick[2] > st.label_limit and not forced, pick[0], -(pick[1] - a), orient, pick, why)
+            cand = (busy(*pick[2:]) and not forced, pick[0], -(pick[1] - a), orient, pick, why)
             if best is None or cand[:3] < best[:3]:
                 best = cand
-        _, sc, _, orient, (sc, b, n), why = best
+        _, sc, _, orient, (sc, b, n, m), why = best
         b = max(b, a + 500.0)
         cx, cy, hw, hh = place(a, b, band(a, b), sc, orient)
         # everything on this page is done; the next page starts just past its edge and, sliding back by
@@ -314,7 +340,8 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
             for sc2, o2 in sorted(((x, o) for x in (sc, _step_out(sc)) for o in ("portrait", "landscape")
                                    if x <= max(st.max_detail_scale, sc)), key=lambda t: (t[0], t[1] != orient)):
                 _, _, w2, h2 = frame_in(o2)
-                if not (fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit)):
+                if not (fits(rest, w2 * sc2, h2 * sc2) and nlab(a, s_end) <= max(n, st.label_limit)
+                        and nhom(a, s_end) <= max(m, st.home_limit)):
                     continue
                 c2 = place(a, s_end, rest, sc2, o2)
                 if sc2 == sc or fill(*c2) >= 0.6 * here:
@@ -938,7 +965,7 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
         handles.append(Line2D([], [], marker="s", color="#d50000", mec="white", ls="none", ms=4,
                               label="Impacted structure"))
     if layers.impacts is not None:
-        words = ({"impacted": "Property in the corridor", "access": "Access may be cut off (dry)"} if layers.screening
+        words = ({"impacted": "Property in the corridor", "access": "Dry, access may be cut"} if layers.screening
                  else STATUS_LABEL)
         for st in ("impacted", "access"):
             if shown is not None and f"property:{st}" in shown:
@@ -953,23 +980,32 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     if layers.parcels:
         handles.append(Patch(fc="none", ec="#c0a000", label="Tax parcel"))
     rx = W * 0.70
-    tb.legend(handles=handles, loc="center", bbox_to_anchor=((left + rx - 0.15) / 2 / W, 0.62 if listed else 0.55),
-              ncol=2, fontsize=7.5 if len(handles) <= 10 and layers.screening else 6.8 if len(handles) <= 12 else 6.2,
-              labelspacing=0.5 if len(handles) <= 12 else 0.3,
-              frameon=False, columnspacing=1.2, handletextpad=0.5, handlelength=3.0)
+    notes: list[str] = []
     if listed:
         txt = "Numbered places: " + "; ".join(f"{i}. {t}" for i, t in enumerate(listed, 1))
-        lines = _wrap(txt, rx - 0.15 - left - 0.2, 6)
-        if len(lines) > 4:
-            lines = lines[:4]
-            lines[-1] += " ... (all in the location table)"
-        tb.text(left + 0.1, 0.08, "\n".join(lines), fontsize=6, va="bottom")
+        notes = _wrap(txt, rx - 0.15 - left - 0.2, 6)
+        most = 3 if untagged else 4
+        if len(notes) > most:
+            notes = _wrap(" ".join(notes[:most])[:-30] + " ... (all in the location table)", rx - 0.15 - left - 0.2, 6)[:most]
     if any(k.startswith("property:") for k in shown or ()) and sheet.kind == "detail":
         note = "Numbers beside the outlines: impacted property table in the EAP."
         if untagged:
             note += f" {untagged} had no room here (see the interactive map)."
-        if not listed:
-            tb.text(left + 0.1, 0.05, "\n".join(_wrap(note, rx - 0.15 - left - 0.2, 6)), fontsize=6, va="bottom")
+        if untagged or not listed:
+            notes += _wrap(note, rx - 0.15 - left - 0.2, 6)
+    if notes:
+        tb.text(left + 0.1, 0.05, "\n".join(notes), fontsize=6, va="bottom")
+    # the legend fills what is left of its box: the largest type that fits it
+    foot = 0.05 + len(notes) * 6 * 1.22 / 72 + 0.03 if notes else 0.03
+    room = (rx - 0.15 - left - 0.1, TITLE_H - 0.15 - foot - 0.03)
+    for fs, gap, bar in ((7.5, 0.5, 3.0), (6.8, 0.45, 3.0), (6.2, 0.3, 2.6), (5.8, 0.25, 2.2), (5.4, 0.2, 1.8), (5.0, 0.12, 1.6)):
+        leg = tb.legend(handles=handles, loc="center", bbox_to_anchor=((left + rx - 0.15) / 2 / W,
+                                                                       (foot + room[1] / 2) / (TITLE_H - 0.15)),
+                        ncol=2, fontsize=fs, labelspacing=gap, frameon=False, columnspacing=1.0, handletextpad=0.5,
+                        handlelength=bar, borderpad=0.0, borderaxespad=0.0)
+        ext = leg.get_window_extent(fig.canvas.get_renderer())
+        if ext.width / fig.dpi <= room[0] and ext.height / fig.dpi <= room[1]:
+            break
     # sheet number, scale, sources
     tb.text(rx, TITLE_H - 0.38, (f"INDEX SHEET (sheets 1 to {n_det})" if sheet.kind == "index"
                                  else f"SHEET {sheet.number} OF {n_det}"), fontsize=11, weight="bold")
@@ -979,8 +1015,13 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
             "Bridges: FHWA NBI", "Buildings: FEMA USA Structures", "Facilities: USGS National Structures Dataset"]
     if layers.parcels:
         srcs.append(meta.get("parcel_credit") or "Parcels: county or state tax parcels")
-    lines = [ln for t in srcs for ln in _wrap(t, W - rx - 0.15, 6)]
-    tb.text(rx, 0.12, "\n".join(lines), fontsize=6, va="bottom", color="#333")
+    # one source a line while they fit under the river miles, else run together, in smaller type if need be
+    for fs, together in ((6, False), (6, True), (5.4, True), (4.8, True)):
+        lines = _wrap(". ".join(srcs) + ".", W - rx - 0.1, fs) if together else [
+            ln for t in srcs for ln in _wrap(t, W - rx - 0.15, fs)]
+        if len(lines) * fs * 1.22 / 72 <= TITLE_H - 0.80 - 0.06 - 0.08:
+            break
+    tb.text(rx, 0.08, "\n".join(lines), fontsize=fs, va="bottom", color="#333")
     for x in (left, rx - 0.15):
         tb.axvline(x, color="black", lw=0.8)
 

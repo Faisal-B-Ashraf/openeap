@@ -269,11 +269,12 @@ def test_a_dam_just_up_a_tributary_is_not_on_the_river(monkeypatch):
 
     ft = 1 / (364_000 * 0.777)
     rec = dict(damHeight=78, nidStorage=7854, maxStorage=7854, normalStorage=785, primaryDamTypeId=8, latitude=LAT - 0.02)
-    recs = {"XX00010": dict(rec, name="LAKE FRANCIS", longitude=LON + 760 * ft, riverName="TEST CREEK"),
-            "XX00011": dict(rec, name="BRANCH LAKE", longitude=LON + 200 * ft, riverName="NORTH BRANCH TEST CREEK"),
+    recs = {"XX00010": dict(rec, nidStorage=6000, name="LAKE FRANCIS", longitude=LON + 760 * ft, riverName="TEST CREEK"),
+            "XX00011": dict(rec, nidStorage=5000, name="BRANCH LAKE", longitude=LON + 200 * ft, riverName="NORTH BRANCH TEST CREEK"),
             "XX00012": dict(rec, name="WIDE DAM", longitude=LON - 760 * ft, riverName="TEST CREEK")}
     fake_nid(monkeypatch, recs)
-    dam = type("D", (), dict(longitude=LON, latitude=LAT, nid_id="XX00001", river="Test Creek"))
+    dam = type("D", (), dict(longitude=LON, latitude=LAT, nid_id="XX00001", river="Test Creek", max_storage_acft=3000.0,
+                         normal_storage_acft=2000.0))
     line = [(LON, LAT + 0.001), (LON, LAT - 0.04)]
     below, _ = DM.find(dam, line, [], [], None, 15.0, [], on_path=lambda x, y: x < LON)
     assert [r["name"] for r in below] == ["WIDE DAM"]  # its catchment is the river's; the others are on side streams
@@ -288,3 +289,36 @@ def test_a_dam_past_the_corridor_is_not_judged_on_a_flood_that_was_not_computed(
     r = C.overlay(C.screen_downstream({**row, "river_mile": 14.0}, 99, 116_384, 265, end_mi=14.7), None)
     assert r["overtops"] and not r["overtops_fair"] and r["state"] == "holds"
     assert "% of the flood-day flow there, too little to change the maps" in C.finding(r) and "% of the breach flood" not in C.finding(r)
+
+
+def test_a_dike_of_the_same_reservoir_is_not_another_dam(monkeypatch):
+    from openeap.research import dams as DM
+
+    mi = 1 / 69.0
+    recs = {"XX00001": dict(name="WEST DAM", latitude=LAT, longitude=LON, damHeight=60, nidStorage=42300),
+            "XX00020": dict(name="TOWN AUXILIARY DIKE", latitude=LAT + 2 * mi, longitude=LON, damHeight=64, nidStorage=42300),
+            "XX00021": dict(name="NORTH DAM", latitude=LAT + 0.8 * mi, longitude=LON, damHeight=40, nidStorage=42300),
+            "XX00022": dict(name="CORNER DAM", latitude=LAT + 3 * mi, longitude=LON, damHeight=78, nidStorage=12010),
+            "XX00023": dict(name="CORNER DAM SADDLE DIKE", latitude=LAT + 3.3 * mi, longitude=LON, damHeight=20, nidStorage=12010),
+            "XX00024": dict(name="FAR DAM", latitude=LAT + 4 * mi, longitude=LON, damHeight=30, nidStorage=42300)}
+    fake_nid(monkeypatch, recs)
+    dam = type("D", (), dict(longitude=LON, latitude=LAT, nid_id="XX00001", river="", max_storage_acft=43000.0,
+                             normal_storage_acft=30000.0))
+    shed = {"type": "Polygon", "coordinates": [[[LON - 1, LAT], [LON + 1, LAT], [LON + 1, LAT + 1], [LON - 1, LAT + 1], [LON - 1, LAT]]]}
+    up = [{"name": "Corner Dam", "longitude": LON, "latitude": LAT + 3 * mi}]
+    _, above = DM.find(dam, [], [], up, shed, 15.0, [])
+    assert [r["name"] for r in above] == ["CORNER DAM", "FAR DAM"]  # the last has the same storage but is its own dam
+
+
+def test_the_engineer_can_set_the_breach_of_the_other_dam():
+    row = dict(key="a", name="A", dam_type="Masonry", height_ft=113.0, crest_length_ft=1070.0, normal_storage_acft=43500.0,
+               max_storage_acft=49760.0, surface_area_acres=1000.0, max_discharge_cfs=16500.0, river_mile=4.9)
+    full = C.screen_downstream(row, 216_931, 45_263, 42_300)
+    assert C.geometry(row).bavg_ft == 535 and "an upper bound: half its crest gone at once" in C.finding(C.overlay(full, None))
+    own = C.overlay(row, {"include": True, "breach_width_ft": 150.0, "breach_time_hr": 0.2})
+    e = C.geometry(own)
+    assert (e.bavg_ft, e.tf_hr, e.z) == (150.0, 0.2, 0.0) and "width and time entered by the engineer" in e.notes
+    r = C.overlay(C.screen_downstream(own, 216_931, 45_263, 42_300), None)
+    assert r["breach_peak_cfs"] < 0.35 * full["breach_peak_cfs"] and "upper bound" not in C.finding(r)
+    earth = dict(row, dam_type="Earth", breach_width_ft=60.0)  # narrower than the slopes allow: a V
+    assert C.geometry(earth).bottom_width_ft == pytest.approx(0.0, abs=1.0)

@@ -6,6 +6,7 @@ the mainstem, and NID dams inside the watershed. Each is matched to its NID reco
 from __future__ import annotations
 
 import math
+import re
 from typing import Any, Callable, Optional
 
 from .. import cascade as C
@@ -15,6 +16,8 @@ from .downstream import over_mainstem
 
 NEAR_FT = 300.0  # an NID point this close to the flow path is on it ...
 RIVER_FT = 1000.0  # ... or this close, when the NID names the same river and the point drains straight to the flow path
+SAME_RESERVOIR_MI = (1.5, 5.0)  # a dam with this dam's NID storage is on the same reservoir: any dam, one named a dike
+_DIKE = re.compile(r"\b(dike|dyke|auxiliary|aux|saddle|wing|levee|embankment|spillway)\b", re.I)
 MAX_RECORDS = 15  # full NID records fetched each way, largest storage first
 
 
@@ -32,6 +35,22 @@ def _xy(rec: dict) -> Optional[tuple[float, float]]:
 def _base(nid_id: Any) -> str:
     """The dam an NID ID belongs to: saddle dams and dikes carry the main dam's ID with a suffix (MD00046S001)."""
     return str(nid_id or "")[:7]
+
+
+def _storage(rec: dict) -> float:
+    try:
+        return float(rec.get("nidStorage") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _companion(rec: dict, others: list[tuple[float, float, list[float]]]) -> bool:
+    """True for a dike or auxiliary dam that holds the same reservoir as one of the others ((lon, lat, its storages)):
+    the NID gives every structure of a reservoir the reservoir's storage."""
+    v, p = _storage(rec), _xy(rec)
+    within = SAME_RESERVOIR_MI[bool(_DIKE.search(str(rec.get("name") or "")))]
+    return bool(v >= C.MIN_STORAGE_ACFT and p and any(
+        _miles(x, y, *p) <= within and any(abs(v - s) <= 0.005 * s for s in stores if s) for x, y, stores in others))
 
 
 def _summary(rec: Optional[dict], name: Optional[str], lon: float, lat: float) -> dict[str, Any]:
@@ -59,6 +78,8 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
     the flow path; a dam just up a tributary's mouth is near the river and may carry its name, but is not on it."""
     lon, lat = dam.longitude, dam.latitude
     near = nid_api.query_nearby(lat, lon, reach_mi)
+    held: list[tuple[float, float, list[float]]] = [(lon, lat, [float(v) for v in (
+        dam.max_storage_acft, dam.normal_storage_acft, *(_storage(r) for r in near if r.get("nidId") == dam.nid_id)) if v])]
     taken = {_base(dam.nid_id)} if dam.nid_id else set()
 
     def is_self(x, y) -> bool:
@@ -76,10 +97,11 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
             S.miles_along(line, d["longitude"], d["latitude"])[0], 2)
         below.append(row)
         taken.add(_base(row["nid_id"]))
+        held.append((row["longitude"], row["latitude"], [_storage(rec or {})]))
     names = [n for n in [dam.river, *river_names] if n]
     for rec in near if len(line) >= 2 else []:  # NID dams on the flow path that NLDI does not list
         p = _xy(rec)
-        if p is None or _base(rec.get("nidId")) in taken or is_self(*p):
+        if p is None or _base(rec.get("nidId")) in taken or is_self(*p) or _companion(rec, held):
             continue
         rm, off = S.miles_along(line, *p)
         on_river = over_mainstem(rec.get("riverName") or "", names)
@@ -87,6 +109,7 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
                 off <= NEAR_FT or (on_river and off <= RIVER_FT and (on_path is None or on_path(*p)))):
             below.append({**_summary(rec, None, *p), "river_mile": round(rm, 2)})
             taken.add(_base(rec.get("nidId")))
+            held.append((*p, [_storage(rec)]))
 
     above: list[dict] = []
     for d in upstream:
@@ -95,9 +118,10 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
         x, y = d["longitude"], d["latitude"]
         around = near if _miles(lon, lat, x, y) < reach_mi - 1 else nid_api.query_nearby(y, x, 1.5)
         rec = nid_api.match(d.get("name"), y, x, around)
-        if rec is not None and _base(rec.get("nidId")) in taken:
+        if rec is not None and (_base(rec.get("nidId")) in taken or _companion(rec, held)):
             continue
         row = _summary(rec, d.get("name"), x, y)
+        held.append((x, y, [_storage(rec or {})]))
         above.append({**row, "distance_mi": round(_miles(lon, lat, x, y), 1)})
         taken.add(_base(row["nid_id"]))
     if basin:
@@ -106,7 +130,8 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
         shed = shape(basin)
         for rec in near:  # dams on the reservoir's other tributaries
             p = _xy(rec)
-            if p and _base(rec.get("nidId")) not in taken and not is_self(*p) and shed.contains(Point(p)):
+            if p and _base(rec.get("nidId")) not in taken and not is_self(*p) and not _companion(rec, held) and shed.contains(Point(p)):
                 above.append({**_summary(rec, None, *p), "distance_mi": round(_miles(lon, lat, *p), 1)})
                 taken.add(_base(rec.get("nidId")))
+                held.append((*p, [_storage(rec)]))
     return _fill(sorted(below, key=lambda r: r["river_mile"])), _fill(sorted(above, key=lambda r: r["distance_mi"]))
