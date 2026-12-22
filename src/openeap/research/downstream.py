@@ -743,6 +743,18 @@ def _stream_words(text: str) -> set:
     return {t for t in re.findall(r"[A-Z]+", (text or "").upper()) if t not in _STREAM_WORDS and len(t) > 1}
 
 
+def _branch(text: str) -> set:
+    """What sets a branch apart from its river: {"NORTH"} for "N. Br. Rock Creek" or "North Branch of Rock Creek",
+    {"LITTLE"} for "Little Rock Creek"."""
+    import re
+
+    t = (text or "").upper()
+    short = {"N": "NORTH", "S": "SOUTH", "E": "EAST", "W": "WEST", "M": "MIDDLE"}
+    out = {short.get(m, m) for m in re.findall(
+        r"\b(NORTH|SOUTH|EAST|WEST|MIDDLE|N|S|E|W|M)\b\.?\s*(?:BRANCH|BR|FORK|FK|PRONG)\b", t)}
+    return out | ({"LITTLE"} if re.match(r"\s*LITTLE\b", t) else set())
+
+
 def over_mainstem(over: str, river) -> Optional[bool]:
     """True when the bridge crosses the mainstem, False when it crosses another stream, None when unsure. river
     is the stream's name or every name the flow path carries (NID river and NHDPlus GNIS names along the reach:
@@ -752,6 +764,8 @@ def over_mainstem(over: str, river) -> Optional[bool]:
     o = (over or "").upper()
     if "TRIB" in o and not any("TRIB" in n.upper() for n in names):
         return False  # a tributary of the river, not the river
+    if names and _branch(o) - set().union(*(_branch(n) for n in names)):
+        return False  # the North Branch of the river, and the flow path never takes that name
     rw, ow = set().union(*(_stream_words(n) for n in names)) if names else set(), _stream_words(o)
     if not rw or not ow:
         return None
@@ -884,14 +898,19 @@ def parcels(http: S.Http, cor: Corridor, flood: dict, state: Optional[str]) -> d
         return a or {k: v for k, v in attrs.items()
                      if re.search(r"PARCEL|ACCT|PRINT_KEY|SBL|ADDR|TAX_?ID|CITY|COUNTY", k.upper()) and "OWN" not in k.upper()}
 
-    try:
-        pages = [_arcgis(http, reg["url"], {"geometry": ",".join(f"{v:.6f}" for v in bb),
-                                            "geometryType": "esriGeometryEnvelope", "outFields": "*",
-                                            "returnGeometry": "true", "resultRecordCount": reg.get("max_records", 1000)})
-                 for bb in cor.bbox_chunks(flood=flood)]
-    except Exception as e:  # noqa: BLE001 - a service down for maintenance is not "no service"
-        out["note"] = f"the service did not answer ({type(e).__name__}: {str(e)[:120]})"
+    pages = None
+    for url in [reg["url"], *(reg.get("mirrors") or [])]:
+        try:
+            pages = [_arcgis(http, url, {"geometry": ",".join(f"{v:.6f}" for v in bb),
+                                         "geometryType": "esriGeometryEnvelope", "outFields": "*",
+                                         "returnGeometry": "true", "resultRecordCount": reg.get("max_records", 1000)})
+                     for bb in cor.bbox_chunks(flood=flood)]
+            break
+        except Exception as e:  # noqa: BLE001 - a service down for maintenance is not "no service"
+            out["note"] = f"the service did not answer ({type(e).__name__}: {str(e)[:120]})"
+    if pages is None:
         return out
+    out["note"] = reg.get("note") or ""
     for page in pages:
         for f in page:
             g = _esri_polygon((f.get("geometry") or {}).get("rings") or [])

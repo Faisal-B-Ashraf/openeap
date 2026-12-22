@@ -281,9 +281,9 @@ def test_parcels_are_asked_for_only_where_no_state_service_covers_the_county(res
     assert st.status == "not_needed" and not st.ask
 
 
-@pytest.mark.parametrize("down", [False, True])
+@pytest.mark.parametrize("down", [False, "one", True])
 def test_research_pulls_parcels_from_the_state_service(tmp_path, monkeypatch, down):
-    """NID gives "Maryland": the parcels come from Maryland's service, owner names left out; a service that is
+    """The state's second server is asked when the first is down. NID gives "Maryland": the parcels come from Maryland's service, owner names left out; a service that is
     down is reported as down (research tries again), not as a state with no service."""
     import requests
     from test_research import LAT as RLAT, LON as RLON, FakeHttp, fake_nid, make_project
@@ -292,13 +292,14 @@ def test_research_pulls_parcels_from_the_state_service(tmp_path, monkeypatch, do
     from openeap.research.collect import collect
 
     fake_nid(monkeypatch)
-    asked = []
+    asked, one_down = [], down == "one"
+    down = down is True
 
     class Http(FakeHttp):
         def get_json(self, url, params=None):
-            if url.startswith("https://geodata.md.gov/"):
+            if url.startswith(("https://geodata.md.gov/", "https://mdgeodata.md.gov/")):
                 asked.append(url)
-                if down:
+                if down or (one_down and "//geodata" in url):
                     raise requests.HTTPError("503 Server Error: Service Unavailable")
                 x0, x1, y0, y1 = RLON - 0.001, RLON + 0.001, RLAT - 0.011, RLAT - 0.009
                 ring = [[x0, y0], [x0, y1], [x1, y1], [x1, y0], [x0, y0]]  # clockwise: an outer ring
@@ -332,7 +333,8 @@ def test_research_pulls_parcels_from_the_state_service(tmp_path, monkeypatch, do
         assert len(asked) == n  # and not again once it has answered
     else:
         feats = ev.first("downstream.parcels")["features"]
-        assert st["covered"] is True and len(feats) == 1
+        assert st["covered"] is True and len(feats) == 1 and "did not answer" not in st["note"]
+        assert any("mdgeodata" in u for u in asked) is one_down
         assert feats[0]["properties"] == {"ACCTID": "16-001", "ADDRESS": "1 MAIN ST"}
 
 

@@ -169,13 +169,16 @@ def held_back(volume_acft: float, qb: float, passes: float) -> float:
     return volume_acft * (1.0 - passes / qb) if qb > passes > 0 else (volume_acft if qb > 0 >= passes else 0.0)
 
 
-def screen_downstream(row: dict, qb: float, storm: float, volume_acft: float) -> dict:
+def screen_downstream(row: dict, qb: float, storm: float, volume_acft: float, end_mi: Optional[float] = None) -> dict:
     """The row with the verdict: qb is the breach flood reaching the dam, storm the design flood already in the
-    river there, volume_acft what the breach releases."""
+    river there, volume_acft what the breach releases. end_mi: where the screening corridor ends; the flood at a dam
+    past it is not known, so nothing is asked about it."""
     r = {**row, "position": "downstream", "arriving_cfs": round(qb), "storm_cfs": round(storm),
          "volume_acft": round(volume_acft), "sizeable": sizeable(row)}
     if not r["sizeable"] or not usable(row):
         return {**r, "ask": False, "overtops": None}
+    if end_mi is not None and float(row.get("river_mile") or 0.0) > end_mi + 0.25:
+        return {**r, "ask": False, "overtops": None, "past_end_mi": end_mi}
     cap, free = float(row.get("max_discharge_cfs") or 0.0), room(row)
     left = max(cap - storm, 0.0)
     free_flood = free * (left / cap if cap else 0.0)
@@ -310,6 +313,9 @@ def finding(r: dict, dam_name: str = "this dam") -> str:
         return s + (f". That is {r['effect_pct']}% on top of the water {dam_name} releases alone, and about "
                     f"{r['peak_up_pct']}% on its breach peak (Froehlich 1995a)"
                     + ("" if r["ask"] else ", too little to change the maps"))
+    if r.get("past_end_mi") is not None:
+        return (f"it is past the end of the screening corridor (mile {r['past_end_mi']:g}), where about "
+                f"{r['arriving_cfs']:,} cfs of the breach flood is left, so it was not screened")
     s = f"The breach flood reaches it at about {r['arriving_cfs']:,} cfs"
     if r["storm_cfs"]:
         s += f", on top of {r['storm_cfs']:,} cfs already in the river on the flood day"
@@ -318,7 +324,10 @@ def finding(r: dict, dam_name: str = "this dam") -> str:
     if not r["overtops"]:
         return s + "should pass the flood without being overtopped"
     s += "would likely be overtopped" + (", on a fair-weather day too" if r["overtops_fair"] else " on the flood day")
-    s += f". If it fails, it adds up to {r['breach_peak_cfs']:,} cfs, {r['effect_fair_pct']}% of the breach flood there"
-    if r["storm_cfs"]:
-        s += f" ({r['effect_pct']}% with the flood-day flow counted)"
+    s += f". If it fails, it adds up to {r['breach_peak_cfs']:,} cfs, "
+    wet = f"{r['effect_pct']}% of the flood-day flow there"
+    if r["overtops_fair"] or not r["storm_cfs"]:
+        s += f"{r['effect_fair_pct']}% of the breach flood there" + (f" ({wet})" if r["storm_cfs"] else "")
+    else:
+        s += wet
     return s + ("" if r["ask"] else ", too little to change the maps")

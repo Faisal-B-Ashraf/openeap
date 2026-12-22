@@ -262,3 +262,29 @@ def test_lidar_batches_come_back_in_order():
     saved = {"3.000000,1.000000": -99.0}
     assert S.dep_sampler(H(), batch=5, saved=saved)(pts) == want[:3] + [-99.0] + want[4:]
     assert "7.000000,1.000000" not in saved and len(saved) == 22  # a gap is asked for again next time
+
+
+def test_a_dam_just_up_a_tributary_is_not_on_the_river(monkeypatch):
+    from openeap.research import dams as DM
+
+    ft = 1 / (364_000 * 0.777)
+    rec = dict(damHeight=78, nidStorage=7854, maxStorage=7854, normalStorage=785, primaryDamTypeId=8, latitude=LAT - 0.02)
+    recs = {"XX00010": dict(rec, name="LAKE FRANCIS", longitude=LON + 760 * ft, riverName="TEST CREEK"),
+            "XX00011": dict(rec, name="BRANCH LAKE", longitude=LON + 200 * ft, riverName="NORTH BRANCH TEST CREEK"),
+            "XX00012": dict(rec, name="WIDE DAM", longitude=LON - 760 * ft, riverName="TEST CREEK")}
+    fake_nid(monkeypatch, recs)
+    dam = type("D", (), dict(longitude=LON, latitude=LAT, nid_id="XX00001", river="Test Creek"))
+    line = [(LON, LAT + 0.001), (LON, LAT - 0.04)]
+    below, _ = DM.find(dam, line, [], [], None, 15.0, [], on_path=lambda x, y: x < LON)
+    assert [r["name"] for r in below] == ["WIDE DAM"]  # its catchment is the river's; the others are on side streams
+
+
+def test_a_dam_past_the_corridor_is_not_judged_on_a_flood_that_was_not_computed():
+    row = dict(key="a", name="A", dam_type="Concrete", height_ft=26.0, crest_length_ft=140.0, normal_storage_acft=38.0,
+               max_storage_acft=42.0, max_discharge_cfs=13000.0, river_mile=15.86)
+    r = C.overlay(C.screen_downstream(row, 99, 116_384, 265, end_mi=14.7), None)
+    assert r["state"] == "holds" and "past the end of the screening corridor (mile 14.7)" in C.finding(r)
+    # inside it: overtopped on the flood day only, so its share of the flood-day flow is what counts
+    r = C.overlay(C.screen_downstream({**row, "river_mile": 14.0}, 99, 116_384, 265, end_mi=14.7), None)
+    assert r["overtops"] and not r["overtops_fair"] and r["state"] == "holds"
+    assert "% of the flood-day flow there, too little to change the maps" in C.finding(r) and "% of the breach flood" not in C.finding(r)

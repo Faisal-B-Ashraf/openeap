@@ -767,6 +767,11 @@ def test_bridges_are_matched_to_the_mainstem_by_name():
     assert over_mainstem("MILL CREEK", "Rock Creek") is False  # "creek" alone is no match
     assert over_mainstem("TRIB TO KINDERHOOK CREEK", "Trib. Kinderhook Creek") is True
     assert over_mainstem("WATERWAY", "Rock Creek") is None
+    for branch in ("NORTH BRANCH ROCK CREEK", "N. Br. Rock Creek", "Rock Creek, North Fork", "LITTLE ROCK CREEK"):
+        assert over_mainstem(branch, ["Rock Creek"]) is False, branch  # a stream of its own
+    assert over_mainstem("N BR PATAPSCO RIVER", "North Branch Patapsco River") is True
+    assert over_mainstem("PATAPSCO RIVER", "North Branch Patapsco River") is True
+    assert over_mainstem("WEST CANADA CREEK", "West Canada Creek") is True
     # below the confluence the flow path carries the other stream's name (NHDPlus GNIS names along the reach)
     assert over_mainstem("CLAVERACK CREEK", ["Taghkanic Creek", "Claverack Creek"]) is True
     assert same_road("I-495 / Capital Beltway", "IS 495 CAPITAL BELTWAY") and same_road("Co Rd 12 / Bells Pond Rd", "BELLS POND ROAD")

@@ -2,11 +2,13 @@
 # screening corridor from the state's service; where the state has none, or its service does not cover the
 # dam's county, guided setup asks for the county's parcel file and links `page`.
 # Add a state with one entry: an ArcGIS REST polygon layer that answers queries. `fields` are kept on the map
-# layer (parcel id and address; owner names are left out).
+# layer (parcel id and address; owner names are left out). `mirrors`: the same layer on the state's other servers,
+# tried in order when the first does not answer.
 states:
   MD:
     name: Maryland parcel boundaries (Maryland Department of Planning, MD iMAP)
     url: https://geodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0
+    mirrors: [https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0]
     page: https://planning.maryland.gov/Pages/OurProducts/DownloadFiles.aspx
     max_records: 1000
     fields: [ACCTID, ADDRESS, CITY]

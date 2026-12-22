@@ -6,7 +6,7 @@ the mainstem, and NID dams inside the watershed. Each is matched to its NID reco
 from __future__ import annotations
 
 import math
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from .. import cascade as C
 from ..data import nid as nid_api
@@ -14,7 +14,7 @@ from . import sources as S
 from .downstream import over_mainstem
 
 NEAR_FT = 300.0  # an NID point this close to the flow path is on it ...
-RIVER_FT = 1000.0  # ... or this close, when the NID names the same river
+RIVER_FT = 1000.0  # ... or this close, when the NID names the same river and the point drains straight to the flow path
 MAX_RECORDS = 15  # full NID records fetched each way, largest storage first
 
 
@@ -53,9 +53,10 @@ def _fill(rows: list[dict]) -> list[dict]:
 
 
 def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: Optional[dict], reach_mi: float,
-         river_names: list[str]) -> tuple[list[dict], list[dict]]:
+         river_names: list[str], on_path: Optional[Callable[[float, float], bool]] = None) -> tuple[list[dict], list[dict]]:
     """(dams below, dams above) as rows for the cascade screen. downstream and upstream are the NLDI dams
-    ({name, longitude, latitude, river_mile?})."""
+    ({name, longitude, latitude, river_mile?}). on_path(lon, lat): whether the NHDPlus catchment at a point belongs to
+    the flow path; a dam just up a tributary's mouth is near the river and may carry its name, but is not on it."""
     lon, lat = dam.longitude, dam.latitude
     near = nid_api.query_nearby(lat, lon, reach_mi)
     taken = {_base(dam.nid_id)} if dam.nid_id else set()
@@ -82,7 +83,8 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
             continue
         rm, off = S.miles_along(line, *p)
         on_river = over_mainstem(rec.get("riverName") or "", names)
-        if 0.05 < rm < reach_mi and on_river is not False and off <= (RIVER_FT if on_river else NEAR_FT):
+        if 0.05 < rm < reach_mi and on_river is not False and (
+                off <= NEAR_FT or (on_river and off <= RIVER_FT and (on_path is None or on_path(*p)))):
             below.append({**_summary(rec, None, *p), "river_mile": round(rm, 2)})
             taken.add(_base(rec.get("nidId")))
 

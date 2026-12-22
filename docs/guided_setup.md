@@ -125,7 +125,7 @@ If another dam on the river could fail along with yours, the flood is different,
 whether to count on it. So OpenEAP looks for those dams itself and asks one question about each that matters.
 
 **Finding them.** Downstream: the dams USGS NLDI lists on the flow path, plus National Inventory of Dams (NID) dams
-that sit on it. Upstream: the dams on the mainstem, plus NID dams inside the watershed (within 15 miles). Each is
+that sit on it (not one just up a side stream, even if it carries the river's name). Upstream: the dams on the mainstem, plus NID dams inside the watershed (within 15 miles). Each is
 matched to its NID record by name and place, which gives its type, height, storage, spillway capacity and hazard
 class. Saddle dams and dikes of your own dam are left out.
 
@@ -140,7 +140,8 @@ class. Saddle dams and dikes of your own dam are left out.
 
 The question shows those numbers, then two buttons (or `y` / `n` in the terminal) and a line for the reason, which
 goes in the report. A sizeable dam that passes the flood is taken to hold; it stays under All inputs, where you can
-open it and say otherwise. A dam under the size limits is only listed in the gate report. OpenEAP never adds a cascade
+open it and say otherwise. A dam under the size limits is only listed in the gate report, and one past the end of the
+screening corridor is listed as not screened. OpenEAP never adds a cascade
 failure by itself, and the AI helper cannot answer this question.
 
 **What a yes does.** The flood corridor is computed again: a downstream dam's own breach is routed from there down and

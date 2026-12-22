@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlencode
@@ -280,11 +281,15 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         where = "at the NID point"
         first_problems = list(ca.problems)
         if not ca.resolved:
-            for clon, clat, _, how in crest_candidates(line, lon, lat, flow):
-                c2 = analyze_crest(z, clon, clat, flow, d.crest_length_ft)
-                if c2.resolved:
-                    ca, where = c2, how
-                    break
+            places = crest_candidates(line, lon, lat, flow)
+            with ThreadPoolExecutor(max_workers=5) as pool:  # five places at a time; the first that resolves is taken
+                for k in range(0, len(places), 5):
+                    some = places[k:k + 5]
+                    hit = next(((c2, q[3]) for c2, q in zip(pool.map(
+                        lambda q: analyze_crest(z, q[0], q[1], flow, d.crest_length_ft), some), some) if c2.resolved), None)
+                    if hit:
+                        ca, where = hit
+                        break
         state["crest"] = ca
         url = f"{S.DEP}/getSamples"
         src = "USGS 3DEP lidar (bare earth)"
@@ -386,11 +391,17 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         found = TR.find_side_streams(http, state.get("dm_comids") or [], line, lon, lat)
         streams = found["side_streams"]
         state["mainstem_names"] = found.get("mainstem_names") or []
-        for t in TR.modeled(streams):
+
+        def inputs(t: dict) -> dict:
             try:
-                t.update(TR.basin_inputs(http, t["comid"]))
+                return TR.basin_inputs(http, t["comid"])
             except Exception as e:  # keep the stream listed; the hydrology gate says it was not modeled
-                t["error"] = f"{type(e).__name__}: {e}"
+                return {"error": f"{type(e).__name__}: {e}"}
+
+        with ThreadPoolExecutor(max_workers=4) as pool:  # the services take 10 to 25 s a stream
+            big = TR.modeled(streams)
+            for t, got in zip(big, pool.map(inputs, big)):
+                t.update(got)
         total = sum(t["drainage_area_sqmi"] for t in streams)
         ev.add(key="downstream.side_streams", value=streams, units="sq mi, river miles below the dam",
                source="USGS NHDPlus V2 (Hydrologic Geospatial Fabric, NLDI), 3DEP lidar, MRLC NLCD, NRCS SSURGO",
@@ -420,7 +431,9 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         basin = state.get("basin")
         if basin is None and only is not None and state.get("comid"):
             basin = S.nldi_basin(http, state["comid"])["features"][0]["geometry"]
-        below, above = DM.find(d, state.get("flowline") or [], dn, up, basin, reach_mi, state.get("mainstem_names") or [])
+        on_path = lambda x, y: S.nldi_comid(http, x, y)["comid"] in (state.get("dm_comids") or [])  # noqa: E731
+        below, above = DM.find(d, state.get("flowline") or [], dn, up, basin, reach_mi, state.get("mainstem_names") or [],
+                               on_path)
         state["below"] = below
         said = getattr(project, "cascade_dams", None) or {}
         ev.add(key="watershed.cascade_upstream", value=[C.screen_upstream(C.overlay(r, said.get(r["key"])), d) for r in above], origin="derived",
@@ -477,7 +490,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         volume = vol
         for r in state.get("below") or []:
             r = C.overlay(r, said.get(r["key"]))
-            r = C.screen_downstream(r, *DS.flood_at(flood, r["river_mile"]), volume)
+            r = C.screen_downstream(r, *DS.flood_at(flood, r["river_mile"]), volume, flood["sections"][-1]["river_mile"])
             screened.append(r)
             if r["include"] and C.usable(r):
                 domino.append(_failing_dam(C, r))
