@@ -90,13 +90,18 @@ def make_terrain(prog: Program, tif: Path, prj: Path, out: Path, say: Callable[[
 
 def property_tables(prog: Program, geometry: Path) -> str:
     """Have HEC-RAS work out the cell and face tables of a geometry file again, after its land cover changed. Returns what it said."""
-    cmd = [str(prog.folder / "RasProcess.exe"), "ComputePropertyTables", f"Geometry={geometry.resolve()}"]
+    from xml.sax.saxutils import escape
+
+    order = geometry.with_name("property_tables.xml")  # this command takes its input from a file only
+    order.write_text(f'<Command Type="ComputePropertyTables">\n  <Geometry>{escape(str(geometry.resolve()))}</Geometry>\n</Command>\n', encoding="utf-8")
     try:
-        r = subprocess.run(cmd, cwd=str(prog.folder), env=_env(prog.folder), capture_output=True, text=True, errors="replace",
-                           timeout=TERRAIN_TIMEOUT_S, **QUIET)
+        r = subprocess.run([str(prog.folder / "RasProcess.exe"), f"-CommandFile={order.resolve()}"], cwd=str(prog.folder), env=_env(prog.folder),
+                           capture_output=True, text=True, errors="replace", timeout=TERRAIN_TIMEOUT_S, **QUIET)
     except subprocess.TimeoutExpired:
         raise HecError(f"HEC-RAS did not finish the tables of the mesh in {TERRAIN_TIMEOUT_S // 60} minutes.") from None
-    return f"{r.stdout}\n{r.stderr}".strip()
+    finally:
+        order.unlink(missing_ok=True)
+    return "\n".join(ln for ln in f"{r.stdout}\n{r.stderr}".splitlines() if ln.strip() and not ln.startswith("PROGRESS="))
 
 
 def _last(text: str) -> str:

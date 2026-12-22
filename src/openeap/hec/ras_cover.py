@@ -176,6 +176,15 @@ def associate(geometry: Path, layer: Path) -> None:
         a["Land Cover File Date"] = a["Land Cover Date Last Modified"] = np.bytes_(when)
 
 
+def values(hdf: Path, area: str) -> np.ndarray:
+    """The different Manning's n values in the face tables of a geometry or result file."""
+    import h5py
+
+    with h5py.File(hdf, "r") as f:
+        t = f.get(f"Geometry/2D Flow Areas/{area}/Faces Area Elevation Values")
+        return np.unique(np.round(t[:, 3], 4)) if t is not None and len(t) else np.zeros(0)
+
+
 def used(hdf: Path, area: str) -> Optional[tuple[float, float, float]]:
     """(lowest, middle, highest) Manning's n over the cell faces in a geometry or result file."""
     import h5py
@@ -189,4 +198,4 @@ def used(hdf: Path, area: str) -> Optional[tuple[float, float, float]]:
         return (float(n.min()), float(np.median(n)), float(n.max())) if len(n) else None
 
 
-__all__ = ["bankfull_width_ft", "channel_line", "classes", "draw_channel", "write_layer", "associate", "used"]
+__all__ = ["bankfull_width_ft", "channel_line", "classes", "draw_channel", "write_layer", "associate", "used", "values"]

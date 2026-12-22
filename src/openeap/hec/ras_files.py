@@ -141,7 +141,7 @@ def _location(connection: str = "", area: str = "", bc: str = "") -> str:
 # ------------------------------------------------------------------ files
 
 
-def geometry(sc: Scene, version: str) -> str:
+def geometry(sc: Scene, version: str, cover: bool = False) -> str:
     P = np.vstack([sc.perimeter, sc.perimeter[:1]])
     Q = np.vstack([sc.pool_polygon, sc.pool_polygon[:1]])
     allp = np.vstack([P, Q, sc.dam_line])
@@ -158,7 +158,8 @@ def geometry(sc: Scene, version: str) -> str:
     out += [f"Storage Area 2D PointsPerimeterTime={now:%d%b%Y %H:%M:%S}", f"Storage Area Mannings={sc.manning:g}",
             f"2D Cell Volume Filter Tolerance={sc.volume_tol:g}", f"2D Cell Minimum Area Fraction={sc.area_fraction:g}",
             f"2D Face Profile Filter Tolerance={sc.profile_tol:g}", f"2D Face Area Elevation Profile Filter Tolerance={sc.face_area_tol:g}",
-            f"2D Face Area Elevation Conveyance Ratio={sc.conveyance_ratio:g}", f"2D Face Area Laminar Depth={sc.laminar_depth:g}", ""]
+            f"2D Face Area Elevation Conveyance Ratio={sc.conveyance_ratio:g}", f"2D Face Area Laminar Depth={sc.laminar_depth:g}",
+            *(["2D Multiple Face Mann n=-1"] if cover else []), ""]  # n changes along a face: a narrow stream keeps its own
     out += [f"Storage Area={_name(POOL)},{qx:.4f},{qy:.4f}", f"Storage Area Surface Line= {len(Q)} "]
     out += [fit(x, 16) + fit(y, 16) + " " * 16 for x, y in Q]
     out += ["Storage Area Type= 1 ", "Storage Area Area=", "Storage Area Min Elev=", f"Storage Area Vol Elev= {len(sc.elev_volume)} "]
@@ -294,7 +295,7 @@ def write(sc: Scene, plans: list[Plan], out: Path, version: str = "6.20", cover:
     def put(name: str, text: str) -> None:
         (out / name).write_bytes(text.replace("\n", "\r\n").encode("ascii", "replace"))
 
-    put(f"{NAME}.g01", geometry(sc, version))
+    put(f"{NAME}.g01", geometry(sc, version, cover))
     for i, pl in enumerate(plans, 1):
         put(f"{NAME}.u{i:02d}", flow(sc, pl, version))
         put(f"{NAME}.p{i:02d}", plan(pl, i, version))

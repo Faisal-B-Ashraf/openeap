@@ -76,7 +76,8 @@ def test_ras_takes_manning_n_from_the_land_cover(tmp_path):
     print("geometry file:", ras_cover.used(g, ras_files.AREA))
     r = ras_read.read(ras_run.compute(prog, prj, 1, 900, print), plans[0].sid)
     n = ras_cover.used(prj.with_suffix(".p01.hdf"), ras_files.AREA)
-    print("result file:", n, "volume error", r.volume_error_pct)
+    mixed = ras_cover.values(prj.with_suffix(".p01.hdf"), ras_files.AREA)
+    print("result file:", n, "volume error", r.volume_error_pct, "different values:", len(mixed), mixed[:12])
 
     # does the tie outlive a change of the text geometry (a finer or moved mesh)?
     ras_files.write(replace(sc, manning=0.061), plans, out, ras_run.version_text(prog), cover=True)
@@ -84,6 +85,7 @@ def test_ras_takes_manning_n_from_the_land_cover(tmp_path):
     with h5py.File(g, "r") as f:
         print("after a new .g01:", ras_cover.used(g, ras_files.AREA), {k: v for k, v in f["Geometry"].attrs.items() if "Land" in k})
     assert hdf.exists() and n[0] < 0.035 and n[2] > 0.14
+    assert len(mixed) > 10  # a face partly in the stream has a value between the two
 
 
 @pytest.mark.skipif(not (live and find_hms().usable), reason="needs OPENEAP_LIVE=1 and HEC-HMS")
