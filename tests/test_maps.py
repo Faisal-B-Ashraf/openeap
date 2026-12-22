@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from openeap.eap import gisfiles, imagery as IM, sheets as SH
+from openeap.gates import Status
 from test_research import researched  # noqa: F401 - the fixture
 
 LON, LAT = -77.0, 39.0
@@ -219,6 +220,37 @@ def test_the_map_set_from_the_screening_corridor(researched, tmp_path):
     assert "Screening corridor (not an inundation map)" in names and "USGS aerial imagery (NAIP)" in names
     srcs = [e.text for e in root.iter("datasource")]
     assert all((ms["qgis"].parent / s).exists() for s in srcs if s.startswith("./"))
+
+
+def test_impacted_and_cut_off_homes_go_from_research_to_the_sheets_the_table_and_the_gis_layers(researched):
+    """Two buildings stand on the valley floor. Another is dry on the hillside, on the east end of Mill Rd, whose
+    only way out is west across the creek."""
+    from openeap.eap import build, mapset
+    from openeap.gates import GateReport
+
+    run, ev = researched
+    assert ev.first("downstream.road_network")["count"] >= 3
+    assert ev.first("downstream.footprints")["count"] == 3  # the fourth is over 500 ft from the flood and its roads
+    ms = mapset.build_maps(run, imagery_getter=lambda url, params: _png())
+    imp = ms["impacts"]
+    assert imp.screening and imp.count("impacted") == 2 and imp.people() == 12
+    home, = [r for r in imp.properties if r["status"] == "access"]
+    assert "Mill Rd" in home["road"] or "State Hwy 9" in home["road"]
+    assert home["why"] == ["cut off"] and "roads_cut_off" in ms["layers"]
+    assert {"properties", "structures", "roads_closed"} <= set(ms["layers"])
+    html = ms["web"].read_text()
+    assert "Properties in the corridor" in html and '"number": 1' in html
+    root = ET.parse(ms["qgis"]).getroot()
+    assert "Impacted and cut-off properties" in [e.text for e in root.iter("layername")]
+    assert [c.get("value") for c in root.iter("category")][:2] == ["impacted", "access"]
+    rows = (run.outdir / "maps" / "impacted_properties.csv").read_text().splitlines()
+    assert rows[0].startswith("number,status,address") and len(rows) == 1 + len(imp.properties) + len(imp.review)
+    rep = GateReport("eap")
+    build._impact_gates(run, ms, rep)
+    c = next(c for c in rep.checks if c.id == "eap.impacted_properties")
+    assert c.status == Status.INFO and "not a flood limit yet" in c.message  # nothing to sign before HEC-RAS results
+    text = str(build._impact_blocks(ms))
+    assert "Screening only" in text and "503.1.1" in text
 
 
 def test_parcels_are_asked_for_only_where_no_state_service_covers_the_county(researched):

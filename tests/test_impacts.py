@@ -1,0 +1,148 @@
+"""Impacted and cut-off properties: which buildings a limit reaches, which homes lose their way out, and how they
+are grouped and outlined. A made-up village on a river running south, all in local feet."""
+
+import numpy as np
+import pytest
+import shapely
+from shapely.geometry import box, mapping, shape
+
+from openeap.eap import impacts as IP
+from openeap.research.downstream import Frame
+
+LON, LAT = -77.0, 39.0
+FR = Frame(LON, LAT)
+
+
+def geo(g):
+    return shapely.transform(g, lambda a: FR.lonlat(a))
+
+
+def house(x, y, w=40.0, **kw):
+    return {"geometry": mapping(geo(box(x - w / 2, y - w / 2, x + w / 2, y + w / 2))), "id": f"{x:g},{y:g}", "addr": None,
+            "city": None, "occ": "Residential", "pop": 3, **kw}
+
+
+def road(name, *pts, mtfcc="S1400"):
+    return {"name": name, "mtfcc": mtfcc, "coords": [list(p) for p in FR.lonlat(pts)]}
+
+
+AREA = mapping(geo(box(-6000, -9000, 6000, 3000)))
+RIVER = [tuple(p) for p in FR.lonlat([(0, 0), (0, -8000)])]
+SDF = geo(box(-500, -8000, 500, 0))
+SUNNY = geo(box(-200, -8000, 200, 0))
+ROADS = [
+    road("Main St", (-6000, -2000), (6000, -2000)),  # crosses the flood; both ends leave the area
+    road("Glen Rd", (500, -5000), (1500, -5000), (1500, -4000)),  # its only junction is with River Rd, in the flood
+    road("River Rd", (400, -2000), (400, -5000), (500, -5000)),
+]
+
+
+def judge(feet, roads=ROADS, limits=None, **kw):
+    kw.setdefault("parcels", None)
+    return IP.assess(feet, limits or {"sdf": SDF, "sunny_day": SUNNY}, roads, AREA, line=RIVER, dam=(LON, LAT), **kw)
+
+
+def one(imp, x, y):
+    lon, lat = FR.lonlat([(x, y)])[0]
+    hits = [b for b in imp.structures if abs(b["longitude"] - lon) < 1e-5 and abs(b["latitude"] - lat) < 1e-5]
+    return hits[0] if hits else None
+
+
+def test_a_building_is_impacted_when_its_footprint_touches_the_limit_or_stands_on_an_island():
+    island = shapely.difference(SDF, geo(box(300, -3500, 450, -3300)))  # dry ground inside the flood
+    imp = judge([house(0, -1000), house(510, -1000), house(560, -1000), house(375, -3400)],
+                limits={"sdf": island, "sunny_day": SUNNY})
+    assert one(imp, 0, -1000)["cases"] == ["sdf", "sunny_day"]
+    assert one(imp, 510, -1000)["cases"] == ["sdf"]  # 10 ft of the house is over the line
+    assert one(imp, 560, -1000) is None  # dry, and no road within reach to lose
+    ringed = one(imp, 375, -3400)
+    assert ringed["status"] == "impacted" and ringed["surrounded"]
+
+
+def test_a_dry_home_is_cut_off_when_its_road_is_under_water_or_leads_only_into_the_flood():
+    imp = judge([house(1500, -4100), house(900, -5060), house(3000, -2060), house(-3000, -1940), house(560, -2060)])
+    glen = one(imp, 1500, -4100)  # a quarter mile from the flood, on a dry street whose only way out is under water
+    assert glen["status"] == "access" and glen["why"] == "cut off" and glen["cases"] == ["sdf"]
+    assert one(imp, 900, -5060)["why"] == "cut off"
+    assert one(imp, 3000, -2060) is None and one(imp, -3000, -1940) is None  # Main St still leaves both ways
+    assert one(imp, 560, -2060) is None  # beside the water, but Main St is open 150 ft away
+    assert imp.roads_cut["sdf"]["type"] == "MultiLineString" and "sdf" in imp.roads_closed
+    assert imp.count("access") == 2 and "2 more stay dry but lose road access" in imp.summary()
+
+
+def test_the_sunny_day_flood_alone_leaves_glen_rd_open():
+    imp = judge([house(1500, -4100)], limits={"sunny_day": SUNNY})
+    assert not imp.structures and not imp.roads_cut
+
+
+def test_a_bridge_the_engineer_checked_stays_open_and_a_home_can_be_set_by_hand():
+    bridge = dict(zip(("longitude", "latitude"), FR.lonlat([(0, -2000)])[0]))
+    # Hill Ln hangs off the far side of a short bridge: closed until the bridge is known to be above the water
+    roads = [road("Hill Ln", (-6000, -2000), (700, -2000), (700, -2600))]
+    assert one(judge([house(760, -2500)], roads), 760, -2500)["why"] == "cut off"
+    assert not judge([house(760, -2500)], roads, checks=[{**bridge, "finding": "bridge_open"}]).structures
+    home = dict(zip(("longitude", "latitude"), FR.lonlat([(760, -2500)])[0]))
+    assert not judge([house(760, -2500)], roads, checks=[{**home, "finding": "not_cut_off"}]).structures
+    dry = dict(zip(("longitude", "latitude"), FR.lonlat([(3000, -2060)])[0]))
+    b = one(judge([house(3000, -2060)], checks=[{**dry, "finding": "cut_off"}]), 3000, -2060)
+    assert b["status"] == "access" and b["why"] == "checked by the engineer"
+
+
+def test_a_freeway_overhead_is_not_a_way_out_but_its_ramp_is():
+    freeway = road("I-99", (1200, -9000), (1200, 3000), mtfcc="S1100")  # passes over Glen Rd
+    home = [house(1500, -4100)]
+    assert one(judge(home, ROADS + [freeway]), 1500, -4100)["why"] == "cut off"
+    ramp = road("", (1200, -4500), (1500, -4500), mtfcc="S1630")
+    assert not judge(home, ROADS + [freeway, ramp]).structures
+
+
+def test_a_long_driveway_is_listed_to_check_not_counted():
+    imp = judge([house(900, -3000)])  # 500 ft from River Rd, which is under water; no road within 150 ft
+    assert not imp.structures and len(imp.review) == 1
+    assert imp.review[0]["why"] == "nearest road is under water" and imp.review[0]["road"] == "River Rd"
+
+
+def test_buildings_are_grouped_by_parcel_and_outlined_inside_the_lot():
+    lots = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": mapping(geo(box(400, -1200, 640, -1000))), "properties": {"PRINT_KEY": "1.-1-1", "ADDR": "1 Main St"}},
+        {"type": "Feature", "geometry": mapping(geo(box(400, -1400, 640, -1200))), "properties": {"PRINT_KEY": "1.-1-2", "ADDR": "3 Main St"}}]}
+    # a house and a garage on lot 1 (only the house is wet), a wet house on lot 2 just across the lot line
+    imp = judge([house(500, -1160), house(600, -1160, 24), house(500, -1245)], parcels=lots)
+    assert [p["parcels"] for p in imp.properties] == [["1.-1-1"], ["1.-1-2"]]
+    a, b = imp.properties
+    assert a["no"] == 1 and a["address"] == "1 Main St" and a["buildings"] == 2 and a["impacted"] == 1
+    ga, gb = shape(a["geometry"]), shape(b["geometry"])
+    assert ga.contains(shape(house(500, -1160)["geometry"])) and ga.contains(shape(house(600, -1160, 24)["geometry"]))
+    assert not ga.intersects(gb)  # neighbours' outlines never cross
+    lot = shapely.transform(shape(lots["features"][0]["geometry"]), lambda x: FR.xy(x))
+    assert lot.buffer(0.5).contains(shapely.transform(ga, lambda x: FR.xy(x)))
+
+
+def test_without_parcels_the_address_makes_the_property_and_outlines_keep_apart():
+    feet = [house(450, -1000, addr="5 Mill Rd", city="Testville"), house(450, -1090, addr="5 MILL RD", city="Testville"),
+            house(450, -1150, addr="7 Mill Rd", city="Testville"), house(450, -3000)]
+    imp = judge(feet)
+    assert [p["buildings"] for p in imp.properties] == [2, 1, 1]
+    assert IP.where(imp.properties[0]) == "5 Mill Rd, Testville"
+    assert IP.where(imp.properties[2]) == "(no address in the data) near River Rd"
+    assert not shape(imp.properties[0]["geometry"]).intersects(shape(imp.properties[1]["geometry"]))
+    assert [p["no"] for p in imp.properties] == [1, 2, 3]
+    assert [p["river_mile"] for p in imp.properties] == sorted(p["river_mile"] for p in imp.properties)
+
+
+def test_a_property_with_any_impacted_building_is_impacted_with_its_worst_case():
+    feet = [house(150, -1000, addr="9 Mill Rd"), house(480, -1000, addr="9 Mill Rd"), house(800, -1000, addr="9 Mill Rd")]
+    p, = judge(feet).properties
+    assert p["status"] == "impacted" and p["cases"] == ["sdf", "sunny_day"] and (p["impacted"], p["buildings"]) == (2, 3)
+    assert p["people"] == 6  # only those in the impacted buildings
+
+
+def test_ground_the_research_did_not_look_at_is_reported():
+    imp = judge([house(0, -1000)], zone=mapping(geo(box(-600, -7000, 600, 100))))
+    assert imp.uncovered_ac == pytest.approx(1000 * 1000 / 43560, abs=0.2)
+
+
+def test_no_road_data_means_no_access_answer():
+    imp = IP.assess([house(0, -1000), house(1500, -4100)], {"sdf": SDF}, [], None, None, RIVER, (LON, LAT))
+    assert not imp.has_roads and imp.count("impacted") == 1 and "road access" not in imp.summary()
+    assert np.allclose(shape(imp.properties[0]["geometry"]).centroid.coords[0], FR.lonlat([(0, -1000)])[0], atol=1e-5)

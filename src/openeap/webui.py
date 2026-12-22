@@ -527,13 +527,27 @@ def maps_tab(r: Run) -> None:
                                 "scale (1 in =)": f"{x.scale:,} ft", "orientation": x.orient, "labeled places": x.labels,
                                 "why this scale": x.why} for x in det]), width="stretch", hide_index=True)
     st.caption("Fix any stretch's scale in project.yaml: mapping: overrides: [{from_rm: 2, to_rm: 4, scale: 200}]")
+    imp = ms.get("impacts")
+    if imp is not None:
+        st.markdown(("**In the screening corridor:** " if imp.screening else "**Impacts:** ") + imp.summary()
+                    + (f"; {len(imp.review)} long driveways to check" if imp.review else ""))
+        if imp.properties:
+            from openeap.eap.impacts import where
+            from openeap.eap.mapset import case_names
+
+            with st.expander(f"The {len(imp.properties)} numbered properties"):
+                st.dataframe(pd.DataFrame([{"no.": x["no"], "property": where(x), "parcel": "; ".join(x["parcels"]),
+                                            "effect": "impacted" if x["status"] == "impacted" else "access " + " / ".join(x["why"]),
+                                            "which flood": case_names(x["cases"]), "buildings": x["buildings"],
+                                            "river mile": x["river_mile"], "sheet": x.get("sheets", "")}
+                                           for x in imp.properties]), width="stretch", hide_index=True)
     cols = st.columns(3)
     for i, pdf in enumerate(sorted(mdir.glob("inundation_*.pdf"))):
         cols[i % 3].download_button(f"Map sheets: {pdf.stem.removeprefix('inundation_')} (PDF)", pdf.read_bytes(),
                                     file_name=pdf.name, key=f"dl-{pdf.name}")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in [mdir / "openeap_maps.qgs", mdir / "interactive_map.html", *sorted((mdir / "layers").glob("*.geojson"))]:
+        for f in [mdir / "openeap_maps.qgs", mdir / "interactive_map.html", mdir / "impacted_properties.csv", *sorted((mdir / "layers").glob("*.geojson"))]:
             if f.exists():
                 z.write(f, f.relative_to(mdir).as_posix())
     cols[2].download_button("QGIS project and GIS layers (.zip)", buf.getvalue(), file_name="openeap_maps.zip", key="dl-qgis")

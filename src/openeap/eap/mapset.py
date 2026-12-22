@@ -15,6 +15,7 @@ from typing import Any, Optional
 import numpy as np
 
 from . import imagery as IM
+from . import impacts as IP
 from . import sheets as SH
 
 def _fc(features: list[dict]) -> dict:
@@ -114,6 +115,35 @@ def clean_limit(geom, line: list, close_ft: float = 25.0, island_sqft: float = 2
     return shapely.transform(out, lambda xy: fr.lonlat(xy)), notes
 
 
+def impacts_for(run, floods: dict[str, Any], line: list, parcels: Optional[dict], points: list[dict],
+                screening: bool) -> Optional[IP.Impacts]:
+    """Impacted and cut-off properties (eap/impacts.py), or None when research has not fetched the footprints."""
+    import shapely
+    from shapely.geometry import shape
+
+    from ..research import access as AC
+
+    p, d = run.project, run.project.dam
+    data = AC.load(run.evidence())
+    if data is None:
+        return None
+    limits = {sid: shape(g) for sid, g in floods.items()}
+    feet = data["footprints"]
+    if screening and feet:
+        # the corridor carries a margin, so a building in it counts only where research found its ground under the
+        # screening water surface; one on high ground in the margin is left out
+        g = np.array([shape(f["geometry"]) for f in feet], dtype=object)
+        inside = shapely.intersects(g, shapely.union_all(list(limits.values())))
+        low = np.zeros(len(g), bool)
+        if points:
+            i, _ = shapely.STRtree(shapely.points([(b["lon"], b["lat"]) for b in points])).query(
+                g, predicate="dwithin", distance=20.0 / 364_000.0)
+            low[i] = True
+        feet = [f for f, a, b in zip(feet, inside, low) if b or not a]
+    return IP.assess(feet, limits, data["roads"], data["area"], parcels, line, (d.longitude, d.latitude),
+                     [c.model_dump() for c in p.mapping.access_checks], screening, data.get("zone"))
+
+
 def collect_layers(run, scenario: str = "") -> SH.Layers:
     """Everything the sheets draw. With HEC-RAS results: every limit the regulator's rule asks for
     (eap/scenarios.py), cleaned; without: the research stage's screening corridor."""
@@ -193,11 +223,55 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
         for b in bpts:
             b["impacted"] = bool(zone.covers(shapely.Point(b["lon"], b["lat"])))
     parcels, _, _ = parcels_for(run)
+    judged = {k: v for k, v in floods.items() if screening or k in rule.all or k in printed}
+    imp = impacts_for(run, judged, line, parcels, bpts, screening) if judged else None
     lay = SH.Layers(line=line, floods=floods, flood_labels=labels, locations=locs, buildings=bpts,
                     parcels=parcels, screening=screening, synthetic=bool(R and R.meta.get("synthetic")),
-                    printed=printed, limit_style=styles, notes=notes)
+                    printed=printed, limit_style=styles, notes=notes, impacts=imp)
     lay.rule_line = f"Limits required by {rule.source.split(',')[0]}, {rule.class_name} dam"
     return lay
+
+
+def case_names(cases: list[str]) -> str:
+    from .scenarios import scenario
+
+    return " and ".join("screening corridor" if c == "screening" else scenario(c)["label"] for c in cases)
+
+
+def property_row(r: dict) -> dict:
+    """A property's attributes for the GIS layers, the CSV and the web map."""
+    return {"status": IP.STATUS_LABEL[r["status"]], "address": r["address"] or None, "city": r["city"] or None,
+            "road": r["road"] or None, "parcel": "; ".join(r["parcels"]) or None, "case": case_names(r["cases"]),
+            "buildings_on_property": r["buildings"], "buildings_impacted": r["impacted"],
+            "buildings_cut_off": r["cut_off"], "surrounded_by_water": r["surrounded"] or None,
+            "why_no_access": "; ".join(r["why"]) or None, "use": ", ".join(r["use"]), "people_est": r["people"],
+            "river_mile": r["river_mile"], "sheets": r.get("sheets") or None}
+
+
+def write_property_table(path: Path, imp: IP.Impacts) -> Path:
+    """The numbered properties as a CSV, then the driveways to check by hand."""
+    import csv
+
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        cols = list(property_row(imp.properties[0])) if imp.properties else ["status"]
+        w.writerow(["number", *cols, "latitude", "longitude"])
+        for r in imp.properties:
+            row = property_row(r)
+            w.writerow([r["no"], *["" if row[c] is None else row[c] for c in cols], r["latitude"], r["longitude"]])
+        for r in imp.review:
+            row = {"status": "CHECK THE DRIVEWAY", "address": r["address"], "road": r["road"], "case": case_names(r["cases"]),
+                   "why_no_access": r["why"], "river_mile": r["river_mile"]}
+            w.writerow(["", *[row.get(c, "") for c in cols], r["latitude"], r["longitude"]])
+    return path
+
+
+def _sheets_showing(plan: list[SH.Sheet], imp: IP.Impacts) -> None:
+    """Which detail sheets show each property."""
+    boxes = [(s.number, s.bbox()) for s in plan if s.kind == "detail"]
+    for r in imp.properties:
+        on = [str(n) for n, (x0, y0, x1, y1) in boxes if x0 < r["longitude"] < x1 and y0 < r["latitude"] < y1]
+        r["sheets"] = ", ".join(on) or "index"
 
 
 def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -> dict[str, Path]:
@@ -234,6 +308,19 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
                               for b in layers.buildings]))
     if layers.parcels:
         put("parcels", layers.parcels)
+    imp = layers.impacts
+    for old in ("properties", "structures", "roads_closed", "roads_cut_off"):  # from an earlier run
+        (ldir / f"{old}.geojson").unlink(missing_ok=True)
+    if imp is not None and imp.properties:
+        put("properties", _fc([_feature(r["geometry"], number=r["no"], **property_row(r)) for r in imp.properties]))
+        put("structures", _fc([_feature(b["geometry"], property=b["property"], status=b["status"],
+                                        reached_by=case_names(b["cases"]) if b["status"] == "impacted" else None,
+                                        surrounded=b["surrounded"] or None, why=b["why"] or None, use=b["occ"],
+                                        people=b["pop"]) for b in imp.structures]))
+    if imp is not None:
+        for name, d_ in (("roads_closed", imp.roads_closed), ("roads_cut_off", imp.roads_cut)):
+            if d_:
+                put(name, _fc([_feature(g, limit=case_names([sid])) for sid, g in d_.items()]))
     put("sheets", _fc([_feature({"type": "Polygon", "coordinates": [s.corners()]}, sheet=s.number, kind=s.kind,
                                 scale_ft_per_in=s.scale, orientation=s.orient, rm_from=s.rm_from, rm_to=s.rm_to,
                                 why=s.why) for s in sheets]))
@@ -271,6 +358,35 @@ def write_gis(gdir: Path, layers: SH.Layers, project) -> list[Path]:
                 w.record(sid, layers.flood_labels.get(sid, sid)[:60], round(part.area / 4046.8564, 2))
         (gdir / f"{sid}_limit.prj").write_text(crs.to_wkt("WKT1_ESRI"))
         out += [base.with_suffix(x) for x in (".shp", ".shx", ".dbf", ".prj")]
+
+    def rings_of(g):
+        rs = []
+        for part in getattr(g, "geoms", [g]):
+            rs.append(list(part.exterior.coords)[::-1] if part.exterior.is_ccw else list(part.exterior.coords))
+            rs += [list(h.coords) if h.is_ccw else list(h.coords)[::-1] for h in part.interiors]
+        return rs
+
+    imp = layers.impacts
+    for name, rows in (("impacted_properties", imp.properties if imp else []),
+                       ("impacted_structures", imp.structures if imp else [])):
+        for old in gdir.glob(f"{name}.*"):
+            old.unlink()
+        if not rows:
+            continue
+        with shapefile.Writer(str(gdir / name), shapeType=shapefile.POLYGON) as w:
+            for f, kind, size, dec in (("NUMBER", "N", 6, 0), ("STATUS", "C", 40, 0), ("CASES", "C", 60, 0),
+                                       ("ADDRESS", "C", 80, 0), ("PARCEL", "C", 60, 0), ("RIVER_MILE", "N", 8, 2),
+                                       ("WHY", "C", 40, 0)):
+                w.field(f, kind, size, dec)
+            for r in rows:
+                g = shapely.transform(shape(r["geometry"]), lambda xy: np.column_stack(tr.transform(xy[:, 0], xy[:, 1])))
+                pr = r if "no" in r else imp.properties[r["property"] - 1]
+                w.poly(rings_of(g))
+                w.record(pr["no"], IP.STATUS_LABEL[r["status"]] if "no" in r else r["status"], case_names(r["cases"])[:60],
+                         IP.where(pr)[:80], "; ".join(pr["parcels"])[:60], r["river_mile"],
+                         (r["why"] if isinstance(r["why"], str) else "; ".join(r["why"]))[:40])
+        (gdir / f"{name}.prj").write_text(crs.to_wkt("WKT1_ESRI"))
+        out += [gdir / f"{name}{x}" for x in (".shp", ".shx", ".dbf", ".prj")]
     (gdir / "README.txt").write_text(
         f"Inundation limits for {d.name}, one shapefile per scenario, {crs.name} (EPSG:{epsg}), units "
         f"{crs.axis_info[0].unit_name}. " + (rule.gis.get("note", "") or "") + "\n")
@@ -325,11 +441,16 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
             for key, res in zip(reqs, pool.map(fetch, reqs)):
                 fetched[key] = res
 
+    csv_path = mdir / "impacted_properties.csv"
+    csv_path.unlink(missing_ok=True)
+    if base.impacts is not None:
+        _sheets_showing(plan, base.impacts)
+        write_property_table(csv_path, base.impacts)
     _, parcel_credit, pprob = parcels_for(run)
     problems += pprob
     meta = {"dam": d.name, "nid": d.nid_id, "dam_lonlat": (d.longitude, d.latitude), "parcel_credit": parcel_credit}
     out: dict[str, Any] = {"sheets": plan, "is_screening": base.screening, "limits": sorted(base.floods),
-                           "printed": list(base.printed), "notes": list(base.notes)}
+                           "printed": list(base.printed), "notes": list(base.notes), "impacts": base.impacts}
     name = "screening" if base.screening else "maps"
     for old in [*mdir.glob("inundation_*.pdf"), *(run.outdir / "figures" / "sheets").glob("*.jpg")]:
         old.unlink()  # sets from earlier runs (scenario names change with the rule)

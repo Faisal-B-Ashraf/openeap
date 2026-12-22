@@ -109,5 +109,10 @@ Range checks on methods that were not selected are reported as INFO.
 | `eap.provenance.*` | FAIL | Narrative with a number not found in the calculation record or inputs |
 | `eap.sections` | FAIL | Missing FEMA P-64 basic element |
 | `eap.map.*` | FAIL | No inundation map for a breach scenario |
+| `eap.impacted_properties` | SIGNOFF / INFO | The numbered list of properties the breach reaches, and dry homes that lose road access ([how they are judged](maps.md#impacted-properties-and-homes-that-lose-their-road)). INFO before HEC-RAS results (screening corridor), or when research has not fetched footprints and roads |
+| `eap.access_roads` | WARN | No road network was fetched, so cut-off homes are not identified |
+| `eap.access_check` | WARN | Dry buildings on long driveways whose nearest road is flooded or cut off: check them on the imagery and record it in `mapping.access_checks` |
+| `eap.impact_coverage` | WARN | The HEC-RAS limit runs outside the area where buildings were fetched |
+| `eap.impacts_vs_hazard_class` | WARN | The breach reaches homes below a dam classified Low hazard |
 | `eap.upstream.*` | FAIL | Any upstream gate still closed |
 | `eap.pe_approval` | SIGNOFF | PE approval of the complete draft |

@@ -202,6 +202,7 @@ def default_sections(run) -> dict[str, list[Block]]:
             blocks.append(("p", f"{scen(sid)['label']}: critical locations ({when})"))
             blocks.append(("table", ["Location", "River mile", "Max depth (ft)", "Arrival (h:mm)", "Peak (h:mm)"],
                            [[k, _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), *_times(v)] for k, v in sres.items()]))
+    blocks += _impact_blocks(ms)
     if det:
         blocks.append(("table", ["Sheet", "River miles", "Scale (1 in =)", "Why this scale"],
                        [[str(s.number), f"{s.rm_from:g} to {s.rm_to:g}", f"{s.scale:,} ft", s.why] for s in det]))
@@ -244,6 +245,78 @@ def default_sections(run) -> dict[str, list[Block]]:
         ("table", ["Date/time", "Person contacted", "Organization", "Message", "Called by"], [["", "", "", "", ""]] * 6),
     ]
     return out
+
+
+MAX_ROWS = 200  # properties listed in the document; the rest are in the CSV
+
+
+def _impact_blocks(ms: dict) -> list[Block]:
+    """The numbered properties of the map sheets: what the flood reaches, and which homes it cuts off."""
+    from . import impacts as IP
+    from .mapset import case_names
+
+    imp = ms.get("impacts")
+    if imp is None:
+        return []
+    out: list[Block] = [("h3", "Impacted and cut-off properties")]
+    scr = imp.screening
+    out.append(("p", ("Screening only, from the corridor and not from HEC-RAS results: " if scr else "") + imp.summary() + ". "
+                + "A property is impacted when a building on it touches the limit or stands on ground the flood surrounds. "
+                + ("A dry building's access is cut off when no open road comes within 150 ft of it (the fire apparatus "
+                   "access distance of the International Fire Code, Section 503.1.1): the road is under water, or it no "
+                   "longer connects to a road leaving the area. Every road inside the limit counts as closed, bridges "
+                   "included, unless the engineer has checked the bridge deck. " if imp.has_roads else "")
+                + "Each property has a numbered outline on the sheets, magenta for impacted and green for cut off. Buildings "
+                "are FEMA USA Structures and roads Census TIGER/Line: field verify them. Owner names are not listed."))
+    rows = [[str(r["no"]), IP.where(r), "; ".join(r["parcels"]) or "-", _fmt(r["river_mile"], 2),
+             f"{r['impacted'] or r['cut_off']} of {r['buildings']}",
+             ("Impacted" + (" (surrounded)" if r["surrounded"] == r["impacted"] else "")) if r["status"] == "impacted"
+             else f"Access {' / '.join(r['why'])}", "Corridor" if scr else case_names(r["cases"]), r.get("sheets", "")]
+            for r in imp.properties[:MAX_ROWS]]
+    if rows:
+        out.append(("table", ["No.", "Property", "Parcel ID", "River mile", "Buildings", "Effect", "Which flood", "Sheet"], rows))
+    if len(imp.properties) > MAX_ROWS:
+        out.append(("p", f"{len(imp.properties) - MAX_ROWS} more are in maps/impacted_properties.csv."))
+    if imp.review:
+        out.append(("p", f"{len(imp.review)} dry buildings sit more than 150 ft from any road (a long driveway) and may be "
+                         "cut off: the last rows of maps/impacted_properties.csv. Check their driveways on the imagery."))
+    return out
+
+
+def _impact_gates(run, ms: dict, rep: GateReport) -> None:
+    imp = ms.get("impacts")
+    if imp is None:
+        if ms.get("sheets"):
+            rep.add("eap.impacted_properties", "eap", Status.INFO,
+                    "Impacted and cut-off properties are not outlined: building footprints and roads have not been "
+                    "fetched. Look up official sources again (openeap research).")
+        return
+    n = (imp.count("impacted"), imp.count("access"))
+    ref = "FEMA P-64 (2013); FEMA P-946 (2013); access distance: International Fire Code 503.1.1"
+    rep.add("eap.impacted_properties", "eap", Status.INFO if imp.screening else Status.SIGNOFF,
+            ("In the screening corridor (not a flood limit yet): " if imp.screening else "") + imp.summary()
+            + ". Outlined and numbered on the sheets, listed in Section 7 and maps/impacted_properties.csv."
+            + ("" if imp.screening else " Check the list against the imagery and in the field."), ref, value=f"{n[0]}:{n[1]}")
+    if not imp.has_roads:
+        rep.add("eap.access_roads", "eap", Status.WARN, "No road network was fetched, so homes whose road is flooded or "
+                "cut off are not identified. Look up official sources again.", "Census TIGER/Line", value="none")
+    if imp.review:
+        rep.add("eap.access_check", "eap", Status.INFO if imp.screening else Status.WARN,
+                f"{len(imp.review)} dry buildings are more than 150 ft from any road, and the nearest road is flooded or cut "
+                "off, or lies across the flood: " + "; ".join(
+                    f"RM {r['river_mile']:g} {r['address'] or 'near ' + (r['road'] or 'no named road')}" for r in imp.review[:5])
+                + ("; ..." if len(imp.review) > 5 else "") + ". Follow each driveway on the imagery and record what you find "
+                "(mapping.access_checks in project.yaml: cut_off or not_cut_off).", ref, value=len(imp.review))
+    if imp.uncovered_ac >= 1.0:
+        rep.add("eap.impact_coverage", "eap", Status.WARN,
+                f"{imp.uncovered_ac:,.0f} acres of the flood lie outside the area where buildings were fetched, so properties "
+                "there are missing. Look up official sources again: it now uses the imported HEC-RAS limits.",
+                value=imp.uncovered_ac)
+    homes = sum(1 for b in imp.structures if b["status"] == "impacted" and str(b.get("occ")).lower() == "residential")
+    if homes and not imp.screening and run.project.dam.hazard_class.value == "Low":
+        rep.add("eap.impacts_vs_hazard_class", "eap", Status.WARN,
+                f"The breach reaches {homes} residential buildings, but the dam is classified Low hazard. Revisit the "
+                "classification.", "FEMA P-333", value=homes)
 
 
 def _source_rows(run) -> list[list]:
@@ -421,6 +494,7 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
                 f"{scen(sid)['label']} limit (required by {rule.source.split(',')[0]}) "
                 + (f"drawn from the imported HEC-RAS limit on the index and {n} detail sheets." if ok else
                    "is missing: no HEC-RAS limit imported (inundation_" + sid + ".geojson)."), rule.source)
+    _impact_gates(run, ms, rep)
     for i, pr in enumerate(ms.get("problems", [])[:5]):
         rep.add(f"eap.map_problem_{i + 1}", "eap", Status.WARN, pr)
     # upstream gates must be open for the EAP to be final

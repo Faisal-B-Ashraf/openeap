@@ -19,7 +19,7 @@ from .evidence import EvidenceLog
 from .terrain import analyze_crest, flow_direction
 
 # bump when the collected facts change meaning or new steps are added; the guided setup refreshes older logs
-COLLECTOR_VERSION = 6
+COLLECTOR_VERSION = 7
 
 # every fact the lidar step writes, including keys from earlier versions (removed on refresh)
 LIDAR_KEYS = {"dam.lidar_crest_check", "dam.crest_elev_navd88_ft", "dam.toe_surface_navd88_ft", "dam.crest_above_toe_ft",
@@ -510,6 +510,35 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
             raise RuntimeError("; ".join(errors))
 
     step("Downstream locations (roads, buildings, facilities)", locations)
+
+    # ---- footprints and the road network around the flood: which homes it reaches and which it cuts off --------
+    def homes_and_access():
+        from pathlib import Path
+
+        from shapely.geometry import shape
+
+        from . import access as AC
+        from . import downstream as DS
+
+        fl = ev.get("downstream.screening_flood")
+        if not fl:
+            raise ValueError("needs the screening corridor")
+        if not ev.path:
+            raise ValueError("needs a research folder to save the roads and footprints in")
+        floods = [shape(DS.corridor_polygon(fl[-1].value))]
+        ras = AC.ras_limits(project)
+        got = AC.gather(http, floods + ras, (lon, lat), Path(ev.path).parent)
+        around = "the screening corridor" + (" and the imported HEC-RAS limits" if ras else "")
+        ev.add(key="downstream.road_network", value=got["roads"], origin="derived",
+               source="U.S. Census Bureau TIGER/Line roads (TIGERweb)", url=DS.TIGER,
+               method=f"every drivable road within {AC.ROAD_MARGIN_FT / 5280:g} miles of {around}, for the cut-off "
+                      "access check on the maps", note=f"{got['roads']['count']:,} roads")
+        ev.add(key="downstream.footprints", value=got["footprints"], origin="derived",
+               source="FEMA USA Structures footprints (ORNL / FEMA Geospatial Response Office)", url=DS.USA_STRUCTURES,
+               method=f"building footprints within {AC.FLOOD_MARGIN_FT:g} ft of {around}, and along the roads it could "
+                      "cut off", note=f"{got['footprints']['count']:,} buildings")
+
+    step("Homes and road access around the flood", homes_and_access)
     # a fact this run wrote again replaces the earlier run's, even if its source or URL changed since; facts from
     # steps that failed this time, and the web agent's and the engineer's facts, stay
     fresh = {(f.key, f.origin) for f in ev.facts if id(f) not in earlier and f.origin in ("official_api", "derived")}

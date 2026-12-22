@@ -7,7 +7,7 @@ there are RAS results, the research stage's screening corridor). For each breach
 |---|---|---|
 | Map set on 11 x 17 paper: an index sheet and detail sheets down the river, on aerial imagery, with every required limit | `out/maps/inundation_maps.pdf` (before HEC-RAS results: `inundation_screening.pdf`), and each sheet in the draft EAP | the EAP's maps |
 | The limits as shapefiles, in the regulator's projection | `out/maps/gis/<scenario>_limit.shp` | the state's GIS submittal |
-| GIS layers: flood boundary, flow path, dam, downstream locations, buildings, parcels, sheet frames | `out/maps/layers/*.geojson` (WGS84) | any GIS |
+| GIS layers: flood boundary, flow path, dam, downstream locations, impacted and cut-off properties, closed roads, buildings, parcels, sheet frames | `out/maps/layers/*.geojson` (WGS84) | any GIS |
 | QGIS project with those layers styled and USGS imagery underneath | `out/maps/openeap_maps.qgs` | hand edits in QGIS (free) |
 | Interactive map (zoom, pan, click a location for its depth and arrival time) | `out/maps/interactive_map.html`, and the Maps tab of `openeap ui` | review, briefings |
 
@@ -38,11 +38,62 @@ a required limit has no results. On the sheets:
 - **Arrival times** at each labeled place, for each breach: "SDF breach 1:10, 8.1 ft", in h:mm from the start
   of the breach, rounded to 5 minutes. Arrival is 1 ft above the dam-intact water surface (FEMA P-946,
   Section 11.3.2.5). The EAP lists each scenario's critical locations with depth, arrival and peak time.
-- **Impacted structures**: FEMA USA Structures buildings inside a breach limit, in red.
+- **Impacted and cut-off properties**, each with a coloured, numbered outline (next section).
 - **Notes**: limits and times are approximate, road crossings within the limits are assumed impassable, and
   structures are to be field verified.
 - **GIS deliverable**: each limit as a shapefile in `out/maps/gis/`, in the projection the regulator asks
   for (NYSDEC Class C: UTM zone 18, NAD83, meters), else the dam's UTM zone.
+
+## Impacted properties and homes that lose their road
+
+Every building near the flood is tested against each breach limit (`src/openeap/eap/impacts.py`):
+
+1. **Impacted** (magenta): the building's footprint touches the limit, or stands on dry ground the flood
+   surrounds. There is no depth threshold; the limit is already the ground over 0.1 ft deep. The limit with
+   the dam intact is not used.
+2. **Dry, but access cut off** (green): no open road comes within 150 ft of the building, the fire apparatus
+   access distance of the International Fire Code (Section 503.1.1). A road is closed where it lies inside
+   the limit (orange on the sheets). A dry road counts as open only if it still connects to a road that leaves
+   the mapped area, 2 miles around the flood. A dry street whose only way out is under water is drawn dashed
+   green, and the homes on it are cut off.
+
+The outline goes around the **property**, not each building:
+
+- Buildings on one tax parcel are one property, and so are adjoining parcels with the same address. Where there
+  are no parcels, buildings with the same street address are.
+- The outline stands 20 ft off the buildings, closer where a neighbour is near, and stays inside the lot line,
+  so two properties' outlines never cross. Buildings of one property over 100 ft apart get separate pieces.
+- A property with any impacted building is impacted, and takes the worst case of its buildings.
+- Properties are numbered down the river. The number is beside the outline on the sheet and in the EAP table,
+  with the address, parcel id, river mile, how many of its buildings are affected, by which breach, and the sheet.
+
+| Output | Where |
+|---|---|
+| Table in the draft EAP, Section 7 (the first 200) and all of them as a CSV | `out/maps/impacted_properties.csv` |
+| Layers in the interactive map and QGIS: properties, buildings, closed roads, cut-off roads | `out/maps/layers/` |
+| Shapefiles in the regulator's projection | `out/maps/gis/impacted_properties.shp`, `impacted_structures.shp` |
+
+What the data cannot tell, and how to correct it:
+
+- **Bridges** inside the limit count as closed, and so do culverts. If a bridge deck stays above the water, say so.
+- **Long driveways**: a dry building more than 150 ft from any road is not counted as cut off. If its nearest road
+  is flooded or cut off, or lies across the water, it goes on a list to check on the imagery (`eap.access_check`).
+- A road that crosses another on an overpass looks like a junction in the road data. Interstates and other
+  limited-access highways are handled (they connect only through their ramps); other overpasses are not.
+
+```yaml
+mapping:
+  access_checks:
+    - {latitude: 42.2101, longitude: -73.7402, finding: bridge_open, note: "deck 6 ft above the SDF breach"}
+    - {latitude: 42.2090, longitude: -73.7391, finding: cut_off, note: "driveway fords the creek"}
+    - {latitude: 42.2075, longitude: -73.7310, finding: not_cut_off, note: "second drive to the north"}
+```
+
+Buildings are FEMA USA Structures footprints and roads are Census TIGER/Line, both national, so this works in any
+state. Research fetches them and keeps them in `research/footprints.geojson` and `research/roads.geojson`. Before
+HEC-RAS results the same test runs on the screening corridor and is labeled that way: it shows where to look,
+not who floods. Import the results, look up official sources again if the limit runs outside the area fetched
+(`eap.impact_coverage`), and sign off the list (`eap.impacted_properties`). Owner names are never kept.
 
 ## How each sheet's scale is chosen
 

@@ -34,6 +34,7 @@ from matplotlib.patches import Patch, PathPatch, Rectangle
 from matplotlib.path import Path as MPath
 
 from ..research.downstream import Frame, _stations, project as project_to_line
+from .impacts import STATUS_COLOR, STATUS_LABEL, Impacts
 
 SCALES = [100, 200, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 4000, 5000, 8000, 10000, 20000, 40000]
 PAGE = {"landscape": (17.0, 11.0), "portrait": (11.0, 17.0)}
@@ -391,6 +392,7 @@ class Layers:
     limit_style: dict[str, dict] = field(default_factory=dict)  # limit id -> color, style
     rule_line: str = ""  # which regulation sets the limits
     notes: list[str] = field(default_factory=list)  # map notes (clean-up of the limits, merged limits)
+    impacts: Optional[Impacts] = None  # impacted and cut-off properties, outlined and numbered
 
 
 LINESTYLE = {"solid": "-", "dashed": (0, (7, 3.5)), "dotted": (0, (1.2, 2.2)), "dashdot": (0, (7, 2.5, 1.5, 2.5))}
@@ -400,6 +402,7 @@ STYLE = {
     "line": dict(color="#4fc3f7", lw=1.0),
     "parcel": dict(fc="none", ec="#fff176", lw=0.4, alpha=0.8),
 }
+ROAD_STYLE = {"closed": dict(color="#ff6d00", lw=2.0), "cut": dict(color=STATUS_COLOR["access"], lw=1.8, ls=(0, (4, 2)))}
 MARK = {"road crossing": ("s", "#fdd835"), "railroad crossing": ("P", "#fdd835"), "buildings": ("o", "#ff7043")}
 
 
@@ -512,10 +515,12 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             ax.plot(x, y, "o", ms=3, color="white", mec="#0d47a1", zorder=4)
             ax.annotate(f"RM {rm:g}", (x, y), xytext=(4, -9), textcoords="offset points", fontsize=7, color="white",
                         weight="bold", zorder=4, path_effects=[pe.withStroke(linewidth=2, foreground="#0d47a1")])
-    # buildings
     shown: set[str] = set()  # point symbols on this sheet; the legend lists only these
+    tags = _draw_impacts(ax, sheet, layers, fr, clip, shown) if layers.impacts is not None else []
+    # buildings
+    judged = layers.impacts is not None and bool(layers.impacts.structures)  # their footprints are drawn instead
     blds = [q for q in layers.buildings if layers.screening or q.get("impacted")]
-    if blds and sheet.kind == "detail":
+    if blds and sheet.kind == "detail" and not judged:
         bx = fr.xy([(q["lon"], q["lat"]) for q in blds])
         k = (np.abs(bx[:, 0]) < gw / 2) & (np.abs(bx[:, 1]) < gh / 2)
         if k.any():
@@ -619,6 +624,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         placed.append(rect)
         ax.annotate(txt, (x, y), xytext=(dx * 0.08 * 72, dy * 0.06 * 72), textcoords="offset points", fontsize=7,
                     ha=ha, va=va, zorder=7, bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
+    untagged = _tag_properties(ax, tags, sheet, placed)
     # the dam
     dx_, dy_ = fr.xy([meta["dam_lonlat"]])[0]
     if abs(dx_) < gw / 2 and abs(dy_) < gh / 2:
@@ -645,8 +651,89 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                 va="center", fontsize=34, color="red", alpha=0.3, rotation=25, weight="bold", zorder=12)
     for sp in ax.spines.values():
         sp.set_linewidth(1.5)
-    _title_block(fig, sheet, sheets, layers, scenario, meta, credit, listed, shown)
+    _title_block(fig, sheet, sheets, layers, scenario, meta, credit, listed, shown, untagged)
     return fig
+
+
+def _draw_impacts(ax, sheet: Sheet, layers: Layers, fr: Frame, clip, shown: set) -> list[tuple]:
+    """The impacted and cut-off properties: an outline around each one's buildings (a hollow square where the outline
+    would be too small to see), the affected buildings solid, and the roads the flood closes or cuts off. Returns
+    the property numbers to letter: (number, outline bounds in the local plane)."""
+    import shapely
+    from shapely.geometry import shape
+
+    imp, tags = layers.impacts, []
+    if sheet.kind == "index":  # one small dot a property: the outlines are on the detail sheets
+        gw, gh = sheet.ground_ft
+        for st in ("access", "impacted"):
+            rows = [r for r in imp.properties if r["status"] == st]
+            if not rows:
+                continue
+            xy = fr.xy([(r["longitude"], r["latitude"]) for r in rows])
+            k = (np.abs(xy[:, 0]) < gw / 2) & (np.abs(xy[:, 1]) < gh / 2)
+            if k.any():
+                shown.add(f"property:{st}")
+                ax.plot(xy[k, 0], xy[k, 1], "o", ms=3.2, color=STATUS_COLOR[st], mec="black", mew=0.35, zorder=5, ls="none")
+        return tags
+    halo = [pe.Stroke(linewidth=3.4, foreground="black", alpha=0.5), pe.Normal()]
+    for kind, roads in (("closed", imp.roads_closed), ("cut", imp.roads_cut)):
+        # the worst case of the limits: a road any of them closes is drawn closed, not cut off
+        g = [shape(x) for x in roads.values()]
+        g = shapely.union_all(g).intersection(clip) if g else None
+        if kind == "cut" and g is not None and imp.roads_closed:
+            wet = shapely.union_all([shape(x) for x in imp.roads_closed.values()])
+            g = g.difference(wet.buffer(1e-6))
+        for part in shapely.get_parts(g) if g is not None and not g.is_empty else []:
+            if part.geom_type == "LineString":
+                xy = fr.xy(np.asarray(part.coords))
+                ax.plot(xy[:, 0], xy[:, 1], zorder=4.2, path_effects=halo, solid_capstyle="butt", **ROAD_STYLE[kind])
+                shown.add(f"road:{kind}")
+    for b in imp.structures:
+        g = shape(b["geometry"])
+        if g.intersects(clip):
+            ax.add_patch(_patch(g, fr, zorder=4.6, fc="#d50000" if b["status"] == "impacted" else "#1b5e20", ec="white",
+                                lw=0.3))
+            shown.add(f"structure:{b['status']}")
+    for r in imp.properties:
+        g = shape(r["geometry"])
+        if not g.intersects(clip):
+            continue
+        c = STATUS_COLOR[r["status"]]
+        ax.add_patch(_patch(g, fr, zorder=4.4, fc=c, ec="none", alpha=0.25))
+        ax.add_patch(_patch(g, fr, zorder=4.8, fc="none", ec=c, lw=1.5, path_effects=halo))
+        shown.add(f"property:{r['status']}")
+        xy = fr.xy(np.asarray(g.envelope.exterior.coords))
+        x0, y0, x1, y1 = xy[:, 0].min(), xy[:, 1].min(), xy[:, 0].max(), xy[:, 1].max()
+        if max(x1 - x0, y1 - y0) < 0.11 * sheet.scale:  # under about a tenth of an inch on paper
+            ax.plot((x0 + x1) / 2, (y0 + y1) / 2, "s", ms=8, mfc="none", mec=c, mew=1.4, zorder=4.8)
+            h = 0.056 * sheet.scale
+            x0, x1, y0, y1 = (x0 + x1) / 2 - h, (x0 + x1) / 2 + h, (y0 + y1) / 2 - h, (y0 + y1) / 2 + h
+        tags.append((r["no"], (x0, y0, x1, y1)))
+    return tags
+
+
+def _tag_properties(ax, tags: list[tuple], sheet: Sheet, placed: list) -> int:
+    """Each property's number beside its outline, where there is room; returns how many had none."""
+    gw, gh = sheet.ground_ft
+    u, missed = sheet.scale, 0
+    for no, (x0, y0, x1, y1) in tags:
+        w, h, gap = (0.052 * len(str(no)) + 0.02) * u, 0.085 * u, 0.015 * u
+        spots = [(x1 + gap, (y0 + y1 - h) / 2), (x0 - gap - w, (y0 + y1 - h) / 2), ((x0 + x1 - w) / 2, y1 + gap),
+                 ((x0 + x1 - w) / 2, y0 - gap - h), (x1 + gap, y1 + gap), (x0 - gap - w, y1 + gap),
+                 (x1 + gap, y0 - gap - h), (x0 - gap - w, y0 - gap - h)]
+        for x, y in spots:
+            r = (x, y, x + w, y + h)
+            if r[0] < -gw / 2 or r[2] > gw / 2 or r[1] < -gh / 2 or r[3] > gh / 2:
+                continue
+            if any(not (r[2] < p[0] or r[0] > p[2] or r[3] < p[1] or r[1] > p[3]) for p in placed):
+                continue
+            placed.append(r)
+            ax.text(x + w / 2, y + h / 2, str(no), fontsize=6, weight="bold", color="white", ha="center",
+                    va="center_baseline", zorder=6.5, path_effects=[pe.withStroke(linewidth=1.8, foreground="black")])
+            break
+        else:
+            missed += 1
+    return missed
 
 
 def _shows(other: Sheet, fr: Frame, x: float, y: float) -> bool:
@@ -754,7 +841,7 @@ def _wrap(text: str, width_in: float, fontsize: float, bold: bool = False) -> li
 
 
 def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict, credit: str,
-                 listed: list[str], shown: Optional[set] = None) -> None:
+                 listed: list[str], shown: Optional[set] = None, untagged: int = 0) -> None:
     pw, ph = PAGE[sheet.orient]
     tb = fig.add_axes([MARGIN / pw, MARGIN / ph, (pw - 2 * MARGIN) / pw, (TITLE_H - 0.15) / ph])
     tb.set_xlim(0, pw - 2 * MARGIN)
@@ -811,11 +898,25 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     elif any(b.get("impacted") for b in layers.buildings or []) and on("buildings"):
         handles.append(Line2D([], [], marker="s", color="#d50000", mec="white", ls="none", ms=4,
                               label="Impacted structure"))
+    if layers.impacts is not None:
+        words = ({"impacted": "Property in the corridor", "access": "Access may be cut off (dry)"} if layers.screening
+                 else STATUS_LABEL)
+        for st in ("impacted", "access"):
+            if shown is not None and f"property:{st}" in shown:
+                c = STATUS_COLOR[st]
+                handles.append(Line2D([], [], marker="o", color=c, mec="black", ls="none", ms=4, label=words[st])
+                               if sheet.kind == "index" else
+                               Patch(fc=(*matplotlib.colors.to_rgb(c), 0.25), ec=c, lw=1.5, label=words[st]))
+        for kind, lab in (("closed", "Road in the corridor" if layers.screening else "Road under water"),
+                          ("cut", "Dry road, no way out")):
+            if shown is not None and f"road:{kind}" in shown:
+                handles.append(Line2D([], [], **ROAD_STYLE[kind], label=lab))
     if layers.parcels:
         handles.append(Patch(fc="none", ec="#c0a000", label="Tax parcel"))
     rx = W * 0.70
     tb.legend(handles=handles, loc="center", bbox_to_anchor=((left + rx - 0.15) / 2 / W, 0.62 if listed else 0.55),
-              ncol=2, fontsize=7.5 if layers.screening else 6.8,
+              ncol=2, fontsize=7.5 if len(handles) <= 10 and layers.screening else 6.8 if len(handles) <= 12 else 6.2,
+              labelspacing=0.5 if len(handles) <= 12 else 0.3,
               frameon=False, columnspacing=1.2, handletextpad=0.5, handlelength=3.0)
     if listed:
         txt = "Numbered places: " + "; ".join(f"{i}. {t}" for i, t in enumerate(listed, 1))
@@ -824,6 +925,12 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
             lines = lines[:4]
             lines[-1] += " ... (all in the location table)"
         tb.text(left + 0.1, 0.08, "\n".join(lines), fontsize=6, va="bottom")
+    if any(k.startswith("property:") for k in shown or ()) and sheet.kind == "detail":
+        note = "Numbers beside the outlines: impacted property table in the EAP."
+        if untagged:
+            note += f" {untagged} had no room here (see the interactive map)."
+        if not listed:
+            tb.text(left + 0.1, 0.05, "\n".join(_wrap(note, rx - 0.15 - left - 0.2, 6)), fontsize=6, va="bottom")
     # sheet number, scale, sources
     tb.text(rx, TITLE_H - 0.38, (f"INDEX SHEET (sheets 1 to {n_det})" if sheet.kind == "index"
                                  else f"SHEET {sheet.number} OF {n_det}"), fontsize=11, weight="bold")
@@ -844,7 +951,9 @@ def write_pdf(path: Path, sheets: list[Sheet], layers: Layers, scenario: str, me
     """All sheets for one scenario into one PDF; JPEG copies (for the Word document) when img_dir is given."""
     path.parent.mkdir(parents=True, exist_ok=True)
     imgs = []
-    with PdfPages(path) as pdf:
+    # pages are written uncompressed and compressed in jpeg_images: undoing matplotlib's lossless image compression
+    # takes several seconds a page
+    with plt.rc_context({"pdf.compression": 0}), PdfPages(path) as pdf:
         for sh in sheets:
             fig = draw_sheet(sh, sheets, layers, scenario, meta, imagery)
             pdf.savefig(fig, dpi=DPI)
@@ -875,6 +984,7 @@ def jpeg_images(path: Path, quality: int = 80) -> None:
             done.add(ref)
             if im.image is not None and im.image.width * im.image.height > 250_000:
                 im.replace(im.image.convert("RGB"), quality=quality)
+        page.compress_content_streams()
     tmp = path.with_suffix(".tmp.pdf")
     w.write(str(tmp))
     tmp.replace(path)

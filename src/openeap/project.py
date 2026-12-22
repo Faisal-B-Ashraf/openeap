@@ -121,6 +121,15 @@ class SheetOverride(BaseModel):
     scale: int = Field(description="feet per inch on an 11 x 17 sheet, e.g. 400")
 
 
+class AccessCheck(BaseModel):
+    """What a person found at one place, for the cut-off access check (eap/impacts.py)."""
+    latitude: float
+    longitude: float
+    finding: Literal["bridge_open", "cut_off", "not_cut_off"] = Field(
+        description="bridge_open: the road here stays above the water; cut_off / not_cut_off: the building here")
+    note: Optional[str] = None
+
+
 class Mapping(BaseModel):
     """Inundation map sheets (eap/sheets.py) and the limits they show (config/map_scenarios.yaml)."""
     rule: str = Field("auto", description="map scenario rule: auto (by state), nysdec, mde, ferc or federal")
@@ -131,6 +140,8 @@ class Mapping(BaseModel):
     label_limit: int = Field(18, description="labeled places per sheet before it zooms in")
     max_detail_scale: int = Field(2000, description="largest detail-sheet scale, feet per inch")
     overrides: list[SheetOverride] = Field(default_factory=list)
+    access_checks: list[AccessCheck] = Field(default_factory=list, description="field checks of road access: bridges "
+                                             "that stay above the water, and homes the road test gets wrong")
     parcels_file: Optional[str] = Field(None, description="county tax parcel file (shapefile .zip/.shp, GeoPackage or GeoJSON)")
 
 

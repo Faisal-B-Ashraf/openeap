@@ -113,7 +113,16 @@ class FakeHttp(S.Http):
         if "/NFHL/MapServer/28/" in url:
             return {"features": [{"attributes": {"FLD_ZONE": "AE", "ZONE_SUBTY": None}}]}
         if url.startswith("https://services2.arcgis.com/FiaPA4ga0iQKduv3/"):  # FEMA USA Structures, every chunk
-            return {"features": [self.building(*b) for b in self.buildings]}
+            fs = [self.building(*b) for b in self.buildings]
+            for f in fs if params["returnGeometry"] == "true" else []:  # the footprint, about 40 ft square
+                x, y, d = f["attributes"]["LONGITUDE"], f["attributes"]["LATITUDE"], 0.00006
+                f["geometry"] = {"rings": [[[x - d, y - d], [x - d, y + d], [x + d, y + d], [x + d, y - d], [x - d, y - d]]]}
+            return {"features": fs}
+        if url.startswith("https://tigerweb.geo.census.gov/"):  # the road network around the flood
+            assert params["geometryType"] == "esriGeometryEnvelope"
+            west = {"attributes": {"NAME": "Ridge Rd", "MTFCC": "S1400"},  # from Mill Rd's west end out of the area
+                    "geometry": {"paths": [[[LON - 0.01, LAT - 0.01], [LON - 0.1, LAT - 0.01]]]}}
+            return {"features": self.tiger(url) + ([west] if "/8/" in url else [])}
         if url.startswith("https://carto.nationalmap.gov/arcgis/rest/services/structures/MapServer/58/"):
             return {"features": [{"attributes": {"objectid": 1, "permanent_identifier": "s1", "name": "Valley Elementary",
                                                  "fcode": 73003, "address": "1 School Rd", "city": "Testville"},
@@ -144,7 +153,7 @@ class FakeHttp(S.Http):
     # FEMA USA Structures: (id, east offset deg, lat, occupancy, people). Two on the valley floor, one high on the
     # valley wall, one beyond the corridor
     buildings = [(1, 0.0004, LAT - 0.012, "Residential", 3), (2, -0.0004, LAT - 0.013, "Commercial", 9),
-                 (3, 0.008, LAT - 0.012, "Residential", 2), (4, 0.02, LAT - 0.012, "Residential", 2)]
+                 (3, 0.008, LAT - 0.0103, "Residential", 2), (4, 0.02, LAT - 0.012, "Residential", 2)]
 
     @staticmethod
     def building(oid, east, lat, occ, pop):

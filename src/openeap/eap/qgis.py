@@ -8,6 +8,8 @@ import uuid
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
+from .impacts import STATUS_LABEL
+
 IMAGERY = ("type=xyz&url=https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/"
            "%7Bz%7D/%7By%7D/%7Bx%7D&zmax=16&zmin=0")
 
@@ -19,6 +21,15 @@ STYLES = {
                         {"color": "255,179,0,70", "outline_color": "230,81,0,255", "outline_width": "0.5",
                          "outline_style": "dash"}, None),
     "flow_path": ("Flow path (NHDPlus)", "Line", "line", {"line_color": "79,195,247,255", "line_width": "0.5"}, None),
+    "roads_closed": ("Roads inside the limit (closed)", "Line", "line", {"line_color": "255,109,0,255", "line_width": "0.8"}, None),
+    "roads_cut_off": ("Dry roads with no way out", "Line", "line",
+                      {"line_color": "0,230,118,255", "line_width": "0.8", "line_style": "dash"}, None),
+    "properties": ("Impacted and cut-off properties", "Polygon", "fill",
+                   {"impacted": {"color": "255,0,229,50", "outline_color": "255,0,229,255", "outline_width": "0.6"},
+                    "access": {"color": "0,230,118,50", "outline_color": "0,230,118,255", "outline_width": "0.6"}}, "number"),
+    "structures": ("Buildings impacted or cut off", "Polygon", "fill",
+                   {"impacted": {"color": "213,0,0,230", "outline_color": "255,255,255,255", "outline_width": "0.1"},
+                    "access": {"color": "27,94,32,230", "outline_color": "255,255,255,255", "outline_width": "0.1"}}, None),
     "buildings": ("Buildings (FEMA USA Structures)", "Point", "marker",
                   {"name": "square", "color": "255,112,67,255", "outline_color": "191,54,12,255", "size": "1.6"}, None),
     "locations": ("Downstream locations", "Point", "marker",
@@ -53,6 +64,21 @@ def _symbol(kind: str, props: dict) -> str:
             f"</layer></symbol></symbols>")
 
 
+def _renderer(key: str, kind: str, props: dict) -> str:
+    """One symbol for the layer, or one for impacted and one for cut off."""
+    if "impacted" not in props:
+        return ('<renderer-v2 type="singleSymbol" forceraster="0" symbollevels="0" enableorderby="0">'
+                + _symbol(kind, props) + "</renderer-v2>")
+    value = STATUS_LABEL if key == "properties" else {"impacted": "impacted", "access": "access"}
+    syms, cats = "", ""
+    for i, st in enumerate(("impacted", "access")):
+        syms += _symbol(kind, props[st]).removeprefix("<symbols>").removesuffix("</symbols>").replace(
+            'name="0"', f'name="{i}"', 1)
+        cats += f'<category render="true" symbol="{i}" value={quoteattr(value[st])} label={quoteattr(STATUS_LABEL[st])}/>'
+    return (f'<renderer-v2 type="categorizedSymbol" attr="status" forceraster="0" symbollevels="0" enableorderby="0">'
+            f"<categories>{cats}</categories><symbols>{syms}</symbols></renderer-v2>")
+
+
 def _labels(field: str) -> str:
     return (f'<labeling type="simple"><settings calloutType="simple"><text-style fieldName={quoteattr(field)} '
             f'fontSize="8" textColor="0,0,0,255" isExpression="0"><text-buffer bufferDraw="1" bufferSize="1" '
@@ -74,7 +100,7 @@ def _limit_style(sid: str) -> tuple:
 
 def write(path: Path, layers: dict[str, Path], dam) -> Path:
     floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
-    order = ["dam", "locations", "buildings", "sheets", "flow_path", *floods,
+    order = ["dam", "locations", "structures", "properties", "buildings", "sheets", "roads_cut_off", "roads_closed", "flow_path", *floods,
              "flood_screening", "parcels"]  # top of the layer list first
     present = [k for k in order if k in layers]
     ids = {k: f"{k}_{uuid.uuid4().hex[:12]}" for k in present}
@@ -84,14 +110,13 @@ def write(path: Path, layers: dict[str, Path], dam) -> Path:
         name, geom, kind, props, label = STYLES[k] if k in STYLES else _limit_style(k.removeprefix("flood_"))
         src = "./" + layers[k].relative_to(path.parent).as_posix()
         tree.append(f'<layer-tree-layer id="{ids[k]}" name={quoteattr(name)} source={quoteattr(src)} '
-                    f'providerKey="ogr" checked="{"Qt::Unchecked" if k in ("sheets", "parcels") else "Qt::Checked"}" '
+                    f'providerKey="ogr" checked="{"Qt::Unchecked" if k in ("sheets", "parcels") or (k == "buildings" and "structures" in layers) else "Qt::Checked"}" '
                     f'expanded="0"><customproperties/></layer-tree-layer>')
         maplayers.append(
             f'<maplayer type="vector" geometry="{geom}" autoRefreshEnabled="0" labelsEnabled="{1 if label else 0}">'
             f"<id>{ids[k]}</id><datasource>{escape(src)}</datasource><layername>{escape(name)}</layername>"
             f"<srs>{_crs(4326)}</srs><provider encoding=\"UTF-8\">ogr</provider>"
-            f'<renderer-v2 type="singleSymbol" forceraster="0" symbollevels="0" enableorderby="0">{_symbol(kind, props)}'
-            f"</renderer-v2>{_labels(label) if label else ''}</maplayer>")
+            f"{_renderer(k, kind, props)}{_labels(label) if label else ''}</maplayer>")
     tree.append(f'<layer-tree-layer id="{img_id}" name="USGS aerial imagery (NAIP)" source={quoteattr(IMAGERY)} '
                 f'providerKey="wms" checked="Qt::Checked" expanded="0"><customproperties/></layer-tree-layer>')
     maplayers.append(f'<maplayer type="raster" autoRefreshEnabled="0"><id>{img_id}</id>'

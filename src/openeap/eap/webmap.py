@@ -39,10 +39,16 @@ function table(p, keys) {
 const over = {};
 const style = {...DATA.limit_styles,
                flood_screening: {color: '#e65100', fillColor: '#ffb300', fillOpacity: 0.25, weight: 1.5, dashArray: '6 4'},
+               roads_closed: {color: '#ff6d00', weight: 4}, roads_cut_off: {color: '#00e676', weight: 4, dashArray: '8 5'},
                flow_path: {color: '#4fc3f7', weight: 2}, parcels: {color: '#fff176', weight: 0.6, fill: false},
                sheets: {color: '#f50057', weight: 1.5, fill: false, dashArray: '4 4'}};
 const names = {...DATA.limit_names,
                flood_screening: 'Screening corridor (not an inundation map)', flow_path: 'Flow path (NHDPlus)',
+               properties: DATA.screening ? 'Properties in the corridor (numbered; green: may lose access)'
+                                          : 'Impacted (magenta) and cut-off (green) properties',
+               structures: 'Buildings impacted (red) or cut off (dark green)',
+               roads_closed: DATA.screening ? 'Roads in the corridor' : 'Roads under water',
+               roads_cut_off: 'Dry roads with no way out',
                locations: 'Downstream locations', buildings: 'Buildings (FEMA USA Structures)', parcels: 'Tax parcels',
                sheets: 'Map sheets', dam: 'Dam'};
 const colors = {'road crossing': '#fdd835', 'railroad crossing': '#fbc02d', 'buildings': '#ff7043'};
@@ -57,6 +63,13 @@ for (const [key, fc] of Object.entries(DATA.layers)) {
         fillOpacity: 0.95}),
       onEachFeature: (f, l) => l.bindPopup('<b>' + esc(f.properties.name || f.properties.addr || f.properties.occ || '') + '</b>' +
         table(f.properties, Object.keys(f.properties).filter(k => k !== 'name')))});
+  } else if (key === 'properties' || key === 'structures') {
+    const cut = f => key === 'properties' ? !f.properties.buildings_impacted : f.properties.status === 'access';
+    lyr = L.geoJSON(fc, {style: f => key === 'properties'
+        ? {color: cut(f) ? '#00e676' : '#ff00e5', weight: 2.5, fillOpacity: 0.2}
+        : {color: '#fff', weight: 0.5, fillColor: cut(f) ? '#1b5e20' : '#d50000', fillOpacity: 0.9},
+      onEachFeature: (f, l) => l.bindPopup((key === 'properties' ? '<b>No. ' + esc(f.properties.number) + '</b>' : '') +
+        table(f.properties, Object.keys(f.properties).filter(k => k !== 'number')))});
   } else {
     lyr = L.geoJSON(fc, {style: style[key] || {}, onEachFeature: (f, l) => {
       if (key === 'sheets') l.bindTooltip('Sheet ' + esc(f.properties.sheet) + ': 1 in = ' + esc(f.properties.scale_ft_per_in) + ' ft');
@@ -64,7 +77,7 @@ for (const [key, fc] of Object.entries(DATA.layers)) {
     }});
   }
   over[names[key] || key] = lyr;
-  if (key !== 'parcels' && key !== 'sheets') lyr.addTo(map);
+  if (key !== 'parcels' && key !== 'sheets' && !(key === 'buildings' && DATA.layers.structures)) lyr.addTo(map);
   if (key.startsWith('flood') || key === 'flow_path') { const b = lyr.getBounds(); if (b.isValid()) bounds = bounds ? bounds.extend(b) : b; }
 }
 L.control.layers(bases, over, {collapsed: false}).addTo(map);
@@ -84,7 +97,8 @@ def write(path: Path, layers: dict[str, Path], dam, screening: bool) -> Path:
     from .scenarios import scenario
 
     floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
-    order = ["parcels", "flood_screening", *floods, "flow_path", "buildings", "locations", "sheets", "dam"]
+    order = ["parcels", "flood_screening", *floods, "flow_path", "roads_closed", "roads_cut_off",
+             "buildings", "properties", "structures", "locations", "sheets", "dam"]
     dash = {"solid": None, "dashed": "8 5", "dotted": "2 4", "dashdot": "8 4 2 4"}
     sty, nam = {}, {}
     for k in floods:
