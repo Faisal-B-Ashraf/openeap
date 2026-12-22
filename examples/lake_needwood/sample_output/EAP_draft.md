@@ -114,77 +114,64 @@ General responsibilities under this EAP:
 
 ## 7. Inundation Maps
 
-Inundation maps show the area expected to flood for each failure scenario, from engineer-supplied HEC-RAS results. Arrival times are measured from the start of breach formation. The map set is an index sheet and 6 detail sheets on 11 x 17 paper, each at its own scale (1 in = 500 to 600 ft): maps/inundation_<scenario>.pdf, with the GIS layers, an interactive map and a QGIS project in the same folder.
+The limits this EAP maps are set by Maryland Department of the Environment, Dam Safety Permits Division for a high hazard dam: SDF breach; Sunny-day breach (MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans; Step 2b (p. 4): maps show the areas inundated in the "sunny day" and design storm events, with travel times of the leading edge and peak, peak water surface, incremental rise, peak discharge and duration at selected cross sections).
 
-![Sunny-day (fair weather) piping failure at normal pool: index sheet](figures/sheets/sunny_day_index.jpg)
+Each limit is the ground where the maximum depth in the engineer-supplied HEC-RAS results is over 0.1 ft, drawn as its own line on one map set. Arrival is when the water rises 1 ft above the dam-intact run, measured from the start of the breach and rounded to 5 minutes (FEMA P-946, Section 11.3.2.5). Structures inside a breach limit are marked as impacted. The map set is an index sheet and 6 detail sheets on 11 x 17 paper, each at its own scale (1 in = 500 to 600 ft): maps/inundation_maps.pdf, with the limits as shapefiles (maps/gis), the GIS layers, an interactive map and a QGIS project in the same folder.
 
-*Sunny-day (fair weather) piping failure at normal pool: index sheet*
+![Index sheet](figures/sheets/maps_index.jpg)
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 1](figures/sheets/sunny_day_sheet01.jpg)
+*Index sheet*
 
-*Sunny-day (fair weather) piping failure at normal pool: sheet 1*
+![Sheet 1](figures/sheets/maps_sheet01.jpg)
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 2](figures/sheets/sunny_day_sheet02.jpg)
+*Sheet 1*
 
-*Sunny-day (fair weather) piping failure at normal pool: sheet 2*
+![Sheet 2](figures/sheets/maps_sheet02.jpg)
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 3](figures/sheets/sunny_day_sheet03.jpg)
+*Sheet 2*
 
-*Sunny-day (fair weather) piping failure at normal pool: sheet 3*
+![Sheet 3](figures/sheets/maps_sheet03.jpg)
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 4](figures/sheets/sunny_day_sheet04.jpg)
+*Sheet 3*
 
-*Sunny-day (fair weather) piping failure at normal pool: sheet 4*
+![Sheet 4](figures/sheets/maps_sheet04.jpg)
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 5](figures/sheets/sunny_day_sheet05.jpg)
+*Sheet 4*
 
-*Sunny-day (fair weather) piping failure at normal pool: sheet 5*
+![Sheet 5](figures/sheets/maps_sheet05.jpg)
 
-![Sunny-day (fair weather) piping failure at normal pool: sheet 6](figures/sheets/sunny_day_sheet06.jpg)
+*Sheet 5*
 
-*Sunny-day (fair weather) piping failure at normal pool: sheet 6*
+![Sheet 6](figures/sheets/maps_sheet06.jpg)
 
-| Location | River mile | Max depth (ft) | Arrival (hr) | Peak (hr) |
+*Sheet 6*
+
+SDF breach: critical locations (times from the start of the breach)
+
+| Location | River mile | Max depth (ft) | Arrival (h:mm) | Peak (h:mm) |
 |---|---|---|---|---|
-| Road crossing A | 1.00 | 1.4 | 0.17 | 0.46 |
-| Residential area B | 2.20 | 0.9 | 0.37 | 0.72 |
-| Road crossing C | 3.40 | 0.4 | 0.57 | 0.98 |
-| Park facility D | 4.60 | 0.0 | 0.77 | 1.24 |
+| Road crossing A | 1.00 | 17.8 | 0:05 | 1:00 |
+| Residential area B | 2.20 | 16.7 | 0:15 | 1:10 |
+| Road crossing C | 3.40 | 15.6 | 0:25 | 1:20 |
+| Park facility D | 4.60 | 14.6 | 0:30 | 1:30 |
 
-![Hydrologic overtopping failure during the SDF: index sheet](figures/sheets/sdf_index.jpg)
+Sunny-day breach: critical locations (times from the start of the breach)
 
-*Hydrologic overtopping failure during the SDF: index sheet*
-
-![Hydrologic overtopping failure during the SDF: sheet 1](figures/sheets/sdf_sheet01.jpg)
-
-*Hydrologic overtopping failure during the SDF: sheet 1*
-
-![Hydrologic overtopping failure during the SDF: sheet 2](figures/sheets/sdf_sheet02.jpg)
-
-*Hydrologic overtopping failure during the SDF: sheet 2*
-
-![Hydrologic overtopping failure during the SDF: sheet 3](figures/sheets/sdf_sheet03.jpg)
-
-*Hydrologic overtopping failure during the SDF: sheet 3*
-
-![Hydrologic overtopping failure during the SDF: sheet 4](figures/sheets/sdf_sheet04.jpg)
-
-*Hydrologic overtopping failure during the SDF: sheet 4*
-
-![Hydrologic overtopping failure during the SDF: sheet 5](figures/sheets/sdf_sheet05.jpg)
-
-*Hydrologic overtopping failure during the SDF: sheet 5*
-
-![Hydrologic overtopping failure during the SDF: sheet 6](figures/sheets/sdf_sheet06.jpg)
-
-*Hydrologic overtopping failure during the SDF: sheet 6*
-
-| Location | River mile | Max depth (ft) | Arrival (hr) | Peak (hr) |
+| Location | River mile | Max depth (ft) | Arrival (h:mm) | Peak (h:mm) |
 |---|---|---|---|---|
-| Road crossing A | 1.00 | 17.8 | 0.11 | 1.00 |
-| Residential area B | 2.20 | 16.7 | 0.24 | 1.18 |
-| Road crossing C | 3.40 | 15.6 | 0.38 | 1.35 |
-| Park facility D | 4.60 | 14.6 | 0.51 | 1.52 |
+| Road crossing A | 1.00 | 1.4 | 0:10 | 0:25 |
+| Residential area B | 2.20 | 0.9 | 0:20 | 0:45 |
+| Road crossing C | 3.40 | 0.4 | 0:35 | 1:00 |
+| Park facility D | 4.60 | 0.0 | 0:45 | 1:15 |
+
+SDF, dam intact: critical locations (times on the same clock as the breach run, for comparison)
+
+| Location | River mile | Max depth (ft) | Arrival (h:mm) | Peak (h:mm) |
+|---|---|---|---|---|
+| Road crossing A | 1.00 | 7.6 | 0:15 | 6:20 |
+| Residential area B | 2.20 | 7.4 | 0:35 | 6:45 |
+| Road crossing C | 3.40 | 7.2 | 0:50 | 7:05 |
+| Park facility D | 4.60 | 7.0 | 1:10 | 7:30 |
 
 | Sheet | River miles | Scale (1 in =) | Why this scale |
 |---|---|---|---|
@@ -272,6 +259,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 | breach.sdf.tf_spread | PASS | Hydrologic overtopping failure during the SDF: failure times differ by a factor of 3.18 across methods. |  |
 | breach.sdf.peak_vs_regression | PASS | Hydrologic overtopping failure during the SDF: simulated peak (froehlich_2008) / regression median = 1.66 : within the typical range |  |
 | breach.sdf.selection | SIGNOFF | Hydrologic overtopping failure during the SDF: approve breach parameters from froehlich_2008: average width 241 ft, bottom width 176 ft, side slope 1.0:1, forma | approve by Test Engineer, PE 2026-12-22 |
+| hydraulics.map_rule | INFO | Limits the EAP must map, from Maryland Department of the Environment, Dam Safety Permits Division, high hazard: SDF breach, Sunny-day breach (MDE Dam Safety, In |  |
 | hydraulics.synthetic | WARN | These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model. Do not use for an actual EAP. | approve by Test Engineer, PE 2026-12-22 |
 | hydraulics.sunny_day.arrival_order | PASS | sunny_day: arrival times increase downstream. |  |
 | hydraulics.sunny_day.attenuation | PASS | sunny_day: largest downstream increase in peak flow is 0.0% |  |
@@ -305,7 +293,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-22 | Initial draft (OpenEAP 0.7.3) | OpenEAP demo |
+| 0 | 2026-12-22 | Initial draft (OpenEAP 0.8.0) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 

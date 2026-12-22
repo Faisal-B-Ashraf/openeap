@@ -122,7 +122,10 @@ class SheetOverride(BaseModel):
 
 
 class Mapping(BaseModel):
-    """Inundation map sheets (eap/sheets.py)."""
+    """Inundation map sheets (eap/sheets.py) and the limits they show (config/map_scenarios.yaml)."""
+    rule: str = Field("auto", description="map scenario rule: auto (by state), nysdec, mde, ferc or federal")
+    scenarios: Optional[list[str]] = Field(None, description="limits to map, overriding the rule (e.g. [sdf, sunny_day])")
+    print_optional: bool = Field(False, description="also print the rule's optional limits (e.g. SDF dam intact)")
     imagery: Literal["auto", "naip", "none"] = "auto"
     min_cover_ft: float = Field(5280.0, description="river each detail sheet holds at least, unless crowded")
     label_limit: int = Field(18, description="labeled places per sheet before it zooms in")

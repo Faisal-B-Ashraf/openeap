@@ -827,7 +827,17 @@ def _write_breach_hydrograph(path: Path, h) -> None:
 # Stage 4: hydraulics (import HEC-RAS results and check them)
 # =============================================================================
 
-REQUIRED_SCENARIOS = {"sunny_day": Status.FAIL, "sdf": Status.FAIL, "sdf_no_breach": Status.WARN}
+def required_scenarios(project) -> dict:
+    """Scenario id -> status when its results are missing: FAIL for the limits the regulator requires on the
+    maps (config/map_scenarios.yaml), WARN for the optional ones (the dam-intact SDF also gives arrival times
+    and the incremental effect)."""
+    from .eap.scenarios import rule_for
+
+    rule = rule_for(project)
+    out = {sid: Status.FAIL for sid in rule.required}
+    for sid in ("sdf_no_breach", *rule.optional):
+        out.setdefault(sid, Status.WARN)
+    return out
 
 
 def stage_hydraulics(run: Run) -> GateReport:
@@ -843,18 +853,28 @@ def stage_hydraulics(run: Run) -> GateReport:
                 "in the OpenEAP CSV format (see docs/ras_results_format.md), and set ras_results_dir.")
         run.reports["hydraulics"] = rep
         return rep
+    from .eap.scenarios import rule_for, scenario
+
     R = load_results(rdir)
     run.cache["ras"] = R
     meta = R.meta
+    rule = rule_for(p)
+    need = required_scenarios(p)
+    rep.add("hydraulics.map_rule", "hydraulics", Status.SIGNOFF if rule.overridden else Status.INFO,
+            ("The project lists its own limits to map: " if rule.overridden else "Limits the EAP must map, from ")
+            + rule.describe() + f" Rule picked by {rule.picked_by}.", rule.source,
+            value=",".join(rule.required))
     rec.put("ras.software", meta.get("software", "unknown"), reference="engineer-supplied results")
     if meta.get("synthetic"):
         rep.add("hydraulics.synthetic", "hydraulics", Status.WARN,
                 "These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model. Do not use for an actual EAP.",
                 value="synthetic")
-    for sid, sev in REQUIRED_SCENARIOS.items():
+    for sid, sev in need.items():
         if sid not in R.scenarios:
-            rep.add(f"hydraulics.scenario.{sid}", "hydraulics", sev, f"Results for scenario '{sid}' are missing.",
-                    "FEMA P-946 (2013), Ch. 4")
+            rep.add(f"hydraulics.scenario.{sid}", "hydraulics", sev,
+                    f"Results for '{sid}' ({scenario(sid)['label']}) are missing"
+                    + (f": {rule.source} requires this limit." if sev == Status.FAIL else "."),
+                    rule.source if sev == Status.FAIL else "FEMA P-946 (2013), Section 6.1")
     for sid, rows in R.scenarios.items():
         rows = sorted(rows, key=lambda r: r["river_mile"])
         peaks = [r["peak_flow_cfs"] for r in rows]
@@ -890,9 +910,10 @@ def stage_hydraulics(run: Run) -> GateReport:
                 rep.add(f"hydraulics.{sid}.volume", "hydraulics", Status.PASS if ratio <= 1.05 else Status.FAIL,
                         f"{sid}: breach outflow volume {vol:,.0f} ac-ft vs available {avail + inflow_vol:,.0f} ac-ft "
                         f"(storage plus inflow), ratio {ratio:.2f}.", value=round(ratio, 3), expected="<= 1.05")
-        if sid in ("sunny_day", "sdf") and sid not in R.inundation:
+        if need.get(sid) == Status.FAIL and sid not in R.inundation:
             rep.add(f"hydraulics.{sid}.inundation_map", "hydraulics", Status.FAIL,
-                    f"No inundation boundary for '{sid}' (expected inundation_{sid}.geojson exported from RAS Mapper).")
+                    f"No inundation limit for '{sid}' (expected inundation_{sid}.geojson exported from RAS Mapper: "
+                    "the area where the maximum depth is over 0.1 ft).", rule.source)
     # structures
     names = {s.name for s in p.downstream}
     covered = {r["structure"] for r in R.structures}

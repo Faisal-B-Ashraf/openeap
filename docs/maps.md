@@ -5,10 +5,44 @@ there are RAS results, the research stage's screening corridor). For each breach
 
 | Output | Where | Use |
 |---|---|---|
-| Map set on 11 x 17 paper: an index sheet and detail sheets down the river, on aerial imagery | `out/maps/inundation_<scenario>.pdf`, and each sheet in the draft EAP | the EAP's maps |
+| Map set on 11 x 17 paper: an index sheet and detail sheets down the river, on aerial imagery, with every required limit | `out/maps/inundation_maps.pdf` (before HEC-RAS results: `inundation_screening.pdf`), and each sheet in the draft EAP | the EAP's maps |
+| The limits as shapefiles, in the regulator's projection | `out/maps/gis/<scenario>_limit.shp` | the state's GIS submittal |
 | GIS layers: flood boundary, flow path, dam, downstream locations, buildings, parcels, sheet frames | `out/maps/layers/*.geojson` (WGS84) | any GIS |
 | QGIS project with those layers styled and USGS imagery underneath | `out/maps/openeap_maps.qgs` | hand edits in QGIS (free) |
 | Interactive map (zoom, pan, click a location for its depth and arrival time) | `out/maps/interactive_map.html`, and the Maps tab of `openeap ui` | review, briefings |
+
+## Which limits are drawn
+
+The limits come from the regulator's EAP rules for the dam's state and hazard class
+(`src/openeap/config/map_scenarios.yaml`), each with its citation. All of them go on one map set, each as its
+own line (the largest with a faint tint inside), with the legend wording EAP maps use:
+
+| Regulator | Hazard class | Limits on the maps | Source |
+|---|---|---|---|
+| NYSDEC | Class C (high) | SDF breach, sunny-day breach, SDF with the dam intact | TOGS 3.1.3 (2012), Attachment EAP-C, Section VII, pp. C-10 and C-11 |
+| NYSDEC | Class B (intermediate) | Breach during 150% of the 100-year flood (the Class B SDF) | TOGS 3.1.3, Attachment EAP-B, Section II |
+| MDE (Maryland) | all | SDF (design storm) breach, sunny-day breach | MDE EAP instructions, Step 2b |
+| FERC (licensed hydropower; set `mapping.rule: ferc`) | all | Inflow design flood breach, fair-weather breach | FERC Engineering Guidelines Ch. 6 (2015), Section 6-3.2.2 H |
+| Federal default (other states) | all | SDF breach, sunny-day breach | FEMA P-946 (2013), Section 6.1 |
+
+A rule's optional limits (the SDF with the dam intact, outside New York Class C) go into the GIS files and the
+interactive map; `mapping.print_optional: true` prints them too. Where a rule allows it (NYSDEC, FERC), two
+limits that differ by under 2% of their area are drawn as one line with a combined legend and a note.
+`mapping.scenarios: [sdf, sunny_day]` lists the limits directly, recorded as a sign-off item.
+
+The hydraulics stage writes `hec/ras_plans.md`, the HEC-RAS plans to run for those limits, and the gate fails if
+a required limit has no results. On the sheets:
+
+- **Limits**: the ground where the HEC-RAS maximum depth is over 0.1 ft. OpenEAP closes dry gaps under 25 ft,
+  fills small dry islands and drops ponds that do not reach the river, and lists what it did in the map notes.
+- **Arrival times** at each labeled place, for each breach: "SDF breach 1:10, 8.1 ft", in h:mm from the start
+  of the breach, rounded to 5 minutes. Arrival is 1 ft above the dam-intact water surface (FEMA P-946,
+  Section 11.3.2.5). The EAP lists each scenario's critical locations with depth, arrival and peak time.
+- **Impacted structures**: FEMA USA Structures buildings inside a breach limit, in red.
+- **Notes**: limits and times are approximate, road crossings within the limits are assumed impassable, and
+  structures are to be field verified.
+- **GIS deliverable**: each limit as a shapefile in `out/maps/gis/`, in the projection the regulator asks
+  for (NYSDEC Class C: UTM zone 18, NAD83, meters), else the dam's UTM zone.
 
 ## How each sheet's scale is chosen
 

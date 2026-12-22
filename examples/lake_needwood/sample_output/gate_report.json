@@ -495,6 +495,15 @@
     "stage": "hydraulics",
     "checks": [
       {
+        "id": "hydraulics.map_rule",
+        "stage": "hydraulics",
+        "status": "INFO",
+        "message": "Limits the EAP must map, from Maryland Department of the Environment, Dam Safety Permits Division, high hazard: SDF breach, Sunny-day breach (MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans; Step 2b (p. 4): maps show the areas inundated in the \"sunny day\" and design storm events, with travel times of the leading edge and peak, peak water surface, incremental rise, peak discharge and duration at selected cross sections.) Rule picked by the dam's state (Maryland).",
+        "reference": "MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans",
+        "value": "sdf,sunny_day",
+        "expected": ""
+      },
+      {
         "id": "hydraulics.synthetic",
         "stage": "hydraulics",
         "status": "WARN",
@@ -838,20 +847,20 @@
         "expected": ""
       },
       {
-        "id": "eap.map.sunny_day",
+        "id": "eap.map.sdf",
         "stage": "eap",
         "status": "PASS",
-        "message": "Inundation map for 'sunny_day' drawn from the imported boundary: index and 6 detail sheets (maps/inundation_sunny_day.pdf).",
-        "reference": "",
+        "message": "SDF breach limit (required by MDE Dam Safety) drawn from the imported HEC-RAS limit on the index and 6 detail sheets.",
+        "reference": "MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans",
         "value": null,
         "expected": ""
       },
       {
-        "id": "eap.map.sdf",
+        "id": "eap.map.sunny_day",
         "stage": "eap",
         "status": "PASS",
-        "message": "Inundation map for 'sdf' drawn from the imported boundary: index and 6 detail sheets (maps/inundation_sdf.pdf).",
-        "reference": "",
+        "message": "Sunny-day breach limit (required by MDE Dam Safety) drawn from the imported HEC-RAS limit on the index and 6 detail sheets.",
+        "reference": "MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans",
         "value": null,
         "expected": ""
       },

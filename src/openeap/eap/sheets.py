@@ -270,15 +270,20 @@ def _nice_bar(scale: int) -> int:
 class Layers:
     """Everything a sheet draws, in lon/lat."""
     line: list
-    floods: dict[str, Any]  # scenario id -> GeoJSON geometry (or FeatureCollection)
-    flood_labels: dict[str, str]
-    locations: list[dict]  # name, kind, lat, lon, river_mile, count, result (depth/arrival)
-    buildings: list[dict] = field(default_factory=list)  # lon, lat, occ
+    floods: dict[str, Any]  # limit id -> GeoJSON geometry (or FeatureCollection): every limit available
+    flood_labels: dict[str, str]  # limit id -> legend text (from config/map_scenarios.yaml)
+    locations: list[dict]  # name, kind, lat, lon, river_mile, count, results {limit id: depth/arrival/peak}
+    buildings: list[dict] = field(default_factory=list)  # lon, lat, occ, impacted
     parcels: Optional[dict] = None  # GeoJSON FeatureCollection
     screening: bool = False  # True: the flood is the screening corridor, not HEC-RAS results
     synthetic: bool = False
+    printed: list[str] = field(default_factory=list)  # limits drawn on the sheets, largest first
+    limit_style: dict[str, dict] = field(default_factory=dict)  # limit id -> color, style
+    rule_line: str = ""  # which regulation sets the limits
+    notes: list[str] = field(default_factory=list)  # map notes (clean-up of the limits, merged limits)
 
 
+LINESTYLE = {"solid": "-", "dashed": (0, (7, 3.5)), "dotted": (0, (1.2, 2.2)), "dashdot": (0, (7, 2.5, 1.5, 2.5))}
 STYLE = {
     "flood": dict(fc="#1e88e5", ec="#0d47a1", alpha=0.42, lw=1.2),
     "flood_screening": dict(fc="#ffb300", ec="#e65100", alpha=0.28, lw=1.4, ls="--"),
@@ -298,6 +303,21 @@ def _geoms(obj) -> list:
     if obj.get("type") == "Feature":
         return [shape(obj["geometry"])]
     return [shape(obj)]
+
+
+def hmm(hr: Optional[float]) -> str:
+    """Hours as h:mm, rounded to 5 minutes (FEMA P-946 Table 11-4 style rounding for map annotation)."""
+    if hr is None:
+        return "-"
+    m = int(round(float(hr) * 60.0 / 5.0) * 5)
+    return f"{m // 60}:{m % 60:02d}"
+
+
+def _limit_lines(g, fr: Frame) -> list[np.ndarray]:
+    """The outline of a limit polygon as local-plane polylines."""
+    b = g.boundary
+    parts = list(getattr(b, "geoms", [b]))
+    return [fr.xy(np.asarray(x.coords)) for x in parts if not x.is_empty]
 
 
 def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict,
@@ -331,11 +351,26 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         for g in _geoms(layers.parcels):
             if g.intersects(clip):
                 ax.add_patch(_patch(g, fr, zorder=1, **STYLE["parcel"]))
-    style = STYLE["flood_screening"] if layers.screening else STYLE["flood"]
-    for g in _geoms(layers.floods.get(scenario)):
-        g = g.intersection(clip.buffer(0.01))
-        if not g.is_empty:
-            ax.add_patch(_patch(g, fr, zorder=2, **style))
+    if layers.screening or not layers.printed:
+        style = STYLE["flood_screening"] if layers.screening else STYLE["flood"]
+        for g in _geoms(layers.floods.get(scenario)):
+            g = g.intersection(clip.buffer(0.01))
+            if not g.is_empty:
+                ax.add_patch(_patch(g, fr, zorder=2, **style))
+    else:  # each required limit as its own line (largest first, a faint tint inside it), as EAP maps show them
+        halo = [pe.Stroke(linewidth=3.6, foreground="black", alpha=0.55), pe.Normal()]
+        for i, sid in enumerate(layers.printed):
+            st = layers.limit_style.get(sid, {})
+            for g in _geoms(layers.floods.get(sid)):
+                g = g.intersection(clip.buffer(0.01))
+                if g.is_empty:
+                    continue
+                if i == 0:
+                    ax.add_patch(_patch(g, fr, zorder=2, fc=st.get("color", "#e53935"), ec="none", alpha=0.10))
+                for xy in _limit_lines(g, fr):
+                    ax.plot(xy[:, 0], xy[:, 1], color=st.get("color", "#e53935"), lw=2.0 - 0.2 * i,
+                            ls=LINESTYLE.get(st.get("style", "solid"), "-"), zorder=3 + 0.1 * i, path_effects=halo,
+                            solid_capstyle="round")
     lxy = fr.xy(layers.line)
     ax.plot(lxy[:, 0], lxy[:, 1], zorder=3, **STYLE["line"])
     # river miles along the flow path
@@ -352,10 +387,12 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             ax.annotate(f"RM {rm:g}", (x, y), xytext=(4, -9), textcoords="offset points", fontsize=7, color="white",
                         weight="bold", zorder=4, path_effects=[pe.withStroke(linewidth=2, foreground="#0d47a1")])
     # buildings
-    if layers.buildings and sheet.kind == "detail":
-        bx = fr.xy([(q["lon"], q["lat"]) for q in layers.buildings])
+    blds = [q for q in layers.buildings if layers.screening or q.get("impacted")]
+    if blds and sheet.kind == "detail":
+        bx = fr.xy([(q["lon"], q["lat"]) for q in blds])
         k = (np.abs(bx[:, 0]) < gw / 2) & (np.abs(bx[:, 1]) < gh / 2)
-        ax.plot(bx[k, 0], bx[k, 1], "s", ms=3.2 if sheet.scale <= 500 else 2.2, color="#ff7043", mec="#bf360c",
+        ax.plot(bx[k, 0], bx[k, 1], "s", ms=3.2 if sheet.scale <= 500 else 2.2,
+                color="#ff7043" if layers.screening else "#d50000", mec="#bf360c" if layers.screening else "white",
                 mew=0.4, zorder=5, ls="none")
     u = sheet.scale  # ground feet per inch of paper
     bar = _nice_bar(sheet.scale)
@@ -395,9 +432,12 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         if sheet.kind == "index":  # the index shows where things are; the detail sheets name them
             continue
         txt = loc["name"] if kind != "buildings" else f"{loc.get('count') or ''} bldgs, RM {loc.get('river_mile', 0):g}"
-        r = loc.get("result")
-        if r:
-            txt += f"\n{r['max_depth_ft']:.1f} ft deep, arrives {r['arrival_hr']:.2f} hr"
+        for sid in layers.printed:  # breach-wave arrival (h:mm from the start of the breach) and depth
+            r = (loc.get("results") or {}).get(sid)
+            if r and sid != "sdf_no_breach":
+                lab = layers.limit_style.get(sid, {}).get("short", sid)
+                dep = r.get("max_depth_ft")
+                txt += f"\n{lab} {hmm(r.get('arrival_hr'))}" + (f", {dep:.1f} ft" if dep is not None else "")
         lines = txt.split("\n")
         tw, th = max(len(t) for t in lines) * char_w * sheet.scale, len(lines) * line_h * sheet.scale
         spot = None
@@ -513,33 +553,46 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     tb.text(0.12, TITLE_H - 0.35, "EMERGENCY ACTION PLAN: INUNDATION MAP", fontsize=10.5 if colw < 3.6 else 11,
             weight="bold")
     y = TITLE_H - 0.60
-    for txt, fs, kw in ((f"{meta['dam']}" + (f" (NID {meta['nid']})" if meta.get("nid") else ""), 10, {}),
-                        (layers.flood_labels.get(scenario, scenario), 8.5, {}),
-                        ("SCREENING CORRIDOR, NOT AN INUNDATION MAP: HEC-RAS results not yet imported" if layers.screening
-                         else "Flood boundary from engineer-supplied HEC-RAS results", 8,
-                         {"color": "#b71c1c", "weight": "bold"} if layers.screening else {})):
-        for line in _wrap(txt, colw, fs, bool(kw.get("weight")))[:3]:
+    rows = [(f"{meta['dam']}" + (f" (NID {meta['nid']})" if meta.get("nid") else ""), 10, {}),
+            (layers.flood_labels.get(scenario, scenario) if layers.screening else layers.rule_line, 8, {})]
+    if layers.screening:
+        rows.append(("SCREENING CORRIDOR, NOT AN INUNDATION MAP: HEC-RAS results not yet imported", 8,
+                     {"color": "#b71c1c", "weight": "bold"}))
+    else:
+        rows.append(("Limits: HEC-RAS maximum depth over 0.1 ft. Times from the start of the breach, to 5 min. "
+                     "Limits and times are approximate. Road crossings within the limits are assumed impassable. "
+                     "Field verify structures.", 6.5, {}))
+    for txt, fs, kw in rows:
+        for line in _wrap(txt, colw, fs, bool(kw.get("weight")))[:4]:
             tb.text(0.12, y, line, fontsize=fs, **kw)
             y -= fs * 1.25 / 72.0
         y -= 0.06
     tb.text(0.12, 0.12, f"DRAFT for PE review. Prepared {meta.get('prepared', date.today().isoformat())} with OpenEAP.",
             fontsize=7, color="#444")
     # legend
-    handles = [Patch(**({k: v for k, v in (STYLE["flood_screening"] if layers.screening else STYLE["flood"]).items()
-                         if k in ("fc", "ec", "alpha", "lw", "ls")}),
-                     label="Screening corridor" if layers.screening else "Inundated area"),
+    if layers.screening or not layers.printed:
+        handles = [Patch(**({k: v for k, v in (STYLE["flood_screening"] if layers.screening else STYLE["flood"]).items()
+                             if k in ("fc", "ec", "alpha", "lw", "ls")}),
+                         label="Screening corridor" if layers.screening else "Inundated area")]
+    else:
+        handles = [Line2D([], [], color=layers.limit_style.get(sid, {}).get("color", "#e53935"), lw=2.0,
+                          ls=LINESTYLE.get(layers.limit_style.get(sid, {}).get("style", "solid"), "-"),
+                          label=layers.flood_labels.get(sid, sid)) for sid in layers.printed]
+    handles += [
                Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"),
                Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam"),
                Line2D([], [], marker="s", color="#fdd835", mec="black", ls="none", ms=6, label="Road crossing"),
                Line2D([], [], marker="P", color="#fdd835", mec="black", ls="none", ms=6, label="Rail crossing"),
                Line2D([], [], marker="*", color="#ec407a", mec="black", ls="none", ms=9, label="Critical facility"),
-               Line2D([], [], marker="s", color="#ff7043", mec="#bf360c", ls="none", ms=4, label="Building (FEMA)")]
+               (Line2D([], [], marker="s", color="#ff7043", mec="#bf360c", ls="none", ms=4, label="Building (FEMA)")
+                if layers.screening or not layers.printed else
+                Line2D([], [], marker="s", color="#d50000", mec="white", ls="none", ms=4, label="Impacted structure"))]
     if layers.parcels:
         handles.append(Patch(fc="none", ec="#c0a000", label="Tax parcel"))
     rx = W * 0.70
     tb.legend(handles=handles, loc="center", bbox_to_anchor=((left + rx - 0.15) / 2 / W, 0.62 if listed else 0.55),
-              ncol=2, fontsize=7.5,
-              frameon=False, columnspacing=1.2, handletextpad=0.5)
+              ncol=2, fontsize=7.5 if layers.screening else 6.8,
+              frameon=False, columnspacing=1.2, handletextpad=0.5, handlelength=3.0)
     if listed:
         txt = "Numbered places: " + "; ".join(f"{i}. {t}" for i, t in enumerate(listed, 1))
         lines = _wrap(txt, rx - 0.15 - left - 0.2, 6)
@@ -563,7 +616,7 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
 
 
 def write_pdf(path: Path, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict,
-              imagery: Optional[Callable] = None, img_dir: Optional[Path] = None) -> list[Path]:
+              imagery: Optional[Callable] = None, img_dir: Optional[Path] = None, stem: str = "") -> list[Path]:
     """All sheets for one scenario into one PDF; JPEG copies (for the Word document) when img_dir is given."""
     path.parent.mkdir(parents=True, exist_ok=True)
     imgs = []
@@ -573,7 +626,7 @@ def write_pdf(path: Path, sheets: list[Sheet], layers: Layers, scenario: str, me
             pdf.savefig(fig, dpi=DPI)
             if img_dir is not None:
                 img_dir.mkdir(parents=True, exist_ok=True)
-                p = img_dir / f"{scenario}_{'index' if sh.kind == 'index' else f'sheet{sh.number:02d}'}.jpg"
+                p = img_dir / f"{stem or scenario}_{'index' if sh.kind == 'index' else f'sheet{sh.number:02d}'}.jpg"
                 fig.savefig(p, dpi=110, pil_kwargs={"quality": 85, "optimize": True})
                 imgs.append(p)
             plt.close(fig)

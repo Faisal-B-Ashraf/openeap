@@ -18,10 +18,6 @@ STYLES = {
     "flood_screening": ("Screening corridor (not an inundation map)", "Polygon", "fill",
                         {"color": "255,179,0,70", "outline_color": "230,81,0,255", "outline_width": "0.5",
                          "outline_style": "dash"}, None),
-    "flood_sdf": ("Inundation: breach in the design flood", "Polygon", "fill",
-                  {"color": "126,87,194,90", "outline_color": "74,20,140,255", "outline_width": "0.4"}, None),
-    "flood_sunny_day": ("Inundation: sunny-day breach", "Polygon", "fill",
-                        {"color": "30,136,229,105", "outline_color": "13,71,161,255", "outline_width": "0.4"}, None),
     "flow_path": ("Flow path (NHDPlus)", "Line", "line", {"line_color": "79,195,247,255", "line_width": "0.5"}, None),
     "buildings": ("Buildings (FEMA USA Structures)", "Point", "marker",
                   {"name": "square", "color": "255,112,67,255", "outline_color": "191,54,12,255", "size": "1.6"}, None),
@@ -64,15 +60,28 @@ def _labels(field: str) -> str:
             f"<rendering obstacle=\"1\"/></settings></labeling>")
 
 
+def _limit_style(sid: str) -> tuple:
+    """A required limit as a line (outline only), in its map_scenarios.yaml colour and dash."""
+    from .scenarios import scenario
+
+    sc = scenario(sid)
+    h = sc["color"].lstrip("#")
+    rgb = ",".join(str(int(h[i:i + 2], 16)) for i in (0, 2, 4))
+    pen = {"solid": "solid", "dashed": "dash", "dotted": "dot", "dashdot": "dash dot"}.get(sc["style"], "solid")
+    return (f"{sc['label']} limit", "Polygon", "fill",
+            {"color": f"{rgb},20", "outline_color": f"{rgb},255", "outline_width": "0.8", "outline_style": pen}, None)
+
+
 def write(path: Path, layers: dict[str, Path], dam) -> Path:
-    order = ["dam", "locations", "buildings", "sheets", "flow_path", "flood_sunny_day", "flood_sdf",
+    floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
+    order = ["dam", "locations", "buildings", "sheets", "flow_path", *floods,
              "flood_screening", "parcels"]  # top of the layer list first
     present = [k for k in order if k in layers]
     ids = {k: f"{k}_{uuid.uuid4().hex[:12]}" for k in present}
     img_id = f"usgs_imagery_{uuid.uuid4().hex[:12]}"
     tree, maplayers = [], []
     for k in present:
-        name, geom, kind, props, label = STYLES[k]
+        name, geom, kind, props, label = STYLES[k] if k in STYLES else _limit_style(k.removeprefix("flood_"))
         src = "./" + layers[k].relative_to(path.parent).as_posix()
         tree.append(f'<layer-tree-layer id="{ids[k]}" name={quoteattr(name)} source={quoteattr(src)} '
                     f'providerKey="ogr" checked="{"Qt::Unchecked" if k in ("sheets", "parcels") else "Qt::Checked"}" '

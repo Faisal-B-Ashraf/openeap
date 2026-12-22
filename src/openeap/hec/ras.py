@@ -24,6 +24,40 @@ def write_setup(run, outdir: Path) -> list[Path]:
     res = run.reservoir()
     files = []
 
+    # 0. the plans to run: one per limit the regulator requires on the maps
+    from ..eap.scenarios import rule_for, scenario
+
+    rule = rule_for(run.project)
+    lines = [
+        f"# HEC-RAS plans for {d.name} (OpenEAP setup sheet)",
+        "",
+        f"Limits the EAP must map: {rule.name}, {rule.class_name} ({rule.source}).",
+        f"{' '.join(rule.ref.split())}",
+        "" if not rule.merge else f"{rule.merge}",
+        "",
+        "| Plan (scenario id) | Required on the maps | What to run |",
+        "|---|---|---|",
+    ]
+    for sid in rule.all + [x for x in ("sdf_no_breach",) if x not in rule.all]:
+        sc = scenario(sid)
+        lines.append(f"| {sc['label']} (`{sid}`) | {'yes' if sid in rule.required else 'no (GIS files, arrival reference)'} "
+                     f"| {' '.join(sc['plan'].split())} |")
+    lines += [
+        "",
+        "Export for each plan (docs/ras_results_format.md):",
+        "- `inundation_<scenario id>.geojson`: the limit, the ground where the maximum depth is over 0.1 ft",
+        "  (RAS Mapper Depth (Max), exported as polygons in WGS84). OpenEAP drops separate ponds, closes dry gaps",
+        "  under 25 ft and fills small dry islands, and says so on the maps.",
+        "- `profiles.csv` and `structures.csv` rows for the plan. Arrival time is when the water is 1 ft above the",
+        "  dam-intact run's water surface (FEMA P-946 Section 11.3.2.5), measured from the start of the breach;",
+        "  OpenEAP rounds arrival and peak times to 5 minutes on the maps.",
+    ]
+    if rule.gis:
+        lines += ["", f"GIS deliverable: {rule.gis.get('note', '')}. OpenEAP writes these to out/maps/gis/."]
+    p = outdir / "ras_plans.md"
+    p.write_text("\n".join(lines) + "\n")
+    files.append(p)
+
     # 1. breach data per scenario, named as in the RAS Breach Data editor
     lines = [
         f"# HEC-RAS breach data for {d.name} (OpenEAP setup sheet)",
@@ -82,17 +116,20 @@ def write_setup(run, outdir: Path) -> list[Path]:
             w.writerow([f"{e:.2f}", f"{res.elev_storage(float(e)):.1f}"])
     files.append(p)
 
-    # 3. SDF inflow hydrograph for the storage-area upstream boundary
+    # 3. SDF inflow hydrograph for the storage-area upstream boundary, and the dam-intact outflow
     src = run.outdir / "sdf_routing.csv"
     if src.exists():
-        p = outdir / "ras_sdf_inflow.csv"
-        with open(src) as fi, open(p, "w", newline="") as fo:
-            r = csv.DictReader(fi)
-            w = csv.writer(fo)
-            w.writerow(["time_hr", "flow_cfs"])
-            for row in r:
-                w.writerow([row["time_hr"], row["inflow_cfs"]])
-        files.append(p)
+        for name, col in (("ras_sdf_inflow.csv", "inflow_cfs"), ("ras_sdf_outflow_dam_intact.csv", "outflow_cfs")):
+            p = outdir / name
+            with open(src) as fi, open(p, "w", newline="") as fo:
+                r = csv.DictReader(fi)
+                if col not in (r.fieldnames or []):
+                    continue
+                w = csv.writer(fo)
+                w.writerow(["time_hr", "flow_cfs"])
+                for row in r:
+                    w.writerow([row["time_hr"], row[col]])
+            files.append(p)
 
     # 4. side streams below the dam: lateral inflows
     rows = rec.get("side_streams") or []

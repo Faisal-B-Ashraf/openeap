@@ -1,0 +1,100 @@
+# Inundation limits an EAP must map, by regulator and hazard class.
+#
+# Each scenario id is one HEC-RAS plan and one limit on the maps. `required` limits are drawn on the printed
+# sheets and must have results before the EAP gate passes. `optional` limits go into the GIS files and the
+# interactive map, and on the sheets only when `mapping.print_optional: true` (FERC Ch. 6 advises against
+# more zones than the failure limits on printed maps; it may be wanted for the record or the incremental check).
+#
+# rules: picked automatically by the dam's state; `mapping.rule` in project.yaml picks another (e.g. ferc for
+# a FERC-licensed dam), and `mapping.scenarios` lists the limits directly (recorded as a sign-off item).
+# Copy `federal` to add a state; cite the regulation and section for every class.
+
+scenarios:
+  sdf:
+    label: SDF breach
+    legend: SDF BREACH LIMIT
+    plan: >-
+      Dam breach during the spillway design flood: the SDF inflow hydrograph routed through the reservoir, the
+      breach (OpenEAP breach stage) triggered at the peak pool, side streams at their coincident inflows.
+    color: "#e53935"
+    style: solid
+  sunny_day:
+    label: Sunny-day breach
+    legend: SUNNY DAY BREACH LIMIT
+    plan: >-
+      Fair-weather (sunny-day) piping breach at normal pool with base flow downstream; no storm.
+    color: "#ffd600"
+    style: dashed
+  sdf_no_breach:
+    label: SDF, dam intact
+    legend: SDF LIMIT (DAM INTACT)
+    plan: >-
+      The same spillway design flood and side-stream inflows with the dam intact: spillway outflow only
+      (hec/ras_sdf_outflow_dam_intact.csv, from out/sdf_routing.csv). Also the reference for arrival times (1 ft above this run's water surface, FEMA
+      P-946 Section 11.3.2.5) and the incremental effect of the breach.
+    color: "#00e5ff"
+    style: dotted
+
+rules:
+  nysdec:
+    name: New York State DEC, Dam Safety Section
+    states: [NY]
+    source: "NYSDEC DOW TOGS 3.1.3, Emergency Action Plans for Dams (June 2010, revised December 2012)"
+    url: https://extapps.dec.ny.gov/docs/water_pdf/dow313eaps.pdf
+    class_names: {High: Class C (high hazard), Significant: Class B (intermediate hazard), Low: Class A (low hazard)}
+    gis:
+      format: shapefile
+      epsg: 26918
+      note: "Class C inundation limits are submitted as shapefiles in UTM zone 18, meters, NAD83 / NAVD88 (TOGS 3.1.3, Attachment EAP-C, p. C-12)"
+    classes:
+      High:
+        required: [sdf, sunny_day, sdf_no_breach]
+        ref: >-
+          Class C: Attachment EAP-C, Instructions Section VII (pp. C-10 and C-11): a sunny-day failure at normal pool
+          with base flow, and a failure at design high water with the spillway design outflow; mark the areas
+          inundated by the sunny-day failure, the spillway design flood, and the spillway design flood plus failure.
+        merge: "Limits not appreciably different may be shown as one, with a note (p. C-11)."
+      Significant:
+        required: [sdf]
+        optional: [sdf_no_breach]
+        ref: >-
+          Class B: Attachment EAP-B, Instructions Section II: the area flooded if the dam failed during 150% of the
+          100-year flood (a rainy-day dam break).
+  mde:
+    name: Maryland Department of the Environment, Dam Safety Permits Division
+    states: [MD]
+    source: "MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans"
+    url: https://mde.maryland.gov/programs/water/damsafety/documents/maryland_dam_safety_eap_instructions.pdf
+    classes:
+      "*":
+        required: [sdf, sunny_day]
+        optional: [sdf_no_breach]
+        ref: >-
+          Step 2b (p. 4): maps show the areas inundated in the "sunny day" and design storm events, with travel
+          times of the leading edge and peak, peak water surface, incremental rise, peak discharge and duration at
+          selected cross sections.
+  ferc:
+    name: Federal Energy Regulatory Commission (licensed hydropower dams)
+    states: []
+    source: "FERC Engineering Guidelines for the Evaluation of Hydropower Projects, Chapter 6: Emergency Action Plans (July 2015)"
+    url: https://damtoolbox.org/images/c/ca/CH6.pdf
+    classes:
+      "*":
+        required: [sdf, sunny_day]
+        optional: [sdf_no_breach]
+        ref: >-
+          Section 6-3.2.2 H: both the fair weather and the inflow design flood failure; more zones than these on
+          printed maps are not recommended (they may go in the GIS files, clearly labeled).
+        merge: "If both failure limits are essentially the same at map scale, one limit is adequate; document why (Section 6-3.2.2 H)."
+  federal:
+    name: Federal guidelines (default where no state rule is loaded)
+    states: []
+    source: "FEMA P-946, Federal Guidelines for Inundation Mapping of Flood Risks Associated with Dam Incidents and Failures (2013); FEMA P-64 (2013)"
+    url: https://www.ferc.gov/media/inundation-mapping-flood-risks-associated-dam-incidents-and-failures-fema-p-946
+    classes:
+      "*":
+        required: [sdf, sunny_day]
+        optional: [sdf_no_breach]
+        ref: >-
+          FEMA P-946 Section 6.1: a fair weather (sunny-day) failure and a hydrologic failure in the inflow design
+          flood; the same flood without failure is run for comparison. Check your state's EAP rules.

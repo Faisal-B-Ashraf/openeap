@@ -73,9 +73,9 @@ def main(record_path, out):
         for s, rm in STRUCTURES.items():
             q = qp * math.exp(-k * rm)
             struct.append([s, sid, rm, round(max(depth_for(q) - 4.0, 0.0), 2), round(rm / c, 3), round(t2p + rm / c * 1.3, 3)])
+        (out / f"inundation_{sid}.geojson").write_text(json.dumps(
+            corridor(lambda rm, qp=qp, k=k: 250 + 9.0 * (qp * math.exp(-k * rm)) ** 0.5)))
         if sid != "sdf_no_breach":
-            (out / f"inundation_{sid}.geojson").write_text(json.dumps(
-                corridor(lambda rm, qp=qp, k=k: 250 + 9.0 * (qp * math.exp(-k * rm)) ** 0.5)))
             # breach hydrograph at the dam: triangular, volume = storage at failure
             vol = rec[f"breach.{sid}.vw_acft"]["value"] * 43560 / 3600  # cfs-hr
             tb = 2 * vol / qp

@@ -169,25 +169,40 @@ def default_sections(run) -> dict[str, list[Block]]:
         except Exception as e:  # noqa: BLE001 - the gate reports it
             ms = {"problems": [f"map sheets failed: {type(e).__name__}: {e}"], "sheets": [], "is_screening": True}
         run.cache["maps"] = ms
+    from .scenarios import rule_for, scenario as scen
+    from .sheets import hmm
+
+    rule = rule_for(p)
     det = [s for s in ms.get("sheets", []) if s.kind == "detail"]
-    blocks = [("p", "Inundation maps show the area expected to flood for each failure scenario, from engineer-supplied "
-                    "HEC-RAS results. Arrival times are measured from the start of breach formation. The map set is an "
+    printed = ms.get("printed") or []
+    blocks = [("p", f"The limits this EAP maps are set by {rule.name} for a {rule.class_name} dam: "
+                    + "; ".join(scen(x)["label"] for x in rule.required) + f" ({rule.source}; "
+                    + " ".join(rule.ref.split()).rstrip(". ") + ")." + (f" {rule.merge}" if rule.merge else "")),
+              ("p", "Each limit is the ground where the maximum depth in the engineer-supplied HEC-RAS results is over "
+                    "0.1 ft, drawn as its own line on one map set. Arrival is when the water rises 1 ft above the "
+                    "dam-intact run, measured from the start of the breach and rounded to 5 minutes (FEMA P-946, "
+                    "Section 11.3.2.5). Structures inside a breach limit are marked as impacted. The map set is an "
                     f"index sheet and {len(det)} detail sheets on 11 x 17 paper, each at its own scale"
                     + (f" (1 in = {min(s.scale for s in det):,} to {max(s.scale for s in det):,} ft)" if det else "")
-                    + ": maps/inundation_<scenario>.pdf, with the GIS layers, an interactive map and a QGIS project "
-                    "in the same folder.")]
+                    + ": maps/" + (ms.get("set") or {}).get("pdf", Path("inundation_maps.pdf")).name
+                    + ", with the limits as shapefiles (maps/gis), the GIS layers, an interactive map and a QGIS "
+                    "project in the same folder.")]
     if ms.get("is_screening"):
         blocks.append(("p", "HEC-RAS results are not imported yet, so these sheets show the research stage's screening "
                             "corridor, which is wider than the breach flood. They are not inundation maps."))
-    for sid in (["screening"] if ms.get("is_screening") else ["sunny_day", "sdf"]):
-        label = g(f"breach.{sid}.label", sid) if sid != "screening" else "Screening corridor"
+    for nt in ms.get("notes") or []:
+        blocks.append(("p", f"Note: {nt}."))
+    for fp in (ms.get("set") or {}).get("images", []):
+        blocks.append(("img", fp, "Index sheet" if fp.stem.endswith("index") else "Sheet " + fp.stem[-2:].lstrip("0")))
+    for sid in ([] if ms.get("is_screening") else rule.all):
         sres = {r["structure"]: r for r in (R.structures if R else []) if r["scenario"] == sid}
-        for fp in (ms.get(sid) or {}).get("images", []):
-            blocks.append(("img", fp, f"{label}: {'index sheet' if fp.stem.endswith('index') else 'sheet ' + fp.stem[-2:].lstrip('0')}"))
         if sres:
-            blocks.append(("table", ["Location", "River mile", "Max depth (ft)", "Arrival (hr)", "Peak (hr)"],
-                           [[k, _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), _fmt(v.get("arrival_hr"), 2),
-                             _fmt(v.get("peak_hr"), 2)] for k, v in sres.items()]))
+            when = ("times from the start of the breach" if "no_breach" not in sid
+                    else "times on the same clock as the breach run, for comparison")
+            blocks.append(("p", f"{scen(sid)['label']}: critical locations ({when})"))
+            blocks.append(("table", ["Location", "River mile", "Max depth (ft)", "Arrival (h:mm)", "Peak (h:mm)"],
+                           [[k, _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), hmm(v.get("arrival_hr")),
+                             hmm(v.get("peak_hr"))] for k, v in sres.items()]))
     if det:
         blocks.append(("table", ["Sheet", "River miles", "Scale (1 in =)", "Why this scale"],
                        [[str(s.number), f"{s.rm_from:g} to {s.rm_to:g}", f"{s.scale:,} ft", s.why] for s in det]))
@@ -396,13 +411,17 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
         rep.add("eap.sections", "eap", Status.PASS, f"All {len(SECTIONS)} FEMA P-64 basic elements are present.", "FEMA P-64 (2013)")
     ms = run.cache.get("maps") or {}
     R = run.cache.get("ras")
-    for sid in ("sunny_day", "sdf"):
-        ok = R is not None and sid in R.inundation and bool((ms.get(sid) or {}).get("pdf"))
-        n = sum(1 for s in ms.get("sheets", []) if s.kind == "detail")
+    from .scenarios import rule_for, scenario as scen
+
+    rule = rule_for(run.project)
+    n = sum(1 for s in ms.get("sheets", []) if s.kind == "detail")
+    for sid in rule.required:
+        ok = (R is not None and sid in R.inundation and sid in (ms.get("limits") or []) and not ms.get("is_screening")
+              and bool((ms.get("set") or {}).get("pdf")))
         rep.add(f"eap.map.{sid}", "eap", Status.PASS if ok else Status.FAIL,
-                f"Inundation map for '{sid}' " + (f"drawn from the imported boundary: index and {n} detail sheets "
-                                                  f"(maps/inundation_{sid}.pdf)." if ok else
-                                                  "has no inundation boundary (HEC-RAS results not imported)."))
+                f"{scen(sid)['label']} limit (required by {rule.source.split(',')[0]}) "
+                + (f"drawn from the imported HEC-RAS limit on the index and {n} detail sheets." if ok else
+                   "is missing: no HEC-RAS limit imported (inundation_" + sid + ".geojson)."), rule.source)
     for i, pr in enumerate(ms.get("problems", [])[:5]):
         rep.add(f"eap.map_problem_{i + 1}", "eap", Status.WARN, pr)
     # upstream gates must be open for the EAP to be final

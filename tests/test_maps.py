@@ -208,7 +208,7 @@ def test_the_map_set_from_the_screening_corridor(researched, tmp_path):
     run, ev = researched
     ms = mapset.build_maps(run, imagery_getter=lambda url, params: _png())
     assert ms["is_screening"] and ms["sheets"][0].kind == "index"
-    pdf = ms["screening"]["pdf"]
+    pdf = ms["set"]["pdf"]
     assert pdf.exists() and pdf.read_bytes().count(b"/Type /Page") - pdf.read_bytes().count(b"/Type /Pages") == len(ms["sheets"])
     assert {"flood_screening", "flow_path", "locations", "buildings", "sheets", "dam"} <= set(ms["layers"])
     assert "NAIP" in " ".join(ms["credits"])

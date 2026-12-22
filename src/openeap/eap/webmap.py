@@ -37,12 +37,11 @@ function table(p, keys) {
     '<tr><th style="text-align:left;padding-right:8px">' + esc(k.replace(/_/g, ' ')) + '</th><td>' + esc(p[k]) + '</td></tr>').join('') + '</table>';
 }
 const over = {};
-const style = {flood_sunny_day: {color: '#0d47a1', fillColor: '#1e88e5', fillOpacity: 0.4, weight: 1.5},
-               flood_sdf: {color: '#4a148c', fillColor: '#7e57c2', fillOpacity: 0.35, weight: 1.5},
+const style = {...DATA.limit_styles,
                flood_screening: {color: '#e65100', fillColor: '#ffb300', fillOpacity: 0.25, weight: 1.5, dashArray: '6 4'},
                flow_path: {color: '#4fc3f7', weight: 2}, parcels: {color: '#fff176', weight: 0.6, fill: false},
                sheets: {color: '#f50057', weight: 1.5, fill: false, dashArray: '4 4'}};
-const names = {flood_sunny_day: 'Inundation: sunny-day breach', flood_sdf: 'Inundation: breach in the design flood',
+const names = {...DATA.limit_names,
                flood_screening: 'Screening corridor (not an inundation map)', flow_path: 'Flow path (NHDPlus)',
                locations: 'Downstream locations', buildings: 'Buildings (FEMA USA Structures)', parcels: 'Tax parcels',
                sheets: 'Map sheets', dam: 'Dam'};
@@ -53,10 +52,11 @@ for (const [key, fc] of Object.entries(DATA.layers)) {
   if (key === 'locations' || key === 'dam' || key === 'buildings') {
     lyr = L.geoJSON(fc, {pointToLayer: (f, ll) => L.circleMarker(ll, {
         radius: key === 'dam' ? 9 : key === 'buildings' ? 3 : 6, weight: 1, color: '#000',
-        fillColor: key === 'dam' ? '#d50000' : key === 'buildings' ? '#ff7043' : (colors[f.properties.kind] || '#ec407a'),
+        fillColor: key === 'dam' ? '#d50000' : key === 'buildings' ? (f.properties.impacted ? '#d50000' : '#ff7043')
+          : (colors[f.properties.kind] || '#ec407a'),
         fillOpacity: 0.95}),
       onEachFeature: (f, l) => l.bindPopup('<b>' + esc(f.properties.name || f.properties.addr || f.properties.occ || '') + '</b>' +
-        table(f.properties, ['kind', 'river_mile', 'count', 'population', 'max_depth_ft', 'arrival_hr', 'occ', 'addr', 'depth_ft', 'note', 'reviewed', 'nid']))});
+        table(f.properties, Object.keys(f.properties).filter(k => k !== 'name')))});
   } else {
     lyr = L.geoJSON(fc, {style: style[key] || {}, onEachFeature: (f, l) => {
       if (key === 'sheets') l.bindTooltip('Sheet ' + esc(f.properties.sheet) + ': 1 in = ' + esc(f.properties.scale_ft_per_in) + ' ft');
@@ -81,9 +81,19 @@ info.addTo(map);
 
 
 def write(path: Path, layers: dict[str, Path], dam, screening: bool) -> Path:
-    order = ["parcels", "flood_screening", "flood_sdf", "flood_sunny_day", "flow_path", "buildings", "locations", "sheets",
-             "dam"]
+    from .scenarios import scenario
+
+    floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
+    order = ["parcels", "flood_screening", *floods, "flow_path", "buildings", "locations", "sheets", "dam"]
+    dash = {"solid": None, "dashed": "8 5", "dotted": "2 4", "dashdot": "8 4 2 4"}
+    sty, nam = {}, {}
+    for k in floods:
+        sc = scenario(k.removeprefix("flood_"))
+        sty[k] = {"color": sc["color"], "weight": 3, "fillColor": sc["color"], "fillOpacity": 0.08,
+                  "dashArray": dash.get(sc["style"])}
+        nam[k] = f"{sc['label']} limit"
     data = {"title": f"{dam.name} EAP map", "dam": [dam.longitude, dam.latitude], "screening": screening, "tiles": TILES,
+            "limit_styles": sty, "limit_names": nam,
             "layers": {k: json.loads(layers[k].read_text()) for k in order if k in layers}}
     blob = json.dumps(data).replace("</", "<\\/")
     page = (PAGE.replace("__TITLE__", html.escape(data["title"])).replace("__LEAFLET__", LEAFLET)
