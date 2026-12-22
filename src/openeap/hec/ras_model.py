@@ -178,7 +178,10 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
     prog = prog or find_ras()
     if not prog.usable:
         raise HecError(prog.message())
-    fp = fingerprint(inputs(run))
+    sheet = RS.ras(run)
+    fp, v = fingerprint(inputs(run, sheet)), sheet.values()
+    say(f"Values from the list: cells {v['cell_ft']:g} ft, Manning's n {v['manning_n']:g}, interval {v['step_s']:g} s, "
+        f"{v['length_mi']:g} miles of river")
     extra, wide = 0.0, []
     for attempt in range(3):
         b, plans, prj, notes = write_model(run, say, ras_run.version_text(prog), http, extra)
