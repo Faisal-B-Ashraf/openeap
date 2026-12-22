@@ -4,7 +4,7 @@
 
 OpenEAP starts where an EAP really starts: finding out what is known about the dam. One command queries the official public data services directly from the dam's location: the National Inventory of Dams, USGS NLDI (flow path, drainage area, dams upstream and downstream, gages), USGS 3DEP lidar (crest, pool, low spots on the crest, land slope), MRLC NLCD land cover and NRCS SSURGO soils (area-weighted curve number) and the FEMA National Flood Hazard Layer (effective study, 1% water-surface profile, flood zones). An optional Claude research agent goes further, into documents that have no API (state dam safety records, inspection reports, design documents, reservoir surveys, PMP studies), and records each fact with its link and a verbatim quote it actually read. Where the facts disagree with each other or with the project inputs, the research gate puts both values in front of the engineer.
 
-It then pulls rainfall from NOAA Atlas 14, sizes the spillway design flood for the hazard class, computes breach parameters with four published methods, writes the HEC-HMS and HEC-RAS setup sheets, checks the HEC-RAS results you bring back, and assembles a draft EAP with notification flowcharts and inundation maps. A Claude agent drives the process and writes the plain-language parts. It cannot approve anything, and it cannot put a number in the EAP that is not in the calculation record.
+It then pulls rainfall from NOAA Atlas 14, sizes the spillway design flood for the hazard class, computes breach parameters with four published methods, builds and runs HEC-HMS and HEC-RAS on your computer (the flood from one goes into the other, and you see every variable and can change it before each run), checks the results, and assembles a draft EAP with notification flowcharts and inundation maps. A Claude agent drives the process and writes the plain-language parts. It cannot approve anything, and it cannot put a number in the EAP that is not in the calculation record.
 
 > **Draft-only tool.** OpenEAP output is a draft for review by the engineer of record. Automated checks do not replace engineering judgment, and the worked example uses assumed and synthetic values.
 
@@ -13,9 +13,9 @@ It then pulls rainfall from NOAA Atlas 14, sizes the spillway design flood for t
   <img src="docs/img/inundation_sdf.png" width="34%"/>
 </p>
 
-**You don't need to know the program.** `openeap setup` (or the Guided setup page of `openeap ui`) fills in everything open data can supply or compute (hydraulic length, land slope, an area-weighted curve number from NLCD land cover and NRCS soils, the NAVD88 datum tie, the lidar pool, lag time, Atlas 14 rainfall, the design flood rule for the dam's state, class and size, and the 24-hour PMP read from the HMR-51 maps) and applies documented defaults, each recorded with its source and reviewed in the gate report. It finds the downstream locations itself (road and rail crossings with their bridges, buildings with occupancy and population, schools, hospitals, fire and police stations) in a screening flood corridor from lidar. It asks only for what no public service has (contacts, your HEC-RAS results) or where two sources disagree, and for each question it says why it is needed, where it goes and where engineers find it. It reads your files (stage-storage or stage-area tables, spillways, contacts, downstream locations, Atlas 14, HEC-RAS results). See [docs/guided_setup.md](docs/guided_setup.md).
+**You don't need to know the program.** `openeap setup` (or the Guided setup page of `openeap ui`) fills in everything open data can supply or compute (hydraulic length, land slope, an area-weighted curve number from NLCD land cover and NRCS soils, the NAVD88 datum tie, the lidar pool, lag time, Atlas 14 rainfall, the design flood rule for the dam's state, class and size, and the 24-hour PMP read from the HMR-51 maps) and applies documented defaults, each recorded with its source and reviewed in the gate report. It finds the downstream locations itself (road and rail crossings with their bridges, buildings with occupancy and population, schools, hospitals, fire and police stations) in a screening flood corridor from lidar. It asks only for what no public service has (contacts) or where two sources disagree, and for each question it says why it is needed, where it goes and where engineers find it. It reads your files (stage-storage or stage-area tables, spillways, contacts, downstream locations, Atlas 14, HEC-RAS results). See [docs/guided_setup.md](docs/guided_setup.md).
 
-**Where AI is used, and where it isn't.** The official-source queries, the guided setup, all calculations, gates, sign-offs, HEC setup sheets and the EAP document are plain Python, so every number is reproducible and no AI is needed. An optional AI helper reads documents (inspection and design reports, drawing notes) and answers questions during setup. It can be **a local open-source model through Ollama** (nothing leaves your computer) or **Claude**; either way a value is offered only if its quote is found word for word in the source, and you accept each one. Claude also powers the optional web research agent and the guided agent (`pip install openeap[agent]`).
+**Where AI is used, and where it isn't.** The official-source queries, the guided setup, all calculations, gates, sign-offs, the HEC-HMS and HEC-RAS models and the EAP document are plain Python, so every number is reproducible and no AI is needed. An optional AI helper reads documents (inspection and design reports, drawing notes) and answers questions during setup. It can be **a local open-source model through Ollama** (nothing leaves your computer) or **Claude**; either way a value is offered only if its quote is found word for word in the source, and you accept each one. Claude also powers the optional web research agent and the guided agent (`pip install openeap[agent]`).
 
 ## Why it's built this way
 
@@ -42,10 +42,18 @@ The full list of checks and their limits is in [docs/validation_checks.md](docs/
 | **Intake** | Dam data from the NID API; stage-storage fit; spillway rating | Hazard class sign-off, storage/area consistency, spillway capacity vs NID max discharge, which nearby dams are downstream |
 | **Hydrology** | SDF by hazard class and size (the state's rule, e.g. NYSDEC, or the FEMA P-94 default; percentages applied to the flow), PMP read from the HMR-51 maps at the dam for the drainage area, Atlas 14 balanced storm or PMP, coincident side-stream inflows below the dam (one storm over the dam's watershed and each side stream: the HMR-51 PMP for the combined area at the confluence; HEC-RAS lateral inflow hydrographs, run with and without the breach), SCS CN runoff, SCS unit hydrograph, level-pool routing | Atlas 14 table sanity, PMP figures signed off, stippled HMR-51 regions, entered PMP vs HMR-51, PMP vs 1000-yr ratio, unit hydrograph volume, routing mass balance < 1%, overtopping |
 | **Breach** | Froehlich (2008), Froehlich (1995), MacDonald & Langridge-Monopolis (1984), Von Thun & Gillette (1990); peak-flow regressions; a DAMBRK-style breach hydrograph for sunny-day and SDF failures | Width/height, side slope and formation time against FERC ranges (Wahl 1998), spread across methods, simulated peak vs regressions, PE selection |
-| **Hydraulics** | Writes HEC-HMS and HEC-RAS setup sheets, including the HEC-RAS plans the regulator requires for the dam's state and hazard class (`hec/ras_plans.md`); imports your RAS results | 100-yr no-breach run vs FEMA's effective 1% profile at lettered cross sections, arrival order, attenuation, RAS peak vs screening peak, volume balance, a limit for every scenario the regulator requires, every downstream location covered, incremental consequence vs hazard class |
+| **Hydraulics** | Builds a 2D HEC-RAS model on USGS lidar with the HEC-HMS flows, runs the design flood with the dam intact, the design flood breach and the sunny-day breach, and reads the limits, depths and arrival times ([HEC models](docs/hec_models.md)); or imports the results of your own model | 100-yr no-breach run vs FEMA's effective 1% profile at lettered cross sections, arrival order, attenuation, RAS peak vs screening peak, volume balance, a limit for every scenario the regulator requires, every downstream location covered, incremental consequence vs hazard class |
 | **EAP** | FEMA P-64 basic elements: notification flowcharts for Levels 1 to 3, purpose, project description, response process, responsibilities, preparedness, inundation maps (every limit the regulator requires for the dam's state and hazard class, e.g. NYSDEC Class C: SDF breach, sunny-day breach and SDF with the dam intact, each as its own line with breach arrival times, and as shapefiles in the state's projection; impacted properties outlined and numbered, and dry homes whose only road is flooded; an index and detail sheets on 11 x 17, each at its own standard scale and zoomed in where places are dense, on aerial imagery: the state's own where sharper, else USDA NAIP; tax parcels from the state's service or the county file; plus GIS layers, an interactive map and a QGIS project; [maps](docs/maps.md)), appendices (analysis summary, gate report with sign-offs, revision record, distribution, contact log) | Contact phones, 911 on Level 3, every section present, a map limit for every scenario the regulator requires, all upstream gates open, final PE approval |
 
-HEC-HMS and HEC-RAS are free, but they run on the engineer's machine. OpenEAP prepares their inputs and checks their outputs ([results format](docs/ras_results_format.md)); it does not replace them.
+
+## Before you start: install HEC-HMS and HEC-RAS
+
+OpenEAP runs both programs, so **both must be installed on your computer**. They are free, from the US Army Corps of Engineers:
+
+- [HEC-HMS](https://www.hec.usace.army.mil/software/hec-hms/downloads.aspx) computes the design flood, the reservoir and the side streams.
+- [HEC-RAS](https://www.hec.usace.army.mil/software/hec-ras/download.aspx) 6.0 or newer (Windows) routes the breach down the valley.
+
+OpenEAP finds them, fills in every variable of both models (storm type, curve number, mesh cell size, computation interval, breach width, all of them) with a suggestion and the reason for it, and shows you the list before each run. Change what you like and press Run. HEC-HMS results go straight into HEC-RAS, and HEC-RAS results into the maps. See [docs/hec_models.md](docs/hec_models.md).
 
 ## Quick start
 
@@ -69,6 +77,8 @@ openeap research mydam/project.yaml                # official sources, every fac
 openeap review mydam/project.yaml                  # decide on conflicts and proposed updates
 openeap apply-research mydam/project.yaml          # apply the updates you approved
 openeap run mydam/project.yaml                     # fetches NOAA Atlas 14 on first run
+openeap models mydam/project.yaml                  # review every HEC-HMS and HEC-RAS variable, then run both
+openeap run mydam/project.yaml                     # the hydraulics gate, the maps and the EAP
 
 # 3. The full agent: web research, then every stage, asking you for each sign-off
 pip install -e ".[agent]"
@@ -80,7 +90,7 @@ openeap agent mydam/project.yaml                   # research (if not done) and 
 openeap ui
 ```
 
-Outputs land in `out/`: `EAP_draft.docx`, `EAP_draft.md`, `calc_record.json`, `gate_report.json`, `figures/`, `maps/` (map sheet PDFs, GIS layers, interactive map, QGIS project), routed and breach hydrographs, and `hec/` setup sheets.
+Outputs land in `out/`: `EAP_draft.docx`, `EAP_draft.md`, `calc_record.json`, `gate_report.json`, `figures/`, `maps/` (map sheet PDFs, GIS layers, interactive map, QGIS project), routed and breach hydrographs, and `hec/` (the HEC-HMS and HEC-RAS models and their results).
 
 ## Worked example: Lake Needwood Dam
 
@@ -109,7 +119,7 @@ Lake Needwood is a 65 ft, high-hazard earthen flood-control dam on Rock Creek in
 | No reservoir survey since 1965 | (searched) | WARN: for the engineer, or for `--agent` to look for |
 | No state or site-specific PMP study recorded, so HMR-51 is used | (searched) | INFO |
 
-Run `pytest` to reproduce: 133 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam and the crest search off a hillside NID point, the NLCD grid reader and TR-55 curve number, cascade failure (which dams are found, the overtopping screen, what a yes changes), FEMA cross sections, the agent's citation rules), the HMR-51 PMP lookup and state design flood rules, guided setup (automatic fill from official data, file readers, the quote check on AI-read values, the terminal and web flows), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, map sheet scale choice (a narrow gorge, a wide valley, a town) and exact print scale, imagery fallback and registration, the regulator's required limits by state and hazard class, limit clean-up and shapefile export, impacted and cut-off properties on a made-up village (islands, dead-end streets, freeways and ramps, lot lines), parcel files in a state plane projection, the full example, and the agent loop (with a fake client).
+Run `pytest` to reproduce: 180 tests cover the research stage with fake services (lidar crest analysis on a synthetic dam and the crest search off a hillside NID point, the NLCD grid reader and TR-55 curve number, cascade failure (which dams are found, the overtopping screen, what a yes changes), FEMA cross sections, the agent's citation rules), the HMR-51 PMP lookup and state design flood rules, guided setup (automatic fill from official data, file readers, the quote check on AI-read values, the terminal and web flows), hand-calculation checks of every breach equation, TR-55 runoff, unit hydrograph volume, routing mass balance, gate logic, stale sign-offs, provenance, map sheet scale choice (a narrow gorge, a wide valley, a town) and exact print scale, imagery fallback and registration, the regulator's required limits by state and hazard class, limit clean-up and shapefile export, impacted and cut-off properties on a made-up village (islands, dead-end streets, freeways and ramps, lot lines), parcel files in a state plane projection, the HEC-HMS and HEC-RAS variable lists, model files and result readers (two more tests run the real programs where they are installed), the full example, and the agent loop (with a fake client).
 
 ## Repository layout
 
@@ -122,7 +132,7 @@ src/openeap/
   breach.py    breach parameter methods, peak-flow regressions, screening breach hydrograph
   gates/       gate framework and sign-off log
   pipeline.py  the five stages and their checks
-  hec/         HEC-HMS and HEC-RAS setup sheets, RAS results import
+  hec/         HEC-HMS and HEC-RAS: variable lists, model files, runs, results
   eap/         FEMA P-64 assembly, flowcharts, map sheets, imagery, web map, QGIS project, number provenance, DOCX/Markdown
   agent.py     Claude agent (tool loop with human-in-the-loop sign-offs)
   cli.py       `openeap` command
@@ -130,7 +140,7 @@ src/openeap/
   config/      requirements catalog, SDF profiles and required map limits by state and hazard class, gate limits (each with its source), imagery and parcel services by state
 examples/lake_needwood/   worked example
 tools/                    HMR-51 map digitizing (method and checks), sample output generator
-docs/                     guided setup, maps, design, validation checks, RAS results format
+docs/                     guided setup, HEC models, maps, design, validation checks, RAS results format
 ```
 
 ## Limitations and roadmap
@@ -140,9 +150,10 @@ docs/                     guided setup, maps, design, validation checks, RAS res
 - The power-law stage-storage fit is a screening placeholder; use a surveyed curve for final work.
 - Side streams get the dam's storm at the same time (a coincident storm, its depth set by the area at each confluence). A storm centered on a large side stream instead of the dam, which can give higher water below that confluence, is not searched; the with/without-breach runs keep the breach's own effect visible either way.
 - Screening breach hydraulics are level-pool with a DAMBRK breach weir. Downstream routing and mapping come from HEC-RAS.
+- The HEC-RAS model OpenEAP builds has no breaklines along roads, keeps culverts closed unless you open them, and does not include the failure of other dams or the 100-year run for the FEMA comparison ([details](docs/hec_models.md#what-it-does-not-do-yet)).
 - Embankment dams only; concrete dams need structure-specific failure modes.
 - Tax parcels come from a state service where one exists (Maryland; 38 New York counties); elsewhere you supply the county file, or the maps show buildings without parcel lines.
-- Roadmap: HEC-RAS HDF5 result reader (depth grids and arrival times on the maps), DSS export for HMS, NOAA Atlas 15 when published, state profiles, imagery and parcel services contributed by users.
+- Roadmap: other dams' failures and the 100-year run in the HEC-RAS model, NOAA Atlas 15 when published, state profiles, imagery and parcel services contributed by users.
 
 ## References
 

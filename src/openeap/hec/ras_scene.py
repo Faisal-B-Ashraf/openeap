@@ -151,7 +151,7 @@ class Reach:
 
         key = hashlib.sha256(json.dumps([self.length_mi, self.line[0], self.line[-1]]).encode()).hexdigest()[:12]
         store = folder(self.run) / "land_cover.json"
-        classes = None
+        classes, failed = None, ""
         try:
             old = json.loads(store.read_text())
             classes = old["classes"] if old["key"] == key else None
@@ -162,12 +162,13 @@ class Reach:
                 classes = landcover.nlcd_at(Http(), self._sample_points())
                 store.parent.mkdir(parents=True, exist_ok=True)
                 store.write_text(json.dumps({"key": key, "source": landcover.NLCD_NAME, "classes": classes}))
-            except Exception:  # noqa: BLE001 (a service that is down must not stop the list)
-                classes = None
+            except Exception as e:  # noqa: BLE001 (a service that is down must not stop the list)
+                failed = f" ({type(e).__name__})"
         try:
             n, share = manning(classes or [])
         except ValueError:
-            return 0.08, "The land cover service did not answer, so this is a middle value for a brushy or wooded flood plain."
+            return 0.08, (f"The land cover service did not answer{failed}, so this is a middle value for a brushy or wooded flood plain. OpenEAP "
+                          "asks again the next time it opens this list.")
         top = ", ".join(f"{k.lower()} {v:.0f}%" for k, v in list(share.items())[:3])
         return n, f"Average over the valley from {landcover.NLCD_NAME} land cover ({top}). {manning_table()['source']}."
 

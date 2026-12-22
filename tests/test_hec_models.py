@@ -369,3 +369,31 @@ def test_web_page_shows_both_lists(dam, monkeypatch):
     t.set_value("75").run()
     assert not at.exception and yaml.safe_load(dam.path.read_text())["models"]["ras"]["cell_ft"] == 75
     assert any("Cell size: 75 ft" in s.value for s in at.success)
+
+
+def test_the_agent_must_show_the_list_before_it_runs_a_program(dam, fake, monkeypatch):
+    from openeap.agent import TOOLS, EAPAgent
+
+    run = dam.hms_run(dam())
+    shown = []
+
+    def engineer(sheet, explanation):
+        shown.append((sheet.program, len(sheet.vars), explanation))
+        return {"changes": {"cell_ft": 75}, "run": True}
+
+    ag = EAPAgent(run, lambda *a: {"decision": "deferred"}, client=object(), variables_callback=engineer, project_file=dam.path)
+    assert {"hec_variables", "review_hec_variables", "run_hec"} <= {t["name"] for t in TOOLS}
+    assert "review_hec_variables first" in ag.dispatch("run_hec", {"program": "ras"})["error"]
+    got = ag.dispatch("hec_variables", {"program": "ras"})
+    assert not got["installed"] and programs.RAS_URL in got["program"] and all(v["why"] for v in got["variables"])
+    r = ag.dispatch("review_hec_variables", {"program": "ras", "explanation": "cells matter most"})
+    assert r["engineer_said_run"] and r["changes"][0].startswith("Cell size: 75 ft") and shown[0][0] == "ras"
+    real = ras_model.run_model
+    monkeypatch.setattr(ras_model, "run_model", lambda run, say: real(run, say, PROG, http=object()))
+    r = ag.dispatch("run_hec", {"program": "ras"})
+    assert r.get("done"), r
+    assert fake["built"].scene.cell_ft == 75 and ras_model.current(ag.run_)
+
+    ag.variables_callback = lambda sheet, why: {"changes": {"cell_ft": None}, "run": False}
+    r = ag.dispatch("review_hec_variables", {"program": "ras", "explanation": "again"})
+    assert not r["engineer_said_run"] and "review_hec_variables first" in ag.dispatch("run_hec", {"program": "ras"})["error"]

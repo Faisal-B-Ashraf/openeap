@@ -1,9 +1,9 @@
-"""HEC-RAS setup sheet (inputs) and results import.
+"""HEC-RAS setup sheet, for an engineer who builds the model by hand, and results import.
 
-OpenEAP does not run HEC-RAS. It writes the breach data an engineer enters in the RAS
-"Dam Breach (Plan Data)" editor, plus the reservoir and boundary tables, and it reads
-results the engineer exports back, then checks them in the hydraulics gate.
-Results format: docs/ras_results_format.md
+OpenEAP builds and runs HEC-RAS itself (ras_model.py). This module writes the same inputs as
+a sheet: the breach data for the RAS "Dam Breach (Plan Data)" editor, plus the reservoir and
+boundary tables. It also reads results in the exchange format, whether OpenEAP's own runs or
+the engineer's export, for the hydraulics gate. Format: docs/ras_results_format.md
 """
 
 from __future__ import annotations

@@ -283,7 +283,7 @@ def signoff(project, check_id, engineer, reject, note, value):
 def agent(project, outdir, offline, model, effort, skip_research):
     """Run the Claude agent: it drives the stages, explains findings, asks you for sign-offs,
     and writes the EAP narrative under the number-provenance check."""
-    from .agent import EAPAgent, cli_signoff_prompt
+    from .agent import EAPAgent, cli_signoff_prompt, cli_variables_prompt
 
     r = _make_run(project, outdir, offline)
     if not r.evidence().facts and not offline and not skip_research:
@@ -291,7 +291,8 @@ def agent(project, outdir, offline, model, effort, skip_research):
 
         click.secho("Stage 0: research (official sources and web search)", bold=True)
         click.echo(ResearchAgent(r, model=model, effort=effort).run(printer=click.echo))
-    ag = EAPAgent(r, signoff_callback=cli_signoff_prompt, model=model, effort=effort)
+    _print_programs()
+    ag = EAPAgent(r, signoff_callback=cli_signoff_prompt, model=model, effort=effort, variables_callback=cli_variables_prompt, project_file=Path(project))
     final = ag.run(printer=lambda s: click.echo(s))
     click.echo("\n" + final)
 

@@ -15,6 +15,7 @@ human-in-the-loop pause.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 try:
@@ -50,8 +51,14 @@ How you work:
 - Do not state any number you did not get from a tool. When you write EAP narrative with
   write_section, use only values from get_values, and keep the plain language an emergency
   manager needs. write_section rejects text with untraced numbers; fix and resubmit.
-- If hydraulic results are missing, tell the engineer to run HEC-RAS with the files from
-  write_hec_setup and import the results; do not invent them.
+- OpenEAP runs HEC-HMS (after the hydrology stage) and HEC-RAS (after the breach stage) on this
+  computer. Before each run, read the variable list with hec_variables, then call
+  review_hec_variables: it shows the engineer every variable with its suggested value and takes
+  their changes. In your explanation say which few variables matter most for this dam and why, and
+  what a different choice would do. Then call run_hec, and re-run the stage. Never run a program
+  the engineer has not reviewed the list for, and never pick a value for them.
+- If a program is not installed, tell the engineer where to get it (the tool gives the official
+  page). Do not invent hydraulic results.
 - Finish with a short summary: gate status per stage, open items, and output file paths.
 """
 
@@ -80,10 +87,21 @@ TOOLS = [
           "Numbers must trace to the calculation record.",
           {"section_id": {"type": "string", "enum": [s for s, _ in SECTIONS]}, "text": {"type": "string"}},
           ["section_id", "text"]),
+    _tool("hec_variables", "Every variable OpenEAP will put in the HEC-HMS ('hms') or HEC-RAS ('ras') model, with the value in "
+          "use, OpenEAP's suggestion and the reason for it, and whether the program is installed.",
+          {"program": {"type": "string", "enum": ["hms", "ras"]}}, ["program"]),
+    _tool("review_hec_variables", "Show the engineer the variable list of one program and take their changes. Blocks until a "
+          "person answers. Returns the changes and whether they said to run it.",
+          {"program": {"type": "string", "enum": ["hms", "ras"]},
+           "explanation": {"type": "string", "description": "which variables matter most for this dam, and what the choices do"}},
+          ["program", "explanation"]),
+    _tool("run_hec", "Run HEC-HMS or HEC-RAS with the values the engineer reviewed. HEC-RAS can take from minutes to an hour.",
+          {"program": {"type": "string", "enum": ["hms", "ras"]}}, ["program"]),
     _tool("write_hec_setup", "Write the HEC-HMS and HEC-RAS setup sheets for the engineer to run the models.", {}, []),
 ]
 
 SignoffCallback = Callable[[Run, Any, str], dict]
+VariablesCallback = Callable[[Any, str], dict]  # (the list, the agent's explanation) -> {"changes": {key: value or None}, "run": bool}
 
 
 def cli_signoff_prompt(run: Run, check, explanation: str) -> dict:
@@ -103,11 +121,40 @@ def cli_signoff_prompt(run: Run, check, explanation: str) -> dict:
     return {"decision": "approve" if choice == "a" else "reject", "engineer": engineer, "note": note}
 
 
+def cli_variables_prompt(sheet, explanation: str) -> dict:
+    """Show the whole list in the terminal and take the engineer's changes."""
+    import click
+
+    from .cli import _print_sheet
+    from .hec import settings as HV
+    from .hec.session import PROGRAMS, find
+
+    click.secho(f"\n[your review requested] {PROGRAMS[sheet.program]} variables", fg="cyan", bold=True)
+    click.echo(f"  Agent's explanation: {explanation}")
+    _print_sheet(sheet)
+    changes: dict = {}
+    while True:
+        a = click.prompt("Type 'number=value' to change a line, 'number=' for the suggestion, or press Enter to go on", default="", show_default=False)
+        if not a.strip():
+            break
+        k, _, val = a.partition("=")
+        try:
+            v = find(sheet, k)
+            changes[v.key] = HV.coerce(v, val) if val.strip() else None
+        except ValueError as e:
+            click.secho(str(e), fg="red")
+    return {"changes": changes, "run": click.confirm(f"Run {PROGRAMS[sheet.program]} with these values?", default=True)}
+
+
 class EAPAgent:
     def __init__(self, run: Run, signoff_callback: SignoffCallback, model: str = DEFAULT_MODEL,
-                 effort: str = "high", client: Optional[anthropic.Anthropic] = None, max_turns: int = 80):
+                 effort: str = "high", client: Optional[anthropic.Anthropic] = None, max_turns: int = 80,
+                 variables_callback: Optional[VariablesCallback] = None, project_file: Optional[Path] = None):
         self.run_ = run
         self.signoff_callback = signoff_callback
+        self.variables_callback = variables_callback
+        self.project_file = Path(project_file) if project_file else Path(run.project.root or ".") / "project.yaml"
+        self.reviewed: dict[str, dict] = {}  # program -> the values the engineer saw and agreed to
         self.model = model
         self.effort = effort
         if client is None and anthropic is None:
@@ -185,6 +232,62 @@ class EAPAgent:
                     "fix": "Use only values from get_values (rounded is fine) or remove the numbers."}
         self.narrative[section_id] = text
         return {"accepted": True, "note": "Run the eap stage to rebuild the document."}
+
+    def _hec_sheet(self, program: str):
+        from .hec import session
+
+        if "breach" not in self.run_.reports and "hydrology" not in self.run_.reports:
+            raise ValueError("run the hydrology stage first")
+        if program == "ras" and "breach" not in self.run_.reports:
+            raise ValueError("run the breach stage first")
+        return session.sheet(self.run_, program)
+
+    def tool_hec_variables(self, program: str) -> dict:
+        from .hec.programs import find_hms, find_ras
+
+        s = self._hec_sheet(program)
+        prog = find_hms() if program == "hms" else find_ras()
+        return {"program": prog.message(), "installed": prog.usable,
+                "variables": [{"key": v.key, "group": v.group, "label": v.label, "value": v.shown, "units": v.units, "suggested": v.shown_suggestion,
+                               "changed_by_engineer": v.changed, "why": v.why, **({"choices": [str(x) for x in v.choices.values()]} if v.choices else {})}
+                              for v in s.vars]}
+
+    def tool_review_hec_variables(self, program: str, explanation: str) -> dict:
+        from .hec import session
+
+        if self.variables_callback is None:
+            return {"error": "no one is here to review the list; the engineer does it on the HEC models page or with `openeap models`"}
+        s = self._hec_sheet(program)
+        ans = self.variables_callback(s, explanation)
+        said = session.edit(self.project_file, self.run_, program, ans["changes"]) if ans.get("changes") else []
+        if said:
+            self._reload()
+        if ans.get("run"):
+            self.reviewed[program] = self._hec_sheet(program).values()
+        return {"changes": said, "engineer_said_run": bool(ans.get("run"))}
+
+    def _reload(self) -> None:
+        """The project as it is on disk now, with the stages run so far run again."""
+        from .project import Project
+
+        old, self.run_ = self.run_, Run(Project.load(self.project_file), self.run_.outdir, limits=self.run_.limits, offline=self.run_.offline)
+        for s in STAGES:
+            if s in old.reports and s != "eap":
+                STAGE_FUNCS[s](self.run_)
+
+    def tool_run_hec(self, program: str) -> dict:
+        from .hec import hms_model, ras_model
+
+        s = self._hec_sheet(program)
+        if self.reviewed.get(program) != s.values():
+            return {"error": "the engineer has not reviewed this list as it stands; call review_hec_variables first"}
+        lines: list[str] = []
+        try:
+            (hms_model if program == "hms" else ras_model).run_model(self.run_, lines.append)
+        except hms_model.HecError as e:
+            return {"error": str(e), "log": lines[-10:]}
+        self._reload()
+        return {"done": True, "log": lines[-12:], "next": f"run the {'hydrology' if program == 'hms' else 'hydraulics'} stage again"}
 
     def tool_write_hec_setup(self) -> dict:
         from .hec import hms, ras

@@ -731,7 +731,7 @@ def review_page(path: Path) -> None:
             from openeap.agent import EAPAgent
 
             with st.spinner("Claude is writing; every number is checked against the calculation record"):
-                ag = EAPAgent(r, signoff_callback=lambda *a: {"decision": "deferred"})
+                ag = EAPAgent(r, signoff_callback=lambda *a: {"decision": "deferred"}, project_file=r.project.root and Path(r.project.root) / "project.yaml")
                 ss["narrative"] = ag.draft_narrative(printer=lambda s: None)
             st.success("Narrative drafted. Press 'Run pipeline' to rebuild the EAP.")
 

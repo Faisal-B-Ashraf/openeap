@@ -57,6 +57,7 @@ Facts live in `research/facts.json`. Each has a source, a link, a retrieval date
 | `hydrology.pmp_caveat_*` | WARN | HMR-51 read in or at the edge of a stippled region (Sec 1.4.2, terrain effects not evaluated), beyond the last isohyet, or for a basin under 10 sq mi |
 | `hydrology.pmp_vs_hmr51` | WARN | An entered PMP differs from HMR-51 at the dam by more than 10% |
 | `hydrology.uh_volume` | WARN | Discretized unit hydrograph more than 2% off 1 inch |
+| `hydrology.hms` | PASS / WARN | HEC-HMS results against OpenEAP's own SCS and level-pool calculation: WARN if the peak outflow differs by more than 10% or the pool by more than 1 ft, if HEC-HMS has not run, or if an input changed after the run |
 | `hydrology.runoff_le_rain` | FAIL | Runoff greater than rainfall |
 | `hydrology.mass_balance` | FAIL | Routing volume error over 1% |
 | `hydrology.attenuation` | FAIL | Routed outflow peak above inflow peak (unstable routing) |
@@ -86,11 +87,15 @@ Per scenario (`sunny_day`, `sdf`) and per method (Froehlich 2008, Froehlich 1995
 
 Range checks on methods that were not selected are reported as INFO.
 
-## Hydraulics (imported HEC-RAS results)
+## Hydraulics (HEC-RAS results, from OpenEAP's runs or your own)
 
 | Check | Status | What it catches |
 |---|---|---|
-| `hydraulics.results` | FAIL | No results imported |
+| `hydraulics.results` | FAIL | HEC-RAS has not run, or an input changed after the run |
+| `hydraulics.stale` | WARN | The results are older than a change in the inputs |
+| `hydraulics.volume_error` | PASS / WARN | HEC-RAS's own volume error over 1% in a run |
+| `hydraulics.ws_error` | PASS / WARN | Largest water surface error at a time step over 0.5 ft |
+| `hydraulics.run_notes` | INFO | What OpenEAP adjusted: a wider mesh, a lower breach trigger |
 | `hydraulics.synthetic` | WARN | Results flagged as synthetic |
 | `hydraulics.scenario.*` | FAIL / WARN | Missing sunny-day or SDF breach run (FAIL) or no-breach run (WARN) |
 | `hydraulics.*.arrival_order` | FAIL | Arrival time decreasing downstream |

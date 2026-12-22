@@ -1,0 +1,88 @@
+# HEC-HMS and HEC-RAS
+
+OpenEAP runs both programs for you and passes the results of one into the other. Before each run it shows you
+every variable it will use, already filled in with a suggested value and the reason for it. Change any of them,
+or none.
+
+## What you need
+
+OpenEAP does not include either program. Install both on the computer that runs OpenEAP (they are free):
+
+| Program | Version | Download |
+|---|---|---|
+| HEC-HMS | 4.4 or newer (tested with 4.13 and 4.14) | <https://www.hec.usace.army.mil/software/hec-hms/downloads.aspx> |
+| HEC-RAS | 6.0 or newer, on Windows (tested with 6.2) | <https://www.hec.usace.army.mil/software/hec-ras/download.aspx> |
+
+Guided setup starts by looking for them and says which it found. If yours is somewhere unusual, set `OPENEAP_HMS`
+or `OPENEAP_RAS` to its folder. Open HEC-RAS once by hand after you install it, so that you can read and accept its terms.
+
+Without them, everything up to the breach stage still works: OpenEAP's own SCS and level-pool calculation stands in
+for HEC-HMS, with a warning in the gate report. The hydraulics stage stays closed until there are HEC-RAS results.
+
+## The order
+
+```
+rain, watershed, reservoir ──▶ HEC-HMS ──▶ pool and flood into the reservoir, side streams ──▶ breach ──▶ HEC-RAS ──▶ maps
+         list 1 (you review)                                                              list 2 (you review)
+```
+
+- In the app: page **2. HEC models**. Both lists are there, each with a Run button. The programs run in the background.
+- In the terminal: `openeap models project.yaml` walks through both lists. Or, one step at a time:
+
+```bash
+openeap models project.yaml --list hms                 # every HEC-HMS variable, its value and the reason
+openeap models project.yaml --set hms:curve_number=80  # change one (by name or by its number in the list)
+openeap models project.yaml --reset hms:curve_number   # back to the suggestion
+openeap models project.yaml --run hms
+openeap models project.yaml --list ras
+openeap models project.yaml --run ras                  # or --run all
+```
+
+- With the Claude agent (`openeap agent`): it shows you each list before it runs a program, and cannot run one whose list you have not seen.
+
+What you change is saved in `project.yaml`, and the calculation record keeps both your value and the suggestion. When an input
+changes after a run, the gate report says that the results are out of date.
+
+## What is on the lists
+
+**HEC-HMS** (28 variables, plus two for each side stream): design flood rule, storm type (Atlas 14 balanced storm, SCS Type II
+or III), PMP depth, where the heaviest rain falls, areal reduction; drainage area, loss method and curve number, initial
+abstraction, impervious area, transform method, lag, peak rate factor, base flow; starting pool, normal pool, crest,
+weir coefficients, every outlet, storage curve; curve number and lag of each side stream; time step, length and start of the run.
+
+**HEC-RAS** (56 variables): map projection, datum, terrain; river length, room beside the flood, cell size, Manning's n,
+cell and face filters; crest width and weir coefficient; breach formula, width, side slopes, time to form, overtopping
+or piping, trigger pool for each failure; inflow, side streams, downstream slope, culverts; equations, computation
+interval, Courant limits, output interval, start and length of each run, tolerances, iterations, turbulence, cores.
+
+## What OpenEAP builds in HEC-RAS
+
+A storage area for the reservoir, the dam as a connection with its crest, spillway and breach, and one 2D flow area for the
+valley on USGS 3DEP lidar in NAVD88 feet. The side streams enter where each one meets the valley. The runs:
+
+| Run | What it is |
+|---|---|
+| `sdf_no_breach` | The design flood with the dam intact (the reference for arrival times) |
+| `sdf` | The same flood, and the dam fails when its pool peaks |
+| `sunny_day` | The dam fails at normal pool in fair weather |
+
+Results go into the maps (limits, depths), the arrival times and the downstream table. Everything is in `out/hec/`: open
+`out/hec/hms` in HEC-HMS and `out/hec/ras` in HEC-RAS to look at the models or keep working on them.
+
+OpenEAP widens the mesh by itself if the flood reaches its edge (at most twice), and lowers the breach trigger if HEC-RAS's
+own pool peaks lower than HEC-HMS's. Both are noted in the gate report.
+
+## What it does not do yet
+
+- Other dams that fail too (cascade) are not in these runs. The hydraulics gate says so; add them in HEC-RAS and bring the results.
+- No breaklines along roads and levees. Look at the mesh near high road banks.
+- Culverts are closed unless you open them on the list, and bridges are not modeled as structures.
+- It does not make the 100-year run that is compared with FEMA's study.
+- The hydraulics gate always asks a PE to review the model. A model that ran is not yet a model that is right.
+
+To use a HEC-RAS model of your own instead, see [the results format](ras_results_format.md).
+
+## Windows 11 and HEC-RAS 6.0 to 6.3
+
+These versions call a Windows tool, `wmic`, that newer Windows 11 no longer has, and stop with "forrtl: severe (24)". OpenEAP
+puts a small stand-in on the path while HEC-RAS computes. It changes nothing in Windows or in HEC-RAS.
