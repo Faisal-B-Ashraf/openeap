@@ -165,6 +165,22 @@ SDF, dam intact: critical locations (times on the same clock as the breach run, 
 | Road crossing C | 3.40 | 7.2 | 0:50 | 7:05 |
 | Park facility D | 4.60 | 7.0 | 1:10 | 7:30 |
 
+SDF breach down the valley, times from the start of the breach. Rise is above the same flood with the dam intact.
+
+| River mile | Arrival (h:mm) | Peak (h:mm) | Highest water (ft, NAVD88) | Depth (ft) | Rise (ft) | Peak flow (cfs) |
+|---|---|---|---|---|---|---|
+| 0 | 0:00 | 0:50 | 623.4 | 22.8 | 11.1 | 174,474 |
+| 1 | 0:05 | 1:00 | 610.4 | 21.8 | 10.3 | 157,871 |
+| 4 | 0:25 | 1:25 | 571.7 | 19.1 | 8.0 | 116,953 |
+
+Sunny-day breach down the valley, times from the start of the breach.
+
+| River mile | Arrival (h:mm) | Peak (h:mm) | Highest water (ft, NAVD88) | Depth (ft) | Peak flow (cfs) |
+|---|---|---|---|---|---|
+| 0 | 0:00 | 0:15 | 606.4 | 5.8 | 8,305 |
+| 1 | 0:10 | 0:25 | 594.0 | 5.3 | 6,937 |
+| 4 | 0:40 | 1:05 | 556.8 | 4.2 | 4,042 |
+
 | Sheet | River miles | Scale (1 in =) | Why this scale |
 |---|---|---|---|
 | 1 | 0 to 1.27 | 500 ft | most zoomed-in scale that holds a mile of river |
@@ -216,8 +232,9 @@ Full inputs, intermediate values and references are in calc_record.json.
 | hydrology.runoff_le_rain | PASS | Runoff 31.00 in <= rainfall 34.70 in. |  |
 | hydrology.mass_balance | PASS | Routing volume balance error -0.000% (inflow - outflow - change in storage). |  |
 | hydrology.attenuation | PASS | Peak outflow 39,631 cfs <= peak inflow 42,655 cfs. |  |
-| hydrology.overtopping | WARN | The SDF (PMF) overtops the dam by 2.82 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping. | approve by Test Engineer, PE 2026-12-22 |
 | hydrology.side_streams | INFO | Side streams below the dam were not identified (Look up official sources finds them from NHDPlus). Add their inflows in HEC-RAS yourself. |  |
+| hydrology.hms | WARN | HEC-HMS has not run yet. Until it does, OpenEAP's own calculation of the design flood stands in: peak inflow 42,655 cfs, peak pool 67.82 ft. Look over the HEC-H | approve by Test Engineer, PE 2026-12-22 |
+| hydrology.overtopping | WARN | The SDF (PMF) overtops the dam by 2.82 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping. | approve by Test Engineer, PE 2026-12-22 |
 | breach.sunny_day.froehlich_2008.width | WARN | Sunny-day (fair weather) piping failure at normal pool / froehlich_2008: average breach width / dam height = 1.23 : below the typical range (>= 2.0) | approve by Test Engineer, PE 2026-12-22 |
 | breach.sunny_day.froehlich_2008.z | PASS | froehlich_2008: breach side slope (H:1V) = 0.7 : within the typical range |  |
 | breach.sunny_day.froehlich_2008.tf | PASS | froehlich_2008: breach formation time = 0.243 hr: within the typical range |  |
@@ -283,7 +300,7 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-22 | Initial draft (OpenEAP 0.10.8) | OpenEAP demo |
+| 0 | 2026-12-22 | Initial draft (OpenEAP 0.11.0) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 

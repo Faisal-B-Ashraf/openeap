@@ -1,5 +1,5 @@
 {
-  "created": "2026-12-22T19:23:37+00:00",
+  "created": "2026-12-22T22:47:56+00:00",
   "values": {
     "dam.name": {
       "value": "Lake Needwood Dam",
@@ -246,6 +246,16 @@
       "method": "",
       "reference": ""
     },
+    "sdf.screening": {
+      "value": {
+        "peak_inflow_cfs": 42655,
+        "peak_outflow_cfs": 39631,
+        "peak_pool_elev_ft": 67.82
+      },
+      "units": "",
+      "method": "OpenEAP's own SCS runoff and level-pool routing",
+      "reference": ""
+    },
     "sdf.overtopping_depth_ft": {
       "value": 2.82,
       "units": "ft",
@@ -271,6 +281,12 @@
       "reference": ""
     },
     "breach.sunny_day.mode": {
+      "value": "piping",
+      "units": "",
+      "method": "",
+      "reference": ""
+    },
+    "breach.sunny_day.suggested_mode": {
       "value": "piping",
       "units": "",
       "method": "",
@@ -410,6 +426,16 @@
       "method": "median of peak-flow regressions",
       "reference": ""
     },
+    "breach.sunny_day.suggested": {
+      "value": {
+        "bottom_width_ft": 34.6,
+        "z": 0.7,
+        "tf_hr": 0.24
+      },
+      "units": "",
+      "method": "froehlich_2008",
+      "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)"
+    },
     "breach.sunny_day.selected_method": {
       "value": "froehlich_2008",
       "units": "",
@@ -459,6 +485,12 @@
       "reference": ""
     },
     "breach.sdf.mode": {
+      "value": "overtopping",
+      "units": "",
+      "method": "",
+      "reference": ""
+    },
+    "breach.sdf.suggested_mode": {
       "value": "overtopping",
       "units": "",
       "method": "",
@@ -597,6 +629,16 @@
       "units": "cfs",
       "method": "median of peak-flow regressions",
       "reference": ""
+    },
+    "breach.sdf.suggested": {
+      "value": {
+        "bottom_width_ft": 176.3,
+        "z": 1.0,
+        "tf_hr": 0.86
+      },
+      "units": "",
+      "method": "froehlich_2008",
+      "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)"
     },
     "breach.sdf.selected_method": {
       "value": "froehlich_2008",

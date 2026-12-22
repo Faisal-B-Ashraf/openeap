@@ -605,6 +605,8 @@ class Layers:
     impacts: Optional[Impacts] = None  # impacted and cut-off properties, outlined and numbered
     dams: list[dict] = field(default_factory=list)  # other sizeable dams: name, lon, lat, fails, status
     cascade_line: str = ""  # which cascade failures the flood includes
+    sections: list[dict] = field(default_factory=list)  # results at river miles (eap/sections.py)
+    section_names: dict[str, str] = field(default_factory=dict)  # breach limit id -> its short name in the section labels
 
 
 LINESTYLE = {"solid": "-", "dashed": (0, (7, 3.5)), "dotted": (0, (1.2, 2.2)), "dashdot": (0, (7, 2.5, 1.5, 2.5))}
@@ -785,6 +787,16 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         for o, seg, river_at in matches:
             _match_line(ax, sheet, o, seg, river_at, placed)
             match_lines.append(seg)
+    if sheet.kind == "detail" and not sheet.access and layers.sections and layers.printed:
+        from shapely.ops import unary_union
+
+        from . import sections as XS
+
+        wide = unary_union([g for sid in layers.printed if sid in layers.section_names for g in _geoms(layers.floods.get(sid))])
+        pts = fr.xy([(q["longitude"], q["latitude"]) for q in layers.locations if map_kind(q.get("kind")) != "buildings"]
+                    or [(1e3, 1e3)])
+        if not wide.is_empty and XS.draw(ax, sheet, fr, layers.sections, layers.section_names, lxy, sta, s0, wide, placed, pts, homes, match_lines):
+            shown.add("section")
     # labeled places, placed greedily so labels do not overlap
     listed: list[str] = []
     char_w, line_h = 0.075, 0.13  # inches at 7 pt, approximate
@@ -1175,6 +1187,8 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     on = (lambda key: True) if shown is None else (lambda key: key in shown)
     if len(layers.line) < 2 or here([LineString(layers.line)]):
         handles.append(Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"))
+    if shown is not None and "section" in shown:
+        handles.append(Line2D([], [], color="black", lw=1.3, label=f"Cross section (elevations: {layers.sections[0]['datum']})"))
     for key, h in (("dam", Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam")),
                    ("dam:fails", Line2D([], [], marker="^", color=DAM_COLOR[True], mec="black", ls="none", ms=8,
                                         label="Dam that fails too")),

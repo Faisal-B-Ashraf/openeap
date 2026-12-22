@@ -38,6 +38,10 @@ a required limit has no results. On the sheets:
 - **Arrival times** at each labeled place, for each breach: "SDF breach 1:10, 8.1 ft", in h:mm from the start
   of the breach, rounded to 5 minutes. Arrival is 1 ft above the dam-intact water surface (FEMA P-946,
   Section 11.3.2.5). The EAP lists each scenario's critical locations with depth, arrival and peak time.
+- **Cross sections**: one to three black lines across the flood on each detail sheet, each with a box giving the
+  arrival and peak times, the highest water (NAVD88 when the project datum is tied to it), the depth, the rise
+  above the same flood with the dam intact, and the peak flow, for each breach. The EAP has a table of them at
+  every river mile, and all of them are in `out/maps/layers/cross_sections.geojson`.
 - **Impacted and cut-off properties**, each with a coloured, numbered outline (next section).
 - **Notes**: limits and times are approximate, road crossings within the limits are assumed impassable, and
   structures are to be field verified.

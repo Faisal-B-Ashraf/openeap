@@ -17,6 +17,11 @@ ICON = {"PASS": "✓", "WARN": "!", "FAIL": "✗", "SIGNOFF": "✎", "INFO": "·
 COLOR = {"PASS": "green", "WARN": "yellow", "FAIL": "red", "SIGNOFF": "cyan", "INFO": "white"}
 
 
+for _out in (sys.stdout, sys.stderr):  # Windows writes to a file in its own code page, which lacks some of the signs used here
+    if hasattr(_out, "reconfigure"):
+        _out.reconfigure(errors="replace")
+
+
 def _print_report(rep, log, verbose=False):
     click.secho(f"\n== Gate: {rep.stage} ==  {rep.summary()}", bold=True)
     for c in rep.checks:

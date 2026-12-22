@@ -278,6 +278,13 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
     lay = SH.Layers(line=line, floods=floods, flood_labels=labels, locations=locs, buildings=bpts,
                     parcels=parcels, screening=screening, synthetic=bool(R and R.meta.get("synthetic")),
                     printed=printed, limit_style=styles, notes=notes, impacts=imp)
+    if R is not None and not screening:
+        from . import sections as XS
+
+        off = p.datum_offset_ft if p.datum_offset_ft is not None else (ev.first("project.datum_offset_ft") if ev is not None else None)
+        breaches = [sid for sid in want if sid in R.scenarios and sid != "sdf_no_breach"]
+        lay.section_names = {sid: scen(sid)["label"].removesuffix(" breach") for sid in breaches}
+        lay.sections = XS.collect(R, breaches, off)
     lay.dams = other_dams(run)
     lay.cascade_line = cascade_line(run, screening)
     if lay.cascade_line:
@@ -348,6 +355,15 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
                                           label=layers.flood_labels.get(sid, sid),
                                           printed=sid in layers.printed or layers.screening) for x in geoms]))
     put("flow_path", _fc([_feature({"type": "LineString", "coordinates": layers.line}, name="NHDPlus flow path")]))
+    (ldir / "cross_sections.geojson").unlink(missing_ok=True)
+    if layers.sections and layers.printed:
+        from shapely.ops import unary_union
+
+        from . import sections as XS
+
+        wide = unary_union([g for sid in layers.printed if sid in layers.section_names for g in SH._geoms(layers.floods[sid])])
+        if xs := XS.lines(layers.sections, layers.line, wide, layers.section_names, (dam.longitude, dam.latitude)):
+            put("cross_sections", _fc(xs))
     put("dam", _fc([_feature({"type": "Point", "coordinates": [dam.longitude, dam.latitude]}, name=dam.name,
                              nid=dam.nid_id)]))
     (ldir / "other_dams.geojson").unlink(missing_ok=True)
@@ -412,6 +428,8 @@ def write_gis(gdir: Path, layers: SH.Layers, project) -> list[Path]:
     for sid, gj in layers.floods.items():
         g = shapely.transform(shape(gj), lambda xy: np.column_stack(tr.transform(xy[:, 0], xy[:, 1])))
         base = gdir / f"{sid}_limit"
+        for ext in (".shp", ".shx", ".dbf"):  # pyshp adds to a table that exists instead of replacing it
+            base.with_suffix(ext).unlink(missing_ok=True)
         with shapefile.Writer(str(base), shapeType=shapefile.POLYGON) as w:
             w.field("SCENARIO", "C", 20)
             w.field("LEGEND", "C", 60)
@@ -517,7 +535,8 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     problems += pprob
     meta = {"dam": d.name, "nid": d.nid_id, "dam_lonlat": (d.longitude, d.latitude), "parcel_credit": parcel_credit}
     out: dict[str, Any] = {"sheets": plan, "is_screening": base.screening, "limits": sorted(base.floods),
-                           "printed": list(base.printed), "notes": list(base.notes), "impacts": base.impacts}
+                           "printed": list(base.printed), "notes": list(base.notes), "impacts": base.impacts,
+                           "sections": base.sections, "section_names": base.section_names}
     name = "screening" if base.screening else "maps"
     for old in [*mdir.glob("inundation_*.pdf"), *(run.outdir / "figures" / "sheets").glob("*.jpg")]:
         old.unlink()  # sets from earlier runs (scenario names change with the rule)

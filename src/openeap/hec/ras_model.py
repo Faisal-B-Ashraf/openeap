@@ -220,11 +220,19 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
             wide.append(f"The {pl.title.lower()} touches the edge of the mesh in {n} cells, so its limit is cut off there. Give it more room on the HEC-RAS list.")
     done = {k: done[k] for k in RUNS if k in done}
     say("Reading the results: flood limits, depths and arrival times")
-    summary = ras_read.write_results(done, b, run, results(run), f"HEC-RAS {prog.version}", notes + wide)
+    summary = ras_read.write_results(done, b, run, results(run), f"HEC-RAS {prog.version}", notes + wide,
+                                     {pl.sid: _volume(pl) for pl in plans})
     meta = {"fingerprint": fp, "version": prog.version, "cells": len(b.scene.cells), "notes": notes + wide, "summary": summary,
             "project": str(prj)}
     (folder(run) / "openeap_run.json").write_text(json.dumps(meta, indent=1))
     return meta
+
+
+def _volume(pl: Plan) -> float:
+    """What flows into the reservoir while the plan runs, ac-ft."""
+    dt, q = pl.pool_inflow
+    q = np.asarray(q, float)[:int(np.ceil(pl.hours * 60 / dt)) + 1]
+    return float(np.trapezoid(q) * dt * 60 / 43560)
 
 
 def _first_look(plans: list[Plan], b: Built, v: dict, prj: Path, prog: Program, timeout_s: float, say):

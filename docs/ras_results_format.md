@@ -7,7 +7,7 @@ Scenario ids: `sunny_day` (fair-weather breach), `sdf` (breach during the spillw
 | File | Required | Columns / content |
 |---|---|---|
 | `model.yaml` | yes | `software` (e.g. `HEC-RAS 6.6`), `synthetic` (true/false), `notes`; `cascade_dams` (list of NID IDs) when the runs include the failure of other dams |
-| `profiles.csv` | yes | `scenario, xs, river_mile, peak_flow_cfs, peak_wse_ft, max_depth_ft, arrival_hr, peak_hr` (one row per cross section per scenario; river mile 0 at the dam) |
+| `profiles.csv` | yes | `scenario, xs, river_mile, peak_flow_cfs, peak_wse_ft, max_depth_ft, arrival_hr, peak_hr` (one row per cross section per scenario; river mile 0 at the dam); optional `duration_hr`, how long the water stays 1 ft up |
 | `structures.csv` | recommended | `structure, scenario, river_mile, max_depth_ft, arrival_hr, peak_hr` (names must match `downstream` in the project; `hec/ras_downstream_locations.geojson` has them as points to load as RAS Mapper reference points) |
 | `hydrograph_<scenario>.csv` | recommended | `time_hr, flow_cfs` at the dam (enables the volume check) |
 | `inundation_<scenario>.geojson` | yes for every limit the regulator's rule requires (`hec/ras_plans.md` lists them; NY Class C: `sdf`, `sunny_day` and `sdf_no_breach`) | The limit: the ground where RAS Mapper's Depth (Max) is over 0.1 ft, exported as WGS84 GeoJSON polygons. OpenEAP closes dry gaps under 25 ft, fills dry islands under about 0.5 ac and drops ponds that do not reach the flow path, and says so in the map notes |

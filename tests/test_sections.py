@@ -1,0 +1,83 @@
+"""Cross sections with arrival times on the map sheets and in the EAP, from a results folder."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from shapely.geometry import Polygon
+
+from openeap.eap import build, mapset
+from openeap.eap import sections as XS
+from openeap.pipeline import Run, stage_breach, stage_hydraulics, stage_hydrology, stage_intake
+from openeap.project import Project
+
+EX = Path(__file__).resolve().parents[1] / "examples" / "lake_needwood"
+
+
+@pytest.fixture(scope="module")
+def needwood(tmp_path_factory):
+    dst = tmp_path_factory.mktemp("xs") / "lake"
+    shutil.copytree(EX, dst, ignore=shutil.ignore_patterns("sample_output", "out"))
+    run = Run(Project.load(dst / "project.yaml"), dst / "out", offline=True)
+    for stage in (stage_intake, stage_hydrology, stage_breach, stage_hydraulics):
+        stage(run)
+    return run
+
+
+def test_every_sheet_with_a_section_shows_times_and_depths_and_maps_can_be_made_twice(needwood, monkeypatch):
+    drawn, draw = [], XS.draw
+    monkeypatch.setattr(XS, "draw", lambda ax, sheet, *a: drawn.append((sheet.number, draw(ax, sheet, *a))) or drawn[-1][1])
+    for _ in range(2):  # the second time over the files of the first
+        ms = mapset.build_maps(needwood)
+    assert not [p for p in ms["problems"] if "failed" in p] and ms["set"]["pdf"].exists() and ms["gis"]
+    sheets = {s.number for s in ms["sheets"] if s.kind == "detail"}
+    assert {n for n, _ in drawn} == sheets and all(rm for _, rm in drawn)
+    assert "cross_sections" in ms["layers"] and '"cross_sections"' in ms["web"].read_text() and "Cross sections" in ms["qgis"].read_text()
+    blocks = build._section_blocks(ms)
+    head, body = next(b[1:] for b in blocks if b[0] == "table")
+    assert head[:2] == ["River mile", "Arrival (h:mm)"] and "Rise (ft)" in head and len(body) >= 3
+
+
+def test_the_label_and_the_datum(needwood):
+    secs = XS.collect(needwood.cache["ras"], ["sdf", "sunny_day"], 10.0)
+    x = next(s for s in secs if s["river_mile"] == 4.0)
+    raw = {sid: next(r for r in rows if r["river_mile"] == 4.0) for sid, rows in needwood.cache["ras"].scenarios.items()}
+    assert x["datum"] == "NAVD88" and x["cases"]["sdf"]["peak_wse_ft"] == pytest.approx(raw["sdf"]["peak_wse_ft"] + 10, abs=0.06)
+    assert x["cases"]["sdf"]["rise_ft"] == pytest.approx(raw["sdf"]["peak_wse_ft"] - raw["sdf_no_breach"]["peak_wse_ft"], abs=0.06)
+    lines = XS.text(XS.rows(x, {"sdf": "SDF", "sunny_day": "Sunny-day"})).split("\n")
+    assert lines[0].split() == ["RIVER", "MILE", "4", "SDF", "Sunny-day"] and len({len(v) for v in lines}) == 1
+    assert next(v for v in lines if v.startswith("Above dam intact")).split()[-1] == "-"
+    assert XS.collect(needwood.cache["ras"], ["sdf"], None)[0]["datum"] == "project datum"
+
+
+def test_a_section_crosses_the_flood_at_the_river_and_not_a_pond_beside_it():
+    river = np.array([[0.0, 0.0], [0.0, -10000.0]])
+    flood = Polygon([(-300, 0), (300, 0), (300, -10000), (-300, -10000)]).union(Polygon([(900, -4000), (1500, -4000), (1500, -6000), (900, -6000)]))
+    seg = XS.across(5000.0, river, np.array([0.0, 10000.0]), flood)
+    assert sorted(seg[:, 0]) == pytest.approx([-300, 300]) and seg[:, 1] == pytest.approx([-5000, -5000])
+
+
+def test_the_base_flow_counts_in_the_volume_check(needwood):
+    R = needwood.cache["ras"]
+    rep = needwood.reports["hydraulics"]
+    before = next(c for c in rep.checks if c.id == "hydraulics.sunny_day.volume")
+    d = Path(needwood.project.root) / "ras_results"
+    text = (d / "model.yaml").read_text()
+    (d / "model.yaml").write_text(text + "\nsummary: {sunny_day: {inflow_acft: 50}}\n")
+    try:
+        after = next(c for c in stage_hydraulics(needwood).checks if c.id == "hydraulics.sunny_day.volume")
+    finally:
+        (d / "model.yaml").write_text(text)
+        needwood.cache["ras"] = R
+    assert after.value < before.value
+
+
+def test_the_gate_report_prints_to_a_windows_file():
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    r = subprocess.run([sys.executable, "-c", "from openeap.cli import ICON, click; click.echo(ICON['SIGNOFF'] + ' SIGNOFF')"], env=env, capture_output=True)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split()[-1] == b"SIGNOFF"

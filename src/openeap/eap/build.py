@@ -204,6 +204,7 @@ def default_sections(run) -> dict[str, list[Block]]:
             blocks.append(("p", f"{scen(sid)['label']}: critical locations ({when})"))
             blocks.append(("table", ["Location", "River mile", "Max depth (ft)", "Arrival (h:mm)", "Peak (h:mm)"],
                            [[k, _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), *_times(v)] for k, v in sres.items()]))
+    blocks += _section_blocks(ms)
     blocks += _impact_blocks(ms)
     if det:
         blocks.append(("table", ["Sheet", "River miles", "Scale (1 in =)", "Why this scale"],
@@ -565,7 +566,8 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
         rep.add(f"eap.map.{sid}", "eap", Status.PASS if ok else Status.FAIL,
                 f"{scen(sid)['label']} limit (required by {rule.source.split(',')[0]}) "
                 + (f"drawn from the imported HEC-RAS limit on the index and {n} detail sheets." if ok else
-                   "is missing: no HEC-RAS limit imported (inundation_" + sid + ".geojson)."), rule.source)
+                   "is missing: " + (f"no HEC-RAS limit imported (inundation_{sid}.geojson)." if R is None or sid not in R.inundation else
+                                     "the map sheets could not be made. The reason is in the map problems below.")), rule.source)
     _impact_gates(run, ms, rep)
     _cascade_gates(run, rep)
     for i, pr in enumerate(ms.get("problems", [])[:5]):
@@ -581,6 +583,30 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
     dx = write_docx(run, sections, run.outdir / "EAP_draft.docx")
     run.cache["eap_files"] = {"markdown": md, "docx": dx}
     return run.cache["eap_files"]
+
+
+def _section_blocks(ms: dict) -> list[tuple]:
+    """The flood of each breach at whole river miles (every cross section of the results is in the GIS layer)."""
+    from .sheets import hmm
+
+    secs = [x for x in ms.get("sections") or [] if abs(x["river_mile"] - round(x["river_mile"])) < 0.011]
+    if len(secs) < 3:
+        secs = ms.get("sections") or []
+    out: list[tuple] = []
+    for sid, name in (ms.get("section_names") or {}).items():
+        got = [(x["river_mile"], x["cases"][sid]) for x in secs if sid in x["cases"]]
+        if not got:
+            continue
+        rise, stay = (any(c.get(k) is not None for _, c in got) for k in ("rise_ft", "duration_hr"))
+        out.append(("p", f"{name} breach down the valley, times from the start of the breach"
+                         + (". Rise is above the same flood with the dam intact" if rise else "")
+                         + (". Hours up is how long the water stays 1 ft above its level before the breach flood (a dash: longer than the run)" if stay else "") + "."))
+        out.append(("table", ["River mile", "Arrival (h:mm)", "Peak (h:mm)", f"Highest water (ft, {secs[0]['datum']})", "Depth (ft)",
+                              *(["Rise (ft)"] if rise else []), "Peak flow (cfs)", *(["Hours up"] if stay else [])],
+                    [[f"{rm:g}", hmm(c["arrival_hr"]), hmm(c["peak_hr"]), _fmt(c["peak_wse_ft"], 1), _fmt(c["max_depth_ft"], 1),
+                      *([_fmt(c.get("rise_ft"), 1)] if rise else []), _fmt(c["peak_flow_cfs"]),
+                      *(["-" if c["duration_hr"] is None else _fmt(c["duration_hr"], 1)] if stay else [])] for rm, c in got]))
+    return out
 
 
 def _times(row: dict) -> list[str]:

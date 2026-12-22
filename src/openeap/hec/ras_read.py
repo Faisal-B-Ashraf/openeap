@@ -210,8 +210,13 @@ def arrival(pl: Plan, base: Optional[Plan], cells: np.ndarray, ground: np.ndarra
     """Hours after the breach starts until the water stands 1 ft above what the run without the breach has at that time (or above
     the ground, where that is dry). NaN where it never does. Without such a run the water is measured from its level at `since`, the hour the
     flood got to the place above, so that side streams filling a dry bed are not taken for the flood."""
+    return _stay(pl, base, cells, ground, since)[0]
+
+
+def _stay(pl: Plan, base: Optional[Plan], cells, ground, since=None) -> tuple[np.ndarray, np.ndarray]:
+    """(arrival, hours the water then stays 1 ft up) for each cell. The hours are NaN where it is still up when the run ends."""
     t0 = pl.breach_hr if pl.breach_hr is not None else (base.breach_hr if base is not None and base.breach_hr is not None else 0.0)
-    out = np.full(len(cells), np.nan)
+    out, stay = np.full(len(cells), np.nan), np.full(len(cells), np.nan)
     first = np.zeros(len(cells)) if since is None or base is not None else np.nan_to_num(since)
     for j, (c, g) in enumerate(zip(cells, ground)):
         if c < 0:
@@ -225,12 +230,14 @@ def arrival(pl: Plan, base: Optional[Plan], cells: np.ndarray, ground: np.ndarra
         k = np.flatnonzero((over >= 0) & (pl.t_hr >= t0 + first[j]))
         if not len(k):
             continue
-        k = int(k[0])
+        last, k = int(k[-1]), int(k[0])
         t = pl.t_hr[k]
         if k and over[k - 1] < 0:  # between two outputs
             t = pl.t_hr[k - 1] + (pl.t_hr[k] - pl.t_hr[k - 1]) * (-over[k - 1]) / (over[k] - over[k - 1])
         out[j] = max(float(t) - t0, 0.0)
-    return out
+        if last < len(over) - 1:
+            stay[j] = float(pl.t_hr[last]) - t0 - out[j]
+    return out, stay
 
 
 class Cuts:
@@ -302,7 +309,7 @@ def touches_edge(pl: Plan, scene, least: float = 0.5) -> np.ndarray:
 # ------------------------------------------------------------------ the results folder
 
 
-def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, notes: list[str]) -> dict:
+def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, notes: list[str], inflow_acft: Optional[dict] = None) -> dict:
     """The results in the format of docs/ras_results_format.md, water surfaces back on the project's elevations. Returns a summary."""
     from pyproj import Transformer
 
@@ -332,16 +339,17 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
         k = int(pl.dam_flow.argmax())
         first = channel_cell(pl.mesh, river, toe + 2.0 * sc.cell_ft, 3 * sc.cell_ft)
         cells = [first] + [channel_cell(pl.mesh, river, s, max(300.0, 2 * sc.cell_ft)) for _, s in secs]
-        arr, got = np.full(len(cells), np.nan), np.zeros(len(cells))  # got: when the flood reached this place or the last one above it
+        arr, up, got = np.full(len(cells), np.nan), np.full(len(cells), np.nan), np.zeros(len(cells))  # got: when the flood reached this place or the last one above it
         for i, c in enumerate(cells if sid != "sdf_no_breach" else []):
             above = got[i - 1] if i else 0.0
-            arr[i] = arrival(pl, ref, np.array([c]), pl.mesh.low[[c]], np.array([above]))[0]
+            arr[i], up[i] = (x[0] for x in _stay(pl, ref, np.array([c]), pl.mesh.low[[c]], np.array([above])))
             got[i] = above if np.isnan(arr[i]) else max(arr[i], above)
         for i, c in enumerate(cells):
             rm, q = (0.0, pl.dam_flow) if i == 0 else (secs[i - 1][0], cuts.flow(pl, secs[i - 1][1]))
             rows.append({"scenario": sid, "xs": "Dam" if i == 0 else f"RM {rm:.2f}", "river_mile": round(rm, 2), "peak_flow_cfs": round(float(q.max())),
                          "peak_wse_ft": round(float(pl.top[c]) - off, 2), "max_depth_ft": round(float(pl.top[c] - pl.mesh.low[c]), 2),
-                         "arrival_hr": "" if np.isnan(arr[i]) else round(float(arr[i]), 3), "peak_hr": round(float(pl.top_hr[c]) - zero, 3)})
+                         "arrival_hr": "" if np.isnan(arr[i]) else round(float(arr[i]), 3), "peak_hr": round(float(pl.top_hr[c]) - zero, 3),
+                         "duration_hr": "" if np.isnan(up[i]) else round(float(up[i]), 2)})
         if at:
             xy = np.array([q for _, q in at])
             c, z, d = dep.cell(xy), gr.at(xy), dep.at(xy)
@@ -365,7 +373,8 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
         summary[sid] = {"peak_dam_flow_cfs": round(float(pl.dam_flow[k])), "peak_pool_ft": round(float(pl.pool.max()) - off, 2),
                         "breach_start_hr": None if pl.breach_hr is None else round(float(pl.breach_hr), 3), "flooded_acres": round(lim.area / 43560, 1),
                         "volume_error_pct": None if np.isnan(pl.volume_error_pct) else round(pl.volume_error_pct, 3),
-                        "ws_error_ft": None if np.isnan(pl.ws_error_ft) else round(pl.ws_error_ft, 4), "compute_time": pl.seconds}
+                        "ws_error_ft": None if np.isnan(pl.ws_error_ft) else round(pl.ws_error_ft, 4), "compute_time": pl.seconds,
+                        "inflow_acft": round((inflow_acft or {}).get(sid, 0.0), 1)}
     _csv(out / "profiles.csv", rows)
     if places:
         _csv(out / "structures.csv", places)

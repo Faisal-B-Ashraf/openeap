@@ -1075,7 +1075,7 @@ def stage_hydraulics(run: Run) -> GateReport:
             vol = float(np.trapezoid(q, t) * 3600 / 43560)
             avail = run.record.get(f"breach.{sid}.vw_acft")
             if avail:
-                inflow_vol = 0.0
+                inflow_vol = float(((meta.get("summary") or {}).get(sid) or {}).get("inflow_acft") or 0.0)  # OpenEAP's own runs say it
                 rr = run.cache.get("sdf_routing")
                 if sid == "sdf" and rr is not None:
                     inflow_vol = float(np.trapezoid(rr.inflow, rr.t_hr) * 3600 / 43560)

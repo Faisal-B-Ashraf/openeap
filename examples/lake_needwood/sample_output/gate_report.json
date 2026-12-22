@@ -188,21 +188,30 @@
         "expected": ""
       },
       {
-        "id": "hydrology.overtopping",
-        "stage": "hydrology",
-        "status": "WARN",
-        "message": "The SDF (PMF) overtops the dam by 2.82 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping.",
-        "reference": "",
-        "value": 2.82,
-        "expected": ""
-      },
-      {
         "id": "hydrology.side_streams",
         "stage": "hydrology",
         "status": "INFO",
         "message": "Side streams below the dam were not identified (Look up official sources finds them from NHDPlus). Add their inflows in HEC-RAS yourself.",
         "reference": "",
         "value": null,
+        "expected": ""
+      },
+      {
+        "id": "hydrology.hms",
+        "stage": "hydrology",
+        "status": "WARN",
+        "message": "HEC-HMS has not run yet. Until it does, OpenEAP's own calculation of the design flood stands in: peak inflow 42,655 cfs, peak pool 67.82 ft. Look over the HEC-HMS list and run it (HEC models page, or `openeap models`).",
+        "reference": "",
+        "value": "not run",
+        "expected": ""
+      },
+      {
+        "id": "hydrology.overtopping",
+        "stage": "hydrology",
+        "status": "WARN",
+        "message": "The SDF (PMF) overtops the dam by 2.82 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping.",
+        "reference": "",
+        "value": 2.82,
         "expected": ""
       }
     ]
