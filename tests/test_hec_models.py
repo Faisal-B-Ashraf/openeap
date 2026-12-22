@@ -375,34 +375,29 @@ def test_flow_is_the_same_all_the_way_through_a_cut(dam, fake):
     assert d[0] > 5 and np.isnan(d[1])
 
 
-def test_the_mesh_grows_only_where_the_first_look_finds_the_flood_at_its_edge(dam, fake, monkeypatch):
+def test_a_first_look_with_large_cells_sizes_the_mesh(dam, fake, monkeypatch):
     run = dam.hms_run(dam())
-    seen, computed, fetched = [], [], []
+    cell = session.sheet(run, "ras").values()["cell_ft"]
+    computed, scenes, fetched = [], [], []
     fake_run, get = ras_run.compute, ground.fetch
-
-    def touches(pl, sc):
-        seen.append(sc)
-        if len(seen) > 1:
-            return np.arange(0)
-        e = np.flatnonzero(pl.mesh.edge)  # one bank, half way down
-        mid = fake["built"].river[len(fake["built"].river) // 2]
-        return e[np.argsort(np.hypot(*(pl.mesh.centers[e] - mid).T))[:5]]
 
     def compute(prog, prj, i, limit, say):
         computed.append((i, prj.with_suffix(f".p{i:02d}").read_text()))
+        scenes.append(fake["built"].scene)
         return fake_run(prog, prj, i, limit, say)
 
-    monkeypatch.setattr(ras_read, "touches_edge", touches)
     monkeypatch.setattr(ras_run, "compute", compute)
     monkeypatch.setattr(ground, "fetch", lambda *a, **k: (fetched.append(1), get(*a, **k))[1])
     meta = ras_model.run_model(run, lambda s: None, PROG, http=object())
-    old, new = Polygon(seen[0].perimeter), Polygon(seen[-1].perimeter)
-    assert new.area > 1.05 * old.area and old.difference(new).area < 0.01 * old.area
-    grown = new.difference(old.buffer(5))
-    assert np.ptp(np.array(grown.bounds)[[1, 3]]) < 0.4 * np.ptp(np.array(old.bounds)[[1, 3]])  # only there, not all down the valley
-    assert len(fetched) == 1 and any("larger there" in n for n in meta["notes"])
-    assert [i for i, _ in computed] == [2, 2, 3, 1, 2]  # two first looks, then the real runs, the quickest first
-    assert computed[0][1] == computed[1][1] != computed[4][1] == Path(meta["project"]).with_suffix(".p02").read_text()
+    assert [i for i, _ in computed] == [2, 3, 1, 2] and len(fetched) == 1  # the look, then the real runs, the quickest first; lidar once
+    look, real = scenes[0], scenes[-1]
+    assert look.cell_ft >= 2 * cell and real.cell_ft == cell and len(look.cells) < len(real.cells)
+    wide, narrow = Polygon(look.perimeter), Polygon(real.perimeter)
+    assert wide.area > 1.5 * narrow.area and narrow.difference(wide.buffer(cell)).area < 0.02 * narrow.area
+    # everything the flood reached in the look is inside, with the room beside it
+    pl = ras_read.read(Path(meta["project"]).with_suffix(".p02.hdf"), "sdf")
+    assert len(ras_read.touches_edge(pl, real)) <= 3 and meta["cells"] == len(real.cells)
+    assert computed[0][1] != computed[3][1] == Path(meta["project"]).with_suffix(".p02").read_text()
 
 
 def test_ras_needs_a_current_hms_run_and_research(dam, tmp_path):

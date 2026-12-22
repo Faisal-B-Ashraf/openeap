@@ -267,6 +267,19 @@ def still_rising(pl: Plan, least: float = 0.2) -> int:
     return int((np.nan_to_num(up) > least).sum())
 
 
+def wet_ground(pl: Plan, scene, least: float = 0.5):
+    """The cells the flood reaches, as one shape: the piece along the river, its dry islands filled."""
+    m = pl.mesh
+    i = np.flatnonzero(m.real & (pl.top > m.low + least))
+    if not len(i):
+        raise HecError("The flood does not leave the dam in the first look at it. Check the breach and the place of the dam on the map.")
+    h = 0.5 * scene.cell_ft + 1.0
+    c = m.centers[i]
+    g = shapely.unary_union(shapely.box(c[:, 0] - h, c[:, 1] - h, c[:, 0] + h, c[:, 1] + h))
+    g = max(getattr(g, "geoms", [g]), key=lambda p: p.area)
+    return Polygon(g.exterior)
+
+
 def touches_edge(pl: Plan, scene, least: float = 0.5) -> np.ndarray:
     """Cells on the edge where the flood stands against the end of the mesh and would spread further. The dam's side, the downstream
     end and the inflow lines do not count."""

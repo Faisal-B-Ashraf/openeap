@@ -256,12 +256,13 @@ class Built:
     notes: list[str]
 
 
-ROOM_FT = 2500.0  # the terrain reaches this far past the mesh, so that the mesh can grow without another download
+ROOM_FT = 2500.0  # the terrain, and the mesh of the first look, reach this much further past the screening flood
+LOOK_CELLS = 10_000  # most cells of the first look
 
 
-def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, more: Sequence[tuple[float, float, float]] = ()) -> Built:
-    """Everything HEC-RAS needs to know about the ground, the dam and the edges of the model. `more`: circles (x, y, radius) where the mesh
-    has to reach further because a first look at the flood found it at the edge."""
+def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, look: bool = False, wet: Optional[Polygon] = None) -> Built:
+    """Everything HEC-RAS needs to know about the ground, the dam and the edges of the model. look: a wide mesh of large cells, for finding
+    out how far the flood spreads. wet: what that found; the mesh then covers it and the room beside it, no more."""
     from pyproj import Transformer
 
     p, d = run.project, run.project.dam
@@ -289,13 +290,16 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, mo
     margin = float(v["margin_ft"])
     from shapely.geometry import shape
 
-    valley, known = (shapely.transform(shape(DS._corridor(lxy, sta, s0, secs, fr, m)), lambda a: np.column_stack(to.transform(*a.T)))
-                     for m in (margin, margin + ROOM_FT))
-    if len(more):
-        valley = valley.union(shapely.unary_union([Point(x, y).buffer(r) for x, y, r in more]).intersection(known))
     s_end = s0 + secs[-1]["station_ft"]
     ss = np.unique(np.concatenate([np.arange(s0, s_end, 100.0), [s_end]]))
     river = here(np.column_stack([np.interp(ss, sta, lxy[:, 0]), np.interp(ss, sta, lxy[:, 1])]))
+    valley, known = (shapely.transform(shape(DS._corridor(lxy, sta, s0, secs, fr, m)), lambda a: np.column_stack(to.transform(*a.T)))
+                     for m in (margin, margin + ROOM_FT))
+    if look:
+        valley, margin = known, margin + ROOM_FT
+        cell = max(2.0 * cell, math.ceil(math.sqrt(known.area / LOOK_CELLS) / 10) * 10.0)
+    elif wet is not None:
+        valley = shapely.unary_union([wet.buffer(max(margin, 3 * cell)), LineString(river).buffer(3 * cell)]).intersection(known)
 
     at = np.array(to.transform(*rc.dam_lonlat))
     ahead = np.array(to.transform(*_ahead(rc.line, *rc.dam_lonlat)))
