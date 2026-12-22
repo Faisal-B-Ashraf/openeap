@@ -723,12 +723,18 @@ def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: li
     # the tag goes beside the flood rather than on it: the spots furthest from where the river crosses first
     tr = seg.project(Point(px, py), normalized=True)
     spots = sorted(np.linspace(0.1, 0.9, 9), key=lambda t: -abs(t - tr))
+    # a line hugging the page edge gets its tag just inside the page, beside the line
+    ln = float(np.hypot(x1 - x0, y1 - y0)) or 1.0
+    nx, ny = -(y1 - y0) / ln, (x1 - x0) / ln
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    if nx * (0 - mx) + ny * (0 - my) < 0:  # point the normal into the page
+        nx, ny = -nx, -ny
     for lab in (f"MATCH LINE: SEE SHEET {other.number}", f"SEE SHEET {other.number}"):
         half, hh = (len(lab) * 0.072 + 0.12) * u / 2, 0.12 * u  # 8 pt bold, with its box
         # the tag is turned along the line, so keep clear of its turned outline, plus a small margin
         ex, ey = ca * half + sa * hh + 0.05 * u, sa * half + ca * hh + 0.05 * u
-        for t in spots:
-            lx, ly = x0 + t * (x1 - x0), y0 + t * (y1 - y0)
+        for t, off in [(t, off) for off in (0.0, hh + 0.08 * u) for t in spots]:
+            lx, ly = x0 + t * (x1 - x0) + off * nx, y0 + t * (y1 - y0) + off * ny
             rect = (lx - ex, ly - ey, lx + ex, ly + ey)
             inside = rect[0] > -gw / 2 and rect[2] < gw / 2 and rect[1] > -gh / 2 and rect[3] < gh / 2
             if inside and not any(not (rect[2] < q[0] or rect[0] > q[2] or rect[3] < q[1] or rect[1] > q[3])

@@ -325,3 +325,18 @@ def test_scale_bars_read_round_figures():
         bar = SH._nice_bar(scale)
         assert bar < 5280 and bar % 50 == 0 or bar % 5280 == 0, (scale, bar)  # feet, or whole miles
         assert 1.0 * scale <= bar <= 3.0 * scale or scale >= 10000, (scale, bar)  # about 2 inches on paper
+
+
+def test_a_match_line_on_the_page_edge_still_gets_its_tag():
+    import matplotlib.pyplot as plt
+    from shapely.geometry import LineString
+
+    sheet = SH.Sheet(11, "detail", 600, "landscape", (LON, LAT))
+    other = SH.Sheet(12, "detail", 600, "landscape", (LON, LAT + 0.02))
+    gw, gh = sheet.ground_ft
+    fig, ax = plt.subplots()
+    seg = LineString([(-gw / 2 + 10, gh / 2 - 5), (gw / 2 - 10, gh / 2 - 5)])  # along the top edge
+    SH._match_line(ax, sheet, other, seg, (0.0, gh / 2 - 5), [])
+    tags = [t.get_text() for t in ax.texts]
+    plt.close(fig)
+    assert tags and "SEE SHEET 12" in tags[0]
