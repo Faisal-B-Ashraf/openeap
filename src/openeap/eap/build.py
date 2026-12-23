@@ -20,7 +20,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from .. import DISCLAIMER, __version__
+from .. import DISCLAIMER, __version__, progress
 from ..gates import GateReport, Status
 from . import flowchart
 from .provenance import PHONE_RE, untraced_numbers
@@ -579,6 +579,7 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
             rep.add(f"eap.upstream.{st}", "eap", Status.FAIL, f"The {st} gate is not open; the EAP is built on unapproved inputs.")
     rep.add("eap.pe_approval", "eap", Status.SIGNOFF,
             "Professional Engineer review and approval of the complete draft EAP.")
+    progress.of(run.say).start("eap_document")
     md = write_markdown(run, sections, run.outdir / "EAP_draft.md")
     dx = write_docx(run, sections, run.outdir / "EAP_draft.docx")
     run.cache["eap_files"] = {"markdown": md, "docx": dx}

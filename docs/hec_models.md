@@ -47,6 +47,16 @@ you have answered.
 What you change is saved in `project.yaml`, and the calculation record keeps both your value and the suggestion. When an input
 changes after a run, the gate report says that the results are out of date.
 
+## How long it takes
+
+Before anything runs, OpenEAP lists the steps with the time each takes on your computer, in the app, in the terminal and when you use the agent. The question
+1D or 2D shows the time of both. While the programs run you see a progress bar: the step, the time so far, the time left and when it will be done. In the app you
+can leave the page meanwhile. Keep the computer on and awake.
+
+The times come from the size of the model (cells or cross sections, computation interval, hours of flood) and from runs measured on Lake Needwood, 14 miles of
+valley, on an ordinary 8-core computer: 34 minutes in 2D, 12 in 1D. OpenEAP compares them with what your computer really needs, so the next estimate is closer.
+It keeps those few numbers in a file of its own (`%LOCALAPPDATA%\OpenEAP\pace.json`, or `~/.cache/openeap/pace.json`), nothing about your project.
+
 ## 1D or 2D?
 
 | | 1D | 2D |

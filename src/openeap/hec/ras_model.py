@@ -20,7 +20,8 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from . import hms_model, ras1d, ras1d_run, ras_cover, ras_files, ras_read, ras_run
+from .. import progress
+from . import hms_model, ras1d, ras1d_run, ras_cover, ras_files, ras_read, ras_run, timing
 from . import ras_settings as RS
 from .hms_model import HecError
 from .programs import Program, find_ras
@@ -204,6 +205,8 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
         raise HecError(sheet.unanswered())
     fp, v = fingerprint(inputs(run, sheet)), sheet.values()
     b, plans, done, notes, wide, prj = (_run_1d if v["method"] == "1d" else _run_2d)(run, sheet, v, prog, http, timeout_s, say)
+    if v["method"] == "2d":
+        progress.of(say).start("results")
     say("Reading the results: flood limits, depths and arrival times")
     how = {"places_of": ras1d_run.Places1D, "method": "1d"} if v["method"] == "1d" else {}
     summary = ras_read.write_results(done, b, run, results(run), f"HEC-RAS {prog.version}", notes + wide, {pl.sid: _volume(pl) for pl in plans}, **how)
@@ -216,11 +219,15 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
 def _run_2d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
     say(f"Values from the list: cells {v['cell_ft']:g} ft, Manning's n {v['manning_n']:g}, interval {v['step_s']:g} s, "
         f"{v['length_mi']:g} miles of river")
-    version = ras_run.version_text(prog)
+    version, p = ras_run.version_text(prog), progress.of(say)
+    p.start("ground")
     b, plans, prj, _ = write_model(run, say, version, http, look=True)
     _terrain(prog, prj, say)
     wet = _first_look(plans, b, v, prj, prog, timeout_s, say)
+    p.start("mesh")
     b, plans, prj, notes = write_model(run, say, version, http, wet=wet)
+    for pl in plans:
+        p.size(pl.sid, timing.plan_s(b, pl))
     notes += _land_cover(b, plans, prj, prog, timeout_s, say)
     done, wide = _compute(sheet, plans, b, prj, prog, notes, lambda i, pl: ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid), say)
     for pl in plans:
@@ -233,10 +240,12 @@ def _run_2d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
 def _run_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
     say(f"Values from the list: 1D, cross sections every {v['xs_spacing_ft']:g} ft, interval {v['step_s']:g} s, {v['length_mi']:g} miles of river")
     tries, water = ras1d_run.attempts(v, sheet), None
-    first, version = tries[0], ras_run.version_text(prog)
+    first, version, p = tries[0], ras_run.version_text(prog), progress.of(say)
+    p.start("ground")
     for more in ras1d_run.FURTHER:  # quick looks at the largest flood, until the cross sections are long enough for it
         b, plans, prj, notes = write_model(run, say, version, http, water=water, more=more)
         i, quick, longest = _largest(plans, v, 3.0)
+        p.start("look", timing.plan_s(b, quick) * (2 if water is None else 1))  # the first one seldom does
         say(f"A first look at how high the flood rises ({quick.title.lower()})")
         ways = list(dict.fromkeys([(first[0], longest), *tries]))
         r = ras1d_run.compute(prog, prj, i, quick, b, ways, timeout_s, say, look=True)
@@ -246,6 +255,8 @@ def _run_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
             break
         say(f"The water rises above the ends of {len(over)} cross sections. Making them longer")
     b, plans, prj, notes = write_model(run, say, version, http, water=water, more=more)  # as high as that water, with the side valleys it backs into
+    for pl in plans:
+        p.size(pl.sid, timing.plan_s(b, pl))
     done, wide = _compute(sheet, plans, b, prj, prog, notes, lambda i, pl: ras1d_run.compute(prog, prj, i, pl, b, tries, timeout_s, say), say)
     if tries[0] != first:
         notes.append(f"HEC-RAS was not stable with {ras1d_run.words(first)}, so the runs use {ras1d_run.words(tries[0])}.")
@@ -255,6 +266,7 @@ def _run_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
             miles = sorted({round(b.scene.valley[i].s / 5280, 1) for i in over})
             wide.append(f"The {pl.title.lower()} rises above the ends of {len(over)} cross sections (river mile {', '.join(f'{m:g}' for m in miles[:8])}{' and others' if len(miles) > 8 else ''}). "
                         "HEC-RAS holds it there with a wall, so the water in the model is too deep and too narrow. The flood leaves the valley at such places: use 2D for this dam.")
+    p.start("results")
     if (prog.folder / "RasProcess.exe").exists():
         try:
             _terrain(prog, prj, say)  # only for looking at the results in RAS Mapper
@@ -275,10 +287,12 @@ def _compute(sheet, plans: list[Plan], b: Built, prj: Path, prog: Program, notes
     for k, (i, pl) in enumerate(sorted(enumerate(plans, 1), key=lambda x: x[1].sid != "sunny_day"), 1):
         if pl.sid == "sdf" and "sdf_no_breach" in done:
             notes += _reach_trigger(pl, done["sdf_no_breach"], b, prj, i, prog)
+        progress.of(say).start(pl.sid, timing.plan_s(b, pl))
         say(f"Running HEC-RAS {prog.version}, {k} of {len(plans)}: {pl.title.lower()} ({pl.hours:g} hours of flood)")
         r = go(i, pl)
         while pl.sid == "sunny_day" and ras_read.still_rising(r) and not sheet.var("sunny_day_hours").changed and pl.hours < LONGEST_DRY_HR:
             _longer(pl, min(2 * pl.hours, LONGEST_DRY_HR), b, prj, i, prog)
+            progress.of(say).start(pl.sid, timing.plan_s(b, pl))
             say(f"The flood was still moving down the valley when the run ended. Running it again for {pl.hours:g} hours")
             r = go(i, pl)
             notes[:] = [n for n in notes if "The sunny-day run was made" not in n] + [f"The sunny-day run was made {pl.hours:g} hours long, so that the flood gets through."]
@@ -344,6 +358,7 @@ def _largest(plans: list[Plan], v: dict, longer: float) -> tuple[int, Plan, floa
 def _first_look(plans: list[Plan], b: Built, v: dict, prj: Path, prog: Program, timeout_s: float, say):
     """The ground the largest flood covers, from a quick run on a wide mesh of large cells."""
     i, quick, _ = _largest(plans, v, b.scene.cell_ft / float(v["cell_ft"]))  # larger cells allow longer steps
+    progress.of(say).start("look", timing.plan_s(b, quick, look=True))
     say(f"A first look at how far the flood spreads ({quick.title.lower()}, cells of {b.scene.cell_ft:g} ft)")
     ras_files.write_plan(b.scene, quick, i, prj, ras_run.version_text(prog))
     r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), quick.sid)

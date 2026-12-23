@@ -19,6 +19,7 @@ import numpy as np
 
 from . import breach as br
 from . import pmp as pmp_maps
+from . import progress
 from .data import atlas14
 from .gates import GateReport, SignoffLog, Status, load_limits, range_check
 from .hydrology import Reservoir, design_inflow, route, sdf_requirement
@@ -37,6 +38,7 @@ class Run:
     reports: dict[str, GateReport] = field(default_factory=dict)
     cache: dict[str, Any] = field(default_factory=dict)
     offline: bool = False
+    say: Any = None  # a progress.Progress while run_stages goes on
 
     def __post_init__(self) -> None:
         self.outdir = Path(self.outdir)
@@ -1260,11 +1262,40 @@ STAGE_FUNCS = {
 def run_all(run: Run, stop_at_closed_gate: bool = True, narrative: Optional[dict[str, str]] = None) -> list[GateReport]:
     """Run stages in order. With stop_at_closed_gate, stop after the first gate that is not open,
     so nothing downstream is built on unapproved inputs."""
-    out = []
-    for s in STAGES:
-        rep = stage_eap(run, narrative) if s == "eap" else STAGE_FUNCS[s](run)
-        out.append(rep)
-        run.save()
-        if stop_at_closed_gate and not rep.is_open(run.signoffs):
-            break
+    return run_stages(run, STAGES, stop_at_closed_gate, narrative)
+
+
+def map_steps() -> list[progress.Step]:
+    """What build_maps goes through. It corrects the sizes once it knows how many sheets there are."""
+    return [progress.Step("map_layers", "Roads, buildings and properties in the flood", 40.0, "maps"),
+            progress.Step("map_imagery", "Aerial imagery for the map sheets", 60.0, "web"),
+            progress.Step("map_sheets", "Drawing the map sheets", 70.0, "maps")]
+
+
+def stage_steps(run: Run, stages: list[str]) -> list[progress.Step]:
+    out = [progress.Step(s, f"{s.capitalize()} stage and its checks", 2.0) for s in stages if s != "eap"]
+    if "eap" in stages:
+        out += [progress.Step("eap", "The text of the EAP", 2.0)] + (map_steps() if "maps" not in run.cache else [])
+        out.append(progress.Step("eap_document", "The EAP document", 10.0, "maps"))
+    return out
+
+
+def run_stages(run: Run, stages: list[str], stop_at_closed_gate: bool = False, narrative: Optional[dict[str, str]] = None, say: Any = None,
+               watch: Any = None) -> list[GateReport]:
+    """The stages one after the other. say, watch: see progress.Progress."""
+    out: list[GateReport] = []
+    run.say = p = progress.Progress(stage_steps(run, stages), say or (lambda s: None), watch=watch)
+    if isinstance(say, progress.Bar):
+        say.follow(p)
+    try:
+        for s in stages:
+            p.start(s)
+            rep = stage_eap(run, narrative) if s == "eap" else STAGE_FUNCS[s](run)
+            out.append(rep)
+            run.save()
+            if stop_at_closed_gate and not rep.is_open(run.signoffs):
+                break
+        p.end()
+    finally:
+        run.say = None
     return out

@@ -10,13 +10,16 @@ import json
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Optional
 
+from .. import progress
 from . import settings as ST
 from .hms_model import HecError
 
 PROGRAMS = {"hms": "HEC-HMS", "ras": "HEC-RAS"}
+PROGRESS = "progress.json"
 INTRO = ("OpenEAP runs HEC-HMS (the flood into and out of the reservoir) and HEC-RAS (the flood below the dam) for you, and passes the "
          "flows from one to the other. Both programs must be installed on this computer. They are free, from the U.S. Army Corps of Engineers.")
 
@@ -80,8 +83,9 @@ def find(s: ST.Sheet, key: str) -> ST.Var:
     raise ValueError(f"There is no variable '{key}' on the {PROGRAMS[s.program]} list")
 
 
-def run_programs(project: Path, what: str, say: Callable[[str], None] = print, outdir: Optional[Path] = None, offline: bool = False) -> None:
-    """Run HEC-HMS, HEC-RAS or both on the project as it stands. Raises HecError when one cannot run."""
+def run_programs(project: Path, what: str, say: Callable[[str], None] = print, outdir: Optional[Path] = None, offline: bool = False, announce: bool = False) -> None:
+    """Run HEC-HMS, HEC-RAS or both on the project as it stands. announce: first say what will happen and how long it takes. Raises HecError when one
+    cannot run."""
     from . import hms_model, ras_model
     from .programs import find_hms, find_ras
 
@@ -96,15 +100,54 @@ def run_programs(project: Path, what: str, say: Callable[[str], None] = print, o
         raise HecError(why)
     if "ras" in dict(need) and (why := sheet(r, "ras").unanswered()):  # said before HEC-HMS runs, not after
         raise HecError(why)
-    for program, prog in need:
-        if program == "hms":
-            hms_model.run_model(r, say, prog)
-            why = prepare(r)  # the breach starts from the pool HEC-HMS found
-            if why:
-                raise HecError(why)
-        else:
-            ras_model.run_model(r, say, prog)
+    if announce:
+        say(ahead_text(r, what))
+    with timed(r, what, say) as p:
+        for program, prog in need:
+            if program == "hms":
+                hms_model.run_model(r, p, prog)
+                why = prepare(r)  # the breach starts from the pool HEC-HMS found
+                if why:
+                    raise HecError(why)
+            else:
+                ras_model.run_model(r, p, prog)
     r.save()
+
+
+def ahead(run, what: str, changes: Optional[dict] = None) -> dict:
+    """What the run will do and how long it takes, to say before it starts: see timing.ahead."""
+    from . import timing
+
+    return timing.ahead(run, what, changes)
+
+
+def answer_times(run, v: ST.Var) -> dict[str, str]:
+    """{answer: how long the model then takes} for the question 1D or 2D."""
+    from . import timing
+
+    return timing.of_methods(run) if v.key == "method" else {}
+
+
+def ahead_text(run, what: str, changes: Optional[dict] = None) -> str:
+    a = ahead(run, what, changes)
+    name = " and ".join(PROGRAMS[k] for k in PROGRAMS if what in (k, "all"))
+    return "\n".join([f"Now the modeling: {name}. It takes {a['total']} on this computer.", *(f"  {i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)), a["note"]])
+
+
+@contextmanager
+def timed(run, what: str, say: Callable[[str], None]):
+    """A Progress over the steps of the run, in the place of `say`. Its state is kept in out/hec/progress.json for the web page."""
+    from . import timing
+
+    p = progress.Progress(timing.steps(run, what), say, Path(run.outdir) / "hec" / PROGRESS)
+    if isinstance(say, progress.Bar):
+        say.follow(p)
+    ok = False
+    try:
+        yield p
+        ok = True
+    finally:
+        p.end(ok)
 
 
 # ------------------------------------------------------------------ in the background, for the web page
@@ -122,6 +165,7 @@ def start(project: Path, what: str, outdir: Path) -> None:
     if state(outdir)["running"]:
         raise HecError("HEC-HMS or HEC-RAS is already running for this project.")
     (j / "done.json").unlink(missing_ok=True)
+    (j.parent / PROGRESS).unlink(missing_ok=True)
     flags = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform == "win32" else {"start_new_session": True}
     with open(j / "log.txt", "w", encoding="utf-8") as log:
         p = subprocess.Popen([sys.executable, "-u", "-X", "utf8", "-m", "openeap.cli", "models", str(Path(project).resolve()), "--outdir", str(Path(outdir).resolve()),
@@ -146,14 +190,14 @@ def _alive(j: Path, pid: int) -> bool:
 
 
 def state(outdir: Path) -> dict:
-    """{what, running, ok, minutes, lines, error} of the last run started from the page."""
+    """{what, running, ok, minutes, lines, error, progress} of the last run started from the page. progress: see progress.look, None before it is known."""
     j = _job(outdir)
     try:
         job = json.loads((j / "job.json").read_text())
     except (OSError, ValueError):
-        return {"what": None, "running": False, "ok": None, "minutes": 0.0, "lines": [], "error": ""}
+        return {"what": None, "running": False, "ok": None, "minutes": 0.0, "lines": [], "error": "", "progress": None}
     lines = [x for x in (j / "log.txt").read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()] if (j / "log.txt").exists() else []
-    out = {"what": job["what"], "running": False, "ok": None, "minutes": 0.0, "lines": lines, "error": ""}
+    out = {"what": job["what"], "running": False, "ok": None, "minutes": 0.0, "lines": lines, "error": "", "progress": progress.read(j.parent / PROGRESS)}
     if (j / "done.json").exists():
         try:
             d = json.loads((j / "done.json").read_text())

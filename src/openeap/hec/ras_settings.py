@@ -10,12 +10,15 @@ from typing import Optional
 import numpy as np
 import yaml
 
+from . import timing
 from .settings import Sheet
 
 FT_PER_MI = 5280.0
 SECONDS = [0.1, 0.2, 0.3, 0.4, 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 36, 40, 60]  # computation intervals HEC-RAS offers
 CELLS = [20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 400, 500]
 MAX_CELLS = 25_000  # keeps one run to minutes on an ordinary computer
+LONG_RUN_S = 3000.0  # small cells need short steps too: past this the suggestion goes to larger cells, while the flood is this many cells wide
+LEAST_ACROSS = 20
 EQUATIONS = {1: "Full equations, SWE-ELM", 2: "Full equations, SWE-EM (stricter)", 0: "Diffusion wave (faster)"}
 METHODS = {"froehlich_2008": "Froehlich 2008", "froehlich_1995": "Froehlich 1995", "von_thun_1990": "Von Thun and Gillette 1990"}
 MODELS = {"2d": "2D: a mesh of cells over the whole valley", "1d": "1D: cross sections along the river (fast)"}
@@ -159,11 +162,19 @@ def _mesh(s: Sheet, run, reach, area_sqft: float) -> tuple[float, float]:
                    "flood on each side. A first look with large cells finds how far the flood really spreads, and the mesh covers that plus this room.", units="ft",
                    low=0, high=20000)
     full = (area_sqft + 2 * margin * reach.length_mi * FT_PER_MI) * miles / max(reach.length_mi, 0.01)
-    fits = [c for c in CELLS if full / c**2 <= MAX_CELLS and c >= width / 40]
-    cell = s.add("cell_ft", "Cell size", float(fits[0] if fits else CELLS[-1]), "", units="ft", low=5, high=2000)
+    fits = [c for c in CELLS if full / c**2 <= MAX_CELLS and c >= width / 40] or CELLS[-1:]
+    speed, begin = wave_speed(d.height_ft), reach.flood_start_hr()
+    hours = {k: reach.hours(k, miles, begin if k != "sunny_day" else 0.0) for k in ("sunny_day", "sdf_no_breach", "sdf")}
+
+    def takes(c: float) -> float:
+        return sum(timing.compute_s("2d", k, full / c**2, h, pick_step(c, speed)) for k, h in hours.items())
+
+    pick = next((c for c in fits if takes(c) <= LONG_RUN_S or width / c < LEAST_ACROSS), fits[-1])
+    cell = s.add("cell_ft", "Cell size", float(pick), "", units="ft", low=5, high=2000)
     v = s.var("cell_ft")
     v.why = (f"About {full / cell**2:,.0f} cells. The flood is about {width:,.0f} ft wide, so that is {width / cell:.0f} cells across; the "
-             "ground inside each cell still counts, because HEC-RAS keeps its full shape. Smaller cells show more and run longer.")
+             "ground inside each cell still counts, because HEC-RAS keeps its full shape. Smaller cells show more and run longer"
+             + (f": with {fits[0]:g} ft the runs would take {takes(fits[0]) / max(takes(pick), 1.0):.0f} times as long." if pick != fits[0] else "."))
     _toe(s, d, "mesh")
     _roughness(s, reach)
     s.group = "2D flow area (mesh)"

@@ -23,6 +23,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from .. import progress
 from . import settings as ST
 from .programs import Program, find_hms, version_key
 
@@ -324,6 +325,7 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
     pl = plan(run)
     out = folder(run)
     write_project(pl, out, ".".join(map(str, version_key(prog.version)[:2])) or "4.13")
+    progress.of(say).start("hms")
     say(f"Running HEC-HMS {prog.version}: {len(pl['subbasins'])} watershed{'s' if len(pl['subbasins']) > 1 else ''} and the reservoir")
     cmd, env = command(prog, (out / "openeap_script.py").resolve())
     flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}

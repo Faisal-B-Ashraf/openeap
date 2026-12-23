@@ -1328,14 +1328,16 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
 
 
 def write_pdf(path: Path, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict,
-              imagery: Optional[Callable] = None, img_dir: Optional[Path] = None, stem: str = "") -> list[Path]:
-    """All sheets for one scenario into one PDF; JPEG copies (for the Word document) when img_dir is given."""
+              imagery: Optional[Callable] = None, img_dir: Optional[Path] = None, stem: str = "",
+              drawn: Callable[[int], None] = lambda n: None) -> list[Path]:
+    """All sheets for one scenario into one PDF; JPEG copies (for the Word document) when img_dir is given. drawn: called with the number of
+    sheets that are ready."""
     path.parent.mkdir(parents=True, exist_ok=True)
     imgs = []
     # pages are written uncompressed and compressed in jpeg_images: undoing matplotlib's lossless image compression
     # takes several seconds a page
     with plt.rc_context({"pdf.compression": 0}), PdfPages(path) as pdf:
-        for sh in sheets:
+        for n, sh in enumerate(sheets, 1):
             fig = draw_sheet(sh, sheets, layers, scenario, meta, imagery)
             pdf.savefig(fig, dpi=DPI)
             if img_dir is not None:
@@ -1344,6 +1346,7 @@ def write_pdf(path: Path, sheets: list[Sheet], layers: Layers, scenario: str, me
                 fig.savefig(p, dpi=110, pil_kwargs={"quality": 85, "optimize": True})
                 imgs.append(p)
             plt.close(fig)
+            drawn(n)
     jpeg_images(path)
     return imgs
 

@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 import numpy as np
 
+from .. import progress
 from . import imagery as IM
 from . import impacts as IP
 from . import limits as LM
@@ -469,6 +470,8 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     mdir = run.outdir / "maps"
     mdir.mkdir(parents=True, exist_ok=True)
     problems: list[str] = []
+    tell = progress.of(run.say)
+    tell.start("map_layers")
     retry_parcels(run)
     base = collect_layers(run)
     if not base.floods:
@@ -506,9 +509,12 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
         from concurrent.futures import ThreadPoolExecutor
 
         reqs = list({(tuple(b), w, h) for b, w, h in (s.imagery_request() for s in plan)})
+        tell.size("map_sheets", 5.0 * len(plan))
+        tell.start("map_imagery", 4.0 * len(reqs))
         with ThreadPoolExecutor(max_workers=4) as pool:
-            for key, res in zip(reqs, pool.map(fetch, reqs)):
+            for i, (key, res) in enumerate(zip(reqs, pool.map(fetch, reqs)), 1):
                 fetched[key] = res
+                tell.at(i / len(reqs))
 
     csv_path = mdir / "impacted_properties.csv"
     csv_path.unlink(missing_ok=True)
@@ -524,8 +530,9 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     name = "screening" if base.screening else "maps"
     for old in [*mdir.glob("inundation_*.pdf"), *(run.outdir / "figures" / "sheets").glob("*.jpg")]:
         old.unlink()  # sets from earlier runs (scenario names change with the rule)
+    tell.start("map_sheets", 5.0 * len(plan))
     imgs = SH.write_pdf(mdir / f"inundation_{name}.pdf", plan, base, "screening" if base.screening else "", meta,
-                        imagery, run.outdir / "figures" / "sheets", stem=name)
+                        imagery, run.outdir / "figures" / "sheets", stem=name, drawn=lambda i: tell.at(0.9 * i / len(plan)))
     out["set"] = {"pdf": mdir / f"inundation_{name}.pdf", "images": imgs}
     out["layers"] = write_layers(mdir, base, plan, d)
     if not base.screening:

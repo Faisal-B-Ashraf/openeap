@@ -25,7 +25,8 @@ from openeap.hec import session as HS
 from openeap.hec import settings as HV
 from openeap.hec.hms_model import HecError
 from openeap.hec.programs import find_hms, find_ras
-from openeap.pipeline import STAGE_FUNCS, STAGES, Run
+from openeap.pipeline import STAGES, Run, map_steps, run_stages
+from openeap.progress import Progress, about, spent, words
 from openeap.project import Project
 
 st.set_page_config(page_title="OpenEAP", layout="wide")
@@ -464,7 +465,8 @@ def setup_page(path: Path) -> None:
             q = next((s for s in states if s.req.path == ss.focus), None)
         q = q or E.next_question(states, tuple(ss.skipped))
         if q is None:
-            st.success("Nothing left to ask." + (" Some items were skipped; open them below." if ss.skipped else ""))
+            st.success("Nothing left to ask." + (" Some items were skipped; open them below." if ss.skipped else "") + "  \n**Next comes the modeling:** open "
+                       "*2. HEC models* on the left. It shows every variable, and says what the runs do and how long they take before anything starts.")
         else:
             question_card(draft, q)
 
@@ -548,8 +550,8 @@ def variable_list(path: Path, r: Run, s: HV.Sheet) -> None:
 def question(path: Path, r: Run, v: HV.Var) -> None:
     """A choice that OpenEAP does not make for the user. The rest of the list depends on it, so it comes first."""
     st.subheader(v.label)
-    keys = list(v.choices)
-    pick = st.radio(v.label, keys, index=None, format_func=lambda k: str(v.choices[k]) + ("  (OpenEAP suggests this one)" if k == v.suggested else ""),
+    keys, times = list(v.choices), HS.answer_times(r, v)
+    pick = st.radio(v.label, keys, index=None, captions=[f"Takes {times[k]} on this computer." if k in times else "" for k in keys], format_func=lambda k: str(v.choices[k]) + ("  (OpenEAP suggests this one)" if k == v.suggested else ""),
                     label_visibility="collapsed", key=f"ask-{v.key}")
     st.caption(v.why)
     st.caption("You can change your answer later; it is the first line of the list.")
@@ -559,6 +561,42 @@ def question(path: Path, r: Run, v: HV.Var) -> None:
         except ValueError as e:
             flash(str(e), "error")
         st.rerun()
+
+
+def bar_in(place):
+    """A `watch` for progress.Progress that keeps a bar in one place on the page."""
+    def show(v: dict) -> None:
+        place.progress(v["percent"] / 100, text=f"{v['label'] or 'Starting'}: {words(v)}")
+
+    return show
+
+
+def ahead_box(r: Run, what: str) -> None:
+    """What the user is getting into: the steps of the run and how long they take, before the button."""
+    a = HS.ahead(r, what)
+    with st.container(border=True):
+        st.markdown(f"**What happens when you run {HS.PROGRAMS[what]}**: it takes **{a['total']}** on this computer.")
+        if len(a["steps"]) > 1:
+            st.markdown("\n".join(f"{i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)))
+        st.caption(a["note"])
+
+
+def going(names: str, now: dict) -> None:
+    """How far the run is: a bar, the time left, and the steps done and to come."""
+    p = now["progress"]
+    with st.container(border=True):
+        if p is None:
+            st.markdown(f"**{names} is starting**")
+            st.progress(0, text=f"{now['minutes']:.0f} min so far")
+        else:
+            st.markdown(f"**{names} is running**, step {p['number']} of {p['of']}: {p['label']}" if p["number"] else f"**{names} is running**")
+            st.progress(p["percent"] / 100, text=words(p))
+            icon = {"done": "✅", "now": "⏳", "next": "▫️"}
+            st.markdown("  \n".join(f"{icon[x['state']]} {x['label']}" + (f" ({spent(x['took'])})" if x["state"] == "done" else f" ({about(x['est'])})" if x["state"] == "next" else "")
+                                    for x in p["steps"] if x["state"] in icon))
+        st.caption("You can leave this page or go on working; the run goes on. Keep the computer switched on and awake.")
+        with st.expander("What the programs say"):
+            st.text("\n".join(now["lines"][-15:]))
 
 
 def job_box(path: Path, outdir: Path) -> bool:
@@ -575,7 +613,7 @@ def job_box(path: Path, outdir: Path) -> bool:
                 ss.pop("hec", None)
                 ss.pop("run", None)
                 st.rerun()
-            st.info(f"{names} running, {now['minutes']:.0f} min so far. You can leave this page; the run goes on.  \n" + "  \n".join(now["lines"][-6:]))
+            going(names, now)
             if st.button("Stop the run"):
                 HS.stop(outdir)
                 st.rerun()
@@ -638,6 +676,8 @@ def models_page(path: Path) -> None:
             st.caption(off)
 
     with t1:
+        if hms_now is None and not busy:
+            ahead_box(r, "hms")
         run_button("hms", "Run HEC-HMS", "" if progs["hms"].usable else progs["hms"].message())
         if hms_now is not None:
             c = st.columns(3)
@@ -660,8 +700,10 @@ def models_page(path: Path) -> None:
             return
         off = progs["ras"].message() if not progs["ras"].usable else "" if hms_now is not None else (
             "Run HEC-HMS first: HEC-RAS takes its flows from it.")
-        run_button("ras", "Run HEC-RAS", off)
         meta, old = ras_model.current(r)
+        if meta is None and not busy:
+            ahead_box(r, "ras")
+        run_button("ras", "Run HEC-RAS", off)
         if meta is not None:
             st.dataframe(pd.DataFrame([{"run": ras_model.RUNS.get(k, k), "peak flow at the dam (cfs)": x["peak_dam_flow_cfs"], "highest pool (ft)": x["peak_pool_ft"],
                                         "flooded (acres)": x["flooded_acres"], "volume error (%)": x["volume_error_pct"], "computed in": x["compute_time"]}
@@ -695,10 +737,9 @@ def review_page(path: Path) -> None:
     if run_btn or "run" not in ss or ss.get("path") != str(path):
         p = Project.load(path)
         r = Run(p, Path(p.root) / "out", offline=offline)
-        narrative = ss.get("narrative", {})
-        for s in STAGES:
-            STAGE_FUNCS[s](r, narrative) if s == "eap" else STAGE_FUNCS[s](r)
-        r.save()
+        shown = st.empty()
+        run_stages(r, STAGES, narrative=ss.get("narrative", {}), watch=bar_in(shown))
+        shown.empty()
         ss.update(run=r, path=str(path))
 
     r: Run = ss["run"]
@@ -774,8 +815,14 @@ def maps_tab(r: Run) -> None:
                  help="Uses the HEC-RAS flood limits once HEC-RAS has run, else the screening corridor."):
         from openeap.eap import mapset
 
-        with st.spinner("Drawing the sheets on aerial imagery (the first build downloads the imagery)"):
+        shown = st.empty()
+        r.say = Progress(map_steps(), watch=bar_in(shown))
+        try:
             ms = mapset.build_maps(r)
+            r.say.end()
+        finally:
+            r.say = None
+        shown.empty()
         r.cache["maps"] = ms
     if not ms or not ms.get("sheets"):
         st.info("No map sheets yet. They are built with the draft EAP, or press the button above.")

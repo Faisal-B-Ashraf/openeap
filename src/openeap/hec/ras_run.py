@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from ..progress import Progress
 from .hms_model import HecError
 from .programs import Program
 
@@ -125,7 +126,7 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
         env["PATH"] = str(stand_in.resolve()) + os.pathsep + env["PATH"]
     t0 = time.time()
     p = subprocess.Popen([str(prog.folder / "Ras.exe"), "-c", str(prj.resolve()), str(plan.resolve())], cwd=str(prj.parent), env=env)
-    told = t0
+    told, shown = t0, say if isinstance(say, Progress) else None
     while p.poll() is None:
         time.sleep(1.0)
         now = time.time()
@@ -133,7 +134,9 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
             _stop(p)
             raise HecError(f"HEC-RAS did not finish the plan in {timeout_s / 60:.0f} minutes and was stopped. Larger cells or a longer "
                            f"computation interval make it faster. {messages(prj, number)}")
-        if now - told > 60:
+        if shown is not None:
+            shown.at()
+        elif now - told > 60:
             told = now
             say(f"HEC-RAS is still computing, {(now - t0) / 60:.0f} minutes so far")
     why = verdict(hdf)

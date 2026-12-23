@@ -372,8 +372,9 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     way = valley_of(run, rc, v, to)
     river, secs, valley, known, margin = way.river, way.secs, way.valley, way.known, float(v["margin_ft"])
     if look:
+        most = min(LOOK_CELLS, 0.5 * valley.area / cell**2)  # a look costs less than the run it is for
         valley, margin = known, margin + ROOM_FT
-        cell = max(2.0 * cell, math.ceil(math.sqrt(known.area / LOOK_CELLS) / 10) * 10.0)
+        cell = max(2.0 * cell, math.ceil(math.sqrt(known.area / most) / 10) * 10.0)
 
     L = float(d.crest_length_ft)
     gr, ax, ro = dam_in_ground(run, rc, known, to, epsg, off, toe, v, http, say, notes)

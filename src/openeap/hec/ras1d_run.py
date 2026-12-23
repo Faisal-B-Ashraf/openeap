@@ -11,7 +11,8 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, MultiPolygon
 
-from . import ras1d_files, ras_files, ras_read, ras_run
+from .. import progress
+from . import ras1d_files, ras_files, ras_read, ras_run, timing
 from .hms_model import HecError
 from .ras1d import Scene1D, between, side_valleys
 from .ras_read import BASE, SERIES, Mesh, Plan, _attr, _num
@@ -217,6 +218,8 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
                 raise
             why = str(e)[:300]
         tries.pop(0)
+        pl.interval = _interval(tries[0][1])
+        progress.of(say).start("look" if look else pl.sid, timing.plan_s(b, pl))
         say(f"The {pl.title.lower()} run was not stable ({why}). Trying again with {words(tries[0])}")
     raise HecError(why)
 

@@ -10,7 +10,8 @@ import click
 import yaml
 
 from . import DISCLAIMER, __version__
-from .pipeline import STAGES, Run, run_all
+from .pipeline import STAGES, Run, run_stages
+from .progress import Bar
 from .project import Project
 
 ICON = {"PASS": "✓", "WARN": "!", "FAIL": "✗", "SIGNOFF": "✎", "INFO": "·"}
@@ -102,15 +103,8 @@ def setup(project, nid_id, name, lat, lon, ai, model, research):
 def run(project, outdir, offline, limits, through, verbose):
     """Run the deterministic pipeline; stop at the first closed gate."""
     r = _make_run(project, outdir, offline, limits)
-    if through:
-        from .pipeline import STAGE_FUNCS
-
-        reps = []
-        for s in STAGES[: STAGES.index(through) + 1]:
-            reps.append(STAGE_FUNCS[s](r))
-        r.save()
-    else:
-        reps = run_all(r)
+    with Bar(sys.stdout if sys.stdout.isatty() else None) as bar:
+        reps = run_stages(r, STAGES[: STAGES.index(through) + 1] if through else STAGES, not through, say=bar)
     for rep in reps:
         _print_report(rep, r.signoffs, verbose)
     from .hec import hms, ras
@@ -157,11 +151,14 @@ def _print_sheet(s, advanced: bool = True) -> None:
         click.echo(f"       {v.why}" + (f" Choices: {'; '.join(map(str, v.choices.values()))}." if v.kind == "choice" else ""))
 
 
-def _ask(v) -> str:
+def _ask(v, run) -> str:
     """A choice that OpenEAP does not make for the user."""
+    from .hec.session import answer_times
+
     click.secho(f"\n{v.label}", bold=True)
+    times = answer_times(run, v)
     for k, words in v.choices.items():
-        click.echo(f"  {k}: {words}" + ("  (OpenEAP suggests this one)" if k == v.suggested else ""))
+        click.echo(f"  {k}: {words}" + (f", takes {times[k]} on this computer" if k in times else "") + ("  (OpenEAP suggests this one)" if k == v.suggested else ""))
     click.echo(f"  {v.why}")
     return click.prompt("Your choice", type=click.Choice([str(k) for k in v.choices], case_sensitive=False))
 
@@ -202,7 +199,8 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
         if show:
             _print_sheet(HS.sheet(fresh(), show))
         if what:
-            HS.run_programs(Path(project), what, click.echo, out, offline)
+            with Bar(sys.stdout) as bar:
+                HS.run_programs(Path(project), what, bar, out, offline, announce=True)
             click.echo("Done.")
         if done_file:
             Path(done_file).write_text(json.dumps({"ok": True, "ended": time.time()}))
@@ -213,7 +211,7 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
             while True:
                 s = HS.sheet(fresh(), program)
                 if s.open:  # the rest of the list depends on the answer
-                    click.secho("\n".join(HS.edit(Path(project), fresh(), program, {v.key: _ask(v) for v in s.open})), fg="cyan")
+                    click.secho("\n".join(HS.edit(Path(project), fresh(), program, {v.key: _ask(v, s.run) for v in s.open})), fg="cyan")
                     continue
                 _print_sheet(s, advanced=False)
                 more = sum(v.advanced for v in s.vars)
@@ -230,8 +228,11 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
                     click.secho(str(e), fg="red")
             if not ready:
                 click.secho(f"{HS.PROGRAMS[program]} was not run: install what is missing first.", fg="yellow")
-            elif click.confirm(f"Run {HS.PROGRAMS[program]} now?", default=True):
-                HS.run_programs(Path(project), program, click.echo, out, offline)
+                continue
+            click.echo("\n" + HS.ahead_text(s.run, program))
+            if click.confirm(f"Run {HS.PROGRAMS[program]} now?", default=True):
+                with Bar(sys.stdout) as bar:
+                    HS.run_programs(Path(project), program, bar, out, offline)
     except (HecError, ValueError) as e:
         if done_file:
             Path(done_file).write_text(json.dumps({"ok": False, "error": str(e), "ended": time.time()}))
@@ -311,7 +312,8 @@ def agent(project, outdir, offline, model, effort, skip_research):
         click.secho("Stage 0: research (official sources and web search)", bold=True)
         click.echo(ResearchAgent(r, model=model, effort=effort).run(printer=click.echo))
     _print_programs()
-    ag = EAPAgent(r, signoff_callback=cli_signoff_prompt, model=model, effort=effort, variables_callback=cli_variables_prompt, project_file=Path(project))
+    ag = EAPAgent(r, signoff_callback=cli_signoff_prompt, model=model, effort=effort, variables_callback=cli_variables_prompt, project_file=Path(project),
+                  stream=sys.stdout)
     final = ag.run(printer=lambda s: click.echo(s))
     click.echo("\n" + final)
 
