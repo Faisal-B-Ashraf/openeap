@@ -21,11 +21,15 @@ def _head(kind: int, rs: str, lengths=None) -> str:
 def _section(x: Section, sc: Scene1D, when: str) -> list[str]:
     step = max(sc.htab_ft, (float(max(x.z[0], x.z[-1], x.low + 10.0)) - x.low) / (MAX_HTAB - 2))
     count = int(min(np.ceil((float(x.z.max()) - x.low) / step) + 2, MAX_HTAB))
+    sta, z, still = x.sta, x.z, list(x.ineffective)
+    if x.side is not None:  # past the end: a wall, the side valleys' ground from low to high, a wall
+        wall, far = max(float(z[-1]), x.side[-1, 1]) + 20.0, float(sta[-1]) + 1.0 + float(x.side[-1, 0])
+        still.append((float(sta[-1]), round(far + 1.0, 1), wall))
+        sta, z = np.r_[sta, sta[-1] + 0.5, sta[-1] + 1.0 + x.side[:, 0], far + 1.0], np.r_[z, z[-1], x.side[:, 1], wall]
     out = [_head(1, x.rs, x.lengths), f"XS GIS Cut Line={len(x.line)}", *pairs(x.line, 2, 16), f"Node Last Edited Time={when}",
-           f"#Sta/Elev= {len(x.sta)} ", *pairs(zip(x.sta, x.z), 5, 8), f"#Mann= {len(x.n)} ,-1 , 0 ", *table([v for a, n in x.n for v in (a, n, 0)], 9)]
-    if x.ineffective:
-        out += [f"#XS Ineff= {len(x.ineffective)} ,-1 ", *table([v for q in x.ineffective for v in q], 9), "Permanent Ineff=",
-                "".join("F".rjust(8) for _ in x.ineffective)]
+           f"#Sta/Elev= {len(sta)} ", *pairs(zip(sta, z), 5, 8), f"#Mann= {len(x.n)} ,-1 , 0 ", *table([v for a, n in x.n for v in (a, n, 0)], 9)]
+    if still:
+        out += [f"#XS Ineff= {len(still)} ,-1 ", *table([v for q in still for v in q], 9), "Permanent Ineff=", "".join("F".rjust(8) for _ in still)]
     return out + [f"Bank Sta={x.banks[0]:g},{x.banks[1]:g}", "XS Rating Curve= 0 ,0", f"XS HTab Starting El and Incr={x.low + 0.1:.2f},{step:.2f}, {count} ",
                   "Exp/Cntr=0.3,0.1", ""]
 

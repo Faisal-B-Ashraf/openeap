@@ -9,15 +9,14 @@ from typing import Callable, Optional
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, MultiPolygon, Polygon
+from shapely.geometry import LineString, MultiPolygon
 
 from . import ras_files, ras_read, ras_run
 from .hms_model import HecError
-from .ras1d import Scene1D, between
+from .ras1d import Scene1D, between, side_valleys
 from .ras_read import BASE, SERIES, Mesh, Plan, _attr, _num
 
 FURTHER = (1.0, 1.8, 3.0)  # how much further than the list says a section may go for high ground, one look after the other
-SIDE_FT = 5000.0  # how far up a side valley the flood is drawn at the river's level
 WORST_WS_FT, WORST_VOLUME_PCT = 0.5, 2.0  # past these errors a finished run counts as unstable
 
 
@@ -95,35 +94,10 @@ class Depth1D:
         self.which = features.rasterize([(q, i + 1) for i, q in reversed(list(enumerate(quads)))], out_shape=shp, transform=from_origin(self.x0, self.y1, s, s), dtype="int32")
         self.stream = LineString(sc.river_line[2:])
         self._limit = None
-        self._up_side_valleys()
-
-    def _up_side_valleys(self) -> None:
-        """Beyond the ends of the sections the water of a side valley stands as high as the river beside it. A 1D model does not know that ground, so
-        it is added to the map here: all that is lower than the river's water, no lower than its bed, and joined to the flood."""
-        from scipy.spatial import cKDTree
-
-        v, top = self.sc.valley, self.pl.top
-        at, level, bed, near = [], [], [], []
-        for k in range(len(v) - 1):
-            for end in (0, -1):
-                p, q = v[k].line[end], v[k + 1].line[end]
-                f = np.linspace(0.0, 1.0, max(int(np.hypot(*(q - p)) / 30.0), 1) + 1)
-                at.append(p + f[:, None] * (q - p))
-                level.append(top[k] * (1 - f) + top[k + 1] * f)
-                bed.append(v[k].low * (1 - f) + v[k + 1].low * f - 1.0)
-                near.append(k + (f > 0.5))
-        self.edge, self.edge_level, self.edge_cell = np.vstack(at), np.concatenate(level), np.concatenate(near).astype(int)
-        self.tree = cKDTree(self.edge)
-        wet = self.ground.at(self.edge) < self.edge_level
-        self.side = MultiPolygon()
-        if not wet.any():
-            return
-        g = ras_read.low_ground(self.edge[wet], self.edge_level[wet], self.area, self.ground, 60.0, SIDE_FT, max(15.0, self.ground.step), np.concatenate(bed)[wet])
-        if g is None:
-            return
-        ends = [_beyond(v[0], v[1], 1.0), _beyond(v[-1], v[-2], 1.0)]  # not behind the dam, nor past the end of the model
-        self.side = g.buffer(1.0).difference(shapely.unary_union(ends))
-        self.area = self.area.union(self.side)
+        # Beyond the ends of the sections the water of a side valley stands as high as the river beside it. The model has that water as storage only,
+        # so its ground is added to the map here.
+        self.sides = side_valleys(v, pl.top, ground, self.area)
+        self.area = self.area.union(self.sides.ground)
 
     def _between(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(number of the section above each point, -1 outside; how far the point is from it to the next one, 0 to 1)."""
@@ -143,9 +117,9 @@ class Depth1D:
         p = np.asarray(xy, float).reshape(-1, 2)
         i, f = self._between(p)
         out = np.where(i < 0, -1, i + (f > 0.5))
-        up = (i < 0) & shapely.contains_xy(self.side, p[:, 0], p[:, 1])
+        up = (i < 0) & shapely.contains_xy(self.sides.ground, p[:, 0], p[:, 1])
         if up.any():
-            out[up] = self.edge_cell[self.tree.query(p[up])[1]]
+            out[up] = self.sides.cell[self.sides.nearest(p[up])]
         return out
 
     def surface(self, p: np.ndarray) -> np.ndarray:
@@ -153,9 +127,9 @@ class Depth1D:
         k = np.maximum(i, 0)
         z = self.pl.top[k] * (1 - f) + self.pl.top[np.minimum(k + 1, len(self.a) - 1)] * f
         z = np.where(i < 0, np.nan, z)
-        up = (i < 0) & shapely.contains_xy(self.side, p[:, 0], p[:, 1])
+        up = (i < 0) & shapely.contains_xy(self.sides.ground, p[:, 0], p[:, 1])
         if up.any():
-            z[up] = self.edge_level[self.tree.query(p[up])[1]]
+            z[up] = self.sides.level[self.sides.nearest(p[up])]
         return z
 
     def at(self, xy) -> np.ndarray:
@@ -187,16 +161,6 @@ class Places1D:
 
     def flow(self, s: float) -> np.ndarray:
         return self.pl.face_flow[:, self.near(s)].astype(float)
-
-
-def _beyond(a, b, more: float) -> Polygon:
-    """The ground on the far side of section a, seen from section b."""
-    p, q = a.line[0], a.line[-1]
-    u = (q - p) / np.hypot(*(q - p))
-    n = np.array([-u[1], u[0]])
-    n = n if n @ (b.at - a.at) < 0 else -n
-    p, q = p - 1000.0 * u - more * n, q + 1000.0 * u - more * n
-    return Polygon([p, q, q + 2 * SIDE_FT * n, p + 2 * SIDE_FT * n])
 
 
 def over_the_ends(pl: Plan, sc: Scene1D) -> list[int]:

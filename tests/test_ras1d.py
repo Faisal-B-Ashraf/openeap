@@ -123,10 +123,10 @@ def test_the_water_between_two_sections_and_low_ground_it_does_not_reach(one, fa
     assert z[1] == pytest.approx((pl.top[4] + pl.top[5]) / 2, abs=0.15 * abs(pl.top[4] - pl.top[5]) + 0.05) and abs(z[0] - pl.top[4]) < abs(z[1] - pl.top[4]) < abs(z[2] - pl.top[4])
     assert dep.cell([a.at + 0.02 * (c.at - a.at)])[0] == 4 and dep.cell([a.at + np.array([1e5, 0])])[0] == -1
     # a pit behind the flood's edge stays dry
+    g, pl.top = b.ground, pl.top - 6.0
     p = a.line[0] + 0.03 * (a.line[-1] - a.line[0]) + 0.4 * (c.at - a.at)
-    g = b.ground
     r_, c_ = int((g.y1 - p[1]) / g.step), int((p[0] - g.x0) / g.step)
-    g.z[r_ - 2:r_ + 3, c_ - 2:c_ + 3] = pl.top[5] - 10
+    g.z[r_, c_] = pl.top[5] - 10
     dep = ras1d_run.Depth1D(pl, g, b.scene)
     assert dep.surface(p[None])[0] - g.at(p[None])[0] > 5 and dep.at(p[None])[0] == 0 and dep.at(a.at[None] + 0.1 * (c.at - a.at))[0] > 5
 
@@ -166,7 +166,7 @@ def test_water_over_the_end_of_a_section_makes_the_sections_longer(one, fake, mo
     monkeypatch.setattr(ras_run, "compute", lambda prog, prj, i, *a: computed.append(i) or go(prog, prj, i, *a))
     monkeypatch.setattr(ras1d_run, "over_the_ends", lambda pl, sc: [3] if len(seen) < 2 else [])
     meta = ras_model.run_model(run, lambda s: None, PROG, http=object())
-    assert [x[0] for x in seen] == [1.0, 1.8] and seen[0][1] is None and not any("rises above the ends" in n for n in meta["notes"])
+    assert [x[0] for x in seen] == [1.0, 1.8, 1.8] and seen[0][1] is None and not any("rises above the ends" in n for n in meta["notes"])
     assert computed == [2, 2, 3, 1, 2]  # two quick looks at the largest flood, then each run once
     s, top = seen[1][1]
     for x in seen[1][2].scene.valley[2:-2]:
@@ -194,20 +194,69 @@ def test_the_flood_is_drawn_up_a_side_valley_at_the_rivers_level(one, fake):  # 
     i = next(k for k, p in enumerate(fake["plans"], 1) if p.sid == "sdf")
     pl = ras1d_run.read(ras_model.model_folder(run, "1d") / f"openeap.p{i:02d}.hdf", "sdf", b.scene, fake["plans"][i - 1].breach.trigger_elev)
     before = ras1d_run.Depth1D(pl, b.ground, b.scene).limit()
-    a, c = b.scene.valley[6], b.scene.valley[7]
     g = b.ground
-    out = (a.line[0] - a.line[-1]) / np.hypot(*(a.line[0] - a.line[-1]))
-    middle, along = (a.line[0] + c.line[0]) / 2, (c.line[0] - a.line[0]) / np.hypot(*(c.line[0] - a.line[0]))
-    # a side valley, 160 ft wide and 1,500 ft long, its floor 3 ft under the river's water, from the river to past the ends of the sections
-    for t in np.arange(-np.hypot(*(a.at - a.line[0])), 1500.0, 5.0):
-        for w in np.arange(-80.0, 81.0, 5.0):
-            p = middle + t * out + w * along
-            r_, c_ = int((g.y1 - p[1]) / g.step), int((p[0] - g.x0) / g.step)
-            g.z[r_, c_] = min(g.z[r_, c_], pl.top[6] - 3.0)
+    middle, out, along = side_valley(g, b.scene.valley[6], b.scene.valley[7], pl.top[6] - 3.0)
     dep = ras1d_run.Depth1D(pl, g, b.scene)
     far = middle + 1200.0 * out
     assert dep.limit().area - before.area > 160 * 1000 and dep.at(far[None])[0] == pytest.approx(3.0, abs=1.5) and dep.cell(far[None])[0] in (6, 7)
     assert np.isnan(dep.at((middle + 1200 * out + 600 * along)[None])[0])
+
+
+def side_valley(g, a, c, floor, wide=160.0, long=1500.0):
+    """Cut a side valley into the terrain, from the river to past the left ends of two sections. Returns (its mouth, its direction, the river's)."""
+    out = (a.line[0] - a.line[-1]) / np.hypot(*(a.line[0] - a.line[-1]))
+    middle, along = (a.line[0] + c.line[0]) / 2, (c.line[0] - a.line[0]) / np.hypot(*(c.line[0] - a.line[0]))
+    for t in np.arange(-np.hypot(*(a.at - a.line[0])), long, 5.0):
+        for w in np.arange(-wide / 2, wide / 2 + 1, 5.0):
+            p = middle + t * out + w * along
+            r_, c_ = int((g.y1 - p[1]) / g.step), int((p[0] - g.x0) / g.step)
+            g.z[r_, c_] = min(g.z[r_, c_], floor)
+    return middle, out, along
+
+
+def test_a_side_valley_is_storage_beside_the_nearest_sections(one):
+    run = one.hms_run(one())
+    b = ras1d.build(run, session.sheet(run, "ras"), http=object())
+    v = b.scene.valley
+    top = np.array([x.low + 14.0 for x in v])
+    side_valley(b.ground, v[6], v[7], top[6] - 5.0)
+    assert ras1d._side_storage(v, top, b.ground) > 4.0
+    have = [i for i, x in enumerate(v) if x.side is not None and x.side[-1, 0] > 50]
+    assert have and set(have) <= {5, 6, 7, 8}
+    stored = 0.0  # at 5 ft over its floor: the valley's 160 by 1,500 ft
+    for i in have:
+        w, z = v[i].side.T
+        long = (v[i - 1].lengths[2] + v[i].lengths[2]) / 2
+        stored += np.trapezoid(np.clip(top[6] - z, 0, None), w) * long
+    assert stored == pytest.approx(160 * 1500 * 5.0, rel=0.25)
+    text = ras1d_files._section(v[have[0]], b.scene, "now")
+    n = int(text[text.index(next(x for x in text if x.startswith("#Sta/Elev")))].split("=")[1])
+    assert n == len(v[have[0]].sta) + len(v[have[0]].side) + 2 <= 500 and any(x.startswith("#XS Ineff=") for x in text)
+
+
+def test_a_road_bank_gets_a_section_along_its_top():
+    # a valley running south, 600 ft wide, with a bank 12 ft high across it that runs 30 degrees off square, open for 60 ft at the stream
+    from openeap.hec import ground
+
+    X, Y = np.meshgrid(np.arange(-3000, 3000, 5.0) + 2.5, np.arange(0, -8000, -5.0) - 2.5)
+    z = 100 + 0.001 * Y + np.clip(np.abs(X) - 300, 0, None) * 0.3 - 4.0 * (np.abs(X) < 20)
+    turn = np.radians(30)
+    off = (X * np.sin(turn) + (Y + 4000) * np.cos(turn))
+    z = np.where((np.abs(off) < 20) & (np.abs(X) > 30), np.maximum(z, 108.0), z)
+    g = ground.Ground(z.astype("float32"), -3000.0, 0.0, 5.0, 2248)
+    river = np.array([(0.0, y) for y in np.arange(0, -7901, -100.0)])
+    secs = [{"station_ft": s, "left_ft": 320.0, "right_ft": 320.0, "depth_ft": 15.0} for s in range(0, 8000, 1000)]
+    v = ras1d.Valley(river, river, secs, g, 0.3, 500.0)
+    p, a, h = ras1d.road_bank(v, 3990.0)
+    left = np.array([-np.sin(a), np.cos(a)])
+    assert h > 6 and np.degrees(np.arccos(abs(left @ [np.cos(turn), -np.sin(turn)]))) < 6
+    t, zz, *_ = v.reach(p, a, 3990.0)
+    assert zz[(np.abs(t) > 60) & (np.abs(t) < 250)].min() > 107 and zz.min() < 97
+    assert ras1d.road_bank(v, 2000.0) is None
+    at = ras1d.places(7900.0, 100.0, 500.0, [], [], on=[3990.0])
+    assert {3890.0, 3990.0, 4090.0} <= set(at) and np.diff(at).min() >= 40
+    lines = ras1d.cut_lines(v, at, fixed={3990.0: (p, a)})
+    assert any(s == 3990.0 and q is p for s, q, _ in lines) and len(lines) >= len(at) - 2
 
 
 def test_the_places_of_the_sections():

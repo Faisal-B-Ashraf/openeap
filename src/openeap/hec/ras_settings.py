@@ -240,8 +240,9 @@ def _flows(s: Sheet, run, reach, one: bool) -> None:
               advanced=True)
 
     if one:
-        s.add("banks", "Road and railroad banks across the valley", "left out", f"{len(reach.crossings)} roads and railroads cross the river. The cross sections stand clear of "
-              "them, so their banks hold no water back in a 1D model. Choose 2D if a high bank matters.", kind="note")
+        s.add("banks", "Road and railroad banks across the valley", "open", f"{len(reach.crossings)} roads and railroads cross the river. Where one with a real opening ({len(openings(reach))}) "
+              "stands on a bank, a cross section along its top lets the water through the opening and over the road, so the bank holds water back. Small culverts are left out.",
+              kind="choice", choices={"open": "In the model, with their openings", "none": "Left out"})
         return
     real = openings(reach)
     names = {"bridge": "with a bridge in the National Bridge Inventory", "railroad": "under a railroad", "large stream": "where the river drains over 5 sq mi"}

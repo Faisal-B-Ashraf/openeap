@@ -114,6 +114,10 @@ the valley. OpenEAP
   and turns them until none crosses another;
 - runs them up both valley sides until they are well above the flood. Quick first looks at the largest flood show whether the water reaches the end of
   one; if so, the sections go up to that water and beyond;
+- counts the side valleys the flood backs into as storage: the nearest section gets a strip that holds as much water at each level and carries none. Without
+  it the flood would arrive too soon and too large far down the valley;
+- lays a section along the top of each road or railroad bank that has a real opening (a bridge, a railroad, a stream draining over 5 square miles), with
+  one section on each side. The water goes through the opening and over the road, and the bank holds the rest back;
 - cuts the channel down to the streambed at the dam where the lidar shows the stream's water instead of its bed (at most half a mile), so that the breach can drain;
 - gives each its stream channel between the banks and the land cover's Manning's n beside it, doubled right below the dam and back to normal over half a mile
   ([HEC's guidance](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.3/performing-a-dam-break-study-with-hec-ras/mannings-roughness-coefficients) is
@@ -128,11 +132,11 @@ the valley. OpenEAP
 
 If HEC-RAS is not stable, OpenEAP tries a shorter interval, then the other solution method, and notes what it used. It does not change a value you set.
 The flood limit is drawn on the lidar from the water levels at the sections, evenly between one and the next. Low ground that the water cannot reach from
-the river stays dry. Side valleys are not in a 1D model, so OpenEAP draws the flood up them at the level of the river beside them, for at most 5,000 ft.
+the river stays dry. Up the side valleys the flood is drawn at the level of the river beside them, for at most 5,000 ft.
 
 ## What it does not do yet
 
-- In 1D, road and railroad banks hold no water back: no section stands on one, and bridges and culverts are not in the model. Choose 2D where a high bank matters.
+- In 1D, bridges are openings in a bank, not bridge structures, and small culverts and their banks are left out. Choose 2D where one of those matters.
 
 - Other dams that fail too (cascade) are not in these runs. The hydraulics gate says so; add them in HEC-RAS and bring the results.
 - Buildings are part of the "developed" land cover classes, not separate blocks. Manning's n of one land cover class does not change with depth.

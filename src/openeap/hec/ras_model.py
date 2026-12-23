@@ -241,13 +241,11 @@ def _run_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
         ways = list(dict.fromkeys([(first[0], longest), *tries]))
         r = ras1d_run.compute(prog, prj, i, quick, b, ways, timeout_s, say, look=True)
         tries = [x for x in ways if x in tries] or tries  # what was not stable here is not tried again
-        over = ras1d_run.over_the_ends(r, b.scene)
+        over, water = ras1d_run.over_the_ends(r, b.scene), (np.array([x.s for x in b.scene.valley]), r.top)
         if not over:
             break
-        water = np.array([x.s for x in b.scene.valley]), r.top
         say(f"The water rises above the ends of {len(over)} cross sections. Making them longer")
-    else:
-        b, plans, prj, notes = write_model(run, say, version, http, water=water, more=more)
+    b, plans, prj, notes = write_model(run, say, version, http, water=water, more=more)  # as high as that water, with the side valleys it backs into
     done, wide = _compute(sheet, plans, b, prj, prog, notes, lambda i, pl: ras1d_run.compute(prog, prj, i, pl, b, tries, timeout_s, say), say)
     if tries[0] != first:
         notes.append(f"HEC-RAS was not stable with {ras1d_run.words(first)}, so the runs use {ras1d_run.words(tries[0])}.")
