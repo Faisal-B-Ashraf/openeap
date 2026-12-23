@@ -8,6 +8,7 @@ import numpy as np
 
 SOLID_FT = 2.0  # lower rises than this on the way are the ground's own
 BANK_FT = 1000.0  # a dam or a road bank is not thicker than this along the stream; longer rises are ground that the water has to cross (or a buried stream)
+POOL_FT = 300.0  # pools in the bed are shorter than this: they do not set its level
 
 
 def way_down(gr, a: np.ndarray, b: np.ndarray, step: float = 15.0, room: float = 600.0) -> np.ndarray:
@@ -51,7 +52,7 @@ def bed_of(gr, line: np.ndarray) -> np.ndarray:
 def open_way(gr, way: np.ndarray, width: float) -> float:
     """Cut through the banks across a stream, down to its bed beside them. way: the line of the bed, going down. Changes the terrain; returns the
     height of the highest bank."""
-    from scipy.ndimage import grey_opening, label
+    from scipy.ndimage import grey_opening, label, median_filter
     from shapely import get_coordinates
     from shapely.geometry import LineString
 
@@ -65,10 +66,14 @@ def open_way(gr, way: np.ndarray, width: float) -> float:
     n = int(u[-1] / gr.step) + 1  # evenly spaced
     at = np.linspace(0.0, u[-1], n)
     way = np.column_stack([np.interp(at, u, way[:, k]) for k in (0, 1)])
-    z = gr.at(way)
-    z = np.where(np.isnan(z), np.nanmin(z), z)
+    along = np.gradient(way, axis=0)
+    side = np.column_stack([-along[:, 1], along[:, 0]]) / np.maximum(np.hypot(*along.T), 1e-9)[:, None]
+    z = np.stack([gr.at(way + d * side) for d in (-15.0, 0.0, 15.0)])  # a bend that the line cuts short is not a bank
+    z = np.where(np.isnan(z), np.inf, z).min(axis=0)
+    z = np.where(np.isinf(z), z.min(), z)
     size = max(int(BANK_FT / gr.step), 3)
-    bed = grey_opening(np.pad(z, size, mode="edge"), size=size)[size:-size]  # the profile without the rises shorter than a bank can be
+    even = median_filter(z, size=max(int(POOL_FT / gr.step), 3), mode="nearest")
+    bed = grey_opening(np.pad(even, size, mode="edge"), size=size)[size:-size]  # the profile without the rises shorter than a bank can be
     over = z - bed
     part = label(over > 0.25)[0]
     high = [k for k in range(1, part.max() + 1) if over[part == k].max() >= SOLID_FT]

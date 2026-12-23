@@ -806,6 +806,19 @@ def test_ground_that_a_side_stream_has_to_cross_is_not_cut():
     assert at.min() > 850 and at.max() < 950 and float(g.z[cut[:, 0], cut[:, 1]].min()) == pytest.approx(125.0, abs=0.1)
 
 
+def test_pools_in_a_side_streams_bed_do_not_make_banks_of_the_ground_between_them():
+    from openeap.hec import side_ways
+
+    g = _side_valley()
+    x = g.x0 + (np.arange(g.z.shape[1]) + 0.5) * g.step
+    for at in (300, 600, 1300, 1700):
+        g.z[:, np.abs(x - at) < 40] -= 5.0  # pools 80 ft long and 5 ft deep
+    before = g.z.copy()
+    assert side_ways.open_way(g, np.array([[1900.0, -2000.0], [0.0, -2000.0]]), 60.0) == pytest.approx(29.5, abs=1.5)
+    at = x[np.argwhere(before - g.z > 0.5)[:, 1]]
+    assert at.min() > 850 and at.max() < 950
+
+
 def test_a_side_stream_comes_in_where_its_mapped_line_crosses_the_edge_of_the_mesh():
     from shapely.geometry import box
 
