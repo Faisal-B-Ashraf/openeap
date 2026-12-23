@@ -370,7 +370,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     river, secs = way.river, way.secs
     L, crest = float(d.crest_length_ft), d.crest + off
     gr, ax, ro = S2.dam_in_ground(run, rc, way.known, to, epsg, off, toe, v, http, say, notes)
-    spots = [to.transform(c["longitude"], c["latitude"]) for c, _ in S2.openings(rc)]
+    spots = [to.transform(c["longitude"], c["latitude"]) for c, _ in S2.openings(rc) if rc.within([c], float(v["length_mi"]))]
     n = S2._open_crossings(spots, gr, river, 0.0) if spots else 0
     cover = S2._cover(rc, gr, river, way.known, epsg, v, http, say, notes) if str(v["n_by"]) == "cover" else None
     channel = cover.line if cover is not None else RC.channel_line(gr, river)
@@ -382,7 +382,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     if first > toe + 15.0:
         notes.append(f"The first cross section stands {first:.0f} ft down the river from the dam, where the dam's face has ended in the lidar ({foot:.0f} ft from its centerline).")
     line = LineString(river)
-    banks_at = [line.project(Point(to.transform(c["longitude"], c["latitude"]))) for c in rc.crossings]
+    banks_at = [line.project(Point(to.transform(c["longitude"], c["latitude"]))) for c in rc.within(rc.crossings, float(v["length_mi"]))]
     tops = {}
     if str(v["banks"]) == "open":
         for p in spots:
@@ -472,7 +472,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     dam_line = np.array([middle + T / 2 * ax.left, middle, middle - T / 2 * ax.left])
     inflows = []
     inner = out[1:-1]
-    for t_ in rc.side_streams:
+    for t_ in rc.within(rc.side_streams, float(v["length_mi"])):
         if not t_.get("mouth"):
             continue
         s = float(line.project(Point(to.transform(*t_["mouth"]))))

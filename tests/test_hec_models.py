@@ -833,6 +833,36 @@ def test_a_side_stream_comes_in_where_its_mapped_line_crosses_the_edge_of_the_me
     assert tuple(at) == (0.0, -2000.0)
 
 
+def test_a_side_streams_way_keeps_to_its_own_bed_on_a_flood_plain():
+    from openeap.hec import side_ways
+
+    X, Y = np.meshgrid(np.arange(-500, 4000, 5.0) + 2.5, np.arange(1000, -1000, -5.0) - 2.5)
+    bends = 300 * np.sin(X / 250)
+    plain = 100 + 0.0008 * X + np.where(X < 0, 0.1 * X, 0)
+    pools = 2.5 * (np.sin(X / 40) > 0.8)
+    z = np.where(np.abs(Y - bends) < 20, plain - 5 - pools, plain).astype("float32")
+    g = ground.Ground(z, -500.0, 1000.0, 5.0, 2248)
+    a, b = np.array([3800.0, 300 * np.sin(3800 / 250)]), np.array([0.0, 0.0])
+    before = g.z.copy()
+    way = side_ways.way_down(g, a, b)
+    assert np.mean(g.at(way) < 100 + 0.0008 * way[:, 0] - 3) > 0.95  # in the stream bed, bend after bend
+    assert side_ways.open_way(g, way, 60.0) == 0.0 and (g.z == before).all()  # and there is nothing to cut
+
+
+@pytest.mark.parametrize("kind", ["2d", "1d"])
+def test_a_shortened_model_leaves_out_what_joins_below_its_end(dam, kind):
+    from openeap.hec import ras1d
+
+    session.edit(dam.path, dam.hms_run(dam()), "ras", {"method": kind, "length_mi": 1.5})
+    run = dam.hms_run(dam())
+    rc = ras_scene.Reach.of(run)
+    near = next(t for t in rc.side_streams if t["river_mile"] < 1.4)
+    rc.side_streams.append({**near, "comid": 999, "river_mile": 2.6})  # joins further down, where the river has come back to within sight of the model
+    b = (ras1d if kind == "1d" else ras_scene).build(run, session.sheet(run, "ras"), object())
+    have = {t["comid"] for i in b.scene.inflows for t in i.streams}
+    assert near["comid"] in have and 999 not in have
+
+
 def test_water_that_the_river_feeds_is_told_from_a_side_streams_pond():
     from types import SimpleNamespace as NS
 

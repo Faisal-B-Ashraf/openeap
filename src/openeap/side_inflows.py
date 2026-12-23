@@ -74,7 +74,8 @@ def coincident_inflows(streams: list[dict], dam, storm_incr_in, storm_label: str
             row["label"] = next(x for x in (here, *(f"{here[:-1]}, no. {k})" for k in range(2, 99))) if x not in hydro)  # two unnamed streams can meet the river at one place
             hydro[row["label"]] = q
         elif not (t.get("receiving_river") and t["drainage_area_sqmi"] > TR.MAX_STORM_SQMI):
-            why = ("under 0.1 sq mi" if t["drainage_area_sqmi"] < TR.MIN_SQMI else t.get("error") or
+            why = ("under 0.1 sq mi" if t["drainage_area_sqmi"] < TR.MIN_SQMI else "a side channel of the river that comes back; only the land between the two counts"
+                   if t.get("side_channel") else t.get("error") or
                    ("over 100 sq mi" if t["drainage_area_sqmi"] > TR.MAX_STORM_SQMI else
                     "not among the largest 12" if t["comid"] not in want else "basin data missing"))
             skipped.append(f"{t['name']} at RM {t['river_mile']:g} ({t['drainage_area_sqmi']:g} sq mi, {why})")

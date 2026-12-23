@@ -3,6 +3,7 @@ between two sections the water surface slopes evenly from one to the other."""
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Optional
@@ -218,35 +219,66 @@ def attempts(v: dict, sheet) -> list[tuple[str, float]]:
 
 
 def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], timeout_s: float, say: Callable[[str], None], look: bool = False) -> Plan:
-    """One plan with the first way of computing it that works; `tries` is left starting there, for the plans after it. look: only for a first look
-    at the water levels, so errors up to five times larger will do."""
+    """One plan with the first way of computing it that works; `tries` is left starting there, for the plans after it. When none works cleanly, the finished
+    run with the smallest errors is kept, and the checks tell the user about them. look: only for a first look at the water levels, so errors up to five
+    times larger will do."""
     from .ras_model import _interval
 
+    hdf = prj.with_suffix(f".p{i:02d}.hdf")
+    best: Optional[tuple[float, Plan, list]] = None  # how large its errors are against what is allowed, the run, the tries from there on
+    last: dict[str, float] = {}  # the volume error of the last run by solver
+    allowed = 5.0 if look else 1.0
     why = ""
-    while tries:
-        solver, step = tries[0]
-        pl.one, pl.interval = replace(pl.one, solver=solver), _interval(step)
-        ras_files.write_plan(b.scene, pl, i, prj, ras_run.version_text(prog))
-        try:
-            r = read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid, b.scene, pl.breach.trigger_elev if pl.breach else None)
-            if pl.sid == "sunny_day":
-                settle(r, ras1d_files.first_flows(b.scene, pl)[2:])
-            else:
-                skip_start(r)
-            bad = [f"{what} of {x:.2f} {unit}" for what, x, most, unit in (("a water surface error", r.ws_error_ft, WORST_WS_FT, "ft"),
-                                                                      ("a volume error", abs(r.volume_error_pct), WORST_VOLUME_PCT, "%")) if x > (5 * most if look else most)]
-            if not bad or len(tries) == 1:
-                return r
-            why = f"it finished with {' and '.join(bad)}"
-        except HecError as e:
-            if len(tries) == 1:
-                raise
-            why = str(e)[:300]
-        tries.pop(0)
-        pl.interval = _interval(tries[0][1])
-        progress.of(say).start("look" if look else pl.sid, timing.plan_s(b, pl))
-        say(f"The {pl.title.lower()} run was not stable ({why}). Trying again with {words(tries[0])}")
-    raise HecError(why)
+    try:
+        while tries:
+            solver, step = tries[0]
+            _write(prog, prj, i, pl, b, solver, step)
+            try:
+                r = read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid, b.scene, pl.breach.trigger_elev if pl.breach else None)
+                if pl.sid == "sunny_day":
+                    settle(r, ras1d_files.first_flows(b.scene, pl)[2:])
+                else:
+                    skip_start(r)
+                off = [(x / most, f"{what} of {x:.2f} {unit}") for what, x, most, unit in (("a water surface error", r.ws_error_ft, WORST_WS_FT, "ft"),
+                                                                                             ("a volume error", abs(r.volume_error_pct), WORST_VOLUME_PCT, "%"))]
+                bad = [x for k, x in off if k > allowed]
+                if not bad:
+                    return r
+                why, size = f"it finished with {' and '.join(bad)}", max(k for k, _ in off)
+                same = r.ws_error_ft <= WORST_WS_FT * allowed and abs(last.get(solver, 1e9) - abs(r.volume_error_pct)) < 0.25 * last.get(solver, 0.0)
+                last[solver] = abs(r.volume_error_pct)
+                if best is None or size < best[0]:
+                    best = size, r, list(tries)
+                    shutil.copy2(hdf, hdf.with_suffix(".best"))
+                if same:  # a shorter interval does not change the error, so the run is not unstable, and other ways of computing will not help
+                    break
+            except HecError as e:
+                if len(tries) == 1 and best is None:
+                    raise
+                why = str(e)[:300]
+            tries.pop(0)
+            if tries:
+                pl.interval = _interval(tries[0][1])
+                progress.of(say).start("look" if look else pl.sid, timing.plan_s(b, pl))
+                say(f"The {pl.title.lower()} run was not stable ({why}). Trying again with {words(tries[0])}")
+        if best is None:
+            raise HecError(why)
+        _, r, tries[:] = best
+        _write(prog, prj, i, pl, b, *tries[0])
+        shutil.copy2(hdf.with_suffix(".best"), hdf)
+        say(f"No other way of computing the {pl.title.lower()} does better than {words(tries[0])}. OpenEAP keeps that run, with a volume error of {abs(r.volume_error_pct):.1f}% and a water "
+            f"surface error of {r.ws_error_ft:.2f} ft")
+        return r
+    finally:
+        hdf.with_suffix(".best").unlink(missing_ok=True)
+
+
+def _write(prog, prj: Path, i: int, pl, b, solver: str, step: float) -> None:
+    """The plan file for one way of computing it."""
+    from .ras_model import _interval
+
+    pl.one, pl.interval = replace(pl.one, solver=solver), _interval(step)
+    ras_files.write_plan(b.scene, pl, i, prj, ras_run.version_text(prog))
 
 
 __all__ = ["Depth1D", "Places1D", "attempts", "compute", "over_the_ends", "read", "settle", "skip_start", "FURTHER"]

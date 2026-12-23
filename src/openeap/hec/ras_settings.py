@@ -78,13 +78,13 @@ def _roughness(s: Sheet, reach) -> None:
     a, b = (bankfull_width_ft(reach.area_at(m)) for m in (0.0, reach.length_mi))
     s.add("channel_ft", "Width of the stream channel", 0, f"0: from the drainage area, {a:.0f} ft at the dam to {b:.0f} ft at the end (nationwide "
           "curve of Bieger and others, 2015). It follows the lowest ground in the lidar.", units="ft", low=0, high=5000)
-    classes = reach.cover_classes[0] or []
+    classes = reach.cover_to(float(s.get("length_mi") or reach.length_mi))[0] or []
     known = [c for c in classes if c in table["classes"]]
     for c in sorted(set(known), key=known.count, reverse=True):
         t = table["classes"][c]
         s.add(f"n_{c}", f"Manning's n, {t['name'].lower()}", round((t["low"] + t["high"]) / 2, 3),
               f"{100 * known.count(c) / len(known):.0f}% of the valley. {t['low']:g} to {t['high']:g} in the HEC-RAS 2D manual; this is the middle.", low=0.01, high=0.5)
-    n, why = reach.roughness
+    n, why = reach.roughness(float(s.get("length_mi") or reach.length_mi))
     s.add("manning_n", "Manning's n, one value", n, why + " Used in the first look, where the land cover is unknown, and everywhere if you choose one value.",
           low=0.01, high=0.5)
 
@@ -244,7 +244,7 @@ def _flows(s: Sheet, run, reach, one: bool) -> None:
           "breach uses their average flow." if reach.side_streams else "None found below the dam.", kind="note")
     s.add("sunny_inflow_cfs", "Sunny-day flow into the reservoir", reach.mean_flow, "Average flow of the river (NHDPlus)." if reach.mean_flow else
           "Not known; too small to matter beside the breach.", units="cfs", low=0, high=1e6)
-    s.add("outlet_slope", "Slope at the downstream end", reach.end_slope, "The river's slope there, for normal depth. It matters only near the end of the "
+    s.add("outlet_slope", "Slope at the downstream end", reach.slope_at(s.get("length_mi")), "The river's slope there, for normal depth. It matters only near the end of the "
           "model.", low=0.00001, high=0.2)
     if one:
         peaks = [run.record.get(f"breach.{k}.peak_outflow_cfs") for k in ("sunny_day", "sdf")]

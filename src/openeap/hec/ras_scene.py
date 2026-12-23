@@ -70,6 +70,12 @@ class Reach:
         run.cache["ras_reach"] = r
         return r
 
+    @staticmethod
+    def within(rows: list[dict], miles: float) -> list[dict]:
+        """The side streams or road crossings that the river passes before a model of this length ends. Their place on the map does not tell: further down the
+        river may bend back towards the model."""
+        return [t for t in rows if t.get("river_mile") is None or float(t["river_mile"]) <= miles + 0.1]
+
     @property
     def dam_lonlat(self) -> tuple[float, float]:
         d = self.run.project.dam
@@ -109,6 +115,10 @@ class Reach:
     @property
     def end_slope(self) -> float:
         return float(self.sections[-1].get("slope") or DS.MIN_SLOPE)
+
+    def slope_at(self, miles: float) -> float:
+        """The river's slope where a model of this length ends."""
+        return float(f"{np.interp(miles, [x['river_mile'] for x in self.sections], [x.get('slope') or DS.MIN_SLOPE for x in self.sections]):.3g}")
 
     @cached_property
     def mean_flow(self) -> float:
@@ -187,12 +197,23 @@ class Reach:
                     time.sleep(wait)
         return None, failed
 
-    @cached_property
-    def roughness(self) -> tuple[float, str]:
-        """(Manning's n, reason), averaged from the land cover over the corridor."""
+    def cover_to(self, miles: float) -> tuple[Optional[list], str]:
+        """cover_classes of the valley as far as a model of this length goes."""
+        classes, failed = self.cover_classes
+        points = self._sample_points() if classes and miles < self.length_mi - 0.1 else []
+        if points and len(points) == len(classes):
+            fr = DS.Frame(self.run.project.dam.longitude, self.run.project.dam.latitude)
+            river = fr.xy(self.line)
+            s = DS.project(fr.xy(points), river, DS._stations(river))[0]
+            near = [c for c, q in zip(classes, s) if q <= miles * FT_PER_MI]
+            classes = near if len(near) >= 20 else classes
+        return classes, failed
+
+    def roughness(self, miles: float) -> tuple[float, str]:
+        """(Manning's n, reason), averaged from the land cover over the valley down to there."""
         from .ras_settings import manning, manning_table
 
-        classes, failed = self.cover_classes
+        classes, failed = self.cover_to(miles)
         try:
             n, share = manning(classes or [])
         except ValueError:
@@ -399,7 +420,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     tops = []
     if v.get("bank_faces") and not look and rc.crossings:
         line = LineString(river)
-        at = [line.project(Point(to.transform(c["longitude"], c["latitude"]))) for c in rc.crossings if "at the dam" not in (c.get("note") or "")]
+        at = [line.project(Point(to.transform(c["longitude"], c["latitude"]))) for c in rc.within(rc.crossings, float(v["length_mi"])) if "at the dam" not in (c.get("note") or "")]
         tops = banks.lines(gr, river, ras_cover.channel_line(gr, river), secs, at, toe + 4 * cell, line.length - 3 * cell)
     for k in range(1, 5):
         P, cells, problems = ras_mesh.build(area, cell, tops)
@@ -439,7 +460,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     ev = _storage(run, float(off))
     out_line = _outlet(mesh, river, secs, to, cell, margin)
     mapped = _mapped_streams(rc, to, http, say)
-    inflows = _inflows(rc, gr, mesh, to, cell, float(v["inflow_slope"]), out_line, ax, toe, L, mapped)
+    inflows = _inflows(rc, gr, mesh, to, cell, float(v["inflow_slope"]), out_line, ax, toe, L, mapped, float(v["length_mi"]))
     unknown = sum(1 for f in inflows for t in f.streams if str(t.get("comid")) not in mapped)
     if unknown:
         notes.append(f"The mapped line of {unknown} side stream{'s' if unknown > 1 else ''} did not arrive (USGS NLDI), so the place where "
@@ -880,7 +901,7 @@ def _way_in(line: np.ndarray, mesh: Polygon) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: float, out_line: np.ndarray, ax: Axis, toe: float, L: float,
-             mapped: Optional[dict[str, np.ndarray]] = None) -> list[Inflow]:
+             mapped: Optional[dict[str, np.ndarray]] = None, miles: float = np.inf) -> list[Inflow]:
     """One inflow line per side stream, on the edge of the mesh where its mapped line crosses it (without a mapped line: at the low ground nearest to its
     mouth). Streams that would share a line are joined into one."""
     edge = mesh.exterior
@@ -892,7 +913,7 @@ def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: flo
     pts = shapely.points(q)
     free = (shapely.distance(pts, out) > 3 * cell) & (shapely.distance(pts, foot) > 3 * cell) & ~np.isnan(z)
     got: list[tuple[float, list[dict]]] = []
-    for t in rc.side_streams:
+    for t in rc.within(rc.side_streams, miles):
         if not t.get("mouth"):
             continue
         m = np.array(to.transform(*t["mouth"]))

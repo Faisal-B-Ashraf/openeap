@@ -66,6 +66,23 @@ def _in_list(ids) -> str:
     return ",".join(str(int(i)) for i in ids)
 
 
+def _own_areas(joining: list[dict], by_hs: dict[int, dict], above: dict[int, dict]) -> dict[int, float]:
+    """By comid, the square miles that each joining stream adds to the mainstem. The drainage area of a side channel holds the whole river's, so where the
+    areas above a confluence add up to more than the area below it, the largest stream that joins there brings some of the river's own water back."""
+    out = {}
+    for dn in {int(p["dnhydroseq"]) for p in joining}:
+        below, main = by_hs.get(dn, {}).get("totdasqkm"), above.get(dn, {}).get("totdasqkm")
+        here = sorted((p for p in joining if int(p["dnhydroseq"]) == dn and p.get("totdasqkm") is not None), key=lambda p: -float(p["totdasqkm"]))
+        if below is None or main is None:
+            continue
+        twice = max(float(main) + sum(float(p["totdasqkm"]) for p in here) - float(below), 0.0)
+        for p in here:
+            shared = min(twice, float(p["totdasqkm"]))
+            out[int(p["comid"])] = (float(p["totdasqkm"]) - shared) * SQKM_TO_SQMI
+            twice -= shared
+    return out
+
+
 def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple[float, float]],
                       dam_lon: float, dam_lat: float) -> dict[str, Any]:
     """Side streams joining the downstream mainstem below the dam, with confluence river miles."""
@@ -79,6 +96,7 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
     above = {int(p["dnhydroseq"]): p for p in main if p.get("dnhydroseq") is not None}  # mainstem segment just upstream
     main_ids = {int(p["comid"]) for p in main}
     cand = nhd_flowlines(http, f"dnhydroseq IN ({_in_list(by_hs)})")
+    own = _own_areas([p for p in map(_props, cand) if int(p["comid"]) not in main_ids and int(p.get("divergence") or 0) != 2], by_hs, above)
     rm_dam = S.miles_along(line, dam_lon, dam_lat)[0] if line else 0.0
     out = []
     for f in cand:
@@ -98,6 +116,12 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
         recv = above.get(int(p["dnhydroseq"]))
         main_da = float(recv["totdasqkm"]) * SQKM_TO_SQMI if recv and recv.get("totdasqkm") is not None else None
         qma = next((p[k] for k in ("qe_ma", "qa_ma") if p.get(k) not in (None, "", -9998)), None)
+        mine = own.get(cid, da)
+        again = da > 1.5 * mine + 0.5  # a channel round an island, which brings the river's own water back
+        if again:
+            if mine < MIN_SQMI:
+                continue
+            qma, da = float(qma) * mine / da if qma is not None else None, mine
         out.append({
             "name": (p.get("gnis_name") or "").strip() or "Unnamed tributary",
             "comid": cid,
@@ -107,6 +131,7 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
             "mainstem_area_above_sqmi": round(main_da, 2) if main_da is not None else None,
             "receiving_river": bool(main_da is not None and da > main_da),
             "mean_flow_cfs": round(float(qma), 1) if qma is not None else None,
+            **({"side_channel": True} if again else {}),
         })
     out.sort(key=lambda t: t["river_mile"])
     last = max(main, key=lambda p: float(p.get("totdasqkm") or 0.0))
@@ -163,7 +188,7 @@ def basin_inputs(http: S.Http, comid: int, n_points: int = 120) -> dict[str, Any
 
 def modeled(streams: list[dict]) -> list[dict]:
     """The side streams that get a storm: at least MIN_SQMI, at most MAX_STORM_SQMI, largest first, capped."""
-    ok = [t for t in streams if MIN_SQMI <= t["drainage_area_sqmi"] <= MAX_STORM_SQMI]
+    ok = [t for t in streams if MIN_SQMI <= t["drainage_area_sqmi"] <= MAX_STORM_SQMI and not t.get("side_channel")]
     return sorted(ok, key=lambda t: -t["drainage_area_sqmi"])[:MAX_MODELED]
 
 

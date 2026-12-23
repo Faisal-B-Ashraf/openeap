@@ -153,6 +153,41 @@ def test_an_unstable_run_is_tried_again_with_a_shorter_step_then_the_other_solve
     assert ras1d_run.attempts(v.values(), v) == [("fd", 1)] and v.var("step_s").changed
 
 
+@pytest.mark.parametrize("errors,ways,keeps", [
+    ((2.56, 2.48, None, None), 2, 2.48),  # a third of the interval changes nothing: no instability, and no use in trying the other solver
+    ((6.0, 3.0, None, None), 4, 3.0),  # the other solver goes unstable: better the best run that finished than none
+    ((6.0, 3.0, 9.0, 1.0), 4, 1.0),
+])
+def test_when_no_way_of_computing_is_clean_the_best_finished_run_is_kept(one, fake, monkeypatch, errors, ways, keeps):  # noqa: F811
+    import h5py
+
+    b, plans, prj, _ = ras_model.write_model(one.hms_run(one()), http=object())
+    i = next(k for k, p in enumerate(plans, 1) if p.sid == "sdf")
+    good, tried, said = ras_run.compute, [], []
+
+    def compute(prog, prj, i, limit, say):
+        e = errors[len(tried)]
+        tried.append(e)
+        if e is None:
+            raise HecError("HEC-RAS did not finish the plan: Unsteady Went Unstable.")
+        hdf = good(prog, prj, i, limit, say)
+        with h5py.File(hdf, "r+") as f:
+            f["Results/Unsteady/Summary/Volume Accounting"].attrs["Error Percent"] = e
+        return hdf
+
+    monkeypatch.setattr(ras_run, "compute", compute)
+    tries = [("fv", 5.0), ("fv", 1.0), ("fd", 5.0), ("fd", 1.0)]
+    was = list(tries)
+    r = ras1d_run.compute(PROG, prj, i, plans[i - 1], b, tries, 1, said.append)
+    k = errors.index(keeps)
+    assert len(tried) == ways and r.volume_error_pct == keeps and tries[0] == was[k]  # the next flood starts with the way that did best
+    with h5py.File(prj.with_suffix(f".p{i:02d}.hdf")) as f:
+        assert f["Results/Unsteady/Summary/Volume Accounting"].attrs["Error Percent"] == keeps
+    text = prj.with_suffix(f".p{i:02d}").read_text()
+    assert ("Finite Volume" if was[k][0] == "fv" else "Finite Difference") in text and not list(prj.parent.glob("*.best"))
+    assert keeps <= 2 or any("OpenEAP keeps that run" in x for x in said)
+
+
 def test_water_over_the_end_of_a_section_makes_the_sections_longer(one, fake, monkeypatch):  # noqa: F811
     run = one.hms_run(one())
     seen, computed = [], []

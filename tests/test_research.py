@@ -308,6 +308,18 @@ def test_collect_records_cited_facts(researched):
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
 
 
+def test_a_side_channel_does_not_bring_the_rivers_water_twice():
+    """Below mile 5 of the Savannah River an island splits it; the smaller channel comes back with a drainage area of 7,164 square miles, the river's own."""
+    from openeap.research import tributaries as TR
+
+    main = {1: {"totdasqkm": 18510.0}, 2: {"totdasqkm": 18555.0}, 3: {"totdasqkm": 18700.0}}
+    above = {2: main[1], 3: main[2]}
+    side = [{"comid": 7, "dnhydroseq": 2, "totdasqkm": 18553.0}, {"comid": 8, "dnhydroseq": 2, "totdasqkm": 40.0}, {"comid": 9, "dnhydroseq": 3, "totdasqkm": 120.0}]
+    own = TR._own_areas(side, main, above)
+    assert own[7] == pytest.approx(5.0 * TR.SQKM_TO_SQMI) and own[8] == pytest.approx(40 * TR.SQKM_TO_SQMI) and own[9] == pytest.approx(120 * TR.SQKM_TO_SQMI)
+    assert [t["comid"] for t in TR.modeled([{"comid": 7, "drainage_area_sqmi": 1.9, "side_channel": True}, {"comid": 8, "drainage_area_sqmi": 15.4}])] == [8]
+
+
 def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     run, ev = researched
     flood = ev.first("downstream.screening_flood")

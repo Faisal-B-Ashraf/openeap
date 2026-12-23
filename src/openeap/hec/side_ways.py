@@ -12,17 +12,22 @@ POOL_FT = 300.0  # pools in the bed are shorter than this: they do not set its l
 
 
 def way_down(gr, a: np.ndarray, b: np.ndarray, step: float = 15.0, room: float = 600.0) -> np.ndarray:
-    """Points from a to b along the low ground, across what stands in the way where it is lowest and thinnest."""
+    """Points from a to b along the low ground, across what stands in the way where it is lowest and thinnest. Low means under a line that falls from a
+    to b: on a flood plain only the stream's own bed is, so the way keeps to it instead of going straight over the fields."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import dijkstra
 
+    za, zb = (float(q) for q in gr.at([a, b]))
+    if np.isnan(za + zb):
+        return np.vstack([a, b])
     lo, hi = np.minimum(a, b) - room, np.maximum(a, b) + room
     step = max(step, float(gr.step), float(np.sqrt(np.prod(hi - lo) / 4e5)))
     nx, ny = (np.ceil((hi - lo) / step).astype(int) + 1)
     X, Y = np.meshgrid(lo[0] + np.arange(nx) * step, lo[1] + np.arange(ny) * step)
     z = gr.at(np.column_stack((X.ravel(), Y.ravel()))).reshape(X.shape)
-    base = float(gr.at([a])[0])
-    up = np.where(np.isnan(z), 1e4, np.clip(z - base, 0.0, None) + 0.05)
+    from_a, to_b = (np.hypot(X - p[0], Y - p[1]) for p in (a, b))
+    fall = zb + max(za - zb, 0.0) * to_b / np.maximum(from_a + to_b, 1.0)
+    up = np.where(np.isnan(z), 1e4, np.clip(z - fall, 0.0, None) + 0.05)
     n = np.arange(z.size).reshape(z.shape)
     i, j, w = [], [], []
     for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
