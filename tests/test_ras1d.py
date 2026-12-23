@@ -295,6 +295,27 @@ def test_a_road_bank_gets_a_section_along_its_top():
     assert any(s == 3990.0 and q is p for s, q, _ in lines) and len(lines) >= len(at) - 2
 
 
+def test_a_curved_road_bank_keeps_its_height_and_its_opening():
+    from openeap.hec import ground
+
+    # the road swings 35 ft up and down the valley; the mound just above it stands higher but lets the water by
+    X, Y = np.meshgrid(np.arange(-3000, 3000, 5.0) + 2.5, np.arange(0, -8000, -5.0) - 2.5)
+    z = 100 + 0.001 * Y + np.clip(np.abs(X) - 300, 0, None) * 0.3 - 4.0 * (np.abs(X) < 20)
+    z = np.where((np.abs(X - 170) < 50) & (np.abs(Y + 3930) < 25), 140.0, z)
+    off = Y + 4000 - 35 * np.sin(X / 90)
+    z = np.where((np.abs(off) < 15) & (np.abs(X) > 30), np.maximum(z, 112.0), z)
+    g = ground.Ground(z.astype("float32"), -3000.0, 0.0, 5.0, 2248)
+    river = np.array([(0.0, y) for y in np.arange(0, -7901, -100.0)])
+    secs = [{"station_ft": s, "left_ft": 320.0, "right_ft": 320.0, "depth_ft": 18.0} for s in range(0, 8000, 1000)]
+    v = ras1d.Valley(river, river, secs, g, 0.3, 500.0)
+    p, a, h = ras1d.road_bank(v, 3990.0)
+    assert h > 5 and abs(p[1] + 4000) < 45
+    t, zz, *_ = v.reach(p, a, 3990.0)
+    road = ras1d.along_the_top(v, p, a, t, zz, h)
+    beside = (np.abs(t) > 60) & (np.abs(t) < 300)
+    assert (zz[beside] < 105).any() and road[beside].min() > 111 and road[np.abs(t) < 25].max() < 97
+
+
 def test_the_places_of_the_sections():
     at = ras1d.places(5280.0, 170.0, 500.0, [2000.0], [1320.0, 2640.0, 3960.0])
     assert at[0] == 170 and at[-1] == 5280 and (np.diff(at) > 30).all() and {1320.0, 2640.0, 3960.0} <= set(at) and np.abs(at - 2000).min() >= 75

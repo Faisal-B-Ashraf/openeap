@@ -194,22 +194,46 @@ class Valley:
 
 
 def road_bank(v: Valley, s: float, least_ft: float = 3.0) -> Optional[tuple[np.ndarray, float, float]]:
-    """(point, direction of the valley there, height) of the line along the top of the road bank that crosses the stream near s: the line that stands
-    most above the ground on both sides of it. None where no bank stands at least `least_ft` high on average across the flood."""
+    """(point, direction of the valley there, height) of the line along the top of the road bank that crosses the stream near s: the line that holds
+    water back the highest before it runs over somewhere beside the opening, over what the ground above and below it does. None under `least_ft`."""
     p0, a0 = v.stream_at(s)[0], v.heading(s)
-    half = float(np.clip(0.35 * np.interp(s, v.k, v.half["left"] + v.half["right"]), 150.0, 800.0))
-    t = np.r_[np.arange(-half, -39.0, 15.0), np.arange(40.0, half + 1.0, 15.0)]  # not the opening itself
+    wide = {side: float(np.clip(0.95 * np.interp(s, v.k, v.half[side]), 150.0, 1000.0)) for side in v.half}
     best = None
     for turn in np.radians(np.arange(-55, 56, 5.0)):
         a = a0 + turn
         down, left = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
-        lines = {k: v.ground.at(p0 + k * down + t[:, None] * left) for k in range(-240, 241, 20)}
-        for k in range(-100, 101, 20):
-            beside = np.fmax(np.fmin(lines[k - 100], lines[k - 140]), np.fmin(lines[k + 100], lines[k + 140]))
-            h = np.nanmean(np.clip(lines[k] - beside, 0.0, 30.0)) if np.isfinite(lines[k] - beside).any() else 0.0
-            if best is None or h > best[2] + 1e-6:
-                best = (p0 + k * down, a, float(h))
-    return best if best is not None and best[2] >= least_ft else None
+        far = 1.0 / math.cos(turn)  # a line off square crosses more of the valley
+        t = np.r_[-np.arange(40.0, far * wide["right"] + 1.0, 15.0), np.arange(40.0, far * wide["left"] + 1.0, 15.0)]  # not the opening itself
+        z = np.array([v.ground.at(p0 + k * down + t[:, None] * left) for k in range(-280, 281, 20)])
+        if np.isnan(z).mean(axis=1).max() > 0.2:
+            continue
+        near = np.array([np.fmax.reduce(z[i - 2:i + 3]) for i in range(2, len(z) - 2)])  # within 40 ft up or down the stream: roads are seldom straight
+        top = np.nanpercentile(near, 15, axis=1)  # the water passes the lowest parts first; a gap in a few places is another small opening
+        off = np.nanmean(np.clip(top[:, None] - z[2:-2], 0.0, 30.0), axis=1)  # how far the line itself lies under that, on average
+        for i in range(7, 18):  # 100 ft up and down the stream
+            h = top[i] - max(top[i - 5], top[i - 7], top[i + 5], top[i + 7])
+            score = h - 0.1 * off[i]  # of lines that hold back the same, the one that keeps to the road
+            if best is None or score > best[3] + 1e-6:
+                best = (p0 + (20.0 * i - 240.0) * down, a, float(h), score)
+    if best is None or best[2] < least_ft:
+        return None
+    p, a, h, _ = best
+    left = np.array([-math.sin(a), math.cos(a)])
+    on = shapely.get_coordinates(LineString(v.channel).intersection(LineString([p - 250.0 * left, p + 250.0 * left])))
+    return (on[np.argmin(np.hypot(*(on - p).T))] if len(on) else p), a, h  # where the line crosses the stream
+
+
+def along_the_top(v: Valley, p: np.ndarray, ang: float, t: np.ndarray, z: np.ndarray, height: float) -> np.ndarray:
+    """The ground of a bank section with the road where it is highest within 40 ft up or down the stream, because roads are seldom straight.
+    The opening, from the stream to where the road first comes up on each side, stays as it is."""
+    down, left = np.array([math.cos(ang), math.sin(ang)]), np.array([-math.sin(ang), math.cos(ang)])
+    top = np.fmax.reduce([v.ground.at(p + k * down + t[:, None] * left) for k in np.arange(-40.0, 41.0, 10.0)])
+    c = int(np.argmin(np.where(np.abs(t) <= 60.0, z, np.inf)))  # the stream, where the line crosses it
+    up = (top >= z[c] + 0.6 * height) & (np.abs(t - t[c]) > 10.0)
+    a = c - int(np.argmax(up[c::-1])) if up[c::-1].any() else 0
+    b = c + int(np.argmax(up[c:])) if up[c:].any() else len(t) - 1
+    k = np.arange(len(t))
+    return np.where((k <= a) | (k >= b), np.fmax(z, top), z)
 
 
 def cut_lines(v: Valley, at: np.ndarray, turns: int = 60, fixed: Optional[dict] = None) -> list[tuple[float, np.ndarray, float]]:
@@ -354,6 +378,8 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     bed, cut = d.streambed_elev_ft + off, (0.0, 0.0)
     for s, q, ang in lines:
         t, z, open_l, open_r = val.reach(q, ang, s)
+        if s in tops:
+            z = along_the_top(val, q, ang, t, z, tops[s][2])
         left = np.array([-math.sin(ang), math.cos(ang)])
         ends = np.array([q + t[0] * left, q + t[-1] * left])
         sta = t[0] - t
