@@ -81,3 +81,26 @@ def test_the_gate_report_prints_to_a_windows_file():
     r = subprocess.run([sys.executable, "-c", "from openeap.cli import ICON, click; click.echo(ICON['SIGNOFF'] + ' SIGNOFF')"], env=env, capture_output=True)
     assert r.returncode == 0, r.stderr
     assert r.stdout.split()[-1] == b"SIGNOFF"
+
+
+def test_sections_and_outlined_properties_share_a_sheet(needwood, monkeypatch):
+    """The full map set of a finished project: results at the river miles and impacted homes on the same pages."""
+    from shapely.geometry import mapping, shape
+
+    from openeap.eap.impacts import Impacts
+
+    def homes(run, floods, line, *a):
+        rows = []
+        for no, (x, y) in enumerate(line[:: max(len(line) // 40, 1)], 1):
+            g = shape(floods["sdf"]).representative_point() if no == 1 else None
+            x, y = (g.x, g.y) if g is not None else (x, y)
+            rows.append({"no": no, "status": "impacted", "address": f"{no} Mill Rd", "city": "", "road": "Mill Rd", "parcels": [], "buildings": 1, "impacted": 1,
+                         "cut_off": 0, "surrounded": 0, "cases": ["sdf"], "why": [], "people": 3, "use": ["Residential"], "river_mile": 0.1 * no,
+                         "longitude": x, "latitude": y, "geometry": mapping(Polygon([(x, y), (x + 3e-4, y), (x + 3e-4, y + 3e-4), (x, y + 3e-4)]))})
+        return Impacts(properties=rows, structures=[{"property": r["no"], "status": "impacted", "cases": ["sdf"], "surrounded": False, "why": "", "id": r["no"], "occ": "Residential",
+                                                     "pop": 3, "longitude": r["longitude"], "latitude": r["latitude"], "river_mile": r["river_mile"], "geometry": r["geometry"]}
+                                                    for r in rows], cases=["sdf"], has_roads=True)
+
+    monkeypatch.setattr(mapset, "impacts_for", homes)
+    ms = mapset.build_maps(needwood)
+    assert not [p for p in ms["problems"] if "failed" in p] and ms["set"]["pdf"].exists() and "properties" in ms["layers"]

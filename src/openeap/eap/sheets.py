@@ -796,7 +796,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         wide = unary_union([g for sid in layers.printed if sid in layers.section_names for g in _geoms(layers.floods.get(sid))])
         pts = fr.xy([(q["longitude"], q["latitude"]) for q in layers.locations if map_kind(q.get("kind")) != "buildings"]
                     or [(1e3, 1e3)])
-        if not wide.is_empty and XS.draw(ax, sheet, fr, layers.sections, layers.section_names, lxy, sta, s0, wide, placed, pts, homes, match_lines):
+        if not wide.is_empty and XS.draw(ax, sheet, fr, layers.sections, layers.section_names, lxy, sta, s0, wide, placed, pts, [h.bounds for h in homes], match_lines):
             shown.add("section")
     # labeled places, placed greedily so labels do not overlap
     listed: list[str] = []
