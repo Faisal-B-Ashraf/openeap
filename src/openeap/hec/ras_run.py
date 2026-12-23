@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
-from ..progress import Progress
+from ..progress import Progress, spent
 from .hms_model import HecError
 from .programs import Program
 
@@ -148,7 +148,7 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
             shown.at(done)
         elif now - told > 60:
             told = now
-            say(f"HEC-RAS is still computing, {(now - t0) / 60:.0f} minutes so far")
+            say(f"HEC-RAS is still computing, {spent(now - t0)} so far")
     why = verdict(hdf)
     if why:
         raise HecError(f"HEC-RAS did not finish the plan: {why} {messages(prj, number)}")

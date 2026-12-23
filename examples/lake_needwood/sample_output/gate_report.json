@@ -630,6 +630,15 @@
         "expected": ""
       },
       {
+        "id": "hydraulics.model_end",
+        "stage": "hydraulics",
+        "status": "WARN",
+        "message": "At the last cross section with results, river mile 5.2, the dam's failure still raises the design flood by 7.2 ft and the sunny-day breach flood still raises the river by 1 ft or more. People further down the river are not on these maps. Extend the HEC-RAS model further down.",
+        "reference": "FEMA P-946 (2013): map down to where the breach flood no longer matters",
+        "value": 7.15,
+        "expected": "<= 2 ft"
+      },
+      {
         "id": "hydraulics.fema_validation",
         "stage": "hydraulics",
         "status": "WARN",
