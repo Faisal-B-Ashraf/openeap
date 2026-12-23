@@ -36,7 +36,9 @@ st.caption(f"v{__version__}. {DISCLAIMER}")
 default = os.environ.get("OPENEAP_PROJECT", str(Path.cwd() / "mydam" / "project.yaml"))
 ss = st.session_state
 ss.setdefault("skipped", [])
-ss.setdefault("focus", None)
+ss.setdefault("focus", None)  # the input opened with Back or Change; else the first open question
+ss.setdefault("typed", {})  # what stands in a question's boxes and is not saved yet, by input
+ss.setdefault("card", None)  # the question on the page
 ss.setdefault("chat", [])
 ss.setdefault("doc_sugg", [])
 ss.setdefault("flash", [])
@@ -135,26 +137,84 @@ def frame_value(req, df: pd.DataFrame):
     return out
 
 
-def yes_no_card(draft: E.Draft, q: E.ItemState) -> None:
+def trail(draft: E.Draft, states: list[E.ItemState]) -> E.Trail:
+    """The questions answered so far, for Back. A new window starts from the answers in the project file."""
+    if ss.get("trail_of") != str(draft.path):
+        ss.trail_of, ss.trail = str(draft.path), E.Trail(E.answered(states))
+        ss.skipped, ss.typed, ss.card, ss.focus = [], {}, None, None
+    return ss.trail
+
+
+def typed_before(q: E.ItemState) -> dict:
+    """What was typed for this question when it was last on the page, unless its value has changed since. It is read once
+    each time the question comes up: new starting values would reset the boxes while someone types."""
+    if ss.card != q.req.path:
+        old = ss.typed.get(q.req.path)
+        ss.card, ss.start = q.req.path, old[1] if old and old[0] == E.fmt(q.value) else {}
+    return ss.start
+
+
+def keep_typed(q: E.ItemState, **boxes) -> None:
+    ss.typed[q.req.path] = (E.fmt(q.value), {k: v for k, v in boxes.items() if v is not None})
+
+
+def leave_card(path: str = "", passed: bool = False) -> None:
+    """The question goes off the page. When it was answered, skipped or left as it is, the first open question comes next."""
+    if passed and "trail" in ss:
+        ss.trail.passed(path)
+    ss.focus = ss.card = None
+
+
+def from_list() -> bool:
+    """The question was opened with Change under All inputs, not with Back."""
+    return bool(ss.focus) and ss.trail.at is None
+
+
+def back_button(draft: E.Draft, states: list[E.ItemState], shown: str = "") -> None:
+    t = trail(draft, states)
+    before = None if from_list() else t.previous(states, shown)
+    tip = "Back to the question you were at" if from_list() else f"Back to: {before.req.label}" if before else "This is the first question"
+    if st.button("← Back", key=f"back-{shown}", disabled=not (from_list() or before), help=tip):
+        leave_card()
+        if before:
+            ss.focus = t.back(states, shown)
+        st.rerun()
+
+
+def onward_button(q: E.ItemState) -> None:
+    """Go on without an answer (it is asked again another day), or without changing the one there is."""
+    if q.ask:
+        if st.button("Skip for now", key=f"skip-{q.req.path}"):
+            if q.req.path not in ss.skipped:
+                ss.skipped.append(q.req.path)
+            leave_card(q.req.path, passed=True)
+            st.rerun()
+    elif st.button("Leave it as it is", key=f"leave-{q.req.path}"):
+        ss.typed.pop(q.req.path, None)
+        leave_card(q.req.path, passed=not from_list())
+        st.rerun()
+
+
+def yes_no_card(draft: E.Draft, q: E.ItemState, states: list[E.ItemState]) -> None:
     """Whether another dam fails too: what the screen found, then two buttons."""
     r = q.req
+    was = typed_before(q)
     with st.container(border=True):
+        back_button(draft, states, r.path)
         st.subheader(f"{q.icon} {r.label}")
         st.markdown(r.why)
         (st.warning if q.status == "missing" else st.info)(q.message)
         st.caption(f"What to weigh: {r.get} Screened with NID numbers only; HEC-RAS confirms it. "
                    f"Goes in `{r.path}` in project.yaml.")
-        note = st.text_input("Why (goes in the report)", key=f"why-{r.path}")
-        a, b, c = st.columns([2, 2, 1])
+        note = st.text_input("Why (goes in the report)", value=was.get("why", E.cascade_note(draft, r)), key=f"why-{r.path}")
+        keep_typed(q, why=note)
+        a, b = st.columns(2)
         for col, label, yes in ((a, "Yes, it fails too", True), (b, "No, it holds", False)):
             kind = "primary" if q.value is yes else "secondary"
             if col.button(label, key=f"{r.path}-{yes}", type=kind, width="stretch"):
                 E.answer_cascade(draft, r, yes, note)
-                done(draft, f"{r.label} {'Yes' if yes else 'No'}.")
-        if c.button("Skip", key=f"skip-{r.path}"):
-            ss.skipped.append(r.path)
-            ss.focus = None
-            st.rerun()
+                done(draft, f"{r.label} {'Yes' if yes else 'No'}.", r.path)
+        onward_button(q)
 
 
 def refresh_flood(draft: E.Draft, states: list[E.ItemState]) -> None:
@@ -162,9 +222,9 @@ def refresh_flood(draft: E.Draft, states: list[E.ItemState]) -> None:
     if any(s.ask and s.req.kind == "yesno" and s.req.path not in ss.skipped for s in states) or not E.flood_is_stale(draft):
         return
     key = "flood:" + str({k: v.get("include") for k, v in (draft.data.get("cascade_dams") or {}).items()})
-    if ss.get(key):  # tried already with these answers
+    if ss.get("flood_tried") == key:  # tried just now with these answers
         return
-    ss[key] = True
+    ss.flood_tried = key
     from openeap.guide.lookup import run_research
     from openeap.research.collect import FLOOD_STEPS
 
@@ -178,12 +238,14 @@ def refresh_flood(draft: E.Draft, states: list[E.ItemState]) -> None:
     st.rerun()
 
 
-def question_card(draft: E.Draft, q: E.ItemState) -> None:
+def question_card(draft: E.Draft, q: E.ItemState, states: list[E.ItemState]) -> None:
     r = q.req
     if r.kind == "yesno":
-        yes_no_card(draft, q)
+        yes_no_card(draft, q, states)
         return
+    was = typed_before(q)
     with st.container(border=True):
+        back_button(draft, states, r.path)
         st.subheader(f"{q.icon} {r.label}" + (f" ({r.units})" if r.units else ""))
         st.markdown(f"**Why OpenEAP needs it:** {r.why}  \n**Where it goes:** `{r.path}` in project.yaml, used by the "
                     f"{', '.join(r.used_by)} stage{'s' if len(r.used_by) > 1 else ''}.  \n**Where to find it:** {r.get}")
@@ -202,6 +264,8 @@ def question_card(draft: E.Draft, q: E.ItemState) -> None:
         if r.files:
             names.append("Upload a file")
         names.append("I don't have it")
+        if q.status == "done" and "Type it" in names:  # answered before: the answer first, in its box
+            names = ["Type it"] + [n for n in names if n not in ("Type it", "Keep it")]
         tabs = dict(zip(names, st.tabs(names)))
         key = r.path
 
@@ -213,36 +277,38 @@ def question_card(draft: E.Draft, q: E.ItemState) -> None:
                                 + (f"  \n[{sg.url}]({sg.url})" if sg.url.startswith("http") else ""))
                     if c2.button("Use this", key=f"use-{key}-{i}"):
                         E.accept_suggestion(draft, r, sg)
-                        done(draft, f"{r.label} set to {E.fmt(sg.value)} from {sg.source}.")
+                        done(draft, f"{r.label} set to {E.fmt(sg.value)} from {sg.source}.", r.path)
 
         if "Keep it" in tabs:
             with tabs["Keep it"]:
                 note = st.text_input("Where did it come from? (recorded in the project)", key=f"note-{key}")
                 if st.button("Keep the current value", key=f"keep-{key}"):
                     E.keep_value(draft, r, note)
-                    done(draft, f"Kept {r.label}.")
+                    done(draft, f"Kept {r.label}.", r.path)
 
         if "Type it" in tabs:
             with tabs["Type it"]:
-                raw = None
+                raw = df = None
                 if r.kind in ("table", "list"):
-                    df = st.data_editor(editor_frame(r, q.value), num_rows="dynamic", key=f"ed-{key}", width="stretch")
+                    df = st.data_editor(was.get("rows", editor_frame(r, q.value)), num_rows="dynamic", key=f"ed-{key}", width="stretch")
                     if r.path == "contacts":
                         st.caption("levels: emergency levels the contact is called for, e.g. 1;2;3. notifies: roles this contact calls, separated by ;")
                 elif r.kind == "choice":
                     opts = r.options() or []
-                    raw = st.selectbox("Choose", opts, index=opts.index(q.value) if q.value in opts else None, key=f"in-{key}")
+                    first = was.get("value", q.value)
+                    raw = st.selectbox("Choose", opts, index=opts.index(first) if first in opts else None, key=f"in-{key}")
                 elif r.kind == "multichoice":
-                    raw = st.multiselect("Choose", r.options() or [], default=q.value or [], key=f"in-{key}")
+                    raw = st.multiselect("Choose", r.options() or [], default=was.get("value", q.value or []), key=f"in-{key}")
                 else:
-                    raw = st.text_input("Value" + (f" in {r.units}" if r.units else ""), value="" if q.value is None else E.fmt(q.value),
-                                        key=f"in-{key}")
-                src = st.text_input("Source (optional, e.g. record drawings sheet C-3)", key=f"src-{key}")
+                    raw = st.text_input("Value" + (f" in {r.units}" if r.units else ""), value=was.get("value", "" if q.value is None else E.fmt(q.value)), key=f"in-{key}")
+                src = st.text_input("Source (optional, e.g. record drawings sheet C-3)", value=was.get("source", E.typed_source(q.source)),
+                                    key=f"src-{key}")
+                keep_typed(q, value=raw, rows=df, source=src)
                 if st.button("Save", key=f"save-{key}", type="primary"):
                     try:
                         v = frame_value(r, df) if r.kind in ("table", "list") else raw
                         E.set_value(draft, r, v, "user: " + (src or "entered in guided setup") + f" ({E.today()})")
-                        done(draft, f"Saved {r.label}.")
+                        done(draft, f"Saved {r.label}.", r.path)
                     except (ValueError, TypeError) as e:
                         st.error(str(e))
 
@@ -262,7 +328,7 @@ def question_card(draft: E.Draft, q: E.ItemState) -> None:
                             st.dataframe(pd.DataFrame(res.value), width="stretch", hide_index=True)
                         if st.button("Use this file", key=f"usefile-{key}", type="primary"):
                             E.set_value(draft, r, res.value, f"file: {up.name} ({E.today()})")
-                            done(draft, f"{r.label} read from {up.name}.")
+                            done(draft, f"{r.label} read from {up.name}.", r.path)
 
         with tabs["I don't have it"]:
             fb = r.fallback
@@ -280,12 +346,9 @@ def question_card(draft: E.Draft, q: E.ItemState) -> None:
                     st.caption(f"The gate report shows this as `{fb.flagged_by}` so the reviewer sees it.")
                 if st.button("Go with that", key=f"fb-{key}"):
                     E.accept_fallback(draft, r)
-                    done(draft, f"{r.label}: {fb.text}")
+                    done(draft, f"{r.label}: {fb.text}", r.path)
 
-        if st.button("Skip for now", key=f"skip-{key}"):
-            ss.skipped.append(r.path)
-            ss.focus = None
-            st.rerun()
+        onward_button(q)
 
 
 def _online(timeout: float = 5.0) -> bool:
@@ -327,9 +390,13 @@ def refresh_if_old(draft: E.Draft) -> None:
             flash(f"Automatic research refresh failed: {e}", "error")
 
 
-def done(draft: E.Draft, msg: str) -> None:
+def done(draft: E.Draft, msg: str, path: str) -> None:
+    """Save the answer to an input, and go on when it is the question on the page."""
     draft.save()
-    ss.focus = None
+    ss.typed.pop(path, None)
+    ss.skipped = [p for p in ss.skipped if p != path]
+    if path == ss.card:
+        leave_card(path, passed=True)
     flash(msg)
     st.rerun()
 
@@ -381,7 +448,7 @@ def ai_panel(draft: E.Draft, states: list[E.ItemState], q) -> None:
             if c1.button("Use", key=f"dsu-{i}"):
                 E.accept_suggestion(draft, r, sg)
                 ss.doc_sugg.pop(i)
-                done(draft, f"{r.label} set from {sg.source}.")
+                done(draft, f"{r.label} set from {sg.source}.", r.path)
             if c2.button("Ignore", key=f"dsi-{i}"):
                 ss.doc_sugg.pop(i)
                 st.rerun()
@@ -404,7 +471,7 @@ def ai_panel(draft: E.Draft, states: list[E.ItemState], q) -> None:
         if st.button(f"Set {r.label} = {E.fmt(sg.value)}", key=f"cs-{i}"):
             E.accept_suggestion(draft, r, sg)
             ss.chat_sugg = []
-            done(draft, f"{r.label} set from your message.")
+            done(draft, f"{r.label} set from your message.", r.path)
 
 
 def setup_page(path: Path) -> None:
@@ -461,14 +528,17 @@ def setup_page(path: Path) -> None:
     left, right = st.columns([3, 2], gap="large")
     with left:
         q = None
+        trail(draft, states)
         if ss.focus:
             q = next((s for s in states if s.req.path == ss.focus), None)
         q = q or E.next_question(states, tuple(ss.skipped))
         if q is None:
             st.success("Nothing left to ask." + (" Some items were skipped; open them below." if ss.skipped else "") + "  \n**Next comes the modeling:** open "
                        "*2. HEC models* on the left. It shows every variable, and says what the runs do and how long they take before anything starts.")
+            ss.card = None
+            back_button(draft, states)
         else:
-            question_card(draft, q)
+            question_card(draft, q, states)
 
         st.markdown("#### All inputs")
         for g in cat.groups:
@@ -482,7 +552,8 @@ def setup_page(path: Path) -> None:
                     a.markdown(f"{s.icon} **{s.req.label}**: {val}" + (f"  \n<small>{s.source}</small>" if s.source else ""),
                                unsafe_allow_html=True)
                     if b.button("Change", key=f"chg-{s.req.path}"):
-                        ss.focus = s.req.path
+                        leave_card()
+                        ss.focus, ss.trail.at = s.req.path, None
                         st.rerun()
         st.caption(" ".join(f"{v} {k.replace('_', ' ')}" for k, v in E.ICONS.items()))
     with right:
@@ -867,6 +938,8 @@ def maps_tab(r: Run) -> None:
         components.html(web.read_text(encoding="utf-8"), height=720, scrolling=False)
 
 
+if not page.startswith("1"):
+    ss.card = None  # its boxes are gone; what was typed comes back with the question
 if page.startswith("1"):
     setup_page(Path(path))
 elif page.startswith("2"):

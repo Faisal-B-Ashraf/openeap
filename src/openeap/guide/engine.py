@@ -24,6 +24,7 @@ The web UI, the terminal `openeap setup` and the optional AI helper all drive th
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -638,8 +639,9 @@ def cascade_questions(draft: Draft, ev) -> list[ItemState]:
     return out
 
 
-def answer_cascade(draft: Draft, req: Requirement, include: bool, note: str = "") -> None:
-    """Record the engineer's yes or no, with the dam's name so that project.yaml can be read on its own."""
+def answer_cascade(draft: Draft, req: Requirement, include: bool, note: Optional[str] = None) -> None:
+    """Record the engineer's yes or no, with the dam's name so that project.yaml can be read on its own.
+    An empty note takes an earlier one away; no note at all leaves it."""
     from .. import cascade as C
 
     key = req.path.split(".")[1]
@@ -648,9 +650,21 @@ def answer_cascade(draft: Draft, req: Requirement, include: bool, note: str = ""
     if row.get("name"):
         c.setdefault("name", row["name"])
     c["include"] = bool(include)
-    if note.strip():
-        c["note"] = note.strip().rstrip(".")
+    if note is not None:
+        c.pop("note", None)
+        if note.strip():
+            c["note"] = note.strip().rstrip(".")
     draft.sources[req.path] = f"user: decided in guided setup ({today()})"
+
+
+def cascade_note(draft: Draft, req: Requirement) -> str:
+    return ((draft.data.get("cascade_dams") or {}).get(req.path.split(".")[1]) or {}).get("note") or ""
+
+
+def typed_source(source: str) -> str:
+    """What the engineer wrote in the source box for a recorded answer, or ''."""
+    m = re.match(r"user: (.*) \(\d{4}-\d\d-\d\d\)$", source or "")
+    return m[1] if m and m[1] != "entered in guided setup" else ""
 
 
 def flood_is_stale(draft: Draft) -> bool:
@@ -666,6 +680,47 @@ def next_question(states: list[ItemState], skipped: tuple[str, ...] = ()) -> Opt
         if s.ask and s.req.path not in skipped:
             return s
     return None
+
+
+_AT_THE_START = ("project.name", "dam.name", "dam.latitude", "dam.longitude")  # typed before the first question
+
+
+def answered(states: list[ItemState]) -> list[str]:
+    """The inputs whose recorded source says that a person answered them, in the order in which setup asks."""
+    return [s.req.path for s in states if s.req.path not in _AT_THE_START
+            and (s.source.startswith(("user:", "file:", "document:", "chat:")) or "(accepted " in s.source)]
+
+
+@dataclass
+class Trail:
+    """The questions answered or skipped so far, in that order, for going back through them."""
+    paths: list[str] = field(default_factory=list)
+    at: Optional[int] = None  # where going back has got to; None at the front
+
+    def previous(self, states: list[ItemState], shown: Optional[str] = None) -> Optional[ItemState]:
+        """The question before the one that is shown, or None at the first."""
+        now = {s.req.path: s for s in states if s.status != "not_needed"}  # an answer can make a later question needless
+        for p in reversed(self.paths[:self.at]):
+            if p in now and p != shown:
+                return now[p]
+        return None
+
+    def back(self, states: list[ItemState], shown: Optional[str] = None) -> Optional[str]:
+        """Go to the question before the one that is shown."""
+        s = self.previous(states, shown)
+        if s is None:
+            return None
+        self.at = self.paths.index(s.req.path)
+        return s.req.path
+
+    def passed(self, path: str) -> None:
+        """The question was answered, skipped or left as it is: on to the first open one."""
+        if path not in self.paths:
+            self.paths.append(path)
+        elif self.at is None:
+            self.paths.remove(path)
+            self.paths.append(path)
+        self.at = None
 
 
 def readiness(states: list[ItemState]) -> dict[str, list[ItemState]]:

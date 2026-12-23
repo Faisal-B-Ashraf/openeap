@@ -124,6 +124,41 @@ def test_terminal_asks_and_recomputes_the_corridor(river, monkeypatch, capsys):
     assert "does LOWER MILL DAM fail too?" in capsys.readouterr().out
 
 
+def test_web_goes_back_to_a_cascade_answer_and_recomputes_each_change(river, monkeypatch):
+    pytest.importorskip("streamlit")
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    import openeap
+    from openeap.guide import lookup
+
+    calls = []
+    monkeypatch.setattr(lookup, "run_research", lambda draft, printer=None, only=None: calls.append(only))
+    monkeypatch.setenv("OPENEAP_PROJECT", str(river / "project.yaml"))
+    monkeypatch.setenv("OPENEAP_OFFLINE", "1")
+    at = AppTest.from_file(str(Path(openeap.__file__).with_name("webui.py")), default_timeout=60).run()
+    first, second = "cascade_dams.XX00002.include", "cascade_dams.XX00003.include"
+    for _ in range(30):  # skip what comes before the two dams
+        shown = next(b.key for b in at.button if (b.key or "").startswith("back-")).removeprefix("back-")
+        if shown == first:
+            break
+        at.button(key=f"skip-{shown}").click().run()
+    at.text_input(key=f"why-{first}").input("no diversion")
+    at.button(key=f"{first}-True").click().run()
+    at.button(key=f"back-{second}").click().run()
+    assert at.text_input(key=f"why-{first}").value == "no diversion" and not calls
+    at.button(key=f"leave-{first}").click().run()
+    at.button(key=f"{second}-False").click().run()
+    assert not at.exception and calls == [FLOOD_STEPS]
+    for n, yes in enumerate((True, False), 2):  # changed, and changed back to answers it was computed with before
+        at.button(key=f"chg-{second}").click().run()
+        at.button(key=f"{second}-{yes}").click().run()
+        assert not at.exception and len(calls) == n
+    got = Project.load(river / "project.yaml").cascade_dams
+    assert got["XX00002"].include is True and got["XX00002"].note == "no diversion" and got["XX00003"].include is False
+
+
 def test_a_yes_downstream_raises_the_flood_below_that_dam_only(river):
     before = reload(river).evidence().first("downstream.screening_flood")
     run = answer(river, XX00002=True, XX00003=False)

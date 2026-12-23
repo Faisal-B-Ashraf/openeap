@@ -55,6 +55,11 @@ decision or a document is genuinely needed.
 | ❔ confirm | A value with no recorded source | Yes: say where it came from |
 | ❌ missing | Not provided, and nothing public can supply or stand in for it | Yes; a required one blocks the run |
 
+**← Back**, at the top of each question, returns to the one before it, with your answer and its source still in
+their boxes, also when you had skipped it. Change it, or press *Leave it as it is*; setup then goes on with the first
+open question. Text you typed but did not save is still there when you return to its question. Back works in a new
+window too: it starts from the answers in the project file. In the terminal it is `b`.
+
 Any value can still be changed under **All inputs**. Research written by an older OpenEAP version is
 refreshed automatically the first time the page opens it (when the services can be reached).
 
@@ -248,5 +253,6 @@ Look the dam up in official sources now (NID, USGS, FEMA)? [Y/n]: y
    e) Enter it
    a) I don't have it: Taken from the storage curve at the normal storage.
    s) Skip for now
+   b) Back to: Drainage area
    q) Save and quit
 ```

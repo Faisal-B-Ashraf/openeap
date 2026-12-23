@@ -124,32 +124,46 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
             click.echo(f"  ✓ {line}")
     draft.save()
     skipped: list[str] = []
+    trail, focus = E.Trail(E.answered(E.assess(draft, cat))), None
     while True:
         E.autofill(draft, cat)  # an answer can make more of it computable (e.g. the PMP source)
         states = E.assess(draft, cat)
-        q = E.next_question(states, tuple(skipped))
+        q = next((s for s in states if s.req.path == focus), None) or E.next_question(states, tuple(skipped))
         if q is None:
             break
         n, m = E.progress(states)
         _show_state(q, n, m)
         req = q.req
+        before = trail.previous(states, req.path)
+        onward = [("s", "Skip for now" if q.ask else "Leave it as it is")]
+        if before:
+            onward.append(("b", f"Back to: {before.req.label}"))
+        onward.append(("q", "Save and quit"))
         if req.kind == "yesno":
-            for k, t in (("y", "Yes, it fails too"), ("n", "No, it holds"), ("s", "Skip for now"), ("q", "Save and quit")):
+            menu = [("y", "Yes, it fails too"), ("n", "No, it holds"), *onward]
+            for k, t in menu:
                 click.echo(f"   {k}) {t}")
-            choice = prompt_fn("  Choose", type=click.Choice(["y", "n", "s", "q"]), show_choices=False)
+            choice = prompt_fn("  Choose", type=click.Choice([k for k, _ in menu]), show_choices=False)
             if choice == "q":
                 draft.save()
                 click.echo(f"Saved {draft.path}. Run `openeap setup {draft.path}` to continue.")
                 return draft
+            if choice == "b":
+                focus = trail.back(states, req.path)
+                continue
             if choice == "s":
-                skipped.append(req.path)
+                if q.ask:
+                    skipped.append(req.path)
             else:
+                had = E.cascade_note(draft, req)
                 E.answer_cascade(draft, req, choice == "y",
-                                 prompt_fn("  Why (goes in the report)", default="", show_default=False))
+                                 prompt_fn("  Why (goes in the report)", default=had, show_default=bool(had)))
                 draft.save()
+            trail.passed(req.path)
+            focus = None
             _refresh_flood(draft, skipped)
             continue
-        menu: list[tuple[str, str]] = []
+        menu = []
         for i, sg in enumerate(q.suggestions[:4], 1):
             menu.append((f"u{i}", f"Use {E.fmt(sg.value)} from {sg.source}"))
         if q.value is not None:
@@ -164,10 +178,11 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
             menu.append(("a", f"I don't have it: {req.fallback.text}"))
         if provider:
             menu.append(("?", "Ask the AI helper"))
-        menu += [("s", "Skip for now"), ("q", "Save and quit")]
+        menu += onward
         for k, t in menu:
             click.echo(f"   {k}) {t}")
         choice = prompt_fn("  Choose", type=click.Choice([k for k, _ in menu]), show_choices=False)
+        settled = choice[0] in "ukeas"
         try:
             if choice.startswith("u"):
                 E.accept_suggestion(draft, req, q.suggestions[int(choice[1:]) - 1])
@@ -184,6 +199,7 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
                     click.secho(f"    ! {pr}", fg="red")
                 if res.ok and confirm_fn("  Use it?", default=True):
                     E.set_value(draft, req, res.value, f"file: {path.name} ({E.today()})")
+                    settled = True
             elif choice == "d":
                 path = Path(prompt_fn("  Document path"))
                 ex = extract_from_document(provider, extract_text(path.read_bytes(), path.name), path.name, cat)
@@ -193,6 +209,7 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
                     r2 = cat.get(sg.path)
                     if confirm_fn(f"    {r2.label} = {E.fmt(sg.value)}  \"{sg.quote}\"  Use it?", default=True):
                         E.accept_suggestion(draft, r2, sg)
+                        settled = settled or r2.path == req.path
             elif choice == "a":
                 E.accept_fallback(draft, req)
             elif choice == "?":
@@ -205,7 +222,11 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
                         E.accept_suggestion(draft, r2, sg)
                 continue
             elif choice == "s":
-                skipped.append(req.path)
+                if q.ask:
+                    skipped.append(req.path)
+            elif choice == "b":
+                focus = trail.back(states, req.path)
+                continue
             elif choice == "q":
                 draft.save()
                 click.echo(f"Saved {draft.path}. Run `openeap setup {draft.path}` to continue.")
@@ -214,6 +235,9 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
             click.secho(f"  ! {e}", fg="red")
             continue
         draft.save()
+        if settled:
+            trail.passed(req.path)
+            focus = None
 
     draft.save()
     states = E.assess(draft, cat)

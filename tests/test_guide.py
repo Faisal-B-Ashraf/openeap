@@ -427,6 +427,88 @@ def test_web_ui_guided_setup_renders(tmp_path, monkeypatch):
     assert any("Notification contacts" in s.value for s in at.subheader)  # moves on; PMP and downstream are not asked
 
 
+def test_setup_command_goes_back(tmp_path):
+    proj = tmp_path / "newdam" / "project.yaml"
+    # High; 40; back to the height, which is left as it is; back twice, to the hazard class, which becomes Significant; quit
+    answers = "e\nHigh\ne\n40\nb\ns\nb\nb\ne\nSignificant\nq\n"
+    res = CliRunner().invoke(main, ["setup", str(proj), "--name", "Test Dam", "--lat", "39.0", "--lon", "-77.0", "--no-research"], input=answers)
+    assert res.exit_code == 0, res.output
+    dam = yaml.safe_load(proj.read_text())["dam"]
+    assert dam["hazard_class"] == "Significant" and dam["height_ft"] == 40.0
+    assert res.output.count("s) Leave it as it is") == 3 and "Back to: " not in res.output.split("Choose")[0]
+    # a later start still knows the answers
+    res = CliRunner().invoke(main, ["setup", str(proj), "--no-research"], input="b\nq\n")
+    assert "Current value: 40" in res.output, res.output
+
+
+def test_going_back_passes_over_questions_that_are_no_longer_needed():
+    from types import SimpleNamespace as NS
+
+    def states(**status):
+        return [NS(req=NS(path=p), status=status.get(p, "done"), source="") for p in "abcd"]
+
+    t = E.Trail(["a", "b", "c"])
+    assert t.previous(states(), "d").req.path == "c" and t.previous(states(c="not_needed"), "d").req.path == "b"
+    assert [t.back(states(), x) for x in "dcba"] == ["c", "b", "a", None]
+    t.passed("a")  # answered again: keeps its place, and the way back starts at the front once more
+    assert t.paths == ["a", "b", "c"] and t.back(states(), "d") == "c"
+    t.passed("c")
+    t.passed("a")  # opened from the list and changed: now the last one answered
+    assert t.paths == ["b", "c", "a"] and E.Trail().previous(states(), "a") is None
+
+
+def test_web_ui_goes_back_with_the_answer_filled_in(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+
+    d = nid_draft(tmp_path)
+    d.save()
+    monkeypatch.setenv("OPENEAP_PROJECT", str(d.path))
+
+    def start():
+        return AppTest.from_file(str(Path(P.__file__).with_name("webui.py")), default_timeout=60).run()
+
+    def on_page(at):  # the input whose card is shown
+        assert not at.exception, at.exception
+        return next(b.key for b in at.button if (b.key or "").startswith("back-")).removeprefix("back-")
+
+    def press(at, key):
+        return on_page(at.button(key=key).click().run())
+
+    lag, contacts = "hydrology.lag_hr", "contacts"
+    at = start()
+    assert on_page(at) == lag and at.button(key=f"back-{lag}").disabled
+    at.text_input(key=f"in-{lag}").input("1.5")
+    at.text_input(key=f"src-{lag}").input("HMS report 2019")
+    assert press(at, f"save-{lag}") == contacts
+
+    # back: the answer and its source stand in their boxes, and leaving them changes nothing
+    saved = yaml.safe_load(d.path.read_text())
+    assert press(at, f"back-{contacts}") == lag
+    assert at.text_input(key=f"in-{lag}").value == "1.5" and at.text_input(key=f"src-{lag}").value == "HMS report 2019"
+    assert press(at, f"leave-{lag}") == contacts and yaml.safe_load(d.path.read_text()) == saved
+
+    # a skipped question can be gone back to as well, and stays skipped when an earlier answer changes
+    after = press(at, f"skip-{contacts}")
+    assert after not in (lag, contacts)
+    assert press(at, f"back-{after}") == contacts and press(at, f"back-{contacts}") == lag
+    at.text_input(key=f"in-{lag}").input("1.6")
+    assert press(at, f"save-{lag}") == after
+    assert yaml.safe_load(d.path.read_text())["hydrology"]["lag_hr"] == 1.6
+    assert press(at, f"back-{after}") == contacts and press(at, f"skip-{contacts}") == after
+
+    # what was typed and not saved is still there after a look at another input, and Back leaves that input
+    assert press(at, "chg-dam.height_ft") == "dam.height_ft"
+    at.text_input(key="in-dam.height_ft").input("61").run()
+    assert press(at, "back-dam.height_ft") == after and press(at, "chg-dam.height_ft") == "dam.height_ft"
+    assert at.text_input(key="in-dam.height_ft").value == "61"
+    assert press(at, "leave-dam.height_ft") == after and yaml.safe_load(d.path.read_text())["dam"]["height_ft"] != 61
+
+    # a new window starts from the answers in the project file
+    at = start()
+    assert press(at, f"back-{on_page(at)}") == lag and at.text_input(key=f"in-{lag}").value == "1.6"
+
+
 def test_the_app_answers_only_on_this_computer(monkeypatch):
     import subprocess
 
