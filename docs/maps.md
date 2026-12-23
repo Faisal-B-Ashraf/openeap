@@ -37,10 +37,10 @@ a required limit has no results. On the sheets:
   "A clean flood line" below). What was added and left out is in the map notes.
 - **Arrival times** at each labeled place, for each breach: "SDF breach 1:10, 8.1 ft", in h:mm from the start
   of the breach, rounded to 5 minutes. Arrival is 1 ft above the dam-intact water surface (FEMA P-946,
-  Section 11.3.2.5). The EAP lists each scenario's critical locations with depth, arrival and peak time.
+  Section 11.3.2.5), or for the sunny-day failure 1 ft above the river's level before it. The EAP lists each scenario's critical locations with depth, arrival and peak time.
 - **Cross sections**: one to three black lines across the flood on each detail sheet, each with a box giving the
   arrival and peak times, the highest water (NAVD88 when the project datum is tied to it), the depth, the rise
-  above the same flood with the dam intact, and the peak flow, for each breach. The EAP has a table of them at
+  above the same flood with the dam intact, the peak flow, and how many hours the water stays 1 ft up, for each breach. The EAP has a table of them at
   every river mile, and all of them are in `out/maps/layers/cross_sections.geojson`.
 - **Impacted and cut-off properties**, each with a coloured, numbered outline (next section).
 - **Notes**: limits and times are approximate, road crossings within the limits are assumed impassable, and
@@ -134,8 +134,10 @@ state. Research fetches them and keeps them in `research/footprints.geojson` and
 HEC-RAS results the same test runs on the screening corridor and is labeled that way: it shows where to look,
 not who floods. The corridor is a band with a margin, so lidar ground decides inside it: a home above the screening
 water surface is dry, and only its access is tested, and a stretch of road above it stays open
-(`research/roads_high.geojson`). Bridges have no deck in bare-earth lidar, so they stay closed. Import the results,
-look up official sources again if the limit runs outside the area fetched (`eap.impact_coverage`), and sign off the list (`eap.impacted_properties`). Owner names are never kept.
+(`research/roads_high.geojson`). Bridges have no deck in bare-earth lidar, so they stay closed. Once there are HEC-RAS results, OpenEAP fetches the
+buildings and roads again by itself where the limit runs outside the area it had looked at (`eap.impact_coverage` says so
+when it could not). A footprint that is really the deck of a bridge (a road runs along it from end to end over the river, and the data give it no
+use, address or people) is left out and listed (`eap.bridge_decks`). Sign off the list (`eap.impacted_properties`). Owner names are never kept.
 
 ## Other dams on the river
 
@@ -172,7 +174,8 @@ its own:
    east-west; where it runs diagonally, north-up pages share a corner triangle (up to about 20%). On tight
    bends a page can still land on its neighbour, so once the river is covered, each page that shares more than
    20% with another is moved (or zoomed in) to where it shares least, keeping what only it shows, the strip,
-   and the join to the sheets before and after it.
+   and the join to the sheets before and after it. A page that shows only the tip of a side valley is left out when a
+   neighbour can take it in by moving over (or, for next to nothing, by zooming out one step).
 6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
    what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH
    LINE: SEE SHEET 3"), with its tag beside the flood (or a short "SEE SHEET 3" where the line is short). The scale bar moves to
