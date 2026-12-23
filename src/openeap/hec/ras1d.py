@@ -338,6 +338,15 @@ def still_water(sta: np.ndarray, z: np.ndarray, banks: tuple[float, float], leas
 # ------------------------------------------------------------------ the scene
 
 
+def _clear_of_dam(val: Valley, ax: S2.Axis, foot: float, end: float) -> float:
+    """How far down the river the stream has come `foot` feet away from the dam's line. It may run along the dam before it turns away."""
+    s = np.arange(0.0, min(10.0 * foot, 0.3 * end), 10.0)
+    off = np.array([(val.stream_at(x)[0] - ax.at) @ ax.down for x in s])
+    near = np.flatnonzero(off < foot)
+    near = near[near < np.argmax(off >= foot)] if (off >= foot).any() else near  # a later bend back past the dam does not count
+    return float(s[near[-1]] + 10.0) if len(near) and near[-1] + 1 < len(s) else foot
+
+
 def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, water: Optional[tuple] = None, more: float = 1.0) -> S2.Built:
     """The 1D model of the project. water: (stations, highest water) of a first run that rose above the end of a section; the sections then go up to
     that. more: how much further than the list says they may go to get there."""
@@ -356,7 +365,10 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
 
     val = Valley(river, channel, secs, gr, float(v["xs_rise"]), float(v["margin_ft"]), more, water)
     end = min(secs[-1]["station_ft"], float(val.sta[-1]))
-    first = max(toe, 30.0)
+    foot = toe if sheet.var("toe_ft").changed else S2.foot_of_dam(gr, ax, ro, L, toe)
+    first = _clear_of_dam(val, ax, max(foot, 30.0), end)
+    if first > toe + 15.0:
+        notes.append(f"The first cross section stands {first:.0f} ft down the river from the dam, where the dam's face has ended in the lidar ({foot:.0f} ft from its centerline).")
     line = LineString(river)
     banks_at = [line.project(Point(to.transform(c["longitude"], c["latitude"]))) for c in rc.crossings]
     tops = {}
@@ -441,7 +453,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     up[0].lengths = (STUB_FT,) * 3
     up[1].lengths = (round(out[0].s + 10.0, 1),) * 3
     ev = [(e, round(max(q - T * max(e - bed, 0.0) * STUB_FT / 43560.0, 0.0), 2)) for e, q in S2._storage(run, off)]
-    ev = [(e, max(q, max((g for _, g in ev[:i]), default=0.0))) for i, (e, q) in enumerate(ev)]
+    ev = S2.rising(ev)
     middle = ax.at + ax.middle * ax.left
     dam_line = np.array([middle + T / 2 * ax.left, middle, middle - T / 2 * ax.left])
     inflows = []

@@ -1,0 +1,61 @@
+"""Things that went wrong on real dams in the training lab, each with the smallest case that shows it."""
+
+import math
+
+import numpy as np
+import pytest
+import shapely
+
+from openeap.hec import ground, ras_run, ras_scene
+from openeap.research.terrain import flow_direction
+
+LON, LAT = -77.0, 39.0
+FT_LAT = 0.3048 / 111_320
+FT_LON = FT_LAT / math.cos(math.radians(LAT))
+
+
+def line(*xy):
+    return [(LON + x * FT_LON, LAT + y * FT_LAT) for x, y in xy]
+
+
+def test_the_flow_direction_is_right_when_the_river_line_begins_above_the_dam():
+    """NHDPlus gives the whole flowline a dam is on: here 2,000 ft of it lie above the dam."""
+    fx, fy = flow_direction(line((-2000, 0), (-900, 0), (900, 0), (900, -3000)), LON, LAT)
+    assert fx == pytest.approx(1.0, abs=1e-3) and abs(fy) < 1e-3
+    assert flow_direction(line((0, 0), (0, -300), (0, -900)), LON, LAT)[1] == pytest.approx(-1.0, abs=1e-3)  # and when it begins at the dam
+    assert flow_direction(line((-900, 0), (0, 0)), LON, LAT)[0] == pytest.approx(1.0, abs=1e-3)  # and when it ends there
+
+
+def axis(length=600.0):
+    return ras_scene.Axis(np.array([0.0, 0.0]), np.array([1.0, 0.0]), np.array([0.0, -1.0]), 0.0, 1.0)
+
+
+def test_a_river_that_turns_back_past_the_dam_keeps_its_valley():
+    """Below the dam the river runs south, then east, then north past the line of the dam: its valley there belongs to the 2D area."""
+    turns = [(0, 0), (0, -1500), (6000, -1500), (6000, 6000)]
+    river = np.array([(q.x, q.y) for q in shapely.line_interpolate_point(shapely.LineString(turns), np.arange(0, 15000, 100.0))])
+    behind = ras_scene._behind(axis(), river, 600.0, 100.0, 100.0, 9000.0, 500.0)
+    assert behind.contains(shapely.Point(0, 500)) and behind.contains(shapely.Point(900, 0)) and behind.contains(shapely.Point(-3000, 400))
+    assert not any(behind.contains(shapely.Point(6000, y)) for y in (-50, 0, 500, 1000, 3000, 6000))
+    straight = np.column_stack([np.zeros(150), -np.arange(0, 15000, 100.0)])
+    assert ras_scene._behind(axis(), straight, 600.0, 100.0, 100.0, 9000.0, 500.0).covers(shapely.box(-8000, 0, 8000, 1000))
+
+
+def test_a_storage_curve_never_stands_still():
+    ev = ras_scene.rising([(100.0, 0.0), (100.5, 0.0), (101.0, 0.0), (101.5, 0.01), (102.0, 0.3), (103.0, 0.3), (104.0, 9.0)])
+    v = [s for _, s in ev]
+    assert v[0] == 0 and all(b > a for a, b in zip(v, v[1:])) and v[-1] == 9.0 and v[4] == 0.3
+
+
+def test_the_foot_of_the_dam_is_where_its_face_ends_in_the_lidar():
+    y = 1000.0 - (np.arange(400) + 0.5) * 5.0
+    face = np.clip(80.0 + np.minimum(y, 0.0) / 4.0, 0.0, 80.0)  # 4 to 1 from the crest at y = 0: 320 ft long
+    g = ground.Ground(np.repeat(face[:, None], 400, axis=1).astype("float32"), -1000.0, 1000.0, 5.0, 2248)
+    assert ras_scene.foot_of_dam(g, axis(), 0.0, 600.0, 190.0) == pytest.approx(300.0, abs=25)
+    assert ras_scene.foot_of_dam(g, axis(), 0.0, 600.0, 350.0) == 350.0  # never closer than the list says
+
+
+def test_what_hec_ras_refuses_before_computing_is_shown(tmp_path):
+    (tmp_path / "openeap.p02.data_errors.txt").write_text("Storage Area: Reservoir       \r\n - Volume Elevation relationship does not have increasing volume.\r\n")
+    said = ras_run.messages(tmp_path / "openeap.prj", 2)
+    assert "refused the data" in said and "Storage Area: Reservoir" in said and "does not have increasing volume" in said

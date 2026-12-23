@@ -123,7 +123,7 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     plan = prj.with_suffix(f".p{number:02d}")
     hdf = plan.with_name(plan.name + ".hdf")
     msgs = plan.with_name(plan.name + ".computeMsgs.txt")
-    for old in (hdf, msgs, prj.with_suffix(f".bco{number:02d}"), plan.with_name(plan.name + ".tmp.hdf")):
+    for old in (hdf, msgs, prj.with_suffix(f".bco{number:02d}"), plan.with_name(plan.name + ".tmp.hdf"), plan.with_name(plan.name + ".data_errors.txt")):
         if old.exists():
             old.unlink()
     env = _env(prog.folder)
@@ -229,6 +229,9 @@ def verdict(hdf: Path) -> str:
 def messages(prj: Path, number: int) -> str:
     """The error lines of the run, from HEC-RAS's message files."""
     text = ""
+    refused = prj.with_suffix(f".p{number:02d}.data_errors.txt")  # what HEC-RAS found wrong with the data before computing anything
+    if refused.exists():
+        return "It refused the data: " + " | ".join(x.strip(" -") for x in refused.read_text(errors="replace").splitlines() if x.strip(" -"))[:600]
     for f in (prj.with_suffix(f".p{number:02d}.computeMsgs.txt"), prj.with_suffix(f".bco{number:02d}"), prj.with_suffix(f".p{number:02d}.comp_msgs.txt")):
         if f.exists():
             text += f.read_text(errors="replace") + "\n"

@@ -54,12 +54,21 @@ def _offset(lon: float, lat: float, dx_ft: float, dy_ft: float) -> tuple[float, 
 
 
 def flow_direction(flowline: list[tuple[float, float]], lon: float, lat: float, ahead_ft: float = 400.0) -> tuple[float, float]:
-    """Unit vector (east, north) of the flow at the dam, from a downstream flowline polyline."""
+    """Unit vector (east, north) of the flow at the dam: from the place on the flow line nearest to the dam to the place `ahead_ft`
+    further down it. The line may begin well above the dam (NHDPlus gives the whole flowline that the dam is on)."""
     m_lon = M_PER_DEG_LAT * math.cos(math.radians(lat))
-    pts = [((x - lon) * m_lon / 0.3048, (y - lat) * M_PER_DEG_LAT / 0.3048) for x, y in flowline]
-    target = next((p for p in pts if math.hypot(*p) >= ahead_ft), pts[-1])
-    n = math.hypot(*target) or 1.0
-    return target[0] / n, target[1] / n
+    p = np.array([((q[0] - lon) * m_lon / 0.3048, (q[1] - lat) * M_PER_DEG_LAT / 0.3048) for q in flowline], float)
+    a, v = p[:-1], np.diff(p, axis=0)
+    long = np.hypot(*v.T)
+    t = np.clip(-(a * v).sum(axis=1) / np.maximum(long**2, 1e-9), 0.0, 1.0)
+    on = a + t[:, None] * v
+    i = int(np.hypot(*on.T).argmin())
+    sta = np.concatenate([[0.0], np.cumsum(long)])
+    s1 = min(sta[i] + t[i] * long[i] + ahead_ft, sta[-1])
+    s0 = min(sta[i] + t[i] * long[i], max(s1 - ahead_ft / 4, 0.0))  # at the very end of the line: along its last stretch
+    d = [float(np.interp(s1, sta, p[:, k]) - np.interp(s0, sta, p[:, k])) for k in (0, 1)]
+    n = math.hypot(*d) or 1.0
+    return d[0] / n, d[1] / n
 
 
 def analyze_crest(z: Sampler, lon: float, lat: float, flow: tuple[float, float], crest_length_ft: float,

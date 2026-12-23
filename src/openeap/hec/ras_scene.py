@@ -383,13 +383,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
         valley = _piece_with(room.intersection(known.union(_with_ground(room.difference(known), gr))).difference(way.past), river)
 
     # the 2D area: the valley from the foot of the dam down
-    wide = max(np.hypot(*(np.array(valley.bounds[2:]) - np.array(valley.bounds[:2]))), 2 * L)
-    back = margin + L + 1000.0
-    a, b = ax.at + toe * ax.down + wide * ax.left, ax.at + toe * ax.down - wide * ax.left
-    if back < 0.5 * np.hypot(*(river[-1] - river[0])):
-        behind = Polygon([a, b, b - back * ax.down, a - back * ax.down])
-    else:
-        behind = Polygon([a, b, b - 2 * wide * ax.down, a - 2 * wide * ax.down])
+    behind = _behind(ax, river, L, toe, cell, max(np.hypot(*(np.array(valley.bounds[2:]) - np.array(valley.bounds[:2]))), 2 * L), margin)
     foot = ax.at + (toe + 1.0) * ax.down + ro * ax.left
     # the foot of the dam belongs to the area even where the corridor is narrower than the dam
     pad = Polygon([ax.at + a * ax.down + (ax.middle + b * L / 2) * ax.left for a, b in ((toe, 1), (toe, -1), (toe + 3 * cell, -1), (toe + 3 * cell, 1))])
@@ -560,6 +554,35 @@ def _ground(run, area, epsg: int, v: dict, http, say) -> G.Ground:
     return gr
 
 
+def foot_of_dam(gr: G.Ground, ax: Axis, ro: float, L: float, toe: float) -> float:
+    """How far below its centerline the dam's face ends in the lidar: where the ground stops falling steeply. Between `toe`, the place the list
+    gives, and 2.5 times that."""
+    t = np.clip(ro + np.arange(-0.25, 0.26, 0.05) * L, ax.middle - L / 2, ax.middle + L / 2)
+    d = np.arange(toe, 2.5 * toe + 41.0, 10.0)
+    z = np.array([gr.at(ax.at + x * ax.down + t[:, None] * ax.left) for x in d])
+    flat = (z[:-4] - z[4:]) / 40.0 < 0.12
+    ends = [d[np.argmax(f)] for f in flat.T if f.any()]
+    return float(np.percentile(ends, 75)) if ends else toe
+
+
+def _behind(ax: Axis, river: np.ndarray, L: float, toe: float, cell: float, wide: float, margin: float) -> Polygon:
+    """The ground on the reservoir's side of the dam, which the 2D area leaves out: everything behind the line of the dam's foot. Where the
+    river turns back past that line further down the valley, the ground nearer to the river than to the dam stays in."""
+    a, b = ax.at + toe * ax.down + wide * ax.left, ax.at + toe * ax.down - wide * ax.left
+    back = margin + L + 1000.0
+    if back >= 0.5 * np.hypot(*(river[-1] - river[0])):
+        back = 2 * wide
+    behind = Polygon([a, b, b - back * ax.down, a - back * ax.down])
+    crest = LineString([ax.at + (ax.middle + k * L / 2) * ax.left for k in (1, -1)])
+    p = river[(river - ax.at) @ ax.down < toe + cell]
+    far = shapely.distance(shapely.points(p), crest) if len(p) else np.zeros(0)
+    keep = far > 3 * cell  # the river's first steps below the dam are not a turn
+    if keep.any():
+        r = np.maximum(0.5 * far[keep], 1.6 * cell)
+        behind = behind.difference(shapely.unary_union(shapely.buffer(shapely.points(p[keep]), r)))
+    return behind
+
+
 @dataclass
 class Crossing:
     """The dam as one line for HEC-RAS: stations run from the left end to the right."""
@@ -709,7 +732,16 @@ def _storage(run, off: float) -> list[tuple[float, float]]:
     if len(e) > 100:
         k = np.unique(np.round(np.linspace(0, len(e) - 1, 100)).astype(int))
         e, s = e[k], s[k]
-    return [(round(float(a + off), 2), round(float(b), 2)) for a, b in zip(e, s)]
+    return rising([(round(float(a + off), 2), round(float(b), 2)) for a, b in zip(e, s)])
+
+
+def rising(curve: list[tuple[float, float]], least: float = 0.01) -> list[tuple[float, float]]:
+    """A storage curve whose volume grows with every row. HEC-RAS refuses one that stands still ("does not have increasing volume"), as a rounded
+    curve does near the streambed."""
+    out = []
+    for e, s in curve:
+        out.append((e, round(max(s, out[-1][1] + least), 2) if out else s))
+    return out
 
 
 def _pool(ax: Axis, mesh: Polygon, L: float) -> np.ndarray:
