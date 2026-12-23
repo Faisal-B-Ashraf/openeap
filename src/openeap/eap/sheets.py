@@ -232,6 +232,53 @@ def _spread(sheets: list[Sheet], fr: Frame, pts: np.ndarray, lab: np.ndarray, ho
         o.number = k
 
 
+def _absorb(sheets: list[Sheet], fr: Frame, pts: np.ndarray, lab: np.ndarray, hom: np.ndarray, st: Settings) -> None:
+    """Leave out a sheet whose own part of the flood, such as the tip of a side valley, fits on another one when that one
+    moves over a little. For a sheet with next to nothing of its own, the other one may also zoom out by one step."""
+
+    def within(f, q=pts):
+        return (q[:, 0] >= f[0]) & (q[:, 0] <= f[2]) & (q[:, 1] >= f[1]) & (q[:, 1] <= f[3])
+
+    def taken_over(i: int) -> bool:
+        gone, rest_of = sheets[i], np.delete(np.arange(len(sheets)), i)
+        near = sorted(rest_of, key=lambda j: np.hypot(f[j][0] + f[j][2] - f[i][0] - f[i][2], f[j][1] + f[j][3] - f[i][1] - f[i][3]))
+        for step in ((False, True) if own[i] < 0.15 * np.median(own) else (False,)):
+            for j in near[:3]:
+                o = sheets[j]
+                if step and ("project.yaml" in o.why or _step_out(o.scale) == o.scale):
+                    continue
+                sc = _step_out(o.scale) if step else o.scale
+                half, pad = np.array(o.ground_ft) / 2 * sc / o.scale, st.overlap_in * sc
+                mid = np.array([(f[j][0] + f[j][2]) / 2, (f[j][1] + f[j][3]) / 2])
+                need = pts[(on[i] | on[j]) & ~np.delete(on, [i, j], axis=0).any(axis=0)]
+                if len(need):
+                    lo, hi = need.max(axis=0) + pad - half, need.min(axis=0) - pad + half
+                    if (lo > hi).any():
+                        continue
+                    mid = np.clip(mid, lo, hi)
+                g = (*(mid - half), *(mid + half))
+                rest = [f[k] for k in rest_of if k != j]
+                if max((_share(g, r) for r in rest), default=0.0) > max(max((_share(f[j], r) for r in rest), default=0.0), 0.3):
+                    continue
+                if any(len(q) and within(g, q).sum() > max(within(f[j], q).sum(), most)
+                       for q, most in ((lab, st.label_limit), (hom, st.home_limit))):
+                    continue
+                lon, lat = fr.lonlat([mid])[0]
+                o.center, o.scale, o.moved = (float(lon), float(lat)), sc, True
+                sheets.remove(gone)
+                return True
+        return False
+
+    while len(sheets) > 1:
+        f = [_frame_box(o, fr) for o in sheets]
+        on = np.array([within(b) for b in f])
+        own = np.array([(on[i] & (on.sum(axis=0) == 1)).sum() for i in range(len(f))])
+        if not any(taken_over(int(i)) for i in np.argsort(own) if "project.yaml" not in sheets[i].why):
+            break
+    for k, o in enumerate(sheets, 1):
+        o.number = k
+
+
 def _access_sheets(hom: np.ndarray, rm: np.ndarray, sheets: list[Sheet], fr: Frame, st: Settings) -> list[Sheet]:
     """Sheets for the homes that lose their road but stand outside every sheet of the flood, neighbourhood by
     neighbourhood. A home or two on their own stay on the index and in the table."""
@@ -535,6 +582,7 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         if not bad:
             break
         banned += bad
+    _absorb(sheets, fr, P, lab, hom, st)
     for o in sheets:  # the river miles of a page that moved
         x0, y0, x1, y1 = _frame_box(o, fr)
         r = P[: len(rs)]
@@ -816,7 +864,8 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             shown.add(kind)
         if sheet.kind == "index":  # the index shows where things are; the detail sheets name them
             continue
-        txt = loc["name"] if kind != "buildings" else f"{loc.get('count') or ''} bldgs, RM {loc.get('river_mile', 0):g}"
+        n_ = loc.get("count")
+        txt = loc["name"] if kind != "buildings" else f"{n_ or ''} {'building' if n_ == 1 else 'buildings'}, RM {loc.get('river_mile', 0):g}".strip()
         for sid in layers.printed:  # breach-wave arrival (h:mm from the start of the breach) and depth
             r = (loc.get("results") or {}).get(sid)
             if r and sid != "sdf_no_breach":

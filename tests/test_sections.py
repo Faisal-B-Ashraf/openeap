@@ -52,6 +52,19 @@ def test_the_label_and_the_datum(needwood):
     assert lines[0].split() == ["RIVER", "MILE", "4", "SDF", "Sunny-day"] and len({len(v) for v in lines}) == 1
     assert next(v for v in lines if v.startswith("Above dam intact")).split()[-1] == "-"
     assert XS.collect(needwood.cache["ras"], ["sdf"], None)[0]["datum"] == "project datum"
+    assert not any(v.startswith("Hours 1 ft up") for v in lines)  # these results do not say how long the water stays
+    x["cases"]["sdf"]["duration_hr"] = 7.25
+    row = next(v for v in XS.text(XS.rows(x, {"sdf": "SDF", "sunny_day": "Sunny-day"})).split("\n") if v.startswith("Hours 1 ft up"))
+    assert row.split()[-2:] == ["7.2", "-"]
+
+
+def test_the_eap_says_whose_results_and_what_kind_of_model(needwood):
+    from types import SimpleNamespace as NS
+
+    assert build._whose_results(needwood.cache["ras"]) == "the engineer-supplied HEC-RAS results" and build._how_drawn(needwood.cache["ras"]) == ""
+    one, two = (NS(meta={"run_by": "OpenEAP", "method": m}) for m in ("1d", "2d"))
+    assert "OpenEAP's own" in build._whose_results(one)
+    assert "one-dimensional" in build._how_drawn(one) and "two-dimensional" in build._how_drawn(two)
 
 
 def test_a_section_crosses_the_flood_at_the_river_and_not_a_pond_beside_it():

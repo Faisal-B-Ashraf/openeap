@@ -179,9 +179,10 @@ def default_sections(run) -> dict[str, list[Block]]:
     blocks = [("p", f"The limits this EAP maps are set by {rule.name} for a {rule.class_name} dam: "
                     + "; ".join(scen(x)["label"] for x in rule.required) + f" ({rule.source}; "
                     + " ".join(rule.ref.split()).rstrip(". ") + ")." + (f" {rule.merge}" if rule.merge else "")),
-              ("p", "Each limit is the ground where the maximum depth in the engineer-supplied HEC-RAS results is over "
-                    "0.1 ft, drawn as its own line on one map set. Arrival is when the water rises 1 ft above the "
-                    "dam-intact run, measured from the start of the breach and rounded to 5 minutes (FEMA P-946, "
+              ("p", f"Each limit is the ground where the maximum depth in {_whose_results(R)} is over "
+                    "0.1 ft, drawn as its own line on one map set. " + _how_drawn(R) + "Arrival is when the water rises 1 ft above the "
+                    "dam-intact run at the same time (for the sunny-day failure: above the river's level before it), measured from the start of the "
+                    "breach and rounded to 5 minutes (FEMA P-946, "
                     "Section 11.3.2.5). Structures inside a breach limit are marked as impacted. The map set is an "
                     f"index sheet and {len(det)} detail sheets on 11 x 17 paper, each at its own scale"
                     + (f" (1 in = {min(s.scale for s in det):,} to {max(s.scale for s in det):,} ft)" if det else "")
@@ -372,8 +373,14 @@ def _impact_gates(run, ms: dict, rep: GateReport) -> None:
     if imp.uncovered_ac >= 1.0:
         rep.add("eap.impact_coverage", "eap", Status.WARN,
                 f"{imp.uncovered_ac:,.0f} acres of the flood lie outside the area where buildings were fetched, so properties "
-                "there are missing. Look up official sources again: it now uses the imported HEC-RAS limits.",
+                "there are missing. OpenEAP looks them up by itself when it makes the maps with an internet connection; build the EAP again.",
                 value=imp.uncovered_ac)
+    if imp.decks:
+        rep.add("eap.bridge_decks", "eap", Status.INFO,
+                f"{len(imp.decks)} footprint{'s' if len(imp.decks) > 1 else ''} in the building data {'are' if len(imp.decks) > 1 else 'is'} left out as the deck of a "
+                "bridge: a road runs along it from end to end over the river, and no use, address or people are recorded there. At "
+                + "; ".join(f"{y:.5f}, {x:.5f}" for x, y in imp.decks[:5]) + ("; ..." if len(imp.decks) > 5 else "") + " (latitude, longitude).",
+                value=len(imp.decks))
     from .mapset import parcels_for
 
     ev = run.evidence()
@@ -584,6 +591,20 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
     dx = write_docx(run, sections, run.outdir / "EAP_draft.docx")
     run.cache["eap_files"] = {"markdown": md, "docx": dx}
     return run.cache["eap_files"]
+
+
+def _whose_results(R) -> str:
+    return "OpenEAP's own HEC-RAS runs" if R is not None and R.meta.get("run_by") == "OpenEAP" else "the engineer-supplied HEC-RAS results"
+
+
+def _how_drawn(R) -> str:
+    """How the limits come from the model, where OpenEAP ran it."""
+    if R is None or R.meta.get("run_by") != "OpenEAP":
+        return ""
+    if R.meta.get("method") == "1d":
+        return ("The model is one-dimensional: HEC-RAS gives the highest water at cross sections, and the limit follows the lidar ground at the levels "
+                "in between. Up a side valley it is drawn at the level of the river beside it, which is on the safe side where the flood passes quickly. ")
+    return "The model is two-dimensional: HEC-RAS gives the highest water in each cell of a mesh over the valley, and the limit follows the lidar ground. "
 
 
 def _section_blocks(ms: dict) -> list[tuple]:

@@ -73,6 +73,32 @@ def retry_parcels(run) -> None:
         ev.save()
 
 
+def fetch_buildings_again(run, layers) -> bool:
+    """Look up the buildings and roads once more when the HEC-RAS flood reaches past the area they were looked up in. True when there are new ones."""
+    from ..research import access as AC
+    from ..research import collect as RC
+    from ..research import sources as S
+
+    ev, imp = run.evidence(), layers.impacts
+    if run.offline or layers.screening or ev is None or imp is None or imp.uncovered_ac < 1.0 or not AC.ras_limits(run.project):
+        return False
+    run.say(f"The flood covers {imp.uncovered_ac:,.0f} acres where buildings have not been looked up yet; fetching them")
+    keys, had = ("downstream.road_network", "downstream.footprints"), list(ev.facts)
+    ev.facts = [f for f in had if f.key not in keys]
+    kept = Path(ev.path).parent / RC.SAMPLES_FILE
+    samples = json.loads(kept.read_text()) if kept.exists() else {}
+    try:
+        RC.homes_and_access(run.project, ev, S.Http(timeout=30.0), samples=samples)
+    except Exception as e:  # noqa: BLE001 - the gate still says what is missing
+        ev.facts = had
+        run.say(f"The buildings could not be fetched: {type(e).__name__}: {e}")
+        return False
+    if samples:
+        kept.write_text(json.dumps(samples))
+    ev.save()
+    return True
+
+
 def research_locations(ev, have: list[dict], near_ft: float = 300.0) -> list[dict]:
     """Downstream locations research found that the project does not list yet (not the same name, nor within
     near_ft of one it lists), so the maps show them before the engineer has reviewed the list."""
@@ -474,6 +500,8 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     tell.start("map_layers")
     retry_parcels(run)
     base = collect_layers(run)
+    if fetch_buildings_again(run, base):
+        base = collect_layers(run)
     if not base.floods:
         return {"problems": ["no flood boundary: no HEC-RAS results and no screening corridor"], "sheets": [],
                 "is_screening": True}

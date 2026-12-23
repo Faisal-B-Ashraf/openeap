@@ -42,7 +42,7 @@ def rows(sec: dict, names: dict[str, str]) -> list[list[str]]:
     num = lambda f: lambda v: "-" if v is None else f.format(v)  # noqa: E731
     lines = [("Arrival, h:mm", "arrival_hr", hmm), ("Peak, h:mm", "peak_hr", hmm), ("Highest water, ft", "peak_wse_ft", num("{:.1f}")),
              ("Depth, ft", "max_depth_ft", num("{:.1f}")), ("Above dam intact, ft", "rise_ft", num("{:.1f}")),
-             ("Peak flow, cfs", "peak_flow_cfs", num("{:,.0f}"))]
+             ("Peak flow, cfs", "peak_flow_cfs", num("{:,.0f}")), ("Hours 1 ft up", "duration_hr", num("{:.1f}"))]
     out = [[f"RIVER MILE {sec['river_mile']:g}", *[names[s] for s in use]]]
     for title, key, show in lines:
         got = [sec["cases"][s].get(key) for s in use]

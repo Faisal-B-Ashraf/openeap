@@ -606,33 +606,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     step("Downstream locations (roads, buildings, facilities)", locations)
 
     # ---- footprints and the road network around the flood: which homes it reaches and which it cuts off --------
-    def homes_and_access():
-        from shapely.geometry import shape
-
-        from . import access as AC
-        from . import downstream as DS
-
-        fl = ev.get("downstream.screening_flood")
-        if not fl:
-            raise ValueError("needs the screening corridor")
-        if not ev.path:
-            raise ValueError("needs a research folder to save the roads and footprints in")
-        floods = [shape(DS.corridor_polygon(fl[-1].value))]
-        ras = AC.ras_limits(project)
-        line = state.get("flowline") or ev.first("watershed.downstream_flowline")
-        cor = DS.Corridor(fl[-1].value, line, lon, lat) if line else None
-        got = AC.gather(http, floods + ras, (lon, lat), Path(ev.path).parent, cor, S.dep_sampler(http, saved=samples))
-        around = "the screening corridor" + (" and the imported HEC-RAS limits" if ras else "")
-        ev.add(key="downstream.road_network", value=got["roads"], origin="derived",
-               source="U.S. Census Bureau TIGER/Line roads (TIGERweb)", url=DS.TIGER,
-               method=f"every drivable road within {AC.ROAD_MARGIN_FT / 5280:g} miles of {around}, for the cut-off "
-                      "access check on the maps; the ground along those in the corridor from 3DEP lidar", note=f"{got['roads']['count']:,} roads")
-        ev.add(key="downstream.footprints", value=got["footprints"], origin="derived",
-               source="FEMA USA Structures footprints (ORNL / FEMA Geospatial Response Office)", url=DS.USA_STRUCTURES,
-               method=f"building footprints within {AC.FLOOD_MARGIN_FT:g} ft of {around}, and along the roads it could "
-                      "cut off", note=f"{got['footprints']['count']:,} buildings")
-
-    step("Homes and road access around the flood", homes_and_access)
+    step("Homes and road access around the flood", lambda: homes_and_access(project, ev, http, state.get("flowline"), samples))
     # a fact this run wrote again replaces the earlier run's, even if its source or URL changed since; facts from
     # steps that failed this time, and the web agent's and the engineer's facts, stay
     fresh = {(f.key, f.origin) for f in ev.facts if id(f) not in earlier and f.origin in ("official_api", "derived")}
@@ -698,3 +672,32 @@ def derive_proposals(project, ev: EvidenceLog) -> None:
     if dd is not None and sorted(x.get("name") or "" for x in dd) != sorted(project.downstream_dams_reviewed or []):
         ev.propose("downstream_dams_reviewed", [x.get("name") for x in dd],
                    "Dams found on the downstream mainstem by USGS NLDI.", ["watershed.downstream_dams"])
+
+
+def homes_and_access(project, ev: EvidenceLog, http, line=None, samples: Optional[dict] = None) -> None:
+    """The building footprints and the road network around the flood: which homes it reaches and which it cuts off."""
+    from shapely.geometry import shape
+
+    from . import access as AC
+    from . import downstream as DS
+
+    d = project.dam
+    fl = ev.get("downstream.screening_flood")
+    if not fl:
+        raise ValueError("needs the screening corridor")
+    if not ev.path:
+        raise ValueError("needs a research folder to save the roads and footprints in")
+    floods = [shape(DS.corridor_polygon(fl[-1].value))]
+    ras = AC.ras_limits(project)
+    line = line or ev.first("watershed.downstream_flowline")
+    cor = DS.Corridor(fl[-1].value, line, d.longitude, d.latitude) if line else None
+    got = AC.gather(http, floods + ras, (d.longitude, d.latitude), Path(ev.path).parent, cor, S.dep_sampler(http, saved=samples if samples is not None else {}))
+    around = "the screening corridor" + (" and the imported HEC-RAS limits" if ras else "")
+    ev.add(key="downstream.road_network", value=got["roads"], origin="derived",
+           source="U.S. Census Bureau TIGER/Line roads (TIGERweb)", url=DS.TIGER,
+           method=f"every drivable road within {AC.ROAD_MARGIN_FT / 5280:g} miles of {around}, for the cut-off "
+                  "access check on the maps; the ground along those in the corridor from 3DEP lidar", note=f"{got['roads']['count']:,} roads")
+    ev.add(key="downstream.footprints", value=got["footprints"], origin="derived",
+           source="FEMA USA Structures footprints (ORNL / FEMA Geospatial Response Office)", url=DS.USA_STRUCTURES,
+           method=f"building footprints within {AC.FLOOD_MARGIN_FT:g} ft of {around}, and along the roads it could "
+                  "cut off", note=f"{got['footprints']['count']:,} buildings")

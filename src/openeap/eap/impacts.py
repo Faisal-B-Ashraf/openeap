@@ -455,6 +455,29 @@ def outline(own: np.ndarray, hit: np.ndarray, others, lot):
     return shapely.simplify(shapely.union_all(pieces), 1.0)
 
 
+def bridge_decks(feet: np.ndarray, attrs: list[dict], roads: list[dict], river, fr: Frame) -> np.ndarray:
+    """Which footprints are the deck of a bridge that the building data took for a house: a road runs along it from end to end, the river passes under it, and
+    the data name no use for it. True for each such footprint."""
+    import shapely
+
+    out = np.zeros(len(feet), bool)
+    if river is None or not roads or not len(feet):
+        return out
+    at = np.nonzero(shapely.intersects(feet, river))[0]
+    if not len(at):
+        return out
+    lines = np.array([shapely.LineString(fr.xy(r["coords"])) for r in roads], dtype=object)
+    tree = shapely.STRtree(lines)
+    for i in at:
+        if str(attrs[i].get("occ") or "Unclassified") != "Unclassified" or attrs[i].get("pop") or attrs[i].get("addr"):
+            continue  # somebody may live there
+        ring = shapely.get_coordinates(shapely.minimum_rotated_rectangle(feet[i]))
+        long_side = float(np.hypot(*np.diff(ring, axis=0).T).max())
+        along = max((lines[k].intersection(feet[i]).length for k in tree.query(feet[i])), default=0.0)
+        out[i] = along >= 0.7 * long_side
+    return out
+
+
 # ------------------------------------------------------------------ all together
 
 @dataclass
@@ -470,6 +493,7 @@ class Impacts:
     has_roads: bool = True
     uncovered_ac: float = 0.0  # flooded area outside the area research looked at
     notes: list[str] = field(default_factory=list)
+    decks: list[tuple[float, float]] = field(default_factory=list)  # "buildings" left out as bridge decks (lon, lat)
 
     def count(self, status: str) -> int:
         return sum(1 for p in self.properties if p["status"] == status)
@@ -526,6 +550,11 @@ def assess(footprints: list[dict], limits: dict[str, Any], roads: list[dict], ar
         feet.append(g)
         attrs.append(f)
     feet = np.array(feet, dtype=object)
+    river = shapely.LineString(fr.xy(line)) if len(line) > 1 else None
+    deck = bridge_decks(feet, attrs, roads, river, fr)
+    if deck.any():
+        out.decks = [tuple(np.round(fr.lonlat([shapely.get_coordinates(shapely.centroid(g))[0]])[0], 6).tolist()) for g in feet[deck]]
+        feet, attrs = feet[~deck], [a for a, d in zip(attrs, deck) if not d]
     n = len(feet)
     wet = {sid: to_xy(g).buffer(0) for sid, g in limits.items()}
     if zone is not None:
@@ -536,7 +565,6 @@ def assess(footprints: list[dict], limits: dict[str, Any], roads: list[dict], ar
     chk = [(shapely.Point(*fr.xy([(c["longitude"], c["latitude"])])[0]), c["finding"]) for c in checks or []]
     net = RoadNetwork(roads, to_xy(shape(area)), fr) if out.has_roads else None
     above = np.array([bool(f.get("above")) for f in attrs])
-    river = shapely.LineString(fr.xy(line)) if len(line) > 1 else None
     links: list = []  # where the road data stop short of another road
     if net is not None:
         for p, what in chk:  # the engineer's word on a gap
