@@ -407,12 +407,15 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
         room = shapely.unary_union([wet.buffer(max(margin, 3 * cell)), LineString(river).buffer(3 * cell)])
         valley = _piece_with(room.intersection(known.union(_with_ground(room.difference(known), gr))).difference(way.past), river)
 
+    mapped = _mapped_streams(rc, to, http, say)
+    lakes = _reservoirs(rc, gr, river, secs, valley, mapped, float(v["length_mi"]), ax.at + toe * ax.down, cell)
+
     # the 2D area: the valley from the foot of the dam down
     behind = _behind(ax, river, L, toe, cell, max(np.hypot(*(np.array(valley.bounds[2:]) - np.array(valley.bounds[:2]))), 2 * L), margin)
     foot = ax.at + (toe + 1.0) * ax.down + ro * ax.left
     # the foot of the dam belongs to the area even where the corridor is narrower than the dam
     pad = Polygon([ax.at + a * ax.down + (ax.middle + b * L / 2) * ax.left for a, b in ((toe, 1), (toe, -1), (toe + 3 * cell, -1), (toe + 3 * cell, 1))])
-    area = valley.union(pad).difference(behind)
+    area = shapely.unary_union([valley, pad]).difference(shapely.unary_union([behind, *(k.area for _, k in lakes)]))
     parts = list(getattr(area, "geoms", [area]))
     area = min(parts, key=lambda g: (g.distance(Point(foot)), -g.area))
     if area.area < 0.5 * sum(g.area for g in parts):
@@ -432,6 +435,13 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     if problems:
         notes.append(f"The mesh still has {problems[0]}; HEC-RAS may ask for a repair there.")
     mesh = Polygon(P)
+    lakes = [(t, k) for t, k in lakes if mesh.intersection(k.area).area < 0.3 * k.area.intersection(valley).area]  # the others lie in the middle of the mesh
+    if lakes:
+        one = len(lakes) == 1
+        notes.append(("A side stream comes" if one else f"{len(lakes)} side streams come") + " out of a reservoir whose dam stands above the river's flood: "
+                     + ", ".join(f"{t.get('name') or 'an unnamed stream'} at river mile {t['river_mile']:.1f} (dam about {k.height:.0f} ft high)" for t, k in lakes)
+                     + f". The model leaves the reservoir{'' if one else 's'} out and the stream{' comes' if one else 's come'} in over the dam, as if "
+                     f"{'the reservoir were' if one else 'they were'} full. {'That dam does' if one else 'Those dams do'} not fail in this model.")
     if tops:
         notes.append(f"{len(tops)} road and railroad banks across the valley have cell faces along their tops, so that no water runs through them.")
     say(f"2D mesh: {len(cells):,} cells of {cell:g} ft over {mesh.area / SQFT_PER_ACRE:,.0f} acres")
@@ -461,7 +471,6 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
                          f"(at most {deep:.0f} ft deep). The cells there would otherwise sit on the hillside, hold water above the pool and upset the flow through the breach.")
     ev = _storage(run, float(off))
     out_line = _outlet(mesh, river, secs, to, cell, margin)
-    mapped = _mapped_streams(rc, to, http, say)
     inflows = _inflows(rc, gr, mesh, to, cell, float(v["inflow_slope"]), out_line, ax, toe, L, mapped, float(v["length_mi"]))
     unknown = sum(1 for f in inflows for t in f.streams if str(t.get("comid")) not in mapped)
     if unknown:
@@ -888,6 +897,31 @@ def _mapped_streams(rc: Reach, to, http, say=lambda s: None) -> dict[str, np.nda
             store.parent.mkdir(parents=True, exist_ok=True)
             store.write_text(json.dumps(have), encoding="utf-8")
     return {c: np.column_stack(to.transform(*np.array(line).T)) for c, line in have.items()}
+
+
+def _reservoirs(rc: Reach, gr: G.Ground, river: np.ndarray, secs: list[dict], valley: Polygon, mapped: dict[str, np.ndarray], miles: float, dam: np.ndarray,
+                cell: float) -> list[tuple[dict, side_ways.Lake]]:
+    """The reservoirs on side streams that the river's flood does not reach over their dams: (side stream, reservoir)."""
+    line, out = LineString(river), []
+    sta, deep = np.array([x["station_ft"] for x in secs], float), np.array([x["depth_ft"] for x in secs], float)
+    near = np.column_stack([m.ravel() for m in np.meshgrid(np.arange(-60.0, 61.0, 10.0), np.arange(-60.0, 61.0, 10.0))])
+
+    def flood_at(p: np.ndarray) -> float:
+        s = line.project(Point(p))
+        z = gr.at(np.array(line.interpolate(s).coords[0]) + near)
+        return np.inf if np.isnan(z).all() else float(np.nanmin(z) + np.interp(s, sta, deep))
+
+    for t in rc.within(rc.side_streams, miles):
+        way = mapped.get(str(t.get("comid")))
+        if way is None or not t.get("mouth"):
+            continue
+        way, (into, _) = LineString(way), _way_in(way, valley)
+        way = substring(way, max(way.project(Point(into)) - 3000.0, 0.0), way.length)
+        lake = side_ways.lake_on(gr, side_ways.bed_of(gr, np.array(way.coords)), flood_at, cell) if way.length > 100.0 else None
+        if lake is None or lake.area.distance(line) < 1.5 * cell or lake.area.distance(Point(dam)) < 3 * cell or not lake.area.intersects(valley):
+            continue
+        out.append((t, lake))
+    return out
 
 
 def _way_in(line: np.ndarray, mesh: Polygon) -> tuple[np.ndarray, np.ndarray]:

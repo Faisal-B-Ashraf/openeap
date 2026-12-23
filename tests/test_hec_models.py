@@ -875,6 +875,64 @@ def test_a_shortened_model_leaves_out_what_joins_below_its_end(dam, kind):
     assert near["comid"] in have and 999 not in have
 
 
+def _reservoir(pool_ft: float = 40.0, dam_ft: float = 60.0):
+    """The side valley with a dam across it at x = 900 and a reservoir behind the dam; a spillway cut 10 ft into its north end."""
+    g = _side_valley()
+    X = g.x0 + (np.arange(g.z.shape[1]) + 0.5) * g.step
+    Y = g.y1 - (np.arange(g.z.shape[0]) + 0.5) * g.step
+    X, Y = np.meshgrid(X, Y)
+    bed = 100 + 0.002 * Y + np.minimum(np.abs(X), 0.5 * np.abs(Y + 2000) + 0.01 * np.abs(X)) * (X > 0) + 0.2 * np.abs(X) * (X <= 0)
+    top = 100 + dam_ft - np.clip(np.abs(X - 900) - 10, 0, None) / 3 - 10.0 * ((Y > -1960) & (Y < -1930))
+    z = np.maximum(bed, np.where(np.abs(X - 900) < 250, top, 0))
+    return ground.Ground(np.where(X > 900, np.maximum(z, 100 + pool_ft), z).astype("float32"), g.x0, g.y1, g.step, g.epsg)
+
+
+def test_a_reservoir_on_a_side_stream_is_left_out_of_the_mesh_when_the_river_does_not_reach_over_its_dam():
+    from openeap.hec import side_ways
+
+    g = _reservoir()
+    way = np.array([[1900.0, -2000.0], [0.0, -2000.0]])
+    lake = side_ways.lake_on(g, way, lambda p: 120.0)
+    assert lake.height == pytest.approx(63, abs=2)
+    x0, y0, x1, y1 = lake.area.bounds
+    assert 840 < x0 < 900 and x1 > 1500  # from just past the crest on up
+    assert lake.area.contains(shape({"type": "Point", "coordinates": [1200, -2000]}))
+    assert side_ways.lake_on(g, way, lambda p: 149.0) is None  # the flood comes over its spillway
+    assert side_ways.lake_on(_side_valley(), way, lambda p: 110.0) is None  # a road bank without water behind it
+
+
+def test_a_side_stream_comes_in_over_the_dam_of_its_reservoir(dam, monkeypatch):
+    from pyproj import Transformer
+
+    run = dam.hms_run(dam())
+    t = next(t for t in ras_scene.Reach.of(run).side_streams if t["comid"] == 456)
+    lon, lat = t["mouth"]
+    _, ym = TR.local_ft(lon, lat)
+
+    def with_reservoir(area, epsg, *a, **k):
+        g = dem(area, epsg, *a, **k)
+        c, r = np.meshgrid(np.arange(g.z.shape[1]) + 0.5, np.arange(g.z.shape[0]) + 0.5)
+        x, y = TR.local_ft(*Transformer.from_crs(epsg, 4326, always_xy=True).transform(g.x0 + c * g.step, g.y1 - r * g.step))
+        bed = 311 + 0.01 * x + 0.3 * np.clip(np.abs(y - ym) - 40, 0, None)  # the side valley
+        z = np.where(x > 400, np.maximum(bed, 350.0), bed)
+        z = np.maximum(z, np.where(np.abs(x - 400) < 200, 392 - np.clip(np.abs(x - 400) - 10, 0, None) / 2.5, 0))
+        return ground.Ground(np.where(x > 0, np.minimum(g.z, z), g.z).astype("float32"), g.x0, g.y1, g.step, g.epsg)
+
+    monkeypatch.setattr(ground, "fetch", with_reservoir)
+    store = ras_scene.folder(run) / "ground" / "side_streams.json"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text(json.dumps({"456": [[lon + 0.02, lat], [lon + 0.01, lat], [lon, lat]]}))
+    b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
+    said = next(n for n in b.notes if "out of a reservoir" in n)
+    assert "Mill Brook at river mile" in said and "ft high" in said and not any("held back" in n and "Mill Brook" in n for n in b.notes)
+    line = next(f.line for f in b.scene.inflows if any(q["comid"] == 456 for q in f.streams))
+    x, y = TR.local_ft(*Transformer.from_crs(b.epsg, 4326, always_xy=True).transform(*line.T))
+    assert (x > 200).all() and (x < 440).all() and (np.abs(y - ym) < 300).all()
+    down = np.linspace(line.mean(axis=0), line.mean(axis=0) - [350.0, 0.0], 60)
+    assert np.diff(b.ground.at(down)).max() < 0.5  # past the crest: nothing stands between it and the river
+    assert b.ground.z.max() > 391  # which stands as it is
+
+
 def test_water_that_the_river_feeds_is_told_from_a_side_streams_pond():
     from types import SimpleNamespace as NS
 

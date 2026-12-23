@@ -87,7 +87,8 @@ def total(steps: Iterable[Step], known: Optional[dict[str, float]] = None) -> st
     low = high = 0.0
     for s in steps:
         t, sure = s.base_s * known.get(s.pace, 1.0), s.pace in known or not s.pace
-        low, high = low + t * (0.85 if sure else 0.6), high + t * (1.2 if sure else 1.7)
+        a, b = (0.6, 1.7) if not sure else (0.8, 1.5) if s.pace == "2d" else (0.85, 1.2)  # in 2D the time also depends on how fast the water runs
+        low, high = low + t * a, high + t * b
     if high < 50:
         return "under a minute"
     a, b = _round(low / 60), _round(high / 60)

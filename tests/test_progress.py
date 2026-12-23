@@ -98,9 +98,10 @@ def test_words_for_times():
     assert [PG.about(x) for x in (10, 70, 400, 1500, 4000, 7300)] == ["under a minute", "about 1 minute", "about 7 minutes", "about 25 minutes", "about 1 hour 5 minutes",
                                                                       "about 2 hours"]
     known = {"2d": 1.0}
-    assert PG.total([PG.Step("a", "", 2000.0, "2d")], known) == "about 30 to 40 minutes"
+    assert PG.total([PG.Step("a", "", 2000.0, "2d")], known) == "about 25 to 50 minutes"
     assert PG.total([PG.Step("a", "", 2000.0, "2d")], {}) == "about 20 to 55 minutes"  # never run here: a wider guess
-    assert PG.total([PG.Step("a", "", 5000.0, "2d")], known) == "about 1 hour 10 minutes to 1 hour 40 minutes"
+    assert PG.total([PG.Step("a", "", 5000.0, "2d")], known) == "about 1 hour 5 minutes to 2 hours"
+    assert PG.total([PG.Step("a", "", 2000.0, "1d")], {"1d": 1.0}) == "about 30 to 40 minutes"  # 1D varies less
     assert PG.spent(1) == "1 second" and PG.spent(185) == "3 minutes"
 
 

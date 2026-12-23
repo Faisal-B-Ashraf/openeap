@@ -115,7 +115,8 @@ them lie on the crest, as with a breakline. On a plain grid a quarter of the flo
 A side stream enters where its mapped line (NHDPlus) crosses the edge of the mesh, and OpenEAP finds its bed in the lidar from there to the river.
 If a road bank or a dam stands across that bed, the lidar shows it as solid and the stream would fill the ground behind it, so OpenEAP cuts the bank
 open, down to the bed beside it, and the notes list it. Rises longer than 1,000 ft are left as they are: that is ground over a buried stream, and
-a flood runs over it. A reservoir on a side stream then holds nothing back, which is on the safe side.
+a flood runs over it. A reservoir on a side stream whose dam stands above the river's flood is left out of the mesh, and the stream comes in over that dam.
+Otherwise its dam is cut open like a bank. Either way the reservoir holds nothing back, which is on the safe side.
 OpenEAP lowers the breach trigger if HEC-RAS's
 own pool peaks lower than HEC-HMS's. When the pool and the water below the
 dam stand almost level after the peak, HEC-RAS's flow through the breach jumps between steps; the hydrograph at the dam then follows the
