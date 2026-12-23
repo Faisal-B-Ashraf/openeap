@@ -131,7 +131,7 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     if stand_in:
         env["PATH"] = str(stand_in.resolve()) + os.pathsep + env["PATH"]
     t0 = time.time()
-    p = subprocess.Popen([str(prog.folder / "Ras.exe"), "-c", str(prj.resolve()), str(plan.resolve())], cwd=str(prj.parent), env=env)
+    p = subprocess.Popen(_order(prog.folder / "Ras.exe", prj.resolve(), plan.resolve()), cwd=str(prj.parent), env=env)
     told, shown = t0, say if isinstance(say, Progress) else None
     hours, looked, done = plan_hours(plan), t0, None
     while p.poll() is None:
@@ -183,6 +183,12 @@ def plan_hours(plan: Path) -> float:
         return 0.0
     a, b = (datetime.strptime(m[i], "%d%b%Y") + timedelta(hours=int(m[i + 1][:2]), minutes=int(m[i + 1][2:])) for i in (1, 3))
     return (b - a).total_seconds() / 3600
+
+
+def _order(exe: Path, prj: Path, plan: Path) -> str:
+    """The command line as one text. HEC-RAS wants quotes around every path; Python leaves them out where a path has no space, and HEC-RAS then only
+    shows its help window."""
+    return f'"{exe}" -c "{prj}" "{plan}"'
 
 
 def how_far(hdf: Path, hours: float) -> Optional[float]:

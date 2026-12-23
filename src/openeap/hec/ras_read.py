@@ -443,7 +443,7 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
         cells = [look.first()] + [look.near(s) for _, s in secs]
         arr, up, got = np.full(len(cells), np.nan), np.full(len(cells), np.nan), np.zeros(len(cells))  # got: when the flood reached this place or the last one above it
         for i, c in enumerate(cells if sid != "sdf_no_breach" else []):
-            above = got[i - 1] if i else 0.0
+            above = got[i - 1] if i and method != "1d" else 0.0  # a 1D river has settled before the breach: every rise after it is the flood
             arr[i], up[i] = (x[0] for x in _stay(pl, ref, np.array([c]), pl.mesh.low[[c]], np.array([above])))
             got[i] = above if np.isnan(arr[i]) else max(arr[i], above)
         for i, c in enumerate(cells):
@@ -456,7 +456,7 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
             xy = np.array([q for _, q in at])
             c, z, d = dep.cell(xy), gr.at(xy), dep.at(xy)
             miles = np.array([0.0] + [m for m, _ in secs])
-            above = got[[max(int(np.searchsorted(miles, s.river_mile or 0.0, side="right")) - 1, 0) for s, _ in at]]
+            above = got[[max(int(np.searchsorted(miles, s.river_mile or 0.0, side="right")) - 1, 0) for s, _ in at]] * (method != "1d")
             a = arrival(pl, ref, c, z, above) if sid != "sdf_no_breach" else np.full(len(c), np.nan)
             for i, (s, _) in enumerate(at):
                 if s.river_mile is not None and s.river_mile > secs[-1][0] + 0.25:

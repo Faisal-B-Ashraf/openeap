@@ -290,7 +290,7 @@ def test_a_road_bank_gets_a_section_along_its_top():
     assert zz[(np.abs(t) > 60) & (np.abs(t) < 250)].min() > 107 and zz.min() < 97
     assert ras1d.road_bank(v, 2000.0) is None
     at = ras1d.places(7900.0, 100.0, 500.0, [], [], on=[3990.0])
-    assert {3890.0, 3990.0, 4090.0} <= set(at) and np.diff(at).min() >= 40
+    assert {3840.0, 3990.0, 4140.0} <= set(at) and np.diff(at[at > 2000]).min() >= 150
     lines = ras1d.cut_lines(v, at, fixed={3990.0: (p, a)})
     assert any(s == 3990.0 and q is p for s, q, _ in lines) and len(lines) >= len(at) - 2
 

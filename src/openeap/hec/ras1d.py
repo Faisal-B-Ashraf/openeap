@@ -34,7 +34,8 @@ MAX_N = 18  # and 20 changes of Manning's n
 MAX_INEFF = 8
 SIDE_FT = 5000.0  # how far up a side valley the river's flood is followed
 SCOUR_FT = 2640.0  # how far below the dam the channel may be cut down to the streambed
-BESIDE_FT = 100.0  # from the top of a road bank to the sections above and below it
+BESIDE_FT = 150.0  # from the top of a road bank to the sections above and below it, past the foot of a wide road
+CLEAR_FT = 150.0  # and from those to the next ones: HEC-RAS swings between sections that are very close together
 STUB_FT = 20.0  # length of the two sections in the reservoir; its water is in the storage area
 
 
@@ -129,8 +130,8 @@ def places(end: float, first: float, step: float, keep_off: list[float], results
         if i not in taken and out[i - 1] + 40.0 < s < out[i + 1] - 40.0:
             out[i] = float(s)
             taken.add(i)
-    keep = [s for i, s in enumerate(out) if i in (0, len(out) - 1) or not (any(abs(s - k) < gap for k in keep_off) or any(abs(s - k) < BESIDE_FT + gap for k in on))]
-    more = [s for k in on for s in (k - BESIDE_FT, k, k + BESIDE_FT) if s == k or (min(abs(s - np.array(keep))) >= 40.0 and all(abs(s - q) >= 40.0 for q in on))]
+    keep = [s for i, s in enumerate(out) if i in (0, len(out) - 1) or not (any(abs(s - k) < gap for k in keep_off) or any(abs(s - k) < BESIDE_FT + CLEAR_FT for k in on))]
+    more = [s for k in on for s in (k - BESIDE_FT, k, k + BESIDE_FT) if s == k or (min(abs(s - np.array(keep))) >= 100.0 and all(abs(s - q) >= 100.0 for q in on))]
     return np.unique(np.r_[keep, more])
 
 

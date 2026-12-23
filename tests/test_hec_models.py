@@ -717,3 +717,9 @@ def test_the_mesh_stays_on_the_terrain(dam, monkeypatch):
     b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
     edge = np.array(LineString(np.vstack([b.scene.perimeter, b.scene.perimeter[:1]])).segmentize(10.0).coords)
     assert not np.isnan(b.ground.at(edge)).any() and 0.85 * before < len(b.scene.cells) < before
+
+
+def test_hec_ras_gets_every_path_in_quotes():
+    from openeap.hec import ras_run
+
+    assert ras_run._order("C:/HEC/Ras.exe", "C:/t/x.prj", "C:/t/x.p01") == '"C:/HEC/Ras.exe" -c "C:/t/x.prj" "C:/t/x.p01"'

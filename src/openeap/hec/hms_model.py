@@ -310,8 +310,6 @@ def command(prog: Program, script: Path) -> tuple[list[str], dict]:
     env["GDAL_DATA"] = str(next((x for x in (b / "gdal" / "gdal-data", b / "gdal" / "bin" / "gdal-data") if x.exists()), b / "gdal"))
     env["PROJ_LIB"] = str(next((x for x in (b / "gdal" / "projlib", b / "gdal" / "proj", b / "gdal" / "bin" / "proj9" / "share") if x.exists()),
                                b / "gdal"))
-    if not win:
-        env["LD_LIBRARY_PATH"] = os.pathsep.join(libs)
     jars = os.pathsep.join(str(root / x) for x in ("*", "lib/*", "lib/hec/*"))
     return [str(java), "-Xms64M", "-Xmx2G", "-Djava.awt.headless=true", f"-Djava.library.path={os.pathsep.join(libs)}", "-classpath", jars,
             "hms.Hms", "-s", str(script)], env

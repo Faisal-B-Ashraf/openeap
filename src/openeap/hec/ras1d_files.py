@@ -29,7 +29,8 @@ def _section(x: Section, sc: Scene1D, when: str) -> list[str]:
     out = [_head(1, x.rs, x.lengths), f"XS GIS Cut Line={len(x.line)}", *pairs(x.line, 2, 16), f"Node Last Edited Time={when}",
            f"#Sta/Elev= {len(sta)} ", *pairs(zip(sta, z), 5, 8), f"#Mann= {len(x.n)} ,-1 , 0 ", *table([v for a, n in x.n for v in (a, n, 0)], 9)]
     if still:
-        out += [f"#XS Ineff= {len(still)} ,-1 ", *table([v for q in still for v in q], 9), "Permanent Ineff=", "".join("F".rjust(8) for _ in still)]
+        # permanent: the water above that height flows, the area below it never does, because switching it on at once upsets the run
+        out += [f"#XS Ineff= {len(still)} ,-1 ", *table([v for q in still for v in q], 9), "Permanent Ineff=", "".join("T".rjust(8) for _ in still)]
     return out + [f"Bank Sta={x.banks[0]:g},{x.banks[1]:g}", "XS Rating Curve= 0 ,0", f"XS HTab Starting El and Incr={x.low + 0.1:.2f},{step:.2f}, {count} ",
                   "Exp/Cntr=0.3,0.1", ""]
 
