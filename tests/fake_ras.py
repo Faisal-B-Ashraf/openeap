@@ -29,8 +29,47 @@ def tables(geometry: Path) -> str:
     return ""
 
 
+def write_1d(hdf: Path, built, pl) -> Path:
+    """The same made-up wave through the cross sections of a 1D model."""
+    import h5py
+
+    sc = built.scene
+    t = np.arange(0, pl.hours + 1e-9, int(pl.mapping_interval.rstrip("MIN")) / 60)
+    s = np.array([x.s for x in sc.sections])
+    low = np.array([x.low for x in sc.sections])
+    t0 = 0.5 if pl.sid == "sunny_day" else 0.6 * pl.hours
+    r = np.maximum(s, 0.0)
+    slow = np.exp(-(((t[:, None] - t0) / 3) ** 2))
+    wave = np.exp(-(((t[:, None] - t0 - 0.25 - r / 5280 / MPH) / 0.4) ** 2)) * np.exp(-r / 40000)
+    h = DEEP[pl.sid] * (slow * np.ones((1, len(s))) if pl.sid == "sdf_no_breach" else wave)
+    if pl.sid == "sdf":
+        h = np.maximum(h, DEEP["sdf_no_breach"] * slow)
+    pool = np.interp(t, [0, t0, pl.hours], [pl.pool_start_elev, pl.pool_start_elev + (0 if pl.sid == "sunny_day" else 2.0), pl.pool_start_elev - 15])
+    wse = low + np.maximum(h, 0.5)
+    wse[:, :2] = pool[:, None]
+    q = PEAK[pl.sid] * (slow * np.ones((1, len(s))) if pl.sid == "sdf_no_breach" else np.exp(-(((t[:, None] - t0 - 0.25 - r / 5280 / MPH) / 0.4) ** 2)) * np.exp(-r / 60000))
+    if pl.sid == "sunny_day":  # no more water than the reservoir holds
+        q[:, :2] = PEAK[pl.sid] * np.exp(-(((t[:, None] - t0 - 0.25) / 0.12) ** 2))
+    q = np.maximum(q, sc.pilot_cfs)
+    hdf.unlink(missing_ok=True)
+    with h5py.File(hdf, "w") as f:
+        at = np.array([(b"River", b"Below dam", x.rs.encode()) for x in sc.sections], dtype=[("River", "S16"), ("Reach", "S16"), ("RS", "S8")])
+        f["Geometry/Cross Sections/Attributes"] = at
+        ser = f.create_group("Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series")
+        ser["Time"] = t / 24
+        ser["Cross Sections/Water Surface"], ser["Cross Sections/Flow"] = wse.astype("float32"), q.astype("float32")
+        ser["Storage Areas/Water Surface"] = pool[:, None]
+        su = f.create_group("Results/Unsteady/Summary")
+        su.attrs["Solution"], su.attrs["Maximum WSEL Error"], su.attrs["Computation Time Total"] = b"Unsteady Finished Successfully", 0.001, b"00:00:05"
+        su.create_group("Volume Accounting").attrs["Error Percent"] = 0.05
+    return hdf
+
+
 def write(hdf: Path, built, pl, geometry: Path = None) -> Path:
     import h5py
+
+    if pl.one is not None:
+        return write_1d(hdf, built, pl)
 
     if geometry is not None:
         with h5py.File(geometry, "w") as f:

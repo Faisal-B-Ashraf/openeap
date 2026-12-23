@@ -48,6 +48,7 @@ def dam(researched, tmp_path, monkeypatch):  # noqa: F811
     shutil.copy(ATLAS, tmp_path / "atlas14.csv")
     y["hydrology"] = dict(pmp_24hr_in=35.0, pmp_source="test", lag_hr=1.5, curve_number=75, timestep_min=5, atlas14_csv="atlas14.csv", hazard_profile="fema_p94")
     y["dam"].update(normal_pool_elev_ft=30.0, outlets=[dict(name="Spillway", crest_elev_ft=30, length_ft=120, coefficient=3.0, source="test")])
+    y["models"] = {"ras": {"method": "2d"}}  # the user's answer to "1D or 2D?"
     (tmp_path / "project.yaml").write_text(yaml.safe_dump(y))
     monkeypatch.setattr(ground, "fetch", dem)
 
@@ -120,7 +121,7 @@ def test_a_change_is_saved_and_undone(dam):
     said = session.edit(dam.path, run, "ras", {"cell_ft": "75", "Manning's n, one value": 0.1})
     assert said[0].startswith("Cell size: 75 ft (suggested")
     y = yaml.safe_load(dam.path.read_text())
-    assert y["models"]["ras"] == {"cell_ft": 75, "manning_n": 0.1}
+    assert y["models"]["ras"] == {"method": "2d", "cell_ft": 75, "manning_n": 0.1}
     s = session.sheet(dam.hms_run(dam()), "ras")
     assert s.get("cell_ft") == 75 and {v.key for v in s.changed} == {"cell_ft", "manning_n"}
     # a project input: the change goes into the project itself, with who made it, and the old value comes back
@@ -130,7 +131,7 @@ def test_a_change_is_saved_and_undone(dam):
     session.edit(dam.path, dam.hms_run(dam()), "hms", {"hydrology.curve_number": None})
     session.edit(dam.path, dam.hms_run(dam()), "ras", {"cell_ft": None, "manning_n": None})
     y = yaml.safe_load(dam.path.read_text())
-    assert y["hydrology"]["curve_number"] == 75 and "models" not in y
+    assert y["hydrology"]["curve_number"] == 75 and y["models"] == {"ras": {"method": "2d"}}
 
 
 @pytest.mark.parametrize("key,raw,says", [("cell_ft", "big", "not a number"), ("cell_ft", "1", "between 5 and 2000"), ("equation", "magic", "choose one of"),

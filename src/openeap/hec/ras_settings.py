@@ -18,6 +18,8 @@ CELLS = [20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 400, 500]
 MAX_CELLS = 25_000  # keeps one run to minutes on an ordinary computer
 EQUATIONS = {1: "Full equations, SWE-ELM", 2: "Full equations, SWE-EM (stricter)", 0: "Diffusion wave (faster)"}
 METHODS = {"froehlich_2008": "Froehlich 2008", "froehlich_1995": "Froehlich 1995", "von_thun_1990": "Von Thun and Gillette 1990"}
+MODELS = {"2d": "2D: a mesh of cells over the whole valley", "1d": "1D: cross sections along the river (fast)"}
+SOLVERS = {"fd": "Finite difference", "fv": "Finite volume"}
 WORDS = {"sdf": "Design flood breach", "sunny_day": "Sunny-day breach"}
 
 
@@ -81,18 +83,49 @@ def _roughness(s: Sheet, reach) -> None:
     n, why = reach.roughness
     s.add("manning_n", "Manning's n, one value", n, why + " Used in the first look, where the land cover is unknown, and everywhere if you choose one value.",
           low=0.01, high=0.5)
-    s.group = "2D flow area (mesh)"
+
+
+def suggest_method(run, reach) -> tuple[str, str]:
+    """(1d or 2d, why): 2D, unless the valley is too long and narrow for a mesh of this many cells to show it."""
+    wide = np.array([x["left_ft"] + x["right_ft"] for x in reach.sections], float)
+    deep = np.array([x["depth_ft"] for x in reach.sections], float)
+    ratio = float(np.median(wide / np.maximum(deep, 1.0)))
+    width = float(np.median(wide))
+    cells = width / math.sqrt(reach.corridor_area_sqft / MAX_CELLS)
+    said = f"The flood here is about {width:,.0f} ft wide and {np.median(deep):.0f} ft deep over {reach.length_mi:.1f} miles."
+    if cells < 8 and ratio < 40:
+        return "1d", (f"{said} It is long and stays between two valley sides, which 1D shows well, and a mesh of a size this computer runs in an hour would be only "
+                      f"{cells:.0f} cells wide.")
+    return "2d", (f"{said} 2D follows the water wherever the ground lets it go: over flat ground, up side valleys and round buildings on a rise. That makes the better flood map "
+                  "for an EAP. 1D is the fast choice, minutes against most of an hour; it is good where the valley is narrow, and for a first look.")
 
 
 def ras(run) -> Sheet:
     """Needs the hydrology and breach stages to have run, and research to have found the river and the corridor."""
-    from .ras_scene import Reach, openings
+    from .ras_scene import Reach
 
-    p = run.project
-    d, rec = p.dam, run.record
     s = Sheet(run, "ras")
     reach = Reach.of(run)  # raises HecError when research has not run
+    s.group = "1D or 2D"
+    how, why = suggest_method(run, reach)
+    one = s.add("method", "Do you want a 1D or a 2D model?", how, why, kind="choice", ask=True, choices=MODELS) == "1d"
+    area_sqft = _terrain(s, run, reach)
+    if one:
+        miles = _sections(s, run, reach)
+    else:
+        miles, cell = _mesh(s, run, reach, area_sqft)
+    _dam(s, run)
+    _breach(s, run, one)
+    _flows(s, run, reach, one)
+    if one:
+        _compute_1d(s, run)
+    else:
+        _compute_2d(s, run, cell)
+    _runs(s, run, reach, miles, one)
+    return s
 
+
+def _terrain(s: Sheet, run, reach) -> float:
     s.group = "Ground and projection"
     epsg, name = reach.default_epsg
     s.add("epsg", "Map projection (EPSG code)", epsg, f"{name}: the usual one here, in feet.", low=1024, high=999999, advanced=True, plain=True)
@@ -105,10 +138,23 @@ def ras(run) -> Sheet:
     step = next((x for x in (3, 5, 8, 10, 15, 20, 30) if reach.box_sqft / x**2 <= 60e6), 30)
     s.add("terrain_ft", "Terrain grid", step, "Fine enough to hold the channel and the road banks; 3 ft is the full detail of 1 m lidar.",
           units="ft", low=1, high=100)
+    return area_sqft
 
+
+def _length(s: Sheet, reach) -> float:
+    return s.add("length_mi", "Length of river modeled", reach.length_mi, "The reach searched below the dam. Go on until the breach adds "
+                 "less than 1 to 2 ft to the flood (FEMA P-946).", units="miles", low=0.25, high=100)
+
+
+def _toe(s: Sheet, d, to: str) -> None:
+    s.add("toe_ft", f"From the dam's centerline to the {to}", float(round((d.crest_width_ft or 20) / 2 + 2.5 * d.height_ft, -1)),
+          "The foot of the dam: half the crest and a 2.5 to 1 slope.", units="ft", low=0, high=5000)
+
+
+def _mesh(s: Sheet, run, reach, area_sqft: float) -> tuple[float, float]:
+    d = run.project.dam
     s.group = "2D flow area (mesh)"
-    miles = s.add("length_mi", "Length of river modeled", reach.length_mi, "The reach searched below the dam. Go on until the breach adds "
-                  "less than 1 to 2 ft to the flood (FEMA P-946).", units="miles", low=0.25, high=100)
+    miles = _length(s, reach)
     width = area_sqft / max(reach.length_mi * FT_PER_MI, 1)
     margin = s.add("margin_ft", "Room beside the flood", float(max(300, round(0.15 * width, -2))), "The mesh reaches this far past the "
                    "flood on each side. A first look with large cells finds how far the flood really spreads, and the mesh covers that plus this room.", units="ft",
@@ -119,14 +165,18 @@ def ras(run) -> Sheet:
     v = s.var("cell_ft")
     v.why = (f"About {full / cell**2:,.0f} cells. The flood is about {width:,.0f} ft wide, so that is {width / cell:.0f} cells across; the "
              "ground inside each cell still counts, because HEC-RAS keeps its full shape. Smaller cells show more and run longer.")
-    s.add("toe_ft", "From the dam's centerline to the mesh", float(round((d.crest_width_ft or 20) / 2 + 2.5 * d.height_ft, -1)),
-          "The foot of the dam: half the crest and a 2.5 to 1 slope.", units="ft", low=0, high=5000)
+    _toe(s, d, "mesh")
     _roughness(s, reach)
+    s.group = "2D flow area (mesh)"
     for key, label, val, hi in (("volume_tol", "Cell volume filter", 0.01, 1.0), ("area_fraction", "Smallest cell area fraction", 0.01, 1.0),
                                 ("profile_tol", "Face profile filter", 0.01, 1.0), ("face_area_tol", "Face area filter", 0.01, 1.0),
                                 ("conveyance_ratio", "Face conveyance ratio", 0.02, 1.0), ("laminar_depth", "Face laminar depth", 0.2, 5.0)):
         s.add(key, label, val, "HEC-RAS default.", low=0.0001, high=hi, advanced=True, units="ft" if key != "area_fraction" and key != "conveyance_ratio" else "")
+    return miles, cell
 
+
+def _dam(s: Sheet, run) -> None:
+    d = run.project.dam
     s.group = "Dam and reservoir"
     s.input("dam.crest_coefficient", "Top of dam weir coefficient", "Same number as in HEC-HMS.", low=1.5, high=4.0)
     s.add("dam_width_ft", "Width of the crest", float(d.crest_width_ft or 20.0), "From the project." if d.crest_width_ft else
@@ -135,6 +185,9 @@ def ras(run) -> Sheet:
           "HEC-HMS. Change it on the HEC-HMS list.", kind="note")
     s.add("storage_curve", "Storage curve", "same as HEC-HMS", "Raised to NAVD88.", kind="note")
 
+
+def _breach(s: Sheet, run, one: bool) -> None:
+    d, rec = run.project.dam, run.record
     s.group = "Breach"
     s.input("breach.selected_method", "Breach formula", "Froehlich 2008 fits the most recent set of failed dams. The others are in the breach "
             "gate for comparison.", kind="choice", choices=METHODS, computed="froehlich_2008")
@@ -158,11 +211,16 @@ def ras(run) -> Sheet:
               units="ft, project datum")
     s.input("dam.streambed_elev_ft", "Bottom of the breach", "The streambed at the dam. HEC-RAS cannot breach below the ground next to "
             "the dam, so where the lidar shows water there, the model stops at that level.", units="ft, project datum")
-    s.add("breach_floor", "Clear the ground where the breach pours out", True, "Cuts the first cells below the dam down to the bottom of the breach, as wide as the "
-          "breach at its top. Cells left on the hillside there hold water above the pool, and the flow through the breach then jumps back and forth.", kind="yesno")
+    if not one:
+        s.add("breach_floor", "Clear the ground where the breach pours out", True, "Cuts the first cells below the dam down to the bottom of the breach, as wide as the "
+              "breach at its top. Cells left on the hillside there hold water above the pool, and the flow through the breach then jumps back and forth.", kind="yesno")
     s.add("piping_coef", "Piping flow coefficient", 0.5, "HEC-RAS default is 0.5 to 0.6 for a rough hole.", low=0.2, high=1.0, advanced=True)
     s.add("progression", "How the breach grows", "linear", "A steady growth, the HEC-RAS default.", kind="choice",
           choices={"linear": "Linear", "sine": "Sine wave (slow, fast, slow)"})
+
+
+def _flows(s: Sheet, run, reach, one: bool) -> None:
+    from .ras_scene import openings
 
     s.group = "Flows in and out"
     s.add("dam_inflow", "Flow into the reservoir", "from HEC-HMS", "The design flood HEC-HMS computed, hour by hour.", kind="note")
@@ -172,8 +230,20 @@ def ras(run) -> Sheet:
           "Not known; too small to matter beside the breach.", units="cfs", low=0, high=1e6)
     s.add("outlet_slope", "Slope at the downstream end", reach.end_slope, "The river's slope there, for normal depth. It matters only near the end of the "
           "model.", low=0.00001, high=0.2)
-    s.add("inflow_slope", "Slope where side streams enter", 0.01, "Spreads each inflow along its line; little effect.", low=0.0001, high=0.5, advanced=True)
+    if one:
+        peaks = [run.record.get(f"breach.{k}.peak_outflow_cfs") for k in ("sunny_day", "sdf")]
+        small = min([float(q) for q in peaks if q] or [0.0])
+        s.add("pilot_cfs", "Least flow in the river", float(f"{max(0.01 * small, reach.mean_flow, 5.0):.2g}"), "A 1D model gets unstable where the river runs nearly dry. "
+              "HEC's rule of thumb is 1% of the peak flow, and never over 10%. The dam always lets this through, and the reservoir gets it on top of its inflow.", units="cfs",
+              low=0.1, high=1e5)
+    else:
+        s.add("inflow_slope", "Slope where side streams enter", 0.01, "Spreads each inflow along its line; little effect.", low=0.0001, high=0.5,
+              advanced=True)
 
+    if one:
+        s.add("banks", "Road and railroad banks across the valley", "left out", f"{len(reach.crossings)} roads and railroads cross the river. The cross sections stand clear of "
+              "them, so their banks hold no water back in a 1D model. Choose 2D if a high bank matters.", kind="note")
+        return
     real = openings(reach)
     names = {"bridge": "with a bridge in the National Bridge Inventory", "railroad": "under a railroad", "large stream": "where the river drains over 5 sq mi"}
     said = ", ".join(f"{n} {names[k]}" for k in names if (n := sum(w == k for _, w in real)))
@@ -184,6 +254,9 @@ def ras(run) -> Sheet:
     s.add("opening_ft", "Width of those openings", 0.0, "0 makes each as wide as the stream beside it (20 to 200 ft, from the lidar). Enter a width if you know "
           "the bridges.", units="ft", low=0, high=2000)
 
+
+def _compute_2d(s: Sheet, run, cell: float) -> None:
+    d = run.project.dam
     s.group = "Computation"
     eq = s.add("equation", "Equations", 1, "A dam-break wave changes fast, so HEC-RAS guidance is the full equations. Diffusion wave is a quick first "
                "look.", kind="choice", choices=EQUATIONS)
@@ -195,14 +268,6 @@ def ras(run) -> Sheet:
     if s.get("adjust_step"):
         s.add("courant_max", "Courant number that halves the interval", 1.0 if eq else 3.0, "HEC-RAS guidance for these equations.", low=0.1, high=10, advanced=True)
         s.add("courant_min", "Courant number that doubles the interval", 0.4 if eq else 1.0, "Under half of the upper limit.", low=0.01, high=5, advanced=True)
-    s.add("mapping_min", "Map output every", 5, "Arrival times go on the maps to 5 minutes.", units="min", kind="choice", choices={x: str(x) for x in (1, 2, 5, 10, 15, 30)})
-    begin = s.add("sdf_start_hr", "Design flood runs: start", reach.flood_start_hr(), "Hours into the HEC-HMS storm. Before this the dam and the side "
-                  "streams pass almost nothing, so starting later saves computing time. The pool starts where HEC-HMS has it then.", units="hr", low=0,
-                  high=1000)
-    s.add("sdf_hours", "Design flood runs: length", reach.hours("sdf", miles, begin), "Until the pool peaks, the breach forms and the flood passes "
-          "the end of the model, plus 2 hours.", units="hr", low=0.5, high=500)
-    s.add("sunny_day_hours", "Sunny-day run: length", reach.hours("sunny_day", miles), "An estimate of when the breach flood has passed the end of the "
-          "model. If the water is still rising then, OpenEAP runs it again for longer, unless you set the length yourself.", units="hr", low=0.5, high=500)
     s.add("theta", "Theta (implicit weighting)", 1.0, "HEC-RAS default, the most stable.", low=0.6, high=1.0, advanced=True)
     s.add("ws_tol_ft", "Water surface tolerance", 0.01, "HEC-RAS default.", units="ft", low=0.0001, high=0.5, advanced=True)
     s.add("volume_tol_ft", "Volume tolerance", 0.01, "HEC-RAS default.", units="ft", low=0.0001, high=0.5, advanced=True)
@@ -216,4 +281,66 @@ def ras(run) -> Sheet:
     s.add("eddy", "Turbulence (eddy viscosity coefficient)", 0.0, "0 leaves turbulence out, the HEC-RAS default; it matters little for the depth.",
           low=0, high=10, advanced=True)
     s.add("cores", "Processor cores", 0, "0 uses all of them.", low=0, high=64, advanced=True)
-    return s
+
+
+def _runs(s: Sheet, run, reach, miles: float, one: bool) -> None:
+    s.group = "Runs and output"
+    s.add("mapping_min", "Map output every", 1 if one else 5, "Arrival times go on the maps to 5 minutes.", units="min", kind="choice", choices={x: str(x) for x in (1, 2, 5, 10, 15, 30)})
+    begin = s.add("sdf_start_hr", "Design flood runs: start", reach.flood_start_hr(), "Hours into the HEC-HMS storm. Before this the dam and the side "
+                  "streams pass almost nothing, so starting later saves computing time. The pool starts where HEC-HMS has it then.", units="hr", low=0,
+                  high=1000)
+    s.add("sdf_hours", "Design flood runs: length", reach.hours("sdf", miles, begin), "Until the pool peaks, the breach forms and the flood passes "
+          "the end of the model, plus 2 hours.", units="hr", low=0.5, high=500)
+    s.add("sunny_day_hours", "Sunny-day run: length", reach.hours("sunny_day", miles), "An estimate of when the breach flood has passed the end of the "
+          "model. If the water is still rising then, OpenEAP runs it again for longer, unless you set the length yourself.", units="hr", low=0.5, high=500)
+
+
+def _sections(s: Sheet, run, reach) -> float:
+    from .ras1d import spacing
+
+    d = run.project.dam
+    s.group = "Cross sections"
+    miles = _length(s, reach)
+    depth = float(np.median([x["depth_ft"] for x in reach.sections]))
+    x, y = reach.sections[0], reach.sections[-1]
+    slope = max((x["ground_ft"] - y["ground_ft"]) / max(y["station_ft"] - x["station_ft"], 1.0), 1e-4) if "ground_ft" in x else reach.end_slope
+    gap = spacing(depth, slope)
+    s.add("xs_spacing_ft", "Distance between cross sections", gap, f"Samuels' rule, 0.15 of the depth over the slope of the bed ({0.15 * depth / slope:,.0f} ft here), but no more than "
+          "500 ft, because the front of a breach flood is steep. Closer at the dam. None stands on a road bank.", units="ft", low=50, high=5000)
+    width = reach.corridor_area_sqft / max(reach.length_mi * FT_PER_MI, 1)
+    s.add("margin_ft", "Room beside the flood", float(max(500, round(0.25 * width, -2))), "How far past the screening flood a cross section may go to find high ground.",
+          units="ft", low=0, high=20000)
+    s.add("xs_rise", "Height of the ends above the flood", 0.3, "The sections go up both valley sides to this much of the flood's depth above it (at least 5 ft). If the water "
+          "still reaches an end, OpenEAP makes them longer and runs again.", units="of the depth", low=0.05, high=5)
+    _toe(s, d, "first cross section")
+    s.add("contraction", "Contraction coefficient", 0.1, "HEC-RAS default for gradual changes of width.", low=0, high=1, advanced=True)
+    s.add("expansion", "Expansion coefficient", 0.3, "HEC-RAS default for gradual changes of width.", low=0, high=1, advanced=True)
+    s.add("htab_ft", "Step of the sections' property tables", 0.5, "HEC-RAS looks up area and conveyance by level; it keeps 100 levels per section, so a tall one gets a larger step.",
+          units="ft", low=0.05, high=5, advanced=True)
+    _roughness(s, reach)
+    s.add("near_dam_n", "Manning's n right below the dam, times", 2.0, "HEC's dam break guidance: about double, for the turbulence, sediment and debris of the breach.",
+          low=0.5, high=4)
+    s.add("near_dam_ft", "Back to the normal n over", 2640.0, "OpenEAP's choice, half a mile: HEC gives no distance.", units="ft", low=0, high=50000)
+    return miles
+
+
+def _compute_1d(s: Sheet, run) -> None:
+    d = run.project.dam
+    s.group = "Computation"
+    solver = s.add("solver", "Solution method", "fd", "The finite difference method is HEC-RAS's long-standing 1D solver. Finite volume (new in 6.0) copes better with steep and nearly "
+                   "dry rivers. If the one chosen here does not finish, OpenEAP tries a shorter interval and then the other one, and says so.", kind="choice", choices=SOLVERS)
+    speed = wave_speed(d.height_ft)
+    s.add("step_s", "Computation interval", pick_step(0.5 * s.get("xs_spacing_ft"), speed), f"The flood crosses half the distance between two sections per step at {speed:.0f} ft/s "
+          "near the dam. Shorten it if the run is unstable.", units="s", kind="choice", choices={x: f"{x:g}" for x in SECONDS})
+    if solver == "fd":
+        s.add("mixed", "Mixed flow", True, "Lets the river run fast (supercritical) in steep places and below the breach. HEC recommends it for a dam break.", kind="yesno")
+        if s.get("mixed"):
+            s.add("froude_limit", "Froude number where the damping is complete", 1.0, "HEC-RAS default for a dam break. Lower is more stable, higher more accurate.", low=0.1, high=2.0,
+                  advanced=True)
+            s.add("froude_power", "Damping exponent", 4, "HEC-RAS default. Lower is more stable, higher more accurate.", low=1, high=32, advanced=True)
+    s.add("theta", "Theta (implicit weighting)", 1.0, "HEC-RAS default, the most stable. 0.6 is the most accurate.", low=0.6, high=1.0, advanced=True)
+    s.add("ws_tol_ft", "Water surface tolerance", 0.02, "HEC-RAS default.", units="ft", low=0.0001, high=0.5, advanced=True)
+    s.add("max_iterations", "Most iterations per step", 20, "HEC-RAS default.", low=1, high=40, advanced=True)
+    s.add("submergence_exponent", "Weir flow submergence exponent", 1.0, "HEC-RAS default. Up to 3 steadies a dam or breach that is deep under water on both sides.",
+          low=1, high=3, advanced=True)
+    s.add("cores", "Processor cores", 0, "0 lets HEC-RAS choose.", low=0, high=64, advanced=True)

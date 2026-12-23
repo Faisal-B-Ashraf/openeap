@@ -545,6 +545,22 @@ def variable_list(path: Path, r: Run, s: HV.Sheet) -> None:
                 variable_row(path, r, s.program, v, 1000 + k)
 
 
+def question(path: Path, r: Run, v: HV.Var) -> None:
+    """A choice that OpenEAP does not make for the user. The rest of the list depends on it, so it comes first."""
+    st.subheader(v.label)
+    keys = list(v.choices)
+    pick = st.radio(v.label, keys, index=None, format_func=lambda k: str(v.choices[k]) + ("  (OpenEAP suggests this one)" if k == v.suggested else ""),
+                    label_visibility="collapsed", key=f"ask-{v.key}")
+    st.caption(v.why)
+    st.caption("You can change your answer later; it is the first line of the list.")
+    if st.button("Go on", type="primary", disabled=pick is None, key=f"answer-{v.key}"):
+        try:
+            flash(" ".join(HS.edit(path, r, v.program, {v.key: pick})))
+        except ValueError as e:
+            flash(str(e), "error")
+        st.rerun()
+
+
 def job_box(path: Path, outdir: Path) -> bool:
     """The run that goes on in the background. True while it runs."""
     s = HS.state(outdir)
@@ -638,6 +654,10 @@ def models_page(path: Path) -> None:
         if "ras" not in h:
             st.warning(h.get("ras_why", ""))
             return
+        if h["ras"].open:
+            for v in h["ras"].open:
+                question(path, r, v)
+            return
         off = progs["ras"].message() if not progs["ras"].usable else "" if hms_now is not None else (
             "Run HEC-HMS first: HEC-RAS takes its flows from it.")
         run_button("ras", "Run HEC-RAS", off)
@@ -648,7 +668,7 @@ def models_page(path: Path) -> None:
                                        for k, x in meta["summary"].items()]), width="stretch", hide_index=True)
             for x in meta["notes"]:
                 st.caption(x)
-            st.caption(f"The HEC-RAS project is {meta['project']}; open it in HEC-RAS to look at the mesh and the results. Go to Run and review for the maps and the EAP.")
+            st.caption(f"The HEC-RAS project is {meta['project']}; open it in HEC-RAS to look at the model and the results. Go to Run and review for the maps and the EAP.")
         elif old:
             st.warning(old)
         variable_list(path, r, h["ras"])

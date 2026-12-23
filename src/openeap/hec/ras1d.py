@@ -1,0 +1,419 @@
+"""The 1D HEC-RAS model: the reservoir as a storage area at the head of one river reach, the dam as an inline structure that can
+breach, and lidar cross sections down the valley (the layout HEC's own dam break guidance, TD-39, describes).
+
+A 1D model gives one water level per cross section. It runs in minutes, where the 2D model takes most of an hour, and it is a good answer
+where the flood stays between two valley sides. It does not know water that leaves the river's way: over a flat plain, into a side valley
+or round both sides of a hill.
+
+This file decides where the cross sections go and what is in them; ras1d_files.py writes them for HEC-RAS and ras1d_run.py reads the results.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Callable
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Point, Polygon
+
+from ..research import downstream as DS
+from . import ground as G
+from . import ras_cover as RC
+from . import ras_scene as S2
+from .hms_model import HecError
+from .ras_files import Inflow
+
+FT_PER_MI = 5280.0
+RIVER, REACH = "River", "Below dam"
+MAX_POINTS = 450  # HEC-RAS takes 500 points a section
+MAX_HTAB = 100  # and 100 levels in the table of its hydraulic properties
+MAX_N = 18  # and 20 changes of Manning's n
+MAX_INEFF = 8
+STUB_FT = 20.0  # length of the two sections in the reservoir; its water is in the storage area
+
+
+@dataclass
+class Section:
+    s: float  # feet down the river from the dam's centerline
+    rs: str  # HEC-RAS river station: feet above the downstream end
+    line: np.ndarray  # left end, right end, looking downstream
+    mid: float  # station on the line where the stream crosses
+    sta: np.ndarray
+    z: np.ndarray
+    banks: tuple[float, float]
+    n: list[tuple[float, float]]  # (from station, Manning's n)
+    lengths: tuple[float, float, float] = (0.0, 0.0, 0.0)  # to the next section: left overbank, channel, right overbank
+    ineffective: list[tuple[float, float, float]] = field(default_factory=list)  # (from, to, holds still water up to this elevation)
+    open_end: tuple[bool, bool] = (False, False)  # the ground there is lower than the section should reach
+
+    @property
+    def low(self) -> float:
+        return float(self.z.min())
+
+    @property
+    def at(self) -> np.ndarray:
+        a, b = self.line[0], self.line[-1]
+        return a + (b - a) * self.mid / max(np.hypot(*(b - a)), 1e-9)
+
+
+@dataclass
+class Scene1D:
+    title: str
+    river_line: np.ndarray  # the reach, crossing each section once
+    sections: list[Section]  # the first two stand in the reservoir
+    dam_rs: str
+    pool_polygon: np.ndarray
+    elev_volume: list[tuple[float, float]]
+    dam_line: np.ndarray
+    dam_profile: list[tuple[float, float]]
+    dam_width_ft: float
+    dam_coef: float
+    dam_dist_ft: float  # from the last section in the reservoir to the upstream edge of the crest
+    outlet_line: np.ndarray
+    outlet_slope: float
+    pilot_cfs: float
+    inflows: list[Inflow] = field(default_factory=list)  # name: the river station of the section they enter at
+    contraction: float = 0.1
+    expansion: float = 0.3
+    htab_ft: float = 0.5
+    cell_ft: float = 300.0  # the spacing of the sections
+
+    @property
+    def valley(self) -> list[Section]:
+        return self.sections[2:]
+
+    @property
+    def cells(self) -> np.ndarray:
+        return np.array([x.at for x in self.valley])
+
+    @property
+    def perimeter(self) -> np.ndarray:
+        """The ground the sections cover."""
+        g = shapely.unary_union([between(a, b) for a, b in zip(self.valley[:-1], self.valley[1:])])
+        g = max(getattr(g, "geoms", [g]), key=lambda q: q.area)
+        return np.array(g.exterior.coords)[:-1]
+
+
+def between(a: Section, b: Section) -> Polygon:
+    """The ground between two sections."""
+    q = Polygon([a.line[0], a.line[-1], b.line[-1], b.line[0]])
+    return q if q.is_valid else Polygon(shapely.convex_hull(shapely.union_all([LineString(a.line), LineString(b.line)])).exterior)
+
+
+# ------------------------------------------------------------------ the sections
+
+
+def spacing(depth_ft: float, slope: float) -> float:
+    """Samuels (1989): sections no further apart than 0.15 of the depth over the bed slope; and close enough for a sudden wave (100 to 500 ft)."""
+    x = 0.15 * max(depth_ft, 1.0) / max(slope, 1e-5)
+    return float(np.clip(round(x / 50) * 50, 100, 500))
+
+
+def places(end: float, first: float, step: float, keep_off: list[float], results_at: list[float] = (), gap: float = 75.0) -> np.ndarray:
+    """Distances below the dam for the sections: close together at the dam, then every `step`, none on a road bank. The one nearest to each place
+    where results are reported moves there."""
+    out, d = [first], min(step, 100.0)
+    while out[-1] + d < end - 0.5 * step:
+        out.append(out[-1] + d)
+        d = min(step, d * 1.25)
+    out.append(end)
+    taken = {0, len(out) - 1}
+    for s in results_at:
+        i = int(np.argmin(np.abs(np.array(out) - s)))
+        if i not in taken and out[i - 1] + 40.0 < s < out[i + 1] - 40.0:
+            out[i] = float(s)
+            taken.add(i)
+    return np.array([s for i, s in enumerate(out) if i in (0, len(out) - 1) or not any(abs(s - k) < gap for k in keep_off)])
+
+
+@dataclass
+class Valley:
+    """Where a section at any distance below the dam should be: on the stream, square to the valley, up to a height on both sides."""
+    river: np.ndarray
+    channel: np.ndarray  # the stream's line in the lidar
+    secs: list[dict]
+    ground: G.Ground
+    rise: float  # how far above the screening flood the sections reach, as a share of its depth
+    room: float
+    more: float = 1.0
+
+    def __post_init__(self):
+        self.sta = DS._stations(self.river)
+        self.csta = DS._stations(self.channel)
+        self.on_river = np.maximum.accumulate(DS.project(self.channel, self.river, self.sta)[0])
+        self.k = np.array([x["station_ft"] for x in self.secs], float)
+        self.half = {side: np.array([x[f"{side}_ft"] for x in self.secs], float) for side in ("left", "right")}
+        self.depth = np.array([x["depth_ft"] for x in self.secs], float)
+
+    def stream_at(self, s: float) -> tuple[np.ndarray, float]:
+        """(point on the stream, distance along the stream) at a distance down the river."""
+        u, i = np.unique(self.on_river, return_index=True)
+        c = float(np.interp(s, u, self.csta[i]))
+        return np.array([np.interp(c, self.csta, self.channel[:, 0]), np.interp(c, self.csta, self.channel[:, 1])]), c
+
+    def heading(self, s: float) -> float:
+        """The valley's direction: the river's chord over a valley width both ways, so that bends of the stream do not count."""
+        h = float(np.clip(np.interp(s, self.k, self.half["left"] + self.half["right"]), 500.0, 1500.0))
+        a, b = max(s - h, 0.0), min(s + h, self.sta[-1])
+        p, q = (np.array([np.interp(x, self.sta, self.river[:, 0]), np.interp(x, self.sta, self.river[:, 1])]) for x in (a, b))
+        return math.atan2(*(q - p)[::-1])
+
+    def reach(self, p: np.ndarray, angle: float, s: float) -> tuple[np.ndarray, np.ndarray, bool, bool]:
+        """(offsets, ground) of the section through p, + to the left; and whether each end stays under the height it should reach."""
+        left = np.array([-math.sin(angle), math.cos(angle)])
+        deep = float(np.interp(s, self.k, self.depth))
+        step = max(self.ground.step, 5.0)
+        near = np.arange(-60.0, 61.0, step)
+        top = float(np.nanmin(self.ground.at(p + near[:, None] * left))) + deep + self.more * max(self.rise * deep, 5.0)
+        ends, low = [], []
+        for sign, side in ((1, "left"), (-1, "right")):
+            most = 1.5 * float(np.interp(s, self.k, self.half[side])) + self.more * self.room
+            t = np.arange(0.0, most + step, step)
+            z = self.ground.at(p + sign * t[:, None] * left)
+            gone = np.flatnonzero(np.isnan(z))
+            z = z[:gone[0]] if len(gone) else z
+            above = z >= top
+            run = np.flatnonzero(above[:-3] & above[1:-2] & above[2:-1] & above[3:]) if len(z) > 4 else np.array([], int)
+            k = int(run[0]) + 1 if len(run) else len(z) - 1
+            ends.append(sign * t[max(k, 1)])
+            low.append(not len(run))
+        off = np.arange(ends[0], ends[1] - step / 2, -step)
+        return off, self.ground.at(p + off[:, None] * left), low[0], low[1]
+
+
+def cut_lines(v: Valley, at: np.ndarray, turns: int = 60) -> list[tuple[float, np.ndarray, float]]:
+    """(distance, point on the stream, direction of the valley) of each section, turned until neighbours do not cross. One that still does goes."""
+    P = [v.stream_at(s)[0] for s in at]
+    ang = np.unwrap([v.heading(s) for s in at])
+
+    def lines(which=None, old=None):
+        out = list(old) if old else [None] * len(P)
+        for i in (range(len(P)) if which is None else which):
+            off, *_ = v.reach(P[i], ang[i], at[i])
+            left = np.array([-math.sin(ang[i]), math.cos(ang[i])])
+            out[i] = LineString([P[i] + off[0] * left, P[i] + off[-1] * left])
+        return out
+
+    def crossing(L):
+        return [(i, j) for i in range(len(L)) for j in range(i + 1, min(i + 12, len(L))) if L[i].intersects(L[j])]
+
+    L = lines()
+    for _ in range(turns):
+        bad = crossing(L)
+        if not bad:
+            break
+        touch = sorted({k for i, j in bad for k in range(max(i - 2, 0), min(j + 3, len(P)))})
+        new = ang.copy()
+        for k in touch:
+            a, b = max(k - 1, 0), min(k + 1, len(P) - 1)
+            new[k] = 0.25 * ang[a] + 0.5 * ang[k] + 0.25 * ang[b]
+        ang = new
+        L = lines(touch, L)
+    keep = list(range(len(P)))
+    while True:
+        bad = crossing([L[k] for k in keep])
+        if not bad:
+            break
+        count = np.bincount([k for q in bad for k in q], minlength=len(keep))
+        count[[0, -1]] = -1  # the first and the last one stay
+        keep.pop(int(np.argmax(count)))
+    return [(float(at[k]), P[k], float(ang[k])) for k in keep]
+
+
+def thin(sta: np.ndarray, z: np.ndarray, must: list[float], most: int = MAX_POINTS) -> tuple[np.ndarray, np.ndarray]:
+    """The section's points with those left out that hardly change it, the bank stations put in."""
+    tol = 0.05
+    while True:
+        q = np.array(LineString(np.column_stack((sta, z))).simplify(tol).coords)
+        if len(q) <= most - len(must):
+            break
+        tol *= 1.5
+    x = np.unique(np.round(np.concatenate([q[:, 0], must]), 1))
+    return x, np.round(np.interp(x, sta, z), 2)
+
+
+def runs_of_n(sta: np.ndarray, n: np.ndarray, most: int = MAX_N, least_ft: float = 40.0) -> list[tuple[float, float]]:
+    """(from station, n) along a section: short stretches join the neighbour that is most like them, until HEC-RAS can take them all."""
+    k = np.flatnonzero(np.r_[True, np.diff(n) != 0])
+    runs = [[float(sta[i]), float(sta[j - 1] if j < len(sta) else sta[-1]), float(n[i])] for i, j in zip(k, np.r_[k[1:], len(sta)])]
+    for a, b in zip(runs[:-1], runs[1:]):
+        a[1] = b[0]
+    while len(runs) > 1:
+        wide = np.array([b - a for a, b, _ in runs])
+        i = int(np.argmin(wide))
+        if wide[i] >= least_ft and len(runs) <= most:
+            break
+        j = min((x for x in (i - 1, i + 1) if 0 <= x < len(runs)), key=lambda x: abs(runs[x][2] - runs[i][2]))
+        a, b = min(i, j), max(i, j)
+        w = wide[a] + wide[b]
+        runs[a] = [runs[a][0], runs[b][1], (runs[a][2] * wide[a] + runs[b][2] * wide[b]) / max(w, 1e-9)]
+        runs.pop(b)
+    return [(a, round(q, 3)) for a, _, q in runs]
+
+
+def still_water(sta: np.ndarray, z: np.ndarray, banks: tuple[float, float], least_ft: float = 60.0, deep_ft: float = 2.0) -> list[tuple[float, float, float]]:
+    """Low ground behind higher ground, seen from the stream: it stores water but carries none until the water passes the ridge."""
+    out = []
+    for side in (-1, 1):
+        k = np.flatnonzero(sta >= banks[1]) if side > 0 else np.flatnonzero(sta <= banks[0])[::-1]
+        if len(k) < 3:
+            continue
+        top = np.maximum.accumulate(z[k])
+        i = 1
+        while i < len(k):
+            if z[k[i]] >= top[i - 1]:
+                i += 1
+                continue
+            j = i
+            while j < len(k) and z[k[j]] < top[i - 1]:
+                j += 1
+            a, b = sta[k[i - 1]], sta[k[min(j, len(k) - 1)]]
+            if abs(b - a) >= least_ft and top[i - 1] - z[k[i:j]].min() >= deep_ft:
+                out.append((float(min(a, b)), float(max(a, b)), round(float(top[i - 1]), 2)))
+            i = j + 1
+    out.sort(key=lambda q: q[0] - q[1])  # the widest ones, if there are many
+    return sorted(out[:MAX_INEFF])
+
+
+# ------------------------------------------------------------------ the scene
+
+
+def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, more: float = 1.0) -> S2.Built:
+    """The 1D model of the project. more: how much further up the valley sides than the list says (after a run that reached a section's end)."""
+    d, v = run.project.dam, sheet.values()
+    rc = S2.Reach.of(run)
+    off, epsg, toe, notes = S2.datum_of(v), int(v["epsg"]), float(v["toe_ft"]), []
+    to = S2.projection(epsg)
+    way = S2.valley_of(run, rc, v, to)
+    river, secs = way.river, way.secs
+    L, crest = float(d.crest_length_ft), d.crest + off
+    gr, ax, ro = S2.dam_in_ground(run, rc, way.known, to, epsg, off, toe, v, http, say, notes)
+    spots = [to.transform(c["longitude"], c["latitude"]) for c, _ in S2.openings(rc)]
+    n = S2._open_crossings(spots, gr, river, 0.0) if spots else 0
+    cover = S2._cover(rc, gr, river, way.known, epsg, v, http, say, notes) if str(v["n_by"]) == "cover" else None
+    channel = cover.line if cover is not None else RC.channel_line(gr, river)
+
+    val = Valley(river, channel, secs, gr, float(v["xs_rise"]), float(v["margin_ft"]), more)
+    end = min(secs[-1]["station_ft"], float(val.sta[-1]))
+    first = max(toe, 30.0)
+    line = LineString(river)
+    banks_at = [line.project(Point(to.transform(c["longitude"], c["latitude"]))) for c in rc.crossings]
+    want = places(end, first, float(v["xs_spacing_ft"]), banks_at, [x["station_ft"] for x in secs])
+    lines = cut_lines(val, want)
+    if len(lines) < 5:
+        raise HecError("Too few cross sections fit below the dam. Lower their spacing on the HEC-RAS list.")
+    per = {k: q for k, _, q in cover.table} if cover is not None else {}
+    own = float(v.get("channel_ft") or 0.0)
+    out: list[Section] = []
+    chain = []
+    for s, q, ang in lines:
+        t, z, open_l, open_r = val.reach(q, ang, s)
+        left = np.array([-math.sin(ang), math.cos(ang)])
+        ends = np.array([q + t[0] * left, q + t[-1] * left])
+        sta = t[0] - t
+        ok = np.isfinite(z)
+        sta, z = sta[ok], z[ok]
+        width = own or RC.bankfull_width_ft(rc.area_at(s / FT_PER_MI))
+        near = np.flatnonzero(np.abs(sta - t[0]) <= max(width, 40.0))
+        if len(near) < 2 or len(sta) < 6:
+            continue
+        c = float(sta[near[np.argmin(z[near])]])
+        b = (max(c - width / 2, sta[0] + 1.0), min(c + width / 2, sta[-1] - 1.0))
+        b = (round(b[0], 1), round(b[1], 1))
+        if cover is not None:
+            xy = ends[0] + (np.arange(0.0, sta[-1], 10.0) / max(sta[-1], 1.0))[:, None] * (ends[1] - ends[0])
+            r = np.clip(((cover.y1 - xy[:, 1]) / cover.step).astype(int), 0, cover.codes.shape[0] - 1)
+            k = np.clip(((xy[:, 0] - cover.x0) / cover.step).astype(int), 0, cover.codes.shape[1] - 1)
+            code = cover.codes[r, k]
+            rough = np.array([per[RC.UNKNOWN] if g == RC.CHANNEL else per.get(int(g), per[RC.UNKNOWN]) for g in code])
+            x = np.arange(0.0, sta[-1], 10.0)
+        else:
+            x = np.arange(0.0, sta[-1], 10.0)
+            rough = np.full(len(x), float(v["manning_n"]))
+        ns = _with_channel(runs_of_n(x, rough), b, float(v["channel_n"]) if cover is not None else float(v["manning_n"]))
+        f = 1.0 + (float(v["near_dam_n"]) - 1.0) * max(1.0 - (s - first) / max(float(v["near_dam_ft"]), 1.0), 0.0)
+        ns = [(a, round(q_ * f, 3)) for a, q_ in ns]
+        full, zfull = sta, z
+        sta, z = thin(sta, z, list(b))
+        out.append(Section(s, f"{round(end - s) + 1}", ends, c, sta, z, b, ns, ineffective=still_water(full, zfull, b), open_end=(open_l, open_r)))
+        chain.append(val.stream_at(s)[1])
+    for i, (a, b) in enumerate(zip(out[:-1], out[1:])):
+        ch = max(chain[i + 1] - chain[i], 1.0)
+        lob, rob = (float(np.hypot(*(_over(b, k) - _over(a, k)))) for k in (0, 1))
+        a.lengths = tuple(round(float(np.clip(q, 0.4 * ch, 1.6 * ch)), 1) for q in (lob, ch, rob))
+
+    # the dam, and two short sections in the reservoir above it
+    low = out[0].low
+    bed = round(max(d.streambed_elev_ft + off, low + 0.1), 2)
+    C = float(d.crest_coefficient)
+    notches = [(o.length_ft * o.coefficient / C, o.crest_elev_ft + off) for o in d.outlets if o.length_ft * o.coefficient > 0 and o.crest_elev_ft < d.crest]
+    W = sum(w for w, _ in notches)
+    T = L + W
+    from_left = float(np.clip(ax.middle - ro + L / 2, 0.0, L))
+    first_notch = from_left > L / 2  # the spillway at the end away from the breach
+    prof, x = [], 0.0
+    for w, e in ([*notches, (L, crest)] if first_notch else [(L, crest), *notches]):
+        prof += [(round(x, 1), round(e, 2)), (round(x + w, 1), round(e, 2))]
+        x += w
+    shift = W if first_notch else 0.0
+    up = [_pool_section(s, T, bed, crest + 25.0, ax, end) for s in (-(STUB_FT + 10.0), -10.0)]
+    up[0].lengths = (STUB_FT,) * 3
+    up[1].lengths = (round(out[0].s + 10.0, 1),) * 3
+    ev = [(e, round(max(q - T * max(e - bed, 0.0) * STUB_FT / 43560.0, 0.0), 2)) for e, q in S2._storage(run, off)]
+    ev = [(e, max(q, max((g for _, g in ev[:i]), default=0.0))) for i, (e, q) in enumerate(ev)]
+    middle = ax.at + ax.middle * ax.left
+    dam_line = np.array([middle + T / 2 * ax.left, middle, middle - T / 2 * ax.left])
+    inflows = []
+    inner = out[1:-1]
+    for t_ in rc.side_streams:
+        if not t_.get("mouth"):
+            continue
+        s = float(line.project(Point(to.transform(*t_["mouth"]))))
+        if s > end:
+            continue
+        sec = min(inner, key=lambda q: abs(q.s - s))
+        have = next((i for i in inflows if i.name == sec.rs), None)
+        if have is None:
+            inflows.append(Inflow(sec.rs, sec.line, streams=[t_]))
+        else:
+            have.streams.append(t_)
+    if n:
+        notes.append(f"{n} road and railroad crossings were opened in the terrain. No cross section stands on a road bank, so banks across the valley hold no water back in "
+                     "this 1D model.")
+    out[-1].lengths = (0.0, 0.0, 0.0)
+    short = sum(any(x.open_end) for x in out)
+    if short:
+        notes.append(f"{short} of {len(out)} cross sections end on ground lower than the height they should reach (a side valley or a flat divide). HEC-RAS puts "
+                     "a wall there.")
+    dist = max(10.0 - float(v["dam_width_ft"]) / 2, 1.0)
+    width = min(float(v["dam_width_ft"]), out[0].s + 10.0 - dist - 2.0)
+    line_ = np.array([up[0].at, up[1].at] + [q.at for q in out])
+    sc = Scene1D(d.name, line_, up + out, f"{round(end) + 1}", S2._pool(ax, way.known, L), ev, dam_line, prof, width, C, dist, out[-1].line,
+                 float(v["outlet_slope"]), float(v["pilot_cfs"]), inflows, float(v["contraction"]), float(v["expansion"]), float(v["htab_ft"]),
+                 float(v["xs_spacing_ft"]))
+    say(f"1D model: {len(out)} cross sections over {end / FT_PER_MI:.1f} miles, on average {np.mean([x.sta[-1] for x in out]):,.0f} ft long")
+    return S2.Built(sc, gr, epsg, off, shift + from_left, shift, shift + L, low, river[:np.searchsorted(val.sta, end) + 1], ax, notes, cover)
+
+
+def _over(x: Section, side: int) -> np.ndarray:
+    """The middle of the flow on one overbank."""
+    a, b = x.line
+    u = (b - a) / max(np.hypot(*(b - a)), 1e-9)
+    t = x.banks[0] * 0.6 if side == 0 else x.banks[1] + 0.4 * (x.sta[-1] - x.banks[1])
+    return a + t * u
+
+
+def _with_channel(runs: list[tuple[float, float]], b: tuple[float, float], n: float) -> list[tuple[float, float]]:
+    """The stream's own Manning's n between the banks."""
+    after = [q for a, q in runs if a <= b[1]][-1]
+    return [(round(a, 1), q) for a, q in runs if a < b[0] - 1.0] + [(b[0], round(n, 3)), (b[1], after)] + [(round(a, 1), q) for a, q in runs if a > b[1] + 1.0]
+
+
+def _pool_section(s: float, T: float, bed: float, top: float, ax: S2.Axis, end: float) -> Section:
+    """A box as wide as the dam: the water of the reservoir is in the storage area, this only leads it to the dam."""
+    p = ax.at + s * ax.down + ax.middle * ax.left
+    line = np.array([p + T / 2 * ax.left, p - T / 2 * ax.left])
+    sta = np.array([0.0, 1.0, round(T - 1.0, 1), round(T, 1)])
+    return Section(s, f"{round(end - s) + 1}", line, T / 2, sta, np.array([top, bed, bed, top]), (1.0, round(T - 1.0, 1)), [(0.0, 0.035)])

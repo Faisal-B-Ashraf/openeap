@@ -1145,19 +1145,24 @@ def _ras_results(run: Run) -> tuple[Optional[Path], str]:
 
 def _ras_run_checks(rep: GateReport, meta: dict) -> None:
     """How well HEC-RAS closed its own books in the runs OpenEAP made, and what OpenEAP had to adjust."""
+    one = meta.get("method") == "1d"
+    guide = "HEC-RAS User's Manual, Performing a 1D Unsteady Flow Analysis" if one else "HEC-RAS 2D Modeling User's Manual"
+    rep.add("hydraulics.method", "hydraulics", Status.INFO, "The HEC-RAS model is 1D: one water level per cross section, and flow only along the river. Where the flood "
+            "spreads over flat ground, runs up a side valley or takes another way, a 2D model shows it better." if one else
+            "The HEC-RAS model is 2D: a mesh of cells over the valley.", guide, value="1D" if one else "2D")
     runs = meta.get("summary") or {}
     vol = {k: abs(v["volume_error_pct"]) for k, v in runs.items() if v.get("volume_error_pct") is not None}
     if vol:
         k = max(vol, key=vol.get)
         rep.add("hydraulics.volume_error", "hydraulics", Status.PASS if vol[k] <= 1.0 else Status.WARN,
                 f"Largest volume error in the HEC-RAS runs: {vol[k]:.2f}% ({k})." + ("" if vol[k] <= 1.0 else " Shorten the computation interval and run again."),
-                "HEC-RAS 2D Modeling User's Manual", round(vol[k], 3), "<= 1%")
+                guide, round(vol[k], 3), "<= 1%")
     ws = {k: v["ws_error_ft"] for k, v in runs.items() if v.get("ws_error_ft") is not None}
     if ws:
         k = max(ws, key=ws.get)
         rep.add("hydraulics.ws_error", "hydraulics", Status.PASS if ws[k] <= 0.5 else Status.WARN,
                 f"Largest water surface error at any step: {ws[k]:.3f} ft ({k})." + ("" if ws[k] <= 0.5 else " Shorten the computation interval and run again."),
-                "HEC-RAS 2D Modeling User's Manual", round(ws[k], 4), "<= 0.5 ft")
+                guide, round(ws[k], 4), "<= 0.5 ft")
     if meta.get("notes"):
         rep.add("hydraulics.run_notes", "hydraulics", Status.INFO, "From the runs: " + meta["notes"])
 

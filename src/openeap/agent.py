@@ -54,8 +54,10 @@ How you work:
 - OpenEAP runs HEC-HMS (after the hydrology stage) and HEC-RAS (after the breach stage) on this
   computer. Before each run, read the variable list with hec_variables, then call
   review_hec_variables: it shows the engineer every variable with its suggested value and takes
-  their changes. In your explanation say which few variables matter most for this dam and why, and
-  what a different choice would do. Then call run_hec, and re-run the stage. Never run a program
+  their changes. For HEC-RAS it first asks them whether they want a 1D or a 2D model; that is their
+  choice, so give them OpenEAP's suggestion and the reason, and never answer it for them. In your
+  explanation say which few variables matter most for this dam and why, and what a different choice
+  would do. Then call run_hec, and re-run the stage. Never run a program
   the engineer has not reviewed the list for, and never pick a value for them.
 - If a program is not installed, tell the engineer where to get it (the tool gives the official
   page). Do not invent hydraulic results.
@@ -125,11 +127,13 @@ def cli_variables_prompt(sheet, explanation: str) -> dict:
     """Show the whole list in the terminal and take the engineer's changes."""
     import click
 
-    from .cli import _print_sheet
+    from .cli import _ask, _print_sheet
     from .hec import settings as HV
     from .hec.session import PROGRAMS, find
 
     click.secho(f"\n[your review requested] {PROGRAMS[sheet.program]} variables", fg="cyan", bold=True)
+    if sheet.open:  # the rest of the list depends on the answer
+        return {"changes": {v.key: _ask(v) for v in sheet.open}, "run": False}
     click.echo(f"  Agent's explanation: {explanation}")
     _print_sheet(sheet)
     changes: dict = {}
@@ -249,7 +253,7 @@ class EAPAgent:
         prog = find_hms() if program == "hms" else find_ras()
         return {"program": prog.message(), "installed": prog.usable,
                 "variables": [{"key": v.key, "group": v.group, "label": v.label, "value": v.shown, "units": v.units, "suggested": v.shown_suggestion,
-                               "changed_by_engineer": v.changed, "why": v.why, **({"choices": [str(x) for x in v.choices.values()]} if v.choices else {})}
+                               "changed_by_engineer": v.changed, "why": v.why, **({"engineer_must_choose": True} if v in s.open else {}), **({"choices": [str(x) for x in v.choices.values()]} if v.choices else {})}
                               for v in s.vars]}
 
     def tool_review_hec_variables(self, program: str, explanation: str) -> dict:
@@ -257,11 +261,18 @@ class EAPAgent:
 
         if self.variables_callback is None:
             return {"error": "no one is here to review the list; the engineer does it on the HEC models page or with `openeap models`"}
-        s = self._hec_sheet(program)
-        ans = self.variables_callback(s, explanation)
-        said = session.edit(self.project_file, self.run_, program, ans["changes"]) if ans.get("changes") else []
-        if said:
-            self._reload()
+        said: list[str] = []
+        while True:
+            s = self._hec_sheet(program)
+            ans = self.variables_callback(s, explanation)
+            changes = ans.get("changes") or {}
+            if changes:
+                said += session.edit(self.project_file, self.run_, program, changes)
+                self._reload()
+            if s.open and not changes:
+                return {"changes": said, "engineer_said_run": False, "error": f"the engineer has not answered: {s.open[0].label}"}
+            if not any(v.ask for v in s.vars if v.key in changes):  # an answer changes the list, so they see the new one
+                break
         if ans.get("run"):
             self.reviewed[program] = self._hec_sheet(program).values()
         return {"changes": said, "engineer_said_run": bool(ans.get("run"))}

@@ -1,0 +1,195 @@
+"""Run the 1D HEC-RAS model (ras1d.py) and read its results the way the 2D ones are read (ras_read.py): cross sections stand in for cells, and
+between two sections the water surface slopes evenly from one to the other."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from typing import Callable, Optional
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, MultiPolygon
+
+from . import ras_files, ras_read, ras_run
+from .hms_model import HecError
+from .ras1d import Scene1D, between
+from .ras_read import BASE, SERIES, Mesh, Plan, _attr, _num
+
+TALLER = (1.0, 1.8, 3.0)  # how much further up the valley sides, one try after the other
+WORST_WS_FT, WORST_VOLUME_PCT = 0.5, 2.0  # past these errors a finished run counts as unstable
+
+
+def _text(v) -> str:
+    return (v.decode(errors="replace") if isinstance(v, bytes) else str(v)).strip()
+
+
+def read(hdf: Path, sid: str, sc: Scene1D, trigger: Optional[float] = None) -> Plan:
+    """One finished plan. trigger: the pool level that starts the breach, for a file that does not say when it did."""
+    import h5py
+
+    try:
+        with h5py.File(hdf, "r") as f:
+            at = f["Geometry/Cross Sections/Attributes"][()]
+            rs = [_text(x["RS"]) for x in at]
+            order = [rs.index(x.rs) for x in sc.valley]
+            t = f[f"{SERIES}/Time"][()].astype(float) * 24.0
+            xs = f[f"{SERIES}/Cross Sections"]
+            wse, q = xs["Water Surface"][()].astype(float), xs["Flow"][()].astype(float)
+            pool = f[f"{SERIES}/Storage Areas/Water Surface"][()][:, 0].astype(float)
+            dam = q[:, rs.index(sc.sections[1].rs)]
+            br, width = None, None
+            lines = f.get(f"{SERIES}/Inline Structures")
+            for k in lines or {}:
+                g = lines[k]
+                if hasattr(g, "keys") and "Breaching Variables" in g:
+                    b = g["Breaching Variables"]
+                    width = np.nan_to_num(b[()][:, 2].astype(float))
+                    br = _num(_attr(b, "Breach at Time (Days)")) * 24.0
+            s = f["Results/Unsteady/Summary"]
+            vol = s.get("Volume Accounting")
+            err = _num(_attr(vol, "Error Percent")) if vol is not None else float("nan")
+            took, ws_err = _attr(s, "Computation Time Total", ""), _num(_attr(s, "Maximum WSEL Error"))
+            top = f.get(f"{BASE}/Summary Output/Cross Sections/Maximum Water Surface")
+            top = top[()].astype(float) if top is not None and top.shape == (2, len(rs)) else None
+    except (KeyError, ValueError) as e:
+        raise HecError(f"The HEC-RAS result file {hdf.name} does not hold what is expected: {e}") from None
+    except OSError as e:
+        raise HecError(f"The HEC-RAS result file {hdf.name} cannot be read ({e}).") from None
+    if trigger is not None and (br is None or not np.isfinite(br)):
+        up = np.flatnonzero(pool >= trigger - 0.005)
+        br = float(t[up[0]]) if len(up) else None
+    wse, q = wse[:, order], q[:, order]
+    n = len(order)
+    pairs = np.column_stack((np.arange(n - 1), np.arange(1, n)))
+    mesh = Mesh(sc.cells, np.array([x.low for x in sc.valley]), pairs, np.ones(n - 1), np.ones(n, bool))
+    wse = np.fmax(wse, mesh.low)
+    if top is not None:
+        high, when = np.fmax(top[0][order], wse.max(axis=0)), top[1][order] * 24.0
+        when = np.where((when >= 0) & (when <= t[-1] + 1e-6), when, t[wse.argmax(axis=0)])
+    else:
+        high, when = wse.max(axis=0), t[wse.argmax(axis=0)]
+    return Plan(sid, mesh, t, wse, high, when, q, dam, pool, br, width, q[:, -1], err, ws_err, str(took or ""))
+
+
+class Depth1D:
+    """The highest water of one plan over the terrain grid. Low ground that the water does not reach from the river stays dry."""
+
+    def __init__(self, pl: Plan, ground, sc: Scene1D):
+        from rasterio import features
+        from rasterio.transform import from_origin
+
+        self.pl, self.ground, self.sc = pl, ground, sc
+        v = sc.valley
+        self.a = np.array([x.line[0] for x in v])
+        d = np.array([x.line[-1] - x.line[0] for x in v])
+        self.u = d / np.hypot(*d.T)[:, None]
+        quads = [between(p, q) for p, q in zip(v[:-1], v[1:])]
+        self.area = shapely.unary_union([q.buffer(0.5) for q in quads])
+        s = self.step = ras_read.pixel_ft(self.area, ground)
+        x0, y0, x1, y1 = self.area.bounds
+        self.x0, self.y1 = x0 - 2 * s, y1 + 2 * s
+        shp = int(np.ceil((self.y1 - y0) / s)) + 2, int(np.ceil((x1 - self.x0) / s)) + 2
+        # the number of the stretch between two sections at every pixel, 0 outside; the upstream one where two overlap on the inside of a bend
+        self.which = features.rasterize([(q, i + 1) for i, q in reversed(list(enumerate(quads)))], out_shape=shp, transform=from_origin(self.x0, self.y1, s, s), dtype="int32")
+        self.stream = LineString(sc.river_line[2:])
+        self._limit = None
+
+    def _between(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(number of the section above each point, -1 outside; how far the point is from it to the next one, 0 to 1)."""
+        c = np.floor((p[:, 0] - self.x0) / self.step).astype(int)
+        r = np.floor((self.y1 - p[:, 1]) / self.step).astype(int)
+        ok = (r >= 0) & (r < self.which.shape[0]) & (c >= 0) & (c < self.which.shape[1])
+        i = np.zeros(len(p), int)
+        i[ok] = self.which[r[ok], c[ok]]
+        i -= 1
+        k = np.maximum(i, 0)
+        off = lambda j: np.abs((p[:, 0] - self.a[j, 0]) * self.u[j, 1] - (p[:, 1] - self.a[j, 1]) * self.u[j, 0])  # noqa: E731
+        up, dn = off(k), off(np.minimum(k + 1, len(self.a) - 1))
+        return i, up / np.maximum(up + dn, 1e-9)
+
+    def cell(self, xy) -> np.ndarray:
+        """The nearest cross section to each point, -1 outside the model."""
+        i, f = self._between(np.asarray(xy, float).reshape(-1, 2))
+        return np.where(i < 0, -1, i + (f > 0.5))
+
+    def surface(self, p: np.ndarray) -> np.ndarray:
+        i, f = self._between(p)
+        k = np.maximum(i, 0)
+        z = self.pl.top[k] * (1 - f) + self.pl.top[np.minimum(k + 1, len(self.a) - 1)] * f
+        return np.where(i < 0, np.nan, z)
+
+    def at(self, xy) -> np.ndarray:
+        p = np.asarray(xy, float).reshape(-1, 2)
+        d = self.surface(p) - self.ground.at(p)
+        wet = shapely.contains_xy(self.limit().buffer(self.step), p[:, 0], p[:, 1])
+        return np.where(self._between(p)[0] < 0, np.nan, np.where(wet, np.nan_to_num(np.fmax(d, 0.0)), 0.0))
+
+    def limit(self, least: float = ras_read.WET_FT):
+        if self._limit is None:
+            wet = ras_read.draw_limit(self.area, self.ground, lambda p: self.surface(p) - self.ground.at(p), least, 50.0)
+            near = self.stream.buffer(max(4 * self.step, 30.0))
+            keep = [g for g in shapely.get_parts(wet) if g.intersects(near)]
+            self._limit = shapely.unary_union(keep) if keep else MultiPolygon()
+        return self._limit
+
+
+class Places1D:
+    def __init__(self, pl: Plan, built, river: np.ndarray, toe: float):
+        self.pl = pl
+        self.s = np.array([x.s for x in built.scene.valley])
+        self.depth = Depth1D(pl, built.ground, built.scene)
+
+    def first(self) -> int:
+        return 0
+
+    def near(self, s: float) -> int:
+        return int(np.argmin(np.abs(self.s - s)))
+
+    def flow(self, s: float) -> np.ndarray:
+        return self.pl.face_flow[:, self.near(s)].astype(float)
+
+
+def over_the_ends(pl: Plan, sc: Scene1D) -> list[int]:
+    """The cross sections whose end the water rises above."""
+    return [i for i, x in enumerate(sc.valley) if pl.top[i] > min(x.z[0], x.z[-1]) + 0.05]
+
+
+def attempts(v: dict, sheet) -> list[tuple[str, float]]:
+    """(solver, interval) to try one after the other; a value the user set stays."""
+    from .ras_settings import SECONDS
+
+    mine, step = str(v["solver"]), float(v["step_s"])
+    steps = [step] if sheet.var("step_s").changed else [step, max([x for x in SECONDS if x <= step / 3] or [SECONDS[0]])]
+    solvers = [mine] if sheet.var("solver").changed else [mine, "fv" if mine == "fd" else "fd"]
+    return list(dict.fromkeys((m, x) for m in solvers for x in steps))
+
+
+def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], timeout_s: float, say: Callable[[str], None], notes: list[str]) -> Plan:
+    """One plan with the first way of computing it that works; `tries` is left starting there, for the plans after it."""
+    from .ras_model import _interval
+
+    why = ""
+    while tries:
+        solver, step = tries[0]
+        pl.one, pl.interval = replace(pl.one, solver=solver), _interval(step)
+        ras_files.write_plan(b.scene, pl, i, prj, ras_run.version_text(prog))
+        try:
+            r = read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid, b.scene, pl.breach.trigger_elev if pl.breach else None)
+            bad = [f"{what} of {x:.2f} {unit}" for what, x, most, unit in (("a water surface error", r.ws_error_ft, WORST_WS_FT, "ft"),
+                                                                      ("a volume error", abs(r.volume_error_pct), WORST_VOLUME_PCT, "%")) if x > most]
+            if not bad or len(tries) == 1:
+                return r
+            why = f"it finished with {' and '.join(bad)}"
+        except HecError as e:
+            if len(tries) == 1:
+                raise
+            why = str(e)[:300]
+        tries.pop(0)
+        words = f"{'finite volume' if tries[0][0] == 'fv' else 'finite difference'} at {tries[0][1]:g} s"
+        say(f"The {pl.title.lower()} run was not stable ({why}). Trying again with {words}")
+        notes[:] = [n for n in notes if not n.startswith("HEC-RAS was not stable")] + [f"HEC-RAS was not stable with the first settings, so the runs use {words}."]
+    raise HecError(why)
+
+
+__all__ = ["Depth1D", "Places1D", "attempts", "compute", "over_the_ends", "read", "TALLER"]

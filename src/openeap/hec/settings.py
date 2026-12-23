@@ -34,6 +34,7 @@ class Var:
     is_input: bool = False  # a project input: `key` is its path in project.yaml
     advanced: bool = False
     plain: bool = False  # a code, shown without a thousands separator
+    ask: bool = False  # a question only the user answers: the program does not run on the suggestion alone
     value: Any = None
     changed: bool = False
     source: str = ""
@@ -136,7 +137,7 @@ def _models(data: dict) -> dict:
 def change(data: dict, v: Var, raw: Any) -> Any:
     """Set one variable in the project.yaml data (in place). Setting it back to the suggestion removes the change."""
     x = coerce(v, raw)
-    if same(x, v.suggested):
+    if same(x, v.suggested) and not v.ask:
         reset(data, v)
         return x
     m = _models(data)
@@ -226,6 +227,16 @@ class Sheet:
             if v.key == key:
                 return v
         raise KeyError(key)
+
+    @property
+    def open(self) -> list[Var]:
+        """The questions the user has not answered yet."""
+        return [v for v in self.vars if v.ask and v.key not in self._own]
+
+    def unanswered(self) -> str:
+        """What the user has to choose before a run, or ''."""
+        return " ".join(f"{v.label} Choose first, on the HEC models page or with `openeap models`: {' or '.join(map(str, v.choices))}. "
+                        f"OpenEAP suggests {v.suggested}. {v.why}" for v in self.open)
 
     @property
     def groups(self) -> list[str]:

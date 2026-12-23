@@ -94,6 +94,8 @@ def run_programs(project: Path, what: str, say: Callable[[str], None] = print, o
     why = prepare(r)
     if why:
         raise HecError(why)
+    if "ras" in dict(need) and (why := sheet(r, "ras").unanswered()):  # said before HEC-HMS runs, not after
+        raise HecError(why)
     for program, prog in need:
         if program == "hms":
             hms_model.run_model(r, say, prog)

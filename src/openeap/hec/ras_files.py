@@ -75,6 +75,18 @@ class Breach:
 
 
 @dataclass
+class OneD:
+    """What only a 1D plan has."""
+    dam_at: tuple[str, str, str]  # river, reach and river station of the dam
+    solver: str = "fd"  # fd: finite difference | fv: finite volume
+    mixed: bool = True  # finite difference: damp the acceleration terms where the flow comes near critical depth
+    froude_limit: float = 1.0
+    froude_power: int = 4
+    ws_tol: float = 0.02
+    iterations: int = 20
+
+
+@dataclass
 class Plan:
     sid: str  # scenario id
     title: str
@@ -99,6 +111,8 @@ class Plan:
     link_flow_tol_pct: float = 2.0
     warmup_hr: float = 0.0
     cores: int = 0
+    one: Optional[OneD] = None  # a 1D model
+    start_flow_cfs: float = 0.0  # 1D: what the river below the dam carries when the run starts
 
 
 # ------------------------------------------------------------------ fixed-width numbers
@@ -213,6 +227,18 @@ def plan(pl: Plan, number: int, version: str) -> str:
           f"UNET D2 TotalICTime={pl.warmup_hr:g}" if pl.warmup_hr else "UNET D2 TotalICTime=", "UNET D2 RampUpFraction=0.5",
           "UNET D2 TimeSlices= 1 ", f"UNET D2 Eddy Viscosity={pl.eddy_viscosity:g}" if pl.eddy_viscosity else "UNET D2 Eddy Viscosity=",
           "UNET D2 BCVolumeCheck=0", "UNET D2 Latitude="]
+    one = pl.one
+    th, zt, its = (pl.theta, one.ws_tol, one.iterations) if one else (1.0, 0.02, 20)
+    if one:
+        froude = [f"UNET Froude Reduction={one.mixed}", f"UNET Froude Limit= {one.froude_limit:g} ", f"UNET Froude Power= {one.froude_power:g} ",
+                  f"UNET 1D Methodology={'Finite Volume' if one.solver == 'fv' else 'Finite Difference'}"]
+        area = [f"UNET D1 Cores= {pl.cores} "]
+    else:
+        froude = ["UNET Froude Reduction=False", "UNET Froude Limit= 1 ", "UNET Froude Power= 10 "]
+        area = ["UNET D1 Cores= 0 ", "UNET D2 Coriolis=0", f"UNET D2 Cores= {pl.cores} ", *d2, f"UNET D2 Name={_name(AREA)}", *d2,
+                f"UNET D1D2 MaxIter= {pl.link_iterations} ",
+                *(["UNET D1D2 ZTol=0.05", f"UNET D1D2 QTol={pl.link_flow_tol_pct:g}", "UNET D1D2 MinQTol=100"] if pl.link_iterations else
+                  ["UNET D1D2 ZTol=0.01", "UNET D1D2 QTol=0.1", "UNET D1D2 MinQTol=1"])]
     out = [f"Plan Title={pl.title[:80]}", f"Program Version={version}", f"Short Identifier={short}",
            f"Simulation Date={when(pl.start)},{when(end)}", "Geom File=g01", f"Flow File=u{number:02d}", "Subcritical Flow", "K Sum by GR= 0 ",
            "Std Step Tol= 0.01 ", "Critical Tol= 0.01 ", "Num of Std Step Trials= 20 ", "Max Error Tol= 0.3 ", "Flow Tol Ratio= 0.001 ",
@@ -226,24 +252,22 @@ def plan(pl: Plan, number: int, version: str) -> str:
                 "Computation Time Step Count To Double=5", "Computation Time Step Max Doubling=3", "Computation Time Step Max Halving=4",
                 "Computation Time Step Residence Courant=0"]
     out += [f"Output Interval={pl.output_interval}", f"Instantaneous Interval={pl.mapping_interval}", f"Mapping Interval={pl.mapping_interval}",
-            "Run HTab= 1 ", "Run UNet= 1 ", "Run Sediment= 0 ", "Run PostProcess= 1 ", "Run WQNet= 0 ", "Run RASMapper= 0 ", "UNET Theta= 1 ",
-            "UNET Theta Warmup= 1 ", "UNET ZTol= 0.02 ", "UNET ZSATol= 0.02 ", "UNET QTol=", "UNET MxIter= 20 ", "UNET Max Iter WO Improvement= 0 ",
+            "Run HTab= 1 ", "Run UNet= 1 ", "Run Sediment= 0 ", "Run PostProcess= 1 ", "Run WQNet= 0 ", "Run RASMapper= 0 ", f"UNET Theta= {th:g} ",
+            f"UNET Theta Warmup= {th:g} ", f"UNET ZTol= {zt:g} ", f"UNET ZSATol= {zt:g} ", "UNET QTol=", f"UNET MxIter= {its} ", "UNET Max Iter WO Improvement= 0 ",
             "UNET MaxInSteps= 20 ", "UNET DtIC= 0 ", "UNET DtMin= 0 ", "UNET MaxCRTS= 20 ", "UNET WFStab= 2 ", "UNET SFStab= 1 ",
             f"UNET WFX= {pl.submergence_exponent:g} ", "UNET SFX= 1 ", "UNET DSS MLevel= 4 ", "UNET Pardiso=0", "UNET DZMax Abort= 100 ", "UNET Use Existing IB Tables=-1 ",
-            "UNET Froude Reduction=False", "UNET Froude Limit= 1 ", "UNET Froude Power= 10 ", "UNET Time Slicing=0,0, 5 ",
-            "UNET Junction Losses=0", "UNET D1 Cores= 0 ", "UNET D2 Coriolis=0", f"UNET D2 Cores= {pl.cores} ", *d2,
-            f"UNET D2 Name={_name(AREA)}", *d2, f"UNET D1D2 MaxIter= {pl.link_iterations} ",
-            *(["UNET D1D2 ZTol=0.05", f"UNET D1D2 QTol={pl.link_flow_tol_pct:g}", "UNET D1D2 MinQTol=100"] if pl.link_iterations else
-              ["UNET D1D2 ZTol=0.01", "UNET D1D2 QTol=0.1", "UNET D1D2 MinQTol=1"]),
+            *froude, "UNET Time Slicing=0,0, 5 ",
+            "UNET Junction Losses=0", *area,
             "DSS File=dss", "Write IC File= 0 ", "Write IC File at Fixed DateTime=0", "IC Time=,,", "Write IC File Reoccurance=",
             "Write IC File at Sim End=0", "Echo Input=False", "Echo Parameters=False", "Echo Output=False", "Write Detailed= 0 ",
             "HDF Write Warmup=0", "HDF Write Time Slices=0", "HDF Flush=0", "HDF Face Node Velocities=0", "HDF Compression= 1 ",
-            "HDF Chunk Size= 1 ", "HDF Spatial Parts= 1 ", "HDF Use Max Rows=0", "HDF Fixed Rows= 1 ", "HDF Additional Output Variable=Face Flow"]
+            "HDF Chunk Size= 1 ", "HDF Spatial Parts= 1 ", "HDF Use Max Rows=0", "HDF Fixed Rows= 1 ", *([] if one else ["HDF Additional Output Variable=Face Flow"])]
     if pl.breach:
         b = pl.breach
         steps = [(0, 0), (1, 1)] if b.progression == "linear" else [(x, 0.5 * (1 - np.cos(np.pi * x))) for x in np.linspace(0, 1, 21)]
         unset = "3.402823E+38"  # HEC-RAS's own "not set" value
-        out += [f"Breach Loc={'':16},{'':16},{'':8},True,{_name(DAM)}", "Breach Method= 0 ",
+        where = f"{_name(one.dam_at[0])},{_name(one.dam_at[1])},{_name(one.dam_at[2], 8)},True," if one else f"{'':16},{'':16},{'':8},True,{_name(DAM)}"
+        out += [f"Breach Loc={where}", "Breach Method= 0 ",
                 f"Breach Geom={b.center_sta:g},{b.bottom_width_ft:g},{b.bottom_elev:g},{b.left_slope:g},{b.right_slope:g},{b.piping},"
                 f"{b.piping_coef:g},{b.piping_elev:g},{b.formation_hr:g},{b.weir_coef:g}",
                 f"Breach Start=True,{b.trigger_elev:g},,,False,,,0", f"Breach Progression= {len(steps)} ", *pairs(steps, 5, 8),
@@ -293,17 +317,28 @@ def mapper(title: str, cover: bool = False) -> str:
 """
 
 
-def write(sc: Scene, plans: list[Plan], out: Path, version: str = "6.20", cover: bool = False) -> Path:
+def put(path: Path, text: str) -> None:
+    path.write_bytes(text.replace("\n", "\r\n").encode("ascii", "replace"))
+
+
+def write_plan(sc, pl: Plan, number: int, prj: Path, version: str, flows: bool = False) -> None:
+    """One plan again after a change; flows: its flow file too. sc: a Scene, or a ras1d.Scene1D."""
+    from . import ras1d_files
+
+    put(prj.with_suffix(f".p{number:02d}"), plan(pl, number, version))
+    if flows:
+        put(prj.with_suffix(f".u{number:02d}"), flow(sc, pl, version) if isinstance(sc, Scene) else ras1d_files.flow(sc, pl, version))
+
+
+def write(sc, plans: list[Plan], out: Path, version: str = "6.20", cover: bool = False) -> Path:
     """All text files of the project, with the line ends HEC-RAS expects. Returns the .prj file."""
+    from . import ras1d_files
+
     out.mkdir(parents=True, exist_ok=True)
-
-    def put(name: str, text: str) -> None:
-        (out / name).write_bytes(text.replace("\n", "\r\n").encode("ascii", "replace"))
-
-    put(f"{NAME}.g01", geometry(sc, version, cover))
+    prj = out / f"{NAME}.prj"
+    put(prj.with_suffix(".g01"), geometry(sc, version, cover) if isinstance(sc, Scene) else ras1d_files.geometry(sc, version))
     for i, pl in enumerate(plans, 1):
-        put(f"{NAME}.u{i:02d}", flow(sc, pl, version))
-        put(f"{NAME}.p{i:02d}", plan(pl, i, version))
-    put(f"{NAME}.prj", project(sc.title, len(plans)))
-    put(f"{NAME}.rasmap", mapper(sc.title, cover))
-    return out / f"{NAME}.prj"
+        write_plan(sc, pl, i, prj, version, flows=True)
+    put(prj, project(sc.title, len(plans)))
+    put(prj.with_suffix(".rasmap"), mapper(sc.title, cover))
+    return prj

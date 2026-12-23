@@ -1,0 +1,246 @@
+"""The 1D HEC-RAS model: the question, the cross sections, the files and what comes back. fake_ras.py stands in for HEC-RAS."""
+
+import numpy as np
+import pytest
+import shapely
+import yaml
+from click.testing import CliRunner
+from shapely.geometry import LineString
+
+from openeap.cli import main
+from openeap.gates import Status
+from openeap.hec import ras1d, ras1d_files, ras1d_run, ras_model, ras_run, ras_scene, session
+from openeap.hec.hms_model import HecError
+from openeap.pipeline import stage_hydraulics
+from test_hec_models import PROG, dam, fake  # noqa: F401 - the fixtures
+from test_research import researched  # noqa: F401 - the fixture
+
+
+@pytest.fixture
+def one(dam):  # noqa: F811
+    session.edit(dam.path, dam.hms_run(dam()), "ras", {"method": "1d"})
+    return dam
+
+
+def test_openeap_asks_1d_or_2d_and_runs_nothing_until_it_is_answered(dam, fake):  # noqa: F811
+    y = yaml.safe_load(dam.path.read_text())
+    del y["models"]
+    dam.path.write_text(yaml.safe_dump(y))
+    run = dam.hms_run(dam())
+    s = session.sheet(run, "ras")
+    q, = s.open
+    assert s.vars[0] is q and q.label == "Do you want a 1D or a 2D model?" and set(q.choices) == {"1d", "2d"} and "ft wide" in q.why
+    with pytest.raises(HecError, match="1D or a 2D model"):
+        ras_model.run_model(run, lambda s: None, PROG, http=object())
+    assert not fake
+    session.edit(dam.path, run, "ras", {"method": q.suggested})  # the suggestion counts as an answer once the user picks it
+    assert yaml.safe_load(dam.path.read_text())["models"]["ras"] == {"method": q.suggested}
+    assert not session.sheet(dam.hms_run(dam()), "ras").open
+
+
+def test_each_kind_of_model_has_its_own_variables(one):
+    s = session.sheet(one.hms_run(one()), "ras")
+    keys = {v.key for v in s.vars}
+    assert {"xs_spacing_ft", "xs_rise", "near_dam_n", "pilot_cfs", "solver", "step_s", "mixed", "froude_power", "theta", "htab_ft", "sdf_bottom_width_ft", "channel_n",
+            "sunny_day_hours"} <= keys
+    assert not keys & {"cell_ft", "equation", "courant_max", "eddy", "breach_floor", "inflow_slope"}
+    assert all(v.why.strip() and v.value is not None for v in s.vars) and not [v for v in s.changed if v.key != "method"]
+    session.edit(one.path, one.hms_run(one()), "ras", {"method": "2d"})
+    assert {"cell_ft", "equation"} <= {v.key for v in session.sheet(one.hms_run(one()), "ras").vars}
+
+
+def test_the_sections_cross_the_river_once_and_never_each_other(one):
+    run = one.hms_run(one())
+    b = ras1d.build(run, session.sheet(run, "ras"), http=object())
+    sc = b.scene
+    lines = [LineString(x.line) for x in sc.valley]
+    assert len(lines) >= 10 and not any(p.intersects(q) for i, p in enumerate(lines) for q in lines[i + 1:])
+    river = LineString(sc.river_line)
+    assert all(shapely.get_num_geometries(river.intersection(q)) == 1 for q in lines)
+    rs = [int(x.rs) for x in sc.sections]
+    assert rs == sorted(set(rs), reverse=True) and rs[1] > int(sc.dam_rs) > rs[2]
+    for x in sc.valley:
+        assert (np.diff(x.sta) > 0).all() and len(x.sta) <= 500 and len(x.n) <= 20 and x.banks[0] in x.sta and x.banks[1] in x.sta
+        assert x.z[0] > x.low + 5 or x.open_end[0]
+    assert sc.valley[0].n[0][1] == pytest.approx(2 * sc.valley[-1].n[0][1], rel=0.3)  # rougher right below the dam
+    assert all(x.lengths[1] > 0 for x in sc.sections[:-1]) and sc.sections[-1].lengths == (0, 0, 0)
+    # reported river miles have a section of their own
+    s = np.array([x.s for x in sc.valley])
+    want = [x["station_ft"] for x in ras_scene.Reach.of(run).sections[1:-1]]
+    assert np.mean([np.abs(s - w).min() < 1 for w in want]) > 0.7
+
+
+def test_the_geometry_and_flow_files(one):
+    run = one.hms_run(one())
+    v = session.sheet(run, "ras").values()
+    b, plans, prj, _ = ras_model.write_model(run, http=object())
+    assert prj.parent.name == "model_1d"
+    g = prj.with_suffix(".g01").read_text().splitlines()
+    assert "River Reach=River           ,Below dam       " in g and "Reach Upstream Storage Area=Reservoir       " in g
+    heads = [x for x in g if x.startswith("Type RM Length")]
+    assert len(heads) == len(b.scene.sections) + 1 and heads[2].startswith("Type RM Length L Ch R = 5 ,")
+    i = next(k for k, x in enumerate(g) if x.startswith("#Sta/Elev="))
+    n = int(g[i].split("=")[1])
+    vals = "".join(x.ljust(80) for x in g[i + 1:i + 1 + int(np.ceil(n / 5))])
+    assert len([vals[k:k + 8] for k in range(0, len(vals), 8) if vals[k:k + 8].strip()]) == 2 * n
+    assert all(int(x.split(",")[-1]) <= 100 for x in g if x.startswith("XS HTab Starting"))
+    assert f"IW Pilot Flow={v['pilot_cfs']:g}" in g
+    i = next(k for k, p in enumerate(plans, 1) if p.sid == "sdf")
+    u, p = (prj.with_suffix(f".{e}{i:02d}").read_text() for e in "up")
+    assert "Initial RRR Elev=River           ,Below dam       ," in u and u.count("Boundary Location=") == 2 + len(b.scene.inflows)
+    assert f"Breach Loc=River           ,Below dam       ,{b.scene.dam_rs:<8},True," in p
+    assert "UNET Froude Reduction=True" in p and "UNET 1D Methodology=Finite Difference" in p and "D2" not in p
+
+
+def test_the_1d_results_reach_the_gate_the_maps_and_the_places(one, fake):  # noqa: F811
+    run = one.hms_run(one())
+    said = []
+    meta = ras_model.run_model(run, said.append, PROG, http=object())
+    assert meta["method"] == "1d" and meta["sections"] >= 10 and set(meta["summary"]) == {"sdf_no_breach", "sdf", "sunny_day"}
+    assert meta["summary"]["sdf"]["flooded_acres"] > meta["summary"]["sdf_no_breach"]["flooded_acres"] > 0
+    rep = stage_hydraulics(run)
+    c = {c.id: c for c in rep.checks}
+    assert not [x.id for x in rep.checks if x.status == Status.FAIL], [x.message for x in rep.checks if x.status == Status.FAIL]
+    assert "1D" in c["hydraulics.method"].message
+    R = run.cache["ras"]
+    arr = [r["arrival_hr"] for r in R.scenarios["sdf"] if r["arrival_hr"] is not None]
+    assert arr == sorted(arr) and len(arr) >= 5
+
+
+def test_the_water_between_two_sections_and_low_ground_it_does_not_reach(one, fake):  # noqa: F811
+    run = one.hms_run(one())
+    ras_model.run_model(run, lambda s: None, PROG, http=object())
+    b = fake["built"]
+    i = next(k for k, p in enumerate(fake["plans"], 1) if p.sid == "sdf")
+    pl = ras1d_run.read(ras_model.model_folder(run, "1d") / f"openeap.p{i:02d}.hdf", "sdf", b.scene, fake["plans"][i - 1].breach.trigger_elev)
+    dep = ras1d_run.Depth1D(pl, b.ground, b.scene)
+    a, c = b.scene.valley[4], b.scene.valley[5]
+    z = dep.surface(np.array([a.at + 0.02 * (c.at - a.at), (a.at + c.at) / 2, c.at - 0.02 * (c.at - a.at)]))
+    assert z[1] == pytest.approx((pl.top[4] + pl.top[5]) / 2, abs=0.15 * abs(pl.top[4] - pl.top[5]) + 0.05) and abs(z[0] - pl.top[4]) < abs(z[1] - pl.top[4]) < abs(z[2] - pl.top[4])
+    assert dep.cell([a.at + 0.02 * (c.at - a.at)])[0] == 4 and dep.cell([a.at + np.array([1e5, 0])])[0] == -1
+    # a pit behind the flood's edge stays dry
+    p = a.line[0] + 0.03 * (a.line[-1] - a.line[0]) + 0.4 * (c.at - a.at)
+    g = b.ground
+    r_, c_ = int((g.y1 - p[1]) / g.step), int((p[0] - g.x0) / g.step)
+    g.z[r_ - 2:r_ + 3, c_ - 2:c_ + 3] = pl.top[5] - 10
+    dep = ras1d_run.Depth1D(pl, g, b.scene)
+    assert dep.surface(p[None])[0] - g.at(p[None])[0] > 5 and dep.at(p[None])[0] == 0 and dep.at(a.at[None] + 0.1 * (c.at - a.at))[0] > 5
+
+
+def test_an_unstable_run_is_tried_again_with_a_shorter_step_then_the_other_solver(one, fake, monkeypatch):  # noqa: F811
+    run = one.hms_run(one())
+    good, tried = ras_run.compute, []
+
+    def compute(prog, prj, i, limit, say):
+        t = prj.with_suffix(f".p{i:02d}").read_text()
+        way = ("fv" if "Finite Volume" in t else "fd", t.split("Computation Interval=")[1].split("\n")[0].strip())
+        tried.append(way)
+        if way[0] == "fd":
+            raise HecError("HEC-RAS did not finish the plan: Unsteady Went Unstable.")
+        return good(prog, prj, i, limit, say)
+
+    monkeypatch.setattr(ras_run, "compute", compute)
+    meta = ras_model.run_model(run, lambda s: None, PROG, http=object())
+    assert [w[0] for w in tried] == ["fd", "fd", "fv", "fv", "fv"] and tried[0][1] != tried[1][1] and tried[2][1] == tried[0][1]
+    assert sum("not stable" in n for n in meta["notes"]) == 1
+    session.edit(one.path, one.hms_run(one()), "ras", {"solver": "fd", "step_s": 1})  # what the user sets is not changed behind their back
+    v = session.sheet(one.hms_run(one()), "ras")
+    assert ras1d_run.attempts(v.values(), v) == [("fd", 1), ("fv", 1)] and v.var("step_s").changed
+
+
+def test_water_over_the_end_of_a_section_makes_the_sections_longer(one, fake, monkeypatch):  # noqa: F811
+    run = one.hms_run(one())
+    seen = []
+    real = ras1d.build
+    monkeypatch.setattr(ras1d, "build", lambda *a, **k: seen.append(a[4] if len(a) > 4 else k.get("more")) or real(*a, **k))
+    monkeypatch.setattr(ras1d_run, "over_the_ends", lambda pl, sc: [3] if len(seen) < 2 else [])
+    meta = ras_model.run_model(run, lambda s: None, PROG, http=object())
+    assert seen == [1.0, 1.8] and not any("rises above the ends" in n for n in meta["notes"])
+
+
+def test_the_places_of_the_sections():
+    at = ras1d.places(5280.0, 170.0, 500.0, [2000.0], [1320.0, 2640.0, 3960.0])
+    assert at[0] == 170 and at[-1] == 5280 and (np.diff(at) > 30).all() and {1320.0, 2640.0, 3960.0} <= set(at) and np.abs(at - 2000).min() >= 75
+    assert ras1d.spacing(20, 0.001) == 500 and ras1d.spacing(5, 0.004) == 200 and ras1d.spacing(1, 0.1) == 100
+    assert ras1d_files._head(5, "123") == "Type RM Length L Ch R = 5 ,123     ,,,"
+
+
+# ------------------------------------------------------------------ the question, everywhere it is asked
+
+
+@pytest.fixture
+def unasked(dam):  # noqa: F811
+    dam.hms_run(dam())
+    y = yaml.safe_load(dam.path.read_text())
+    del y["models"]
+    dam.path.write_text(yaml.safe_dump(y))
+    return dam
+
+
+def answer(d):
+    return ((yaml.safe_load(d.path.read_text()).get("models") or {}).get("ras") or {}).get("method")
+
+
+def test_the_terminal_asks(unasked):
+    r = CliRunner().invoke(main, ["models", str(unasked.path), "--offline"], input="\n\n1D\n\n")
+    assert r.output.index("Do you want a 1D or a 2D model?") < r.output.index("OpenEAP suggests this one") < r.output.index("Distance between cross sections"), r.output
+    assert "Cell size" not in r.output and answer(unasked) == "1d"
+    r = CliRunner().invoke(main, ["models", str(unasked.path), "--offline", "--set", "ras:method=2d", "--list", "ras"])
+    assert r.exit_code == 0 and answer(unasked) == "2d" and "Cell size" in r.output
+
+
+def test_a_run_without_an_answer_stops_before_hec_hms(unasked, monkeypatch):
+    from openeap.hec import hms_model, programs
+
+    monkeypatch.setattr(programs, "find_hms", lambda: PROG)
+    monkeypatch.setattr(programs, "find_ras", lambda: PROG)
+    monkeypatch.setattr(hms_model, "run_model", lambda *a, **k: pytest.fail("HEC-HMS ran"))
+    r = CliRunner().invoke(main, ["models", str(unasked.path), "--offline", "--run", "all"])
+    assert r.exit_code == 1 and "1D or a 2D model? Choose first" in r.output, r.output
+
+
+def test_the_web_page_asks_before_it_shows_the_list(unasked, monkeypatch):
+    pytest.importorskip("streamlit")
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    import openeap.project as P
+
+    monkeypatch.setenv("OPENEAP_PROJECT", str(unasked.path))
+    monkeypatch.setenv("OPENEAP_OFFLINE", "1")
+    at = AppTest.from_file(str(Path(P.__file__).with_name("webui.py")), default_timeout=60)
+    at.session_state["path"] = str(unasked.path)
+    at.run()
+    at.sidebar.radio[0].set_value("2. HEC models").run()
+    assert not at.exception, at.exception
+    q = next(x for x in at.radio if x.label == "Do you want a 1D or a 2D model?")
+    assert q.value is None and "Cell size" not in {t.label for t in at.text_input} and "Run HEC-RAS" not in {b.label for b in at.button}
+    go = next(b for b in at.button if b.label == "Go on")
+    assert go.disabled
+    q.set_value("1d").run()
+    next(b for b in at.button if b.label == "Go on").click().run()
+    assert not at.exception and answer(unasked) == "1d"
+    assert "Distance between cross sections" in {t.label for t in at.text_input} and "Run HEC-RAS" in {b.label for b in at.button}
+
+
+def test_the_agent_leaves_the_choice_to_the_engineer(unasked, fake, monkeypatch):  # noqa: F811
+    from openeap.agent import EAPAgent
+
+    seen = []
+
+    def engineer(sheet, explanation):
+        seen.append(bool(sheet.open))
+        return {"changes": {"method": "1d"}, "run": True} if sheet.open else {"changes": {"xs_spacing_ft": 250}, "run": True}
+
+    ag = EAPAgent(unasked.hms_run(unasked()), lambda *a: {"decision": "deferred"}, client=object(), variables_callback=engineer, project_file=unasked.path)
+    got = ag.dispatch("hec_variables", {"program": "ras"})["variables"]
+    assert [v["key"] for v in got if v.get("engineer_must_choose")] == ["method"]
+    r = ag.dispatch("review_hec_variables", {"program": "ras", "explanation": "x"})
+    assert seen == [True, False] and r["engineer_said_run"] and answer(unasked) == "1d" and len(r["changes"]) == 2  # they saw the 1D list too
+    y = yaml.safe_load(unasked.path.read_text())
+    del y["models"]
+    unasked.path.write_text(yaml.safe_dump(y))
+    ag = EAPAgent(unasked.hms_run(unasked()), lambda *a: {}, client=object(), variables_callback=lambda *a: {"changes": {}, "run": True}, project_file=unasked.path)
+    r = ag.dispatch("review_hec_variables", {"program": "ras", "explanation": "x"})
+    assert "has not answered" in r["error"] and not r["engineer_said_run"]

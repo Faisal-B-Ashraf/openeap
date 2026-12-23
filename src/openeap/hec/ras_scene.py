@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Callable, Optional
 
 import numpy as np
 import shapely
@@ -290,27 +290,38 @@ ROOM_FT = 2500.0  # the terrain, and the mesh of the first look, reach this much
 LOOK_CELLS = 10_000  # most cells of the first look
 
 
-def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, look: bool = False, wet: Optional[Polygon] = None) -> Built:
-    """Everything HEC-RAS needs to know about the ground, the dam and the edges of the model. look: a wide mesh of large cells, for finding
-    out how far the flood spreads. wet: what that found; the mesh then covers it and the room beside it, no more."""
+@dataclass
+class Way:
+    """The river and the valley below the dam in the model's feet, down to the last section of the modeled length."""
+    river: np.ndarray
+    secs: list[dict]
+    valley: Polygon  # the screening flood and the room beside it
+    known: Polygon  # that and ROOM_FT more: the ground to download
+
+
+def projection(epsg: int):
+    """From longitude and latitude to the model's map projection."""
     from pyproj import Transformer
 
-    p, d = run.project, run.project.dam
-    v = sheet.values()
-    rc = Reach.of(run)
-    epsg, cell, toe = int(v["epsg"]), float(v["cell_ft"]), float(v["toe_ft"])
-    off = v["datum_offset_ft"]
-    if off is None:
-        raise HecError("Enter NAVD88 minus the project's elevations on the HEC-RAS list: the lidar is in NAVD88 and lidar could not find the "
-                       "dam's crest to work it out.")
-    notes: list[str] = []
-    fr = DS.Frame(d.longitude, d.latitude)
     try:
-        to = Transformer.from_crs(4326, epsg, always_xy=True)
+        return Transformer.from_crs(4326, epsg, always_xy=True)
     except Exception as e:  # noqa: BLE001
         raise HecError(f"EPSG {epsg} is not a map projection this program knows ({e}).") from None
-    here = lambda a: np.column_stack(to.transform(*fr.lonlat(a).T))  # noqa: E731
 
+
+def datum_of(v: dict) -> float:
+    if v["datum_offset_ft"] is None:
+        raise HecError("Enter NAVD88 minus the project's elevations on the HEC-RAS list: the lidar is in NAVD88 and lidar could not find the "
+                       "dam's crest to work it out.")
+    return float(v["datum_offset_ft"])
+
+
+def valley_of(run, rc: Reach, v: dict, to) -> Way:
+    from shapely.geometry import shape
+
+    d = run.project.dam
+    fr = DS.Frame(d.longitude, d.latitude)
+    here = lambda a: np.column_stack(to.transform(*fr.lonlat(a).T))  # noqa: E731
     lxy = fr.xy(rc.line)
     sta = DS._stations(lxy)
     s0 = float(DS.project(fr.xy([(d.longitude, d.latitude)]), lxy, sta)[0][0])
@@ -318,8 +329,6 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     if len(secs) < 2:
         secs = rc.sections[:2]
     margin = float(v["margin_ft"])
-    from shapely.geometry import shape
-
     s_end = s0 + secs[-1]["station_ft"]
     ss = np.unique(np.concatenate([np.arange(s0, s_end, 100.0), [s_end]]))
     river = here(np.column_stack([np.interp(ss, sta, lxy[:, 0]), np.interp(ss, sta, lxy[:, 1])]))
@@ -330,25 +339,44 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     far_, deep = half + margin + ROOM_FT + 1000.0, margin + ROOM_FT + 1000.0
     past = Polygon([mid + far_ * u, mid - far_ * u, mid - far_ * u + deep * dn, mid + far_ * u + deep * dn])
     valley, known = (_piece_with(g.difference(past), river) for g in (valley, known))
+    return Way(river, secs, valley, known)
+
+
+def dam_in_ground(run, rc: Reach, known: Polygon, to, epsg: int, off: float, toe: float, v: dict, http, say, notes: list[str]) -> tuple[G.Ground, Axis, float]:
+    """The terrain of the valley and the dam, the dam's line in it, and where along that line the river leaves the dam."""
+    d = run.project.dam
+    at = np.array(to.transform(*rc.dam_lonlat))
+    ahead = np.array(to.transform(*_ahead(rc.line, *rc.dam_lonlat)))
+    down = (ahead - at) / np.hypot(*(ahead - at))
+    L, crest = float(d.crest_length_ft), d.crest + off
+    gr = _ground(run, known.union(Point(at).buffer(L / 2 + toe + 400.0)), epsg, v, http, say)
+    ax = find_axis(gr, at, down, crest, L)
+    if ax.fit >= 0.4:
+        notes.append(f"The dam's line follows the crest in the lidar ({ax.fit * 100:.0f}% of its length is within 2 ft of {crest:.1f} ft NAVD88).")
+    else:
+        notes.append("The lidar does not show the crest as one straight line, so the dam is drawn square to the river. Check its place on the map.")
+    return gr, ax, river_offset(gr, ax, L, toe)
+
+
+def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, look: bool = False, wet: Optional[Polygon] = None) -> Built:
+    """Everything HEC-RAS needs to know about the ground, the dam and the edges of the model. look: a wide mesh of large cells, for finding
+    out how far the flood spreads. wet: what that found; the mesh then covers it and the room beside it, no more."""
+    d = run.project.dam
+    v = sheet.values()
+    rc = Reach.of(run)
+    epsg, cell, toe, off = int(v["epsg"]), float(v["cell_ft"]), float(v["toe_ft"]), datum_of(v)
+    notes: list[str] = []
+    to = projection(epsg)
+    way = valley_of(run, rc, v, to)
+    river, secs, valley, known, margin = way.river, way.secs, way.valley, way.known, float(v["margin_ft"])
     if look:
         valley, margin = known, margin + ROOM_FT
         cell = max(2.0 * cell, math.ceil(math.sqrt(known.area / LOOK_CELLS) / 10) * 10.0)
     elif wet is not None:
         valley = shapely.unary_union([wet.buffer(max(margin, 3 * cell)), LineString(river).buffer(3 * cell)]).intersection(known)
 
-    at = np.array(to.transform(*rc.dam_lonlat))
-    ahead = np.array(to.transform(*_ahead(rc.line, *rc.dam_lonlat)))
-    down = (ahead - at) / np.hypot(*(ahead - at))
     L = float(d.crest_length_ft)
-    crest = d.crest + float(off)
-    around = Point(at).buffer(L / 2 + toe + 400.0)
-    gr = _ground(run, known.union(around), epsg, v, http, say)
-    ax = find_axis(gr, at, down, crest, L)
-    if ax.fit >= 0.4:
-        notes.append(f"The dam's line follows the crest in the lidar ({ax.fit * 100:.0f}% of its length is within 2 ft of {crest:.1f} ft NAVD88).")
-    else:
-        notes.append("The lidar does not show the crest as one straight line, so the dam is drawn square to the river. Check its place on the map.")
-    ro = river_offset(gr, ax, L, toe)
+    gr, ax, ro = dam_in_ground(run, rc, known, to, epsg, off, toe, v, http, say, notes)
 
     # the 2D area: the valley from the foot of the dam down
     wide = max(np.hypot(*(np.array(valley.bounds[2:]) - np.array(valley.bounds[:2]))), 2 * L)
@@ -907,12 +935,15 @@ def outline(b: Built, lonlat: bool = True) -> dict:
     f = (lambda a: [[round(float(x), 6), round(float(y), 6)] for x, y in np.column_stack(back.transform(*np.asarray(a).T))]) if lonlat else (
         lambda a: np.asarray(a).tolist())
     sc = b.scene
-    feats = [("2D flow area", "Polygon", [f(np.vstack([sc.perimeter, sc.perimeter[:1]]))]),
+    one = not isinstance(sc, Scene)
+    feats = [("Ground the cross sections cover" if one else "2D flow area", "Polygon", [f(np.vstack([sc.perimeter, sc.perimeter[:1]]))]),
              ("Reservoir", "Polygon", [f(np.vstack([sc.pool_polygon, sc.pool_polygon[:1]]))]),
              ("Dam", "LineString", f(sc.dam_line)), ("Downstream end", "LineString", f(sc.outlet_line)),
              ("River", "LineString", f(b.river))]
     if b.cover is not None:
         feats.append(("Stream channel in the lidar", "LineString", f(b.cover.line)))
+    if one:
+        feats += [(f"Cross section at river mile {x.s / FT_PER_MI:.2f}", "LineString", f(x.line)) for x in sc.valley]
     feats += [(" and ".join(t["name"] for t in i.streams), "LineString", f(i.line)) for i in sc.inflows]
     return {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": n}, "geometry": {"type": t, "coordinates": c}}
                                                       for n, t, c in feats]}

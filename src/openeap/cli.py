@@ -150,9 +150,20 @@ def _print_sheet(s, advanced: bool = True) -> None:
             group = v.group
             click.secho(f"\n{group}", bold=True)
         units = f" {v.units}" if v.units else ""
-        click.secho(f"  {i:>3}. {v.label}: {v.shown or 'not set'}{units}" + (f"   (you changed it; suggested {v.shown_suggestion}{units})" if v.changed else ""),
+        click.secho(f"  {i:>3}. {v.label}: {v.shown or 'not set'}{units}" + ("   (not answered yet; this is the suggestion)" if v in s.open else
+                                                                                  f"   (you chose it; suggested {v.shown_suggestion}{units})" if v.changed and v.ask else
+                                                                                  f"   (you changed it; suggested {v.shown_suggestion}{units})" if v.changed else ""),
                     fg="cyan" if v.changed else None)
         click.echo(f"       {v.why}" + (f" Choices: {'; '.join(map(str, v.choices.values()))}." if v.kind == "choice" else ""))
+
+
+def _ask(v) -> str:
+    """A choice that OpenEAP does not make for the user."""
+    click.secho(f"\n{v.label}", bold=True)
+    for k, words in v.choices.items():
+        click.echo(f"  {k}: {words}" + ("  (OpenEAP suggests this one)" if k == v.suggested else ""))
+    click.echo(f"  {v.why}")
+    return click.prompt("Your choice", type=click.Choice([str(k) for k in v.choices], case_sensitive=False))
 
 
 @main.command()
@@ -201,6 +212,9 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
         for program in HS.PROGRAMS:
             while True:
                 s = HS.sheet(fresh(), program)
+                if s.open:  # the rest of the list depends on the answer
+                    click.secho("\n".join(HS.edit(Path(project), fresh(), program, {v.key: _ask(v) for v in s.open})), fg="cyan")
+                    continue
                 _print_sheet(s, advanced=False)
                 more = sum(v.advanced for v in s.vars)
                 click.echo(f"\n{more} more settings are at the program's own defaults: `openeap models {project} --list {program}` shows them." if more else "")

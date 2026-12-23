@@ -5,6 +5,8 @@ The flows come from the HEC-HMS run (hms_model.py). Every other number is on the
   sdf_no_breach   the design flood with the dam intact: the reference for arrival times and for the breach's own effect
   sdf             the same flood, the dam failing at the highest pool
   sunny_day       the dam failing on a clear day from normal pool
+
+The user picks 2D (ras_scene.py) or 1D (ras1d.py); the runs, the flows and the breach are the same in both.
 """
 
 from __future__ import annotations
@@ -18,11 +20,11 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from . import hms_model, ras_cover, ras_files, ras_read, ras_run
+from . import hms_model, ras1d, ras1d_run, ras_cover, ras_files, ras_read, ras_run
 from . import ras_settings as RS
 from .hms_model import HecError
 from .programs import Program, find_ras
-from .ras_files import Breach, Plan
+from .ras_files import Breach, OneD, Plan
 from .ras_scene import Built, build, folder, outline
 
 RUNS = {"sdf_no_breach": "Design flood, dam intact", "sdf": "Design flood breach", "sunny_day": "Sunny-day breach"}
@@ -116,14 +118,20 @@ def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
     d, off = run.project.dam, b.datum
     t0 = hms_model._start(hms_list(run))
     dt = int(round((hms.t_hr[1] - hms.t_hr[0]) * 60))
+    one = v["method"] == "1d"
     first, n_sdf, n_dry = float(v["sdf_start_hr"]), float(v["sdf_hours"]), float(v["sunny_day_hours"])
     if first >= hms.t_hr[-1]:
         raise HecError("The design flood runs start after the HEC-HMS run ends. Lower the start on the HEC-RAS list.")
-    common = {"interval": _interval(float(v["step_s"])), "mapping_interval": _minutes(int(v["mapping_min"])), "equation": int(v["equation"]),
-              "courant": (float(v["courant_max"]), float(v["courant_min"])) if v["adjust_step"] else None, "theta": float(v["theta"]),
-              "ws_tol": float(v["ws_tol_ft"]), "volume_tol": float(v["volume_tol_ft"]), "max_iterations": int(v["max_iterations"]),
-              "eddy_viscosity": float(v["eddy"]) or None, "cores": int(v["cores"]), "submergence_exponent": float(v["submergence_exponent"]),
-              "link_iterations": int(v["link_iterations"]), "link_flow_tol_pct": float(v["link_flow_tol_pct"])}
+    common = {"interval": _interval(float(v["step_s"])), "mapping_interval": _minutes(int(v["mapping_min"])), "theta": float(v["theta"]), "cores": int(v["cores"]),
+              "submergence_exponent": float(v["submergence_exponent"])}
+    if one:
+        common["one"] = OneD((ras1d.RIVER, ras1d.REACH, b.scene.dam_rs), str(v["solver"]), bool(v.get("mixed", True)), float(v.get("froude_limit", 1.0)),
+                             int(v.get("froude_power", 4)), float(v["ws_tol_ft"]), int(v["max_iterations"]))
+    else:
+        common.update(equation=int(v["equation"]), courant=(float(v["courant_max"]), float(v["courant_min"])) if v["adjust_step"] else None,
+                      ws_tol=float(v["ws_tol_ft"]), volume_tol=float(v["volume_tol_ft"]), max_iterations=int(v["max_iterations"]),
+                      eddy_viscosity=float(v["eddy"]) or None, link_iterations=int(v["link_iterations"]), link_flow_tol_pct=float(v["link_flow_tol_pct"]))
+    always = b.scene.pilot_cfs if one else 0.0  # the dam always lets this through, so the reservoir gets it too and does not run down
     storm, dry = {}, {}
     for i in b.scene.inflows:
         q, base = np.zeros(int(np.ceil(n_sdf * 60 / dt)) + 1), 0.0
@@ -133,7 +141,7 @@ def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
             q += _slice(hms.t_hr[:len(h)], h, first, n_sdf, dt) if h is not None else mean
             base += mean
         storm[i.name], dry[i.name] = (dt, q), (60, np.full(int(np.ceil(n_dry)) + 1, base))
-    inflow = (dt, _slice(hms.t_hr, hms.inflow, first, n_sdf, dt))
+    inflow = (dt, _slice(hms.t_hr, hms.inflow, first, n_sdf, dt) + always)
     pool0 = float(np.interp(first, hms.t_hr, hms.elev))
     out, notes = [], []
     for sid in wanted(run):
@@ -143,18 +151,24 @@ def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
             notes += said
         if sid == "sunny_day":
             p0 = max(float(run.record.get("breach.sunny_day.failure_pool_elev_ft")), float(v["sunny_day_trigger_ft"]))
-            out.append(Plan(sid, RUNS[sid], t0, n_dry, round(p0 + off, 2), (60, np.full(int(np.ceil(n_dry)) + 1, float(v["sunny_inflow_cfs"]))), dry, br,
-                            **common))
+            out.append(Plan(sid, RUNS[sid], t0, n_dry, round(p0 + off, 2), (60, np.full(int(np.ceil(n_dry)) + 1, float(v["sunny_inflow_cfs"]) + always)), dry, br,
+                            start_flow_cfs=float(v["sunny_inflow_cfs"]), **common))
         else:
-            out.append(Plan(sid, RUNS[sid], t0 + timedelta(hours=first), n_sdf, round(pool0 + off, 2), inflow, storm, br, **common))
+            out.append(Plan(sid, RUNS[sid], t0 + timedelta(hours=first), n_sdf, round(pool0 + off, 2), inflow, storm, br,
+                            start_flow_cfs=float(np.interp(first, hms.t_hr, hms.outflow)), **common))
     return out, list(dict.fromkeys(notes))
 
 
 # ------------------------------------------------------------------ writing and running
 
 
-def write_model(run, say: Callable[[str], None] = lambda s: None, version: str = "6.20", http=None, look: bool = False, wet=None):
-    """Write the whole HEC-RAS project. Returns (built scene, plans, .prj file, notes). look, wet: see ras_scene.build."""
+def model_folder(run, method: str) -> Path:
+    """Each kind of model keeps its own HEC-RAS project, so that trying one does not lose the other."""
+    return folder(run) / ("model_1d" if method == "1d" else "model")
+
+
+def write_model(run, say: Callable[[str], None] = lambda s: None, version: str = "6.20", http=None, look: bool = False, wet=None, more: float = 1.0):
+    """Write the whole HEC-RAS project. Returns (built scene, plans, .prj file, notes). look, wet: see ras_scene.build; more: see ras1d.build."""
     from pyproj import CRS
 
     hms, why = hms_model.current(run)
@@ -163,13 +177,14 @@ def write_model(run, say: Callable[[str], None] = lambda s: None, version: str =
     sheet = RS.ras(run)
     v = sheet.values()
     try:
-        b = build(run, sheet, http, say, look, wet)
+        b = ras1d.build(run, sheet, http, say, more) if v["method"] == "1d" else build(run, sheet, http, say, look, wet)
     except ValueError as e:
         raise HecError(f"The HEC-RAS geometry could not be made: {e}") from None
     plans, notes = make_plans(run, v, b, hms)
-    out = folder(run) / "model"
-    prj = ras_files.write(b.scene, plans, out, version, cover=b.cover is not None)
-    if b.cover is not None:
+    out = model_folder(run, v["method"])
+    mapped = b.cover is not None and v["method"] == "2d"  # a cross section carries its own n
+    prj = ras_files.write(b.scene, plans, out, version, cover=mapped)
+    if mapped:
         ras_cover.write_layer(out / ras_cover.FOLDER, b.cover.codes, b.cover.x0, b.cover.y1, b.cover.step, b.epsg, b.cover.table)
     (out / "Terrain").mkdir(exist_ok=True)
     (out / "Terrain" / "Projection.prj").write_text(CRS.from_epsg(b.epsg).to_wkt("WKT1_ESRI"))
@@ -185,28 +200,77 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
     if not prog.usable:
         raise HecError(prog.message())
     sheet = RS.ras(run)
+    if sheet.open:
+        raise HecError(sheet.unanswered())
     fp, v = fingerprint(inputs(run, sheet)), sheet.values()
+    b, plans, done, notes, wide, prj = (_run_1d if v["method"] == "1d" else _run_2d)(run, sheet, v, prog, http, timeout_s, say)
+    say("Reading the results: flood limits, depths and arrival times")
+    how = {"places_of": ras1d_run.Places1D, "method": "1d"} if v["method"] == "1d" else {}
+    summary = ras_read.write_results(done, b, run, results(run), f"HEC-RAS {prog.version}", notes + wide, {pl.sid: _volume(pl) for pl in plans}, **how)
+    meta = {"fingerprint": fp, "version": prog.version, "method": v["method"], "notes": notes + wide, "summary": summary, "project": str(prj)}
+    meta["sections" if v["method"] == "1d" else "cells"] = len(b.scene.cells)
+    (folder(run) / "openeap_run.json").write_text(json.dumps(meta, indent=1))
+    return meta
+
+
+def _run_2d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
     say(f"Values from the list: cells {v['cell_ft']:g} ft, Manning's n {v['manning_n']:g}, interval {v['step_s']:g} s, "
         f"{v['length_mi']:g} miles of river")
-    b, plans, prj, _ = write_model(run, say, ras_run.version_text(prog), http, look=True)
-    ras_run.make_terrain(prog, prj.parent / "Terrain" / "ground_ft.tif", prj.parent / "Terrain" / "Projection.prj",
-                         prj.parent / "Terrain" / "Terrain.hdf", say)
+    version = ras_run.version_text(prog)
+    b, plans, prj, _ = write_model(run, say, version, http, look=True)
+    _terrain(prog, prj, say)
     wet = _first_look(plans, b, v, prj, prog, timeout_s, say)
-    b, plans, prj, notes = write_model(run, say, ras_run.version_text(prog), http, wet=wet)
+    b, plans, prj, notes = write_model(run, say, version, http, wet=wet)
     notes += _land_cover(b, plans, prj, prog, timeout_s, say)
-    wide: list[str] = []
+    done, wide = _compute(sheet, plans, b, prj, prog, notes, lambda i, pl: ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid), say)
+    for pl in plans:
+        n = len(ras_read.touches_edge(done[pl.sid], b.scene))
+        if n > 3:
+            wide.append(f"The {pl.title.lower()} touches the edge of the mesh in {n} cells, so its limit is cut off there. Give it more room on the HEC-RAS list.")
+    return b, plans, done, notes, wide, prj
 
+
+def _run_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
+    say(f"Values from the list: 1D, cross sections every {v['xs_spacing_ft']:g} ft, interval {v['step_s']:g} s, {v['length_mi']:g} miles of river")
+    tries = ras1d_run.attempts(v, sheet)
+    for more in ras1d_run.TALLER:
+        b, plans, prj, notes = write_model(run, say, ras_run.version_text(prog), http, more=more)
+        done, wide = _compute(sheet, plans, b, prj, prog, notes, lambda i, pl: ras1d_run.compute(prog, prj, i, pl, b, tries, timeout_s, say, notes), say)
+        high = {pl.title: over for pl in plans if (over := ras1d_run.over_the_ends(done[pl.sid], b.scene))}
+        if not high or more == ras1d_run.TALLER[-1]:
+            break
+        say(f"The water rose above the ends of {max(map(len, high.values()))} cross sections. Making them longer and running again")
+    for title, over in high.items():
+        miles = sorted({round(b.scene.valley[i].s / 5280, 1) for i in over})
+        wide.append(f"The {title.lower()} rises above the ends of {len(over)} cross sections (river mile {', '.join(f'{m:g}' for m in miles[:8])}{' and others' if len(miles) > 8 else ''}). "
+                    "HEC-RAS holds it there with a wall, so it is too deep and too narrow. The flood leaves the valley at such places: use 2D for this dam.")
+    if (prog.folder / "RasProcess.exe").exists():
+        try:
+            _terrain(prog, prj, say)  # only for looking at the results in RAS Mapper
+        except HecError as e:
+            notes.append(f"RAS Mapper has no terrain to show the results on: {e}")
+    return b, plans, done, notes, wide, prj
+
+
+def _terrain(prog: Program, prj: Path, say) -> None:
+    t = prj.parent / "Terrain"
+    ras_run.make_terrain(prog, t / "ground_ft.tif", t / "Projection.prj", t / "Terrain.hdf", say)
+
+
+def _compute(sheet, plans: list[Plan], b: Built, prj: Path, prog: Program, notes: list[str], go: Callable, say) -> tuple[dict, list[str]]:
+    """Every plan, the quickest first. go(number, plan) computes one and reads it. Adds to `notes`; returns the results and what to look at."""
+    wide: list[str] = []
     done: dict[str, ras_read.Plan] = {}
-    for k, (i, pl) in enumerate(sorted(enumerate(plans, 1), key=lambda x: x[1].sid != "sunny_day"), 1):  # the quickest first
+    for k, (i, pl) in enumerate(sorted(enumerate(plans, 1), key=lambda x: x[1].sid != "sunny_day"), 1):
         if pl.sid == "sdf" and "sdf_no_breach" in done:
             notes += _reach_trigger(pl, done["sdf_no_breach"], b, prj, i, prog)
         say(f"Running HEC-RAS {prog.version}, {k} of {len(plans)}: {pl.title.lower()} ({pl.hours:g} hours of flood)")
-        r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
+        r = go(i, pl)
         while pl.sid == "sunny_day" and ras_read.still_rising(r) and not sheet.var("sunny_day_hours").changed and pl.hours < LONGEST_DRY_HR:
             _longer(pl, min(2 * pl.hours, LONGEST_DRY_HR), b, prj, i, prog)
             say(f"The flood was still moving down the valley when the run ended. Running it again for {pl.hours:g} hours")
-            r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
-            notes = [n for n in notes if "The sunny-day run was made" not in n] + [f"The sunny-day run was made {pl.hours:g} hours long, so that the flood gets through."]
+            r = go(i, pl)
+            notes[:] = [n for n in notes if "The sunny-day run was made" not in n] + [f"The sunny-day run was made {pl.hours:g} hours long, so that the flood gets through."]
         if pl.breach is not None and r.breach_hr is None:
             raise HecError(f"The dam did not breach in the {pl.title.lower()} run: the pool reached {r.pool.max() - b.datum:.2f} ft and the breach starts at "
                            f"{pl.breach.trigger_elev - b.datum:.2f} ft. Lower that number on the HEC-RAS list.")
@@ -217,22 +281,12 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
         done[pl.sid] = r
         n = ras_read.still_rising(r)
         if n and pl.sid != "sdf_no_breach":
-            wide.append(f"The {pl.title.lower()} was still rising in {n} cells when its run ended, so the highest water there may be missing. Make that run "
-                        "longer on the HEC-RAS list.")
+            wide.append(f"The {pl.title.lower()} was still rising in {n} {'cross sections' if pl.one else 'cells'} when its run ended, so the highest water there may be missing. "
+                        "Make that run longer on the HEC-RAS list.")
         if pl.sid != "sunny_day" and r.outlet_flow.max() < 0.01 * r.dam_flow.max():
             wide.append(f"Almost no water left the model at its downstream end in the {pl.title.lower()} run, so the depths near the end are too high or the run "
                         "is too short. Look at the downstream end on the map before using the results.")
-        n = len(ras_read.touches_edge(r, b.scene))
-        if n > 3:
-            wide.append(f"The {pl.title.lower()} touches the edge of the mesh in {n} cells, so its limit is cut off there. Give it more room on the HEC-RAS list.")
-    done = {k: done[k] for k in RUNS if k in done}
-    say("Reading the results: flood limits, depths and arrival times")
-    summary = ras_read.write_results(done, b, run, results(run), f"HEC-RAS {prog.version}", notes + wide,
-                                     {pl.sid: _volume(pl) for pl in plans})
-    meta = {"fingerprint": fp, "version": prog.version, "cells": len(b.scene.cells), "notes": notes + wide, "summary": summary,
-            "project": str(prj)}
-    (folder(run) / "openeap_run.json").write_text(json.dumps(meta, indent=1))
-    return meta
+    return {k: done[k] for k in RUNS if k in done}, wide
 
 
 def _land_cover(b: Built, plans: list[Plan], prj: Path, prog: Program, timeout_s: float, say) -> list[str]:
@@ -243,7 +297,7 @@ def _land_cover(b: Built, plans: list[Plan], prj: Path, prog: Program, timeout_s
     say("HEC-RAS is working out Manning's n for every cell face from the land cover and the stream channel")
     text = prj.with_suffix(".p01").read_bytes()
     short = replace(plans[0], hours=2 * int(plans[0].mapping_interval.removesuffix("MIN")) / 60)
-    prj.with_suffix(".p01").write_bytes(ras_files.plan(short, 1, ras_run.version_text(prog)).replace("\n", "\r\n").encode("ascii", "replace"))
+    ras_files.write_plan(b.scene, short, 1, prj, ras_run.version_text(prog))
     try:
         ras_run.compute(prog, prj, 1, timeout_s, say)
         g = prj.with_suffix(".g01.hdf")
@@ -274,7 +328,7 @@ def _first_look(plans: list[Plan], b: Built, v: dict, prj: Path, prog: Program, 
     if pl.breach is not None:  # certain to fail, also when the pool comes up a little lower than in HEC-HMS
         quick.breach = replace(pl.breach, trigger_elev=round(pl.breach.trigger_elev - 1.0, 2))
     say(f"A first look at how far the flood spreads ({pl.title.lower()}, cells of {b.scene.cell_ft:g} ft)")
-    prj.with_suffix(f".p{i:02d}").write_bytes(ras_files.plan(quick, i, ras_run.version_text(prog)).replace("\n", "\r\n").encode("ascii", "replace"))
+    ras_files.write_plan(b.scene, quick, i, prj, ras_run.version_text(prog))
     r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
     return ras_read.wet_ground(r, b.scene)
 
@@ -287,9 +341,7 @@ def _longer(pl: Plan, hours: float, b: Built, prj: Path, number: int, prog: Prog
 
     pl.hours, pl.pool_inflow = hours, hold(pl.pool_inflow)
     pl.side_inflows = {k: hold(q) for k, q in pl.side_inflows.items()}
-    v = ras_run.version_text(prog)
-    for ext, text in (("u", ras_files.flow(b.scene, pl, v)), ("p", ras_files.plan(pl, number, v))):
-        prj.with_suffix(f".{ext}{number:02d}").write_bytes(text.replace("\n", "\r\n").encode("ascii", "replace"))
+    ras_files.write_plan(b.scene, pl, number, prj, ras_run.version_text(prog), flows=True)
 
 
 def _reach_trigger(pl: Plan, intact: ras_read.Plan, b: Built, prj: Path, number: int, prog: Program) -> list[str]:
@@ -298,8 +350,7 @@ def _reach_trigger(pl: Plan, intact: ras_read.Plan, b: Built, prj: Path, number:
     if pl.breach is None or pl.breach.trigger_elev <= top - 0.02:
         return []
     old, pl.breach.trigger_elev = pl.breach.trigger_elev, round(top - 0.05, 2)
-    v = ras_run.version_text(prog)
-    prj.with_suffix(f".p{number:02d}").write_bytes(ras_files.plan(pl, number, v).replace("\n", "\r\n").encode("ascii", "replace"))
+    ras_files.write_plan(b.scene, pl, number, prj, ras_run.version_text(prog))
     return [f"The pool in HEC-RAS peaks at {top - b.datum:.2f} ft, so the breach starts at {pl.breach.trigger_elev - b.datum:.2f} ft instead of "
             f"{old - b.datum:.2f} ft." + ("" if old - top < 0.5 else " That is well under the HEC-HMS pool: compare the spillway and the inflow in the two "
                                           "models before using the results.")]

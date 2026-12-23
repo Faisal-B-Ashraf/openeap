@@ -154,6 +154,12 @@ def smooth_fall(pl: Plan, elev_volume: list[tuple[float, float]], inflow: tuple[
 # ------------------------------------------------------------------ depth on the ground
 
 
+def pixel_ft(area: Polygon, ground) -> float:
+    """The step of the grid a flood line is drawn from: the terrain's own, unless that makes too many points."""
+    x0, y0, x1, y1 = area.bounds
+    return ground.step * max(int(np.ceil(np.sqrt((x1 - x0) * (y1 - y0) / ground.step**2 / MAX_PIXELS))), int(np.ceil(5.0 / ground.step)))
+
+
 class Depth:
     """The highest water of one plan over the terrain grid."""
 
@@ -195,45 +201,47 @@ class Depth:
         return np.where(inside, np.nan_to_num(np.fmax(d, 0.0)), np.nan)
 
     def limit(self, least: float = WET_FT):
-        """The flooded ground as one shape, in the model's feet. The line runs between the grid points where the depth passes `least`, not along
-        the pixels, and its corners are rounded over two pixels (eap/limits.py)."""
-        from contourpy import FillType, contour_generator
+        """The flooded ground as one shape, in the model's feet."""
+        return draw_limit(self.area, self.ground, lambda p: self.surface(p) - self.ground.at(p), least, self.near / 2)
 
-        from ..eap.limits import smoothed
 
-        x0, y0, x1, y1 = self.area.bounds
-        g = self.ground
-        k = max(int(np.ceil(np.sqrt((x1 - x0) * (y1 - y0) / g.step**2 / MAX_PIXELS))), int(np.ceil(5.0 / g.step)))
-        s = g.step * k
-        xs, ys = np.arange(x0 - s / 2, x1 + s, s), np.arange(y0 - s / 2, y1 + s, s)  # one row of points outside, so that every line closes
-        rows = max(int(2e6 // max(len(xs), 1)), 2)
-        polys = []
-        last = None
-        for r in range(0, len(ys), rows):
-            Y, X = np.meshgrid(ys[r:r + rows], xs, indexing="ij")
-            p = np.column_stack((X.ravel(), Y.ravel()))
-            over = np.full(len(p), -EDGE_FT)
-            ok = np.flatnonzero(shapely.contains_xy(self.area, p[:, 0], p[:, 1]))
-            if len(ok):
-                q = p[ok]
-                over[ok] = np.clip(np.nan_to_num(self.surface(q) - g.at(q) - least, nan=-EDGE_FT), -EDGE_FT, EDGE_FT)
-            over = over.reshape(X.shape)
-            y = ys[r:r + rows]
-            if last is not None:  # the strips share a row
-                over, y = np.vstack([last[0], over]), np.concatenate([last[1], y])
-            last = over[-1:], y[-1:]
-            if len(y) < 2 or not (over > 0).any():
-                continue
-            pts, offs = contour_generator(xs, y, over, name="serial", fill_type=FillType.OuterOffset).filled(0.0, 2 * EDGE_FT)
-            for c, o in zip(pts, offs):
-                rings = [c[i:j] for i, j in zip(o[:-1], o[1:]) if j - i > 3]
-                if rings:
-                    polys.append(Polygon(rings[0], rings[1:]).buffer(0))
-        least_area = (self.near / 2) ** 2
-        g2 = shapely.unary_union(polys)
-        polys = [Polygon(q.exterior, [h for h in q.interiors if Polygon(h).area > least_area]) for q in shapely.get_parts(g2)
-                 if q.geom_type == "Polygon" and q.area > least_area]
-        return smoothed(shapely.unary_union(polys), s) if polys else MultiPolygon()
+def draw_limit(area: Polygon, ground, depth, least: float, smallest_ft: float):
+    """The ground in `area` under more than `least` of water; depth(points) is NaN where it is dry. The line runs between the grid points where the
+    depth passes `least`, not along the pixels, and its corners are rounded over two pixels (eap/limits.py). Patches and dry spots under
+    smallest_ft across are left out."""
+    from contourpy import FillType, contour_generator
+
+    from ..eap.limits import smoothed
+
+    x0, y0, x1, y1 = area.bounds
+    s = pixel_ft(area, ground)
+    xs, ys = np.arange(x0 - s / 2, x1 + s, s), np.arange(y0 - s / 2, y1 + s, s)  # one row of points outside, so that every line closes
+    rows = max(int(2e6 // max(len(xs), 1)), 2)
+    shapely.prepare(area)
+    polys, last = [], None
+    for r in range(0, len(ys), rows):
+        Y, X = np.meshgrid(ys[r:r + rows], xs, indexing="ij")
+        p = np.column_stack((X.ravel(), Y.ravel()))
+        over = np.full(len(p), -EDGE_FT)
+        ok = np.flatnonzero(shapely.contains_xy(area, p[:, 0], p[:, 1]))
+        if len(ok):
+            over[ok] = np.clip(np.nan_to_num(depth(p[ok]) - least, nan=-EDGE_FT), -EDGE_FT, EDGE_FT)
+        over = over.reshape(X.shape)
+        y = ys[r:r + rows]
+        if last is not None:  # the strips share a row
+            over, y = np.vstack([last[0], over]), np.concatenate([last[1], y])
+        last = over[-1:], y[-1:]
+        if len(y) < 2 or not (over > 0).any():
+            continue
+        pts, offs = contour_generator(xs, y, over, name="serial", fill_type=FillType.OuterOffset).filled(0.0, 2 * EDGE_FT)
+        for c, o in zip(pts, offs):
+            rings = [c[i:j] for i, j in zip(o[:-1], o[1:]) if j - i > 3]
+            if rings:
+                polys.append(Polygon(rings[0], rings[1:]).buffer(0))
+    least_area = smallest_ft**2
+    polys = [Polygon(q.exterior, [h for h in q.interiors if Polygon(h).area > least_area]) for q in shapely.get_parts(shapely.unary_union(polys))
+             if q.geom_type == "Polygon" and q.area > least_area]
+    return smoothed(shapely.unary_union(polys), s) if polys else MultiPolygon()
 
 
 # ------------------------------------------------------------------ times and flows
@@ -342,7 +350,28 @@ def touches_edge(pl: Plan, scene, least: float = 0.5) -> np.ndarray:
 # ------------------------------------------------------------------ the results folder
 
 
-def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, notes: list[str], inflow_acft: Optional[dict] = None) -> dict:
+class Places:
+    """Where to read the results of a 2D run. ras1d_run.py has the same for cross sections."""
+
+    def __init__(self, pl: Plan, built, river: np.ndarray, toe: float):
+        self.pl, self.sc, self.river, self.toe = pl, built.scene, river, toe
+        self.cuts = Cuts(pl.mesh, river)
+        self.depth = Depth(pl, built.ground, Polygon(built.scene.perimeter))
+
+    def first(self) -> int:
+        """The cell at the foot of the dam."""
+        return channel_cell(self.pl.mesh, self.river, self.toe + 2.0 * self.sc.cell_ft, 3 * self.sc.cell_ft)
+
+    def near(self, s: float) -> int:
+        """The cell in the stream at a distance below the dam."""
+        return channel_cell(self.pl.mesh, self.river, s, max(300.0, 2 * self.sc.cell_ft))
+
+    def flow(self, s: float) -> np.ndarray:
+        return self.cuts.flow(self.pl, s)
+
+
+def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, notes: list[str], inflow_acft: Optional[dict] = None, places_of=Places,
+                  method: str = "2d") -> dict:
     """The results in the format of docs/ras_results_format.md, water surfaces back on the project's elevations. Returns a summary."""
     from pyproj import Transformer
 
@@ -352,8 +381,7 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
     for f in out.iterdir():
         if f.is_file():
             f.unlink()
-    sc, gr, off, river = built.scene, built.ground, built.datum, built.river
-    area = Polygon(sc.perimeter)
+    gr, off, river = built.ground, built.datum, built.river
     fwd = Transformer.from_crs(4326, built.epsg, always_xy=True)
     back = Transformer.from_crs(built.epsg, 4326, always_xy=True)
     base = plans.get("sdf_no_breach")
@@ -367,18 +395,17 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
         ref = base if sid == "sdf" else None
         zero = pl.breach_hr if pl.breach_hr is not None else (t_breach.get("sdf") if sid == "sdf_no_breach" else None)
         zero = 0.0 if zero is None else float(zero)
-        dep = Depth(pl, gr, area)
-        cuts = Cuts(pl.mesh, river)
+        look = places_of(pl, built, river, toe)
+        dep = look.depth
         k = int(pl.dam_flow.argmax())
-        first = channel_cell(pl.mesh, river, toe + 2.0 * sc.cell_ft, 3 * sc.cell_ft)
-        cells = [first] + [channel_cell(pl.mesh, river, s, max(300.0, 2 * sc.cell_ft)) for _, s in secs]
+        cells = [look.first()] + [look.near(s) for _, s in secs]
         arr, up, got = np.full(len(cells), np.nan), np.full(len(cells), np.nan), np.zeros(len(cells))  # got: when the flood reached this place or the last one above it
         for i, c in enumerate(cells if sid != "sdf_no_breach" else []):
             above = got[i - 1] if i else 0.0
             arr[i], up[i] = (x[0] for x in _stay(pl, ref, np.array([c]), pl.mesh.low[[c]], np.array([above])))
             got[i] = above if np.isnan(arr[i]) else max(arr[i], above)
         for i, c in enumerate(cells):
-            rm, q = (0.0, pl.dam_flow) if i == 0 else (secs[i - 1][0], cuts.flow(pl, secs[i - 1][1]))
+            rm, q = (0.0, pl.dam_flow) if i == 0 else (secs[i - 1][0], look.flow(secs[i - 1][1]))
             rows.append({"scenario": sid, "xs": "Dam" if i == 0 else f"RM {rm:.2f}", "river_mile": round(rm, 2), "peak_flow_cfs": round(float(q.max())),
                          "peak_wse_ft": round(float(pl.top[c]) - off, 2), "max_depth_ft": round(float(pl.top[c] - pl.mesh.low[c]), 2),
                          "arrival_hr": "" if np.isnan(arr[i]) else round(float(arr[i]), 3), "peak_hr": round(float(pl.top_hr[c]) - zero, 3),
@@ -411,7 +438,7 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
     _csv(out / "profiles.csv", rows)
     if places:
         _csv(out / "structures.csv", places)
-    (out / "model.yaml").write_text(yaml.safe_dump({"software": software, "synthetic": False, "run_by": "OpenEAP", "notes": " ".join(notes),
+    (out / "model.yaml").write_text(yaml.safe_dump({"software": software, "synthetic": False, "run_by": "OpenEAP", "method": method, "notes": " ".join(notes),
                                                     "summary": summary}, sort_keys=False))
     return summary
 
