@@ -76,6 +76,24 @@ def test_a_step_can_run_again_be_skipped_or_change_size():
     assert PG.of(print).start("x") is None and PG.of(p) is p
 
 
+def test_hec_ras_tells_how_far_it_is(tmp_path):
+    import h5py
+    import numpy as np
+
+    from openeap.hec import ras_run
+
+    plan, hdf = tmp_path / "x.p02", tmp_path / "x.p02.tmp.hdf"
+    plan.write_bytes(b"Plan Title=x\r\nSimulation Date=01JAN2000,1800,02JAN2000,0700\r\nHDF Flush=1\r\n")
+    hours = ras_run.plan_hours(plan)
+    assert hours == 13 and ras_run.how_far(hdf, hours) is None  # nothing there yet
+    with h5py.File(hdf, "w") as f:
+        f["Geometry"] = 1
+    assert ras_run.how_far(hdf, hours) is None  # still working out its tables
+    with h5py.File(hdf, "a") as f:
+        f[ras_run.TIMES] = 5 + np.arange(0, 6.6, 0.1) / 24
+    assert ras_run.how_far(hdf, hours) == pytest.approx(0.5)
+
+
 def test_words_for_times():
     assert [PG.about(x) for x in (10, 70, 400, 1500, 4000, 7300)] == ["under a minute", "about 1 minute", "about 7 minutes", "about 25 minutes", "about 1 hour 5 minutes",
                                                                       "about 2 hours"]

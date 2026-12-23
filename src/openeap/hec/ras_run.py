@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -21,6 +22,9 @@ from .hms_model import HecError
 from .programs import Program
 
 TERRAIN_TIMEOUT_S = 1800
+LOOK_EVERY_S = 5.0
+SHOW_MINIMIZED = 7  # SW_SHOWMINNOACTIVE: on the taskbar, without taking the keyboard
+TIMES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series/Time"
 QUIET = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
 
 
@@ -125,8 +129,10 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     if stand_in:
         env["PATH"] = str(stand_in.resolve()) + os.pathsep + env["PATH"]
     t0 = time.time()
-    p = subprocess.Popen([str(prog.folder / "Ras.exe"), "-c", str(prj.resolve()), str(plan.resolve())], cwd=str(prj.parent), env=env)
+    behind = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=SHOW_MINIMIZED)  # its window must not catch what the user types elsewhere
+    p = subprocess.Popen([str(prog.folder / "Ras.exe"), "-c", str(prj.resolve()), str(plan.resolve())], cwd=str(prj.parent), env=env, startupinfo=behind)
     told, shown = t0, say if isinstance(say, Progress) else None
+    hours, looked, done = plan_hours(plan), t0, None
     while p.poll() is None:
         time.sleep(1.0)
         now = time.time()
@@ -135,7 +141,9 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
             raise HecError(f"HEC-RAS did not finish the plan in {timeout_s / 60:.0f} minutes and was stopped. Larger cells or a longer "
                            f"computation interval make it faster. {messages(prj, number)}")
         if shown is not None:
-            shown.at()
+            if now - looked > LOOK_EVERY_S and (done or 0.0) < 0.95:  # not at the end, when HEC-RAS renames the file
+                looked, done = now, how_far(plan.with_name(plan.name + ".tmp.hdf"), hours)
+            shown.at(done)
         elif now - told > 60:
             told = now
             say(f"HEC-RAS is still computing, {(now - t0) / 60:.0f} minutes so far")
@@ -143,6 +151,27 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     if why:
         raise HecError(f"HEC-RAS did not finish the plan: {why} {messages(prj, number)}")
     return hdf
+
+
+def plan_hours(plan: Path) -> float:
+    """Hours of flood in a plan file."""
+    m = re.search(r"^Simulation Date=(\w+),(\d{4}),(\w+),(\d{4})", plan.read_text(errors="replace"), re.M)
+    if not m:
+        return 0.0
+    a, b = (datetime.strptime(m[i], "%d%b%Y") + timedelta(hours=int(m[i + 1][:2]), minutes=int(m[i + 1][2:])) for i in (1, 3))
+    return (b - a).total_seconds() / 3600
+
+
+def how_far(hdf: Path, hours: float) -> Optional[float]:
+    """The share of its hours that HEC-RAS has computed, from the result file it is writing; None while that says nothing. A plan needs HDF Flush=1 for it."""
+    import h5py
+
+    try:
+        with h5py.File(hdf, "r", locking=False) as f:
+            t = f[TIMES]
+            return min(float(t[-1] - t[0]) * 24 / hours, 1.0) if hours > 0 and len(t) > 1 else None
+    except (OSError, KeyError, ValueError, RuntimeError):
+        return None
 
 
 def _stop(p: subprocess.Popen) -> None:

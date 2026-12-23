@@ -18,7 +18,7 @@ PER_MILLION_1D_S = 21.0  # cross sections times intervals, wet or dry
 LAY_S = 22.0  # laying out the cross sections
 LIDAR_S = 12.0  # per million grid points downloaded
 NOTE = ("You can go on working on this computer meanwhile, and close this page: the run goes on. Keep the computer switched on and awake. "
-        "HEC-RAS may open a small window of its own while it computes; leave it open.")
+        "HEC-RAS has a window of its own on the taskbar while it computes; leave it open.")
 
 
 def compute_s(method: str, what: str, size: float, hours: float, step_s: float) -> float:

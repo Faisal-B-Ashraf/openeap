@@ -180,7 +180,7 @@ class Progress:
 
     def at(self, fraction: Optional[float] = None) -> None:
         """How much of the current round is done, where the program tells; None only marks that it is alive."""
-        if self.round is not None and fraction is not None:
+        if self.round is not None and fraction is not None and fraction != self.round["fraction"]:
             self.round.update(fraction=min(max(float(fraction), 0.0), 1.0), fraction_at=self.now())
         self._save()
 

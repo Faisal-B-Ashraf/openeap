@@ -265,7 +265,7 @@ def plan(pl: Plan, number: int, version: str) -> str:
             "UNET Junction Losses=0", *area,
             "DSS File=dss", "Write IC File= 0 ", "Write IC File at Fixed DateTime=0", "IC Time=,,", "Write IC File Reoccurance=",
             "Write IC File at Sim End=0", "Echo Input=False", "Echo Parameters=False", "Echo Output=False", "Write Detailed= 0 ",
-            "HDF Write Warmup=0", "HDF Write Time Slices=0", "HDF Flush=0", "HDF Face Node Velocities=0", "HDF Compression= 1 ",
+            "HDF Write Warmup=0", "HDF Write Time Slices=0", f"HDF Flush={0 if one else 1}", "HDF Face Node Velocities=0", "HDF Compression= 1 ",
             "HDF Chunk Size= 1 ", "HDF Spatial Parts= 1 ", "HDF Use Max Rows=0", "HDF Fixed Rows= 1 ", *([] if one else ["HDF Additional Output Variable=Face Flow"])]
     if pl.breach:
         b = pl.breach
