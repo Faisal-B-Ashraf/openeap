@@ -312,6 +312,7 @@ class Cover:
 
 ROOM_FT = 2500.0  # the terrain, and the mesh of the first look, reach this much further past the screening flood
 LOOK_CELLS = 10_000  # most cells of the first look
+FLOOR_CELLS = 3.5  # how many cells down from the dam the ground is cleared for the breach: the second and third row can also lie on the hillside
 
 
 @dataclass
@@ -453,9 +454,10 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
 
     low = _low_ground(gr, mesh, ax, ro, toe, cell)
     if half and v["breach_floor"]:
-        deep = _breach_floor(gr, ax, ro, toe, 1.25 * cell, half, max(d.streambed_elev_ft + float(off), low + 0.1))
+        clear = max(1.25 * cell, FLOOR_CELLS * float(v["cell_ft"]))
+        deep = _breach_floor(gr, ax, ro, toe, clear, half, max(d.streambed_elev_ft + float(off), low + 0.1))
         if deep > 2.0:
-            notes.append(f"In the first {1.25 * cell:.0f} ft below the dam the terrain is cut down to the bottom of the breach, across its top width of {2 * half:.0f} ft "
+            notes.append(f"In the first {clear:.0f} ft below the dam the terrain is cut down to the bottom of the breach, across its top width of {2 * half:.0f} ft "
                          f"(at most {deep:.0f} ft deep). The cells there would otherwise sit on the hillside, hold water above the pool and upset the flow through the breach.")
     ev = _storage(run, float(off))
     out_line = _outlet(mesh, river, secs, to, cell, margin)

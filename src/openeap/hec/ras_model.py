@@ -191,7 +191,7 @@ def write_model(run, say: Callable[[str], None] = lambda s: None, version: str =
         ras_cover.write_layer(out / ras_cover.FOLDER, b.cover.codes, b.cover.x0, b.cover.y1, b.cover.step, b.epsg, b.cover.table)
     (out / "Terrain").mkdir(exist_ok=True)
     (out / "Terrain" / "Projection.prj").write_text(CRS.from_epsg(b.epsg).to_wkt("WKT1_ESRI"))
-    if wet is None and water is None:  # the first look already has the same ground
+    if water is None:  # 1D: the first look already has the same ground
         b.ground.save(out / "Terrain" / "ground_ft.tif")
     (folder(run) / "layout.geojson").write_text(json.dumps(outline(b)))
     return b, plans, prj, b.notes + notes
@@ -225,9 +225,11 @@ def _run_2d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
     p.start("ground")
     b, plans, prj, _ = write_model(run, say, version, http, look=True)
     _terrain(prog, prj, say)
-    wet = _first_look(plans, b, v, prj, prog, timeout_s, say)
+    wet, seen = _first_look(plans, b, v, prj, prog, timeout_s, say), b.ground.z
     p.start("mesh")
     b, plans, prj, notes = write_model(run, say, version, http, wet=wet)
+    if not np.array_equal(b.ground.z, seen, equal_nan=True):  # the cuts below the breach and on the side streams' ways follow the mesh
+        _terrain(prog, prj, say)
     for pl in plans:
         p.size(pl.sid, timing.plan_s(b, pl))
     notes += _land_cover(b, plans, prj, prog, timeout_s, say)

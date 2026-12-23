@@ -559,6 +559,18 @@ def test_a_first_look_with_large_cells_sizes_the_mesh(dam, fake, monkeypatch):
     assert computed[0][1] != computed[4][1] == Path(meta["project"]).with_suffix(".p02").read_text()
 
 
+def test_hec_ras_computes_on_the_ground_that_belongs_to_the_mesh(dam, fake, monkeypatch):
+    """What is cut below the breach and on the side streams' ways depends on the mesh, and the first look has another one."""
+    made, computed = [], []
+    monkeypatch.setattr(ras_run, "make_terrain", lambda prog, tif, prj, out, say: made.append(ground.Ground.load(tif).z))
+    done = ras_run.compute
+    monkeypatch.setattr(ras_run, "compute", lambda prog, prj, i, limit, say: (computed.append((len(made), fake["built"].ground.z)), done(prog, prj, i, limit, say))[1])
+    ras_model.run_model(dam.hms_run(dam()), lambda s: None, PROG, http=object())
+    assert len(made) == 2 and len(computed) == 5 and not np.array_equal(*made, equal_nan=True)
+    for n, z in computed:
+        assert np.allclose(made[n - 1], z, equal_nan=True)
+
+
 def test_ras_needs_a_current_hms_run_and_research(dam, tmp_path):
     run = dam()
     stage_hydrology(run)
