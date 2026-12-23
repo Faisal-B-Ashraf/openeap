@@ -66,7 +66,7 @@ every ditch. At 1 in = 500 ft that prints as a smear. OpenEAP draws the line in 
 | Dry gaps are closed, such as a road crown between two flooded ditches | `gap_ft` | under 25 ft |
 | Wet strips are left out, such as a ditch | `gap_ft` | under 25 ft wide |
 | Separate wet patches are left out | `patch_ac` | under 0.25 ac |
-| Ponds away from the flow path are left out | | over 150 ft from it |
+| Ponds away from the flow path are left out, but not those the river's flood feeds (known for OpenEAP's own runs) | | over 150 ft from it |
 
 Wet strips, patches and ponds stay where they touch a building or a street, and strips stay where they follow the
 stream or join two wet areas. OpenEAP then checks that the buildings inside the line are the ones the model reaches

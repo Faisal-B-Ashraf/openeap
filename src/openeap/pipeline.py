@@ -1313,9 +1313,13 @@ def run_all(run: Run, stop_at_closed_gate: bool = True, narrative: Optional[dict
     return run_stages(run, STAGES, stop_at_closed_gate, narrative)
 
 
-def map_steps() -> list[progress.Step]:
+def map_steps(run: Optional[Run] = None) -> list[progress.Step]:
     """What build_maps goes through. It corrects the sizes once it knows how many sheets there are."""
+    from .eap.mapset import flood_outside_ac
+
+    more = run is not None and not run.offline and flood_outside_ac(run) >= 1.0
     return [progress.Step("map_layers", "Roads, buildings and properties in the flood", 40.0, "maps"),
+            *([progress.Step("map_buildings", "Buildings and roads where the flood goes further than they were looked up", 300.0, "web")] if more else []),
             progress.Step("map_imagery", "Aerial imagery for the map sheets", 60.0, "web"),
             progress.Step("map_sheets", "Drawing the map sheets", 70.0, "maps")]
 
@@ -1323,7 +1327,7 @@ def map_steps() -> list[progress.Step]:
 def stage_steps(run: Run, stages: list[str]) -> list[progress.Step]:
     out = [progress.Step(s, f"{s.capitalize()} stage and its checks", 2.0) for s in stages if s != "eap"]
     if "eap" in stages:
-        out += [progress.Step("eap", "The text of the EAP", 2.0)] + (map_steps() if "maps" not in run.cache else [])
+        out += [progress.Step("eap", "The text of the EAP", 2.0)] + (map_steps(run) if "maps" not in run.cache else [])
         out.append(progress.Step("eap_document", "The EAP document", 10.0, "maps"))
     return out
 

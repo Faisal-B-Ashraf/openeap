@@ -73,6 +73,24 @@ def retry_parcels(run) -> None:
         ev.save()
 
 
+def flood_outside_ac(run) -> float:
+    """Acres of the HEC-RAS flood outside the area where research looked up the buildings; 0 without HEC-RAS results or research."""
+    import shapely
+    from shapely.geometry import shape
+
+    from ..research import access as AC
+    from ..research.downstream import Frame
+
+    ev = run.evidence()
+    zone = (ev.first("downstream.footprints") or {}).get("zone") if ev is not None else None
+    limits = AC.ras_limits(run.project) if zone else []
+    if not limits:
+        return 0.0
+    fr = Frame(run.project.dam.longitude, run.project.dam.latitude)
+    xy = lambda g: shapely.transform(g, fr.xy).buffer(0)  # noqa: E731
+    return float(xy(shapely.union_all(limits)).difference(xy(shape(zone))).area) / 43_560.0
+
+
 def fetch_buildings_again(run, layers) -> bool:
     """Look up the buildings and roads once more when the HEC-RAS flood reaches past the area they were looked up in. True when there are new ones."""
     from ..research import access as AC
@@ -82,7 +100,9 @@ def fetch_buildings_again(run, layers) -> bool:
     ev, imp = run.evidence(), layers.impacts
     if run.offline or layers.screening or ev is None or imp is None or imp.uncovered_ac < 1.0 or not AC.ras_limits(run.project):
         return False
-    run.say(f"The flood covers {imp.uncovered_ac:,.0f} acres where buildings have not been looked up yet; fetching them")
+    say = progress.of(run.say)
+    say.start("map_buildings")
+    say(f"The flood covers {imp.uncovered_ac:,.0f} acres where buildings have not been looked up yet; fetching them")
     keys, had = ("downstream.road_network", "downstream.footprints"), list(ev.facts)
     ev.facts = [f for f in had if f.key not in keys]
     kept = Path(ev.path).parent / RC.SAMPLES_FILE
@@ -91,7 +111,7 @@ def fetch_buildings_again(run, layers) -> bool:
         RC.homes_and_access(run.project, ev, S.Http(timeout=30.0), samples=samples)
     except Exception as e:  # noqa: BLE001 - the gate still says what is missing
         ev.facts = had
-        run.say(f"The buildings could not be fetched: {type(e).__name__}: {e}")
+        say(f"The buildings could not be fetched: {type(e).__name__}: {e}")
         return False
     if samples:
         kept.write_text(json.dumps(samples))

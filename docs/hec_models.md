@@ -112,6 +112,9 @@ its run ends, OpenEAP runs it again for longer. A first look at the largest floo
 on a wide mesh of large cells, shows how far the water spreads. The real mesh then covers that ground and the room beside it, no more.
 Where a road or railroad crosses the valley on a bank of 3 ft or more, the cells are lined up in pairs along its top, so that the faces between
 them lie on the crest, as with a breakline. On a plain grid a quarter of the flood ran through one railroad bank of the Lake Needwood model.
+A side stream enters where its valley leaves the mesh. If a road bank or a dam stands between that place and the river, the lidar shows it as solid
+and the stream would fill the ground behind it, so OpenEAP cuts it open there and the notes list it. A reservoir on a side stream then holds
+nothing back, which is on the safe side.
 OpenEAP lowers the breach trigger if HEC-RAS's
 own pool peaks lower than HEC-HMS's. When the pool and the water below the
 dam stand almost level after the peak, HEC-RAS's flow through the breach jumps between steps; the hydrograph at the dam then follows the
@@ -148,6 +151,14 @@ Before the sunny-day breach the river settles for 6 hours at its average flow, a
 If HEC-RAS is not stable, OpenEAP tries a shorter interval, then the other solution method, and notes what it used. It does not change a value you set.
 The flood limit is drawn on the lidar from the water levels at the sections, evenly between one and the next. Low ground that the water cannot reach from
 the river stays dry. Up the side valleys the flood is drawn at the level of the river beside them, for at most 5,000 ft.
+
+## How much passes under a bridge
+
+A bank across the valley makes the flood squeeze through its opening, and an opening passes no more than critical flow at the water level above it. OpenEAP holds
+the flow HEC-RAS sends through each bank against that (`hydraulics.bank_openings`). On Lake Needwood, 2D sent about 75,000 cfs through a railroad opening some 50 ft
+wide where at most about 57,000 can pass at that level: the whole drop of 18 ft happened across one row of cell faces, because the cells (100 ft) are wider than the
+opening. The water above the bank is then too low on the 2D maps, by up to 10 ft there, and the flow below it too high. The 1D model, with a section
+along the top of the bank, stayed within what can pass. Where homes stand above such a bank, put the real bridge or culvert into HEC-RAS.
 
 ## What it does not do yet
 

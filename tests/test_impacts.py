@@ -290,6 +290,7 @@ def test_the_ground_along_the_roads_in_the_corridor_decides():
 def test_the_buildings_are_fetched_again_where_the_hec_ras_flood_goes_further(monkeypatch, tmp_path):
     from types import SimpleNamespace as NS
 
+    from openeap import progress
     from openeap.eap import mapset
     from openeap.research import access as AC
     from openeap.research import collect as RC
@@ -299,7 +300,8 @@ def test_the_buildings_are_fetched_again_where_the_hec_ras_flood_goes_further(mo
     for key in ("downstream.road_network", "downstream.footprints"):
         ev.add(key=key, value={"file": "old"}, origin="derived", source="x", url="", method="")
     said, asked = [], []
-    run = NS(offline=False, project=None, say=said.append, evidence=lambda: ev)
+    bar = progress.Progress([progress.Step("map_buildings", "Buildings", 300.0, "web")], said.append)
+    run = NS(offline=False, project=NS(dam=NS(longitude=LON, latitude=LAT)), say=bar, evidence=lambda: ev)
     layers = NS(screening=False, impacts=IP.Impacts(uncovered_ac=203.0))
     monkeypatch.setattr(AC, "ras_limits", lambda p: [SDF])
 
@@ -312,7 +314,10 @@ def test_the_buildings_are_fetched_again_where_the_hec_ras_flood_goes_further(mo
 
     monkeypatch.setattr(RC, "homes_and_access", fetch)
     assert mapset.fetch_buildings_again(run, layers) and ev.first("downstream.footprints")["file"] == "new"
-    assert "203 acres" in said[0] and (tmp_path / RC.SAMPLES_FILE).exists() and (tmp_path / "evidence.json").exists()
+    assert "203 acres" in " ".join(said) and bar.steps[0].state == "now"
+    ev.first("downstream.footprints")["zone"] = mapping(geo(box(-600, -7000, 600, 100)))
+    assert mapset.flood_outside_ac(run) == pytest.approx(1000 * 1000 / 43560, abs=0.2)
+    assert (tmp_path / RC.SAMPLES_FILE).exists() and (tmp_path / "evidence.json").exists()
 
     def down(*a, **k):
         raise OSError("no answer")

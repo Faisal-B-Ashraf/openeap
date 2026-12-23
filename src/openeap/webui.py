@@ -816,7 +816,7 @@ def maps_tab(r: Run) -> None:
         from openeap.eap import mapset
 
         shown = st.empty()
-        r.say = Progress(map_steps(), watch=bar_in(shown))
+        r.say = Progress(map_steps(r), watch=bar_in(shown))
         try:
             ms = mapset.build_maps(r)
             r.say.end()
