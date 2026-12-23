@@ -24,6 +24,7 @@ from . import ras_cover as RC
 from . import ras_read
 from . import ras_scene as S2
 from .hms_model import HecError
+from .openings import Bank
 from .ras_files import Inflow
 
 FT_PER_MI = 5280.0
@@ -236,6 +237,17 @@ def along_the_top(v: Valley, p: np.ndarray, ang: float, t: np.ndarray, z: np.nda
     return np.where((k <= a) | (k >= b), np.fmax(z, top), z)
 
 
+def slot(sta: np.ndarray, z: np.ndarray, c: float, over: float, widest: float) -> Optional[tuple[float, float]]:
+    """The edges of the opening in a bank, 0.6 of the way up to where water runs over it. None when it is wider than `widest`: then ground beside the
+    stream lies in the opening too."""
+    k = int(np.argmin(np.abs(sta - c)))
+    dry = z >= z[k] + 0.6 * (over - z[k])
+    if dry[k] or not dry[:k].any() or not dry[k:].any():
+        return None
+    a, b = float(sta[k - int(np.argmax(dry[k::-1]))]), float(sta[k + int(np.argmax(dry[k:]))])
+    return (round(a, 1), round(b, 1)) if b - a <= widest else None
+
+
 def cut_lines(v: Valley, at: np.ndarray, turns: int = 60, fixed: Optional[dict] = None) -> list[tuple[float, np.ndarray, float]]:
     """(distance, point on the stream, direction of the valley) of each section, turned until neighbours do not cross. One that still does goes.
     fixed: distance -> (point, direction) of the sections that stay as they are."""
@@ -404,6 +416,8 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
         c = float(sta[near[np.argmin(z[near])]])
         b = (max(c - width / 2, sta[0] + 1.0), min(c + width / 2, sta[-1] - 1.0))
         b = (round(b[0], 1), round(b[1], 1))
+        if s in tops:  # a bridge has no woods in it: the stream's own n from one side of the opening to the other
+            b = slot(sta, z, c, tops[s][3], max(3 * width, 100.0)) or b
         if cover is not None:
             xy = ends[0] + (np.arange(0.0, sta[-1], 10.0) / max(sta[-1], 1.0))[:, None] * (ends[1] - ends[0])
             r = np.clip(((cover.y1 - xy[:, 1]) / cover.step).astype(int), 0, cover.codes.shape[0] - 1)
@@ -494,7 +508,8 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     sc = Scene1D(d.name, line_, up + out, f"{round(end) + 1}", S2._pool(ax, way.known, L), ev, dam_line, prof, width, C, dist, out[-1].line,
                  float(v["outlet_slope"]), float(v["pilot_cfs"]), inflows, float(v["htab_ft"]), float(v["xs_spacing_ft"]))
     say(f"1D model: {len(out)} cross sections over {end / FT_PER_MI:.1f} miles, on average {np.mean([x.sta[-1] for x in out]):,.0f} ft long")
-    return S2.Built(sc, gr, epsg, off, shift + from_left, shift, shift + L, low, river[:np.searchsorted(val.sta, end) + 1], ax, notes, cover)
+    walls = [Bank(b.s, b.sta, b.z, a.sta, a.z) for a, b in zip(out[:-2], out[1:-1]) if b.bank]
+    return S2.Built(sc, gr, epsg, off, shift + from_left, shift, shift + L, low, river[:np.searchsorted(val.sta, end) + 1], ax, notes, cover, walls)
 
 
 @dataclass

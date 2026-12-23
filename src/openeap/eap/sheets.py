@@ -279,6 +279,32 @@ def _absorb(sheets: list[Sheet], fr: Frame, pts: np.ndarray, lab: np.ndarray, ho
         o.number = k
 
 
+def _tighten(sheets: list[Sheet], fr: Frame, pts: np.ndarray, st: Settings) -> None:
+    """Zoom in the sheets that are mostly empty: what no other sheet shows, with the strip for the match lines, fits at a finer scale."""
+    for o in sorted(sheets, key=lambda q: -q.scale):
+        if "project.yaml" in o.why:
+            continue
+        f, others = _frame_box(o, fr), [x for x in sheets if x is not o]
+        rest = [_frame_box(x, fr) for x in others]
+        on = lambda b: (pts[:, 0] >= b[0]) & (pts[:, 0] <= b[2]) & (pts[:, 1] >= b[1]) & (pts[:, 1] <= b[3])  # noqa: E731
+        need = pts[on(f) & ~np.any([on(r) for r in rest], axis=0)] if rest else pts[on(f)]
+        if not len(need):
+            continue
+        lo, hi = need.min(axis=0), need.max(axis=0)
+        next_to = [r for x, r in zip(others, rest) if abs(x.number - o.number) == 1 and _share(f, r) > 0]
+        most = max([0.2, *(_share(f, r) for r in rest)])
+        fit = [(sc, orient) for sc in SCALES if 200 <= sc < o.scale for orient in ("portrait", "landscape")
+               if (hi - lo + 2 * st.overlap_in * sc <= np.array(frame_in(orient)[2:]) * sc).all()]
+        for sc, orient in fit:
+            half, mid = np.array(frame_in(orient)[2:]) * sc / 2, (lo + hi) / 2
+            g = (*(mid - half), *(mid + half))
+            if all(_share(g, r) > 0 for r in next_to) and max((_share(g, r) for r in rest), default=0.0) <= most:
+                lon, lat = fr.lonlat([mid])[0]
+                o.scale, o.orient, o.center, o.moved = sc, orient, (float(lon), float(lat)), True
+                o.why = "zoomed in on the flood that only this sheet shows"
+                break
+
+
 def _access_sheets(hom: np.ndarray, rm: np.ndarray, sheets: list[Sheet], fr: Frame, st: Settings) -> list[Sheet]:
     """Sheets for the homes that lose their road but stand outside every sheet of the flood, neighbourhood by
     neighbourhood. A home or two on their own stay on the index and in the table."""
@@ -583,6 +609,7 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
             break
         banned += bad
     _absorb(sheets, fr, P, lab, hom, st)
+    _tighten(sheets, fr, P, st)
     for o in sheets:  # the river miles of a page that moved
         x0, y0, x1, y1 = _frame_box(o, fr)
         r = P[: len(rs)]

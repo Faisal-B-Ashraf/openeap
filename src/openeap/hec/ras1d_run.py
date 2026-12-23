@@ -193,6 +193,10 @@ class Places1D:
     def flow(self, s: float) -> np.ndarray:
         return self.pl.face_flow[:, self.near(s)].astype(float)
 
+    def beside(self, s: float) -> tuple[int, int]:
+        i = self.near(s)
+        return max(i - 1, 0), min(i + 1, len(self.s) - 1)
+
 
 def over_the_ends(pl: Plan, sc: Scene1D) -> list[int]:
     """The cross sections whose end the water rises above."""

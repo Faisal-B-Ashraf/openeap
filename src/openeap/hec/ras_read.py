@@ -18,6 +18,7 @@ import yaml
 from shapely.geometry import LineString, MultiPolygon, Polygon, mapping
 
 from ..research import downstream as DS
+from . import openings
 from .hms_model import HecError
 from .ras_files import AREA, DAM, OUTLET, POOL
 
@@ -418,6 +419,10 @@ class Places:
     def flow(self, s: float) -> np.ndarray:
         return self.cuts.flow(self.pl, s)
 
+    def beside(self, s: float) -> tuple[int, int]:
+        """The cells in the stream above and below a bank."""
+        return self.near(max(s - openings.BESIDE_FT, 0.0)), self.near(s + openings.BESIDE_FT)
+
 
 def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, notes: list[str], inflow_acft: Optional[dict] = None, places_of=Places,
                   method: str = "2d") -> dict:
@@ -475,6 +480,7 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
                                "max_depth_ft": round(float(d[i]), 2) if wet else 0.0,
                                "arrival_hr": round(float(a[i]), 3) if wet and np.isfinite(a[i]) else "",
                                "peak_hr": round(float(pl.top_hr[c[i]]) - zero, 3) if wet else ""})
+        kept = openings.held(pl, look, built.banks, off)
         _csv(out / f"hydrograph_{sid}.csv", [{"time_hr": round(float(t) - zero, 4), "flow_cfs": round(float(q), 1)} for t, q in zip(pl.t_hr, pl.dam_flow)])
         lim = dep.limit()
         ll = shapely.transform(lim, lambda x: np.column_stack(back.transform(*x.T)))
@@ -485,7 +491,7 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
                         "breach_start_hr": None if pl.breach_hr is None else round(float(pl.breach_hr), 3), "flooded_acres": round(lim.area / 43560, 1),
                         "volume_error_pct": None if np.isnan(pl.volume_error_pct) else round(pl.volume_error_pct, 3),
                         "ws_error_ft": None if np.isnan(pl.ws_error_ft) else round(pl.ws_error_ft, 4), "compute_time": pl.seconds,
-                        "inflow_acft": round((inflow_acft or {}).get(sid, 0.0), 1)}
+                        "inflow_acft": round((inflow_acft or {}).get(sid, 0.0), 1), "banks": kept}
     _csv(out / "profiles.csv", rows)
     if places:
         _csv(out / "structures.csv", places)

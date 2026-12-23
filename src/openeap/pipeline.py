@@ -1149,6 +1149,9 @@ def _ras_results(run: Run) -> tuple[Optional[Path], str]:
     return (ras_model.results(run), "") if meta is not None else (None, why)
 
 
+TOO_MUCH = 1.2  # times critical flow through a bank's opening: over it the check of HEC-RAS's flow warns. The levels are read some way from the bank
+
+
 def _ras_run_checks(rep: GateReport, meta: dict) -> None:
     """How well HEC-RAS closed its own books in the runs OpenEAP made, and what OpenEAP had to adjust."""
     one = meta.get("method") == "1d"
@@ -1170,6 +1173,25 @@ def _ras_run_checks(rep: GateReport, meta: dict) -> None:
         rep.add("hydraulics.ws_error", "hydraulics", Status.PASS if ws[k] <= 0.5 else Status.WARN,
                 f"Largest water surface error at any step: {ws[k]:.3f} ft ({k})." + ("" if ws[k] <= 0.5 else " Shorten the computation interval and run again."),
                 guide, round(ws[k], 4), "<= 0.5 ft")
+    rows = [(k, b) for k, v in runs.items() for b in v.get("banks") or [] if b["can_pass_cfs"] > 0]
+    if rows:
+        over: dict[float, tuple] = {}  # the worst run at each bank
+        for k, b in rows:
+            r = b["peak_flow_cfs"] / b["can_pass_cfs"]
+            if r > TOO_MUCH and r > over.get(b["river_mile"], (0.0,))[0]:
+                over[b["river_mile"]] = (r, k, b)
+        n = len({b["river_mile"] for _, b in rows})
+        most = max(b["peak_flow_cfs"] / b["can_pass_cfs"] for _, b in rows)
+        said = [f"river mile {m:g} ({k}): {b['peak_flow_cfs']:,} cfs, where at most about {round(b['can_pass_cfs'], -3):,} can pass with the water above it at "
+                f"{b['level_above_ft']:g} ft; to pass that flow it would have to stand up to {b['higher_ft']:.0f} ft higher" for m, (_, k, b) in sorted(over.items())]
+        text = (f"HEC-RAS sends more water through {len(over)} of {n} road and railroad banks than openings of their size can pass at critical flow: "
+                + "; ".join(said) + ". So the flood above these banks can be higher than the maps show, and lower below them. "
+                + ("Enter" if one else "The mesh cells are wider than the openings. Compare with the 1D model, and enter")
+                + " the real bridge or culvert in HEC-RAS where homes stand above the bank.") if over else (
+                f"The water HEC-RAS sends through the openings of {n} road and railroad bank{'s' if n > 1 else ''} is no more than openings of their size can pass "
+                f"(at most {100 * most:.0f}% of critical flow).")
+        rep.add("hydraulics.bank_openings", "hydraulics", Status.WARN if over else Status.PASS, text,
+                "Chow, Open-Channel Hydraulics (1959), critical flow", round(most, 2), f"<= {TOO_MUCH:g}")
     if meta.get("notes"):
         rep.add("hydraulics.run_notes", "hydraulics", Status.INFO, "From the runs: " + meta["notes"])
 

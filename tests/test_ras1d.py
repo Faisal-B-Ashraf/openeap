@@ -420,3 +420,22 @@ def test_the_agent_leaves_the_choice_to_the_engineer(unasked, fake, monkeypatch)
     ag = EAPAgent(unasked.hms_run(unasked()), lambda *a: {}, client=object(), variables_callback=lambda *a: {"changes": {}, "run": True}, project_file=unasked.path)
     r = ag.dispatch("review_hec_variables", {"program": "ras", "explanation": "x"})
     assert "has not answered" in r["error"] and not r["engineer_said_run"]
+
+
+def test_the_opening_of_a_bank_and_how_much_water_it_passes():
+    from openeap.hec import openings as OP
+
+    sta = np.array([0.0, 200.0, 201.0, 249.0, 250.0, 450.0])  # 48 ft wide and 60 ft deep between vertical sides
+    z = np.array([160.0, 160.0, 100.0, 100.0, 160.0, 160.0])
+    x = np.arange(0.0, 451.0, 5.0)
+    assert ras1d.slot(x, np.interp(x, sta, z), 225.0, 160.0, 150.0) == (200.0, 250.0)
+    assert ras1d.slot(x, np.interp(x, sta, z), 225.0, 160.0, 40.0) is None  # too wide to be all stream
+    assert ras1d.slot(x, np.full(len(x), 100.0), 225.0, 160.0, 150.0) is None  # no bank
+    b = OP.Bank(5280.0, sta, z, np.array([0.0, 1000.0]), np.array([110.0, 110.0]))
+    # critical flow through a rectangle: q = sqrt(g) (2/3 E)^1.5 for each foot of width
+    by_hand = 48.0 * np.sqrt(32.174) * (2 / 3 * 54.0) ** 1.5
+    assert OP.can_pass(b, 154.0) == pytest.approx(by_hand, rel=0.02)
+    assert OP.can_pass(b, 154.0, 130.0) == pytest.approx(OP.can_pass(b, 154.0), rel=0.001)  # the water below stands under critical depth
+    assert OP.can_pass(b, 154.0, 150.0) == pytest.approx(48.0 * 50 * np.sqrt(2 * 32.174 * 4), rel=0.02)  # it holds the flow back
+    assert OP.can_pass(b, 99.0) == 0.0
+    assert OP.pond_for(b, by_hand, 140.0, -np.inf) == pytest.approx(154.0, abs=0.5)

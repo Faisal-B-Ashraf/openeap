@@ -25,6 +25,7 @@ from ..research.terrain import flow_direction
 from . import ground as G
 from . import banks, ras_cover, ras_mesh
 from .hms_model import HecError
+from .openings import Bank, along
 from .ras_files import Inflow, Scene
 
 FT_PER_MI = 5280.0
@@ -273,6 +274,7 @@ class Built:
     axis: Axis
     notes: list[str]
     cover: Optional["Cover"] = None  # Manning's n by land cover; None: one value
+    banks: list[Bank] = field(default_factory=list)  # road and railroad banks across the valley, to check the flow through their openings
 
 
 @dataclass
@@ -448,7 +450,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
                float(d.crest_coefficient), out_line, float(v["outlet_slope"]), inflows, float(v["volume_tol"]), float(v["area_fraction"]),
                float(v["profile_tol"]), float(v["face_area_tol"]), float(v["conveyance_ratio"]), float(v["laminar_depth"]))
     cover = _cover(rc, gr, river, mesh, epsg, v, http, say, notes) if str(v["n_by"]) == "cover" and not look else None
-    return Built(sc, gr, epsg, float(off), float(breach_sta), dam_from, dam_from + L, low, river, ax, notes, cover)
+    return Built(sc, gr, epsg, float(off), float(breach_sta), dam_from, dam_from + L, low, river, ax, notes, cover, [along(gr, q, i, river) for q, i in tops])
 
 
 def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int, v: dict, http, say, notes: list[str]) -> Cover:
