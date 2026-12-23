@@ -378,7 +378,7 @@ def _impact_gates(run, ms: dict, rep: GateReport) -> None:
     if imp.decks:
         rep.add("eap.bridge_decks", "eap", Status.INFO,
                 f"{len(imp.decks)} footprint{'s' if len(imp.decks) > 1 else ''} in the building data {'are' if len(imp.decks) > 1 else 'is'} left out as the deck of a "
-                "bridge: a road runs along it from end to end over the river, and no use, address or people are recorded there. At "
+                "bridge: a road runs along it from end to end over the river, and no address or people are recorded there. At "
                 + "; ".join(f"{y:.5f}, {x:.5f}" for x, y in imp.decks[:5]) + ("; ..." if len(imp.decks) > 5 else "") + " (latitude, longitude).",
                 value=len(imp.decks))
     from .mapset import parcels_for

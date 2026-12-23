@@ -176,7 +176,9 @@ def test_a_bridge_deck_in_the_building_data_is_not_a_house():
     imp = judge([deck(), house(150, -1000)])  # Main St runs along it, over the river
     assert len(imp.structures) == 1 and one(imp, 0, -2000) is None and len(imp.decks) == 1
     assert np.allclose(FR.xy([imp.decks[0]])[0], (0, -2000), atol=1)
-    for real in (deck(occ="Residential"), deck(pop=2), deck(addr="1 Main St")):  # somebody may live there: it stays
+    assert judge([deck(occ="Residential")]).decks  # long and narrow, under the road: a bridge whatever the data call it
+    short = {**deck(occ="Residential"), "geometry": mapping(geo(box(-30, -2020, 30, -1980)))}
+    for real in (short, deck(pop=2), deck(addr="1 Main St")):  # somebody may live there: it stays
         assert one(judge([real]), 0, -2000)["status"] == "impacted"
     mill = {**deck(), "geometry": mapping(geo(box(-90, -2500, 90, -2460)))}  # over the river, but no road runs along it
     assert one(judge([mill]), 0, -2480)["status"] == "impacted"

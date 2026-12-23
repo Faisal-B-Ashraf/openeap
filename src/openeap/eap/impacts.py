@@ -457,7 +457,7 @@ def outline(own: np.ndarray, hit: np.ndarray, others, lot):
 
 def bridge_decks(feet: np.ndarray, attrs: list[dict], roads: list[dict], river, fr: Frame) -> np.ndarray:
     """Which footprints are the deck of a bridge that the building data took for a house: a road runs along it from end to end, the river passes under it, and
-    the data name no use for it. True for each such footprint."""
+    the data have no address and no people there. Where they do name a use (some call every footprint residential), it must also be long and narrow. True for each."""
     import shapely
 
     out = np.zeros(len(feet), bool)
@@ -469,12 +469,12 @@ def bridge_decks(feet: np.ndarray, attrs: list[dict], roads: list[dict], river, 
     lines = np.array([shapely.LineString(fr.xy(r["coords"])) for r in roads], dtype=object)
     tree = shapely.STRtree(lines)
     for i in at:
-        if str(attrs[i].get("occ") or "Unclassified") != "Unclassified" or attrs[i].get("pop") or attrs[i].get("addr"):
+        if attrs[i].get("pop") or attrs[i].get("addr"):
             continue  # somebody may live there
-        ring = shapely.get_coordinates(shapely.minimum_rotated_rectangle(feet[i]))
-        long_side = float(np.hypot(*np.diff(ring, axis=0).T).max())
+        sides = np.hypot(*np.diff(shapely.get_coordinates(shapely.minimum_rotated_rectangle(feet[i])), axis=0).T)
+        long_side, named = float(sides.max()), str(attrs[i].get("occ") or "Unclassified") != "Unclassified"
         along = max((lines[k].intersection(feet[i]).length for k in tree.query(feet[i])), default=0.0)
-        out[i] = along >= 0.7 * long_side
+        out[i] = along >= 0.9 * long_side and long_side >= 100.0 and long_side >= 3.0 * sides.min() if named else along >= 0.7 * long_side
     return out
 
 

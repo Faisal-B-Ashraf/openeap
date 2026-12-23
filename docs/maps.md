@@ -139,7 +139,7 @@ water surface is dry, and only its access is tested, and a stretch of road above
 (`research/roads_high.geojson`). Bridges have no deck in bare-earth lidar, so they stay closed. Once there are HEC-RAS results, OpenEAP fetches the
 buildings and roads again by itself where the limit runs outside the area it had looked at (`eap.impact_coverage` says so
 when it could not). A footprint that is really the deck of a bridge (a road runs along it from end to end over the river, and the data give it no
-use, address or people) is left out and listed (`eap.bridge_decks`). Sign off the list (`eap.impacted_properties`). Owner names are never kept.
+address and no people; where they name a use, it must also be long and narrow) is left out and listed (`eap.bridge_decks`). Sign off the list (`eap.impacted_properties`). Owner names are never kept.
 
 ## Other dams on the river
 
