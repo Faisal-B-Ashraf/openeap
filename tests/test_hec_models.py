@@ -141,6 +141,21 @@ def test_a_bad_value_is_refused_in_words(dam, key, raw, says):
         session.edit(dam.path, dam.hms_run(dam()), "ras", {key: raw})
 
 
+def test_openeaps_own_value_is_still_known_after_the_user_changed_a_computed_one(dam):
+    """The lag and the PMP are worked out from the project, and after a change the project holds the user's number."""
+    y = yaml.safe_load(dam.path.read_text())
+    y["hydrology"].update(lag_hr=None, hydraulic_length_ft=9000, watershed_slope_pct=8)
+    dam.path.write_text(yaml.safe_dump(y))
+    own = session.sheet(dam(), "hms").var("hydrology.lag_hr")
+    assert not own.changed and 0.3 < own.value < 3
+    said, = session.edit(dam.path, dam(), "hms", {"hydrology.lag_hr": 90})
+    v = session.sheet(dam(), "hms").var("hydrology.lag_hr")
+    assert v.changed and v.value == 90 and v.suggested == own.value and v.shown_suggestion in said
+    session.edit(dam.path, dam(), "hms", {"hydrology.lag_hr": None})
+    v = session.sheet(dam(), "hms").var("hydrology.lag_hr")
+    assert not v.changed and v.value == own.value and Project.load(dam.path).hydrology.lag_hr is None
+
+
 def test_breach_numbers_changed_on_the_ras_list_count_in_the_breach_gate(dam):
     run = dam.hms_run(dam())
     w, tf = run.record.get("breach.sdf.selected_bottom_width_ft"), run.record.get("breach.sdf.selected_tf_hr")
@@ -931,6 +946,36 @@ def test_a_side_stream_comes_in_over_the_dam_of_its_reservoir(dam, monkeypatch):
     down = np.linspace(line.mean(axis=0), line.mean(axis=0) - [350.0, 0.0], 60)
     assert np.diff(b.ground.at(down)).max() < 0.5  # past the crest: nothing stands between it and the river
     assert b.ground.z.max() > 391  # which stands as it is
+
+
+def test_the_dams_own_stream_is_not_counted_again_below_it(dam):
+    """Two branches meet right below a dam in Arkansas: the river's line began on the small one, and the dam's own stream came in a second time."""
+    run = dam.hms_run(dam())
+    rc = ras_scene.Reach.of(run)
+    t = next(t for t in rc.side_streams if t["comid"] == 456)
+    lon, lat = rc.dam_lonlat
+    store = ras_scene.folder(run) / "ground" / "side_streams.json"
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text(json.dumps({"456": [[lon, lat + 0.01], [lon, lat - 0.003], t["mouth"]]}))
+    area = rc.area_at(9.0)
+    b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
+    assert any("Mill Brook" in n and "through the dam itself" in n for n in b.notes)
+    assert all(q["comid"] != 456 for f in b.scene.inflows for q in f.streams) and rc.area_at(9.0) == pytest.approx(area - t["drainage_area_sqmi"])
+    # a stream that comes in from the side right below the dam stays a side stream
+    store.write_text(json.dumps({"456": [[lon + 0.02, lat - 0.004], [lon, lat - 0.004], t["mouth"]]}))
+    b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
+    assert any(q["comid"] == 456 for f in b.scene.inflows for q in f.streams) and rc.area_at(9.0) == pytest.approx(area) and not rc.own_streams
+
+
+def test_a_stream_that_the_map_begins_on_the_valley_floor_comes_in_without_crossing_a_hill():
+    from openeap.hec import side_ways
+
+    y, x = np.mgrid[995.0:-1000.0:-10.0, 5.0:2000.0:10.0]
+    hill = np.exp(-(((x - 700) / 150) ** 2)) * (y > -300) + (x > 850) * (y > -300)  # east of the stream's beginning up to the mesh's edge; flat ground south of it
+    g = ground.Ground((100 + 0.004 * x + 60 * np.clip(hill, 0, 1)).astype("float32"), 0.0, 1000.0, 10.0, 26918)
+    q, start = np.array([(1000.0, v) for v in np.arange(-900.0, 901.0, 25.0)]), np.array([300.0, 100.0])
+    i = ras_scene._easiest_way_in(g, q, g.at(q), np.ones(len(q), bool), start, 50.0)
+    assert -900 < q[i][1] < -300 and g.at(side_ways.way_down(g, q[i], start)).max() < 106
 
 
 def test_water_that_the_river_feeds_is_told_from_a_side_streams_pond():

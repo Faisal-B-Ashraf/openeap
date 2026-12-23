@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 import shapely
@@ -50,6 +50,7 @@ class Reach:
     crossings: list[dict] = field(default_factory=list)
     crest_at: Optional[tuple[float, float]] = None  # lon, lat of the crest point lidar found
     cover_source: str = "NLCD 2021"
+    own_streams: list[dict] = field(default_factory=list)  # taken out of side_streams: the map leads them through the dam itself
 
     @classmethod
     def of(cls, run) -> "Reach":
@@ -382,7 +383,32 @@ def dam_in_ground(run, rc: Reach, known: Polygon, to, epsg: int, off: float, toe
         notes.append(f"The dam's line follows the crest in the lidar ({ax.fit * 100:.0f}% of its length is within 2 ft of {crest:.1f} ft NAVD88).")
     else:
         notes.append("The lidar does not show the crest as one straight line, so the dam is drawn square to the river. Check its place on the map.")
+    _own_streams(rc, ax, L, _mapped_streams(rc, to, http, say) if rc.side_streams else {}, notes)
     return gr, ax, river_offset(gr, ax, L, toe)
+
+
+def _own_streams(rc: Reach, ax: Axis, L: float, mapped: dict[str, np.ndarray], notes: list[str]) -> None:
+    """Take the streams out of the side streams that the stream map leads through the dam itself. Where two branches meet right below the dam, the river's line can begin on the small
+    one, and the dam's own stream then looks like one that joins below it. Its water is already in the flood that comes through the dam."""
+    dam = LineString([ax.at + (ax.middle + L / 2) * ax.left, ax.at + (ax.middle - L / 2) * ax.left])
+
+    def through(t: dict) -> bool:
+        way = mapped.get(str(t.get("comid")))
+        if way is None or ax.fit < 0.4:
+            return False
+        way = LineString(way)
+        meet = way.intersection(dam)
+        if meet.is_empty:
+            return False
+        s = way.project(meet.representative_point())
+        return s > 300.0 and float((np.array(way.interpolate(s - 300.0).coords[0]) - ax.at) @ ax.down) < -100.0  # it comes from above the dam, not along its foot
+
+    every = rc.side_streams + rc.own_streams
+    rc.own_streams = [t for t in every if through(t)]
+    rc.side_streams = sorted((t for t in every if all(t is not q for q in rc.own_streams)), key=lambda t: t.get("river_mile") or 0.0)
+    for t in rc.own_streams:
+        notes.append(f"The stream map leads {t.get('name') or 'an unnamed stream'} ({t.get('drainage_area_sqmi') or 0:g} sq mi, it meets the river at mile {t.get('river_mile') or 0:g}) through the dam "
+                     "itself. Its water is part of the flood that comes through the dam, so it does not come in below the dam once more.")
 
 
 def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, look: bool = False, wet: Optional[Polygon] = None) -> Built:
@@ -480,7 +506,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     n = _open_crossings([to.transform(c["longitude"], c["latitude"]) for c, _ in cuts_at], gr, river, float(v.get("opening_ft") or 0.0)) if cuts_at else 0
     if n:
         notes.append(f"{n} road and railroad crossings were solid in the lidar and were opened in the terrain" + (f", {v['opening_ft']:g} ft wide." if v.get("opening_ft") else ", as wide as the stream beside them."))
-    through = _open_sides(inflows, gr, river, to, mapped)
+    through = _open_sides(inflows, gr, river, to, mapped, lakes)
     if through:
         notes.append(f"{len(through)} side stream{'s' if len(through) > 1 else ''} would have been held back by a road bank or a dam that the lidar shows as solid: "
                      + ", ".join(f"{name} ({h:.0f} ft)" for name, h in through) + ". The terrain is cut open there, so that all of the stream's water gets to the river. "
@@ -956,7 +982,9 @@ def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: flo
         if not free.any() or Point(m).distance(mesh) > 5 * cell:
             continue  # joins below the end of the model
         line = (mapped or {}).get(str(t.get("comid")))
-        if line is not None:
+        if line is not None and mesh.contains(Point(line[0])) and Point(line[0]).distance(edge) > ras_cover.SEARCH_FT:
+            i = _easiest_way_in(gr, q, z, free, line[0], cell)
+        elif line is not None:
             far = np.hypot(*(q - _way_in(line, mesh)[0]).T)
             near = free & (far <= max(far[free].min() + cell, ras_cover.SEARCH_FT))  # the stream's bed lies this close to its mapped line
             i = int(np.flatnonzero(near)[np.argmin((z + 0.02 * far)[near])])
@@ -980,8 +1008,21 @@ def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: flo
     return lines
 
 
-def _open_sides(inflows: list[Inflow], gr: G.Ground, river: np.ndarray, to, mapped: Optional[dict[str, np.ndarray]] = None) -> list[tuple[str, float]]:
-    """Let each side stream through to the river. Returns those that something stood in the way of: (name and river mile, its height)."""
+def _easiest_way_in(gr: G.Ground, q: np.ndarray, z: np.ndarray, free: np.ndarray, start: np.ndarray, cell: float) -> int:
+    """For a stream that the map begins on the floor of the valley, inside the mesh: the point of the mesh's edge from which its water gets to that beginning with the least climb. The
+    nearest low ground can lie on the other side of a hill."""
+    far = np.hypot(*(q - start).T)
+    near = np.flatnonzero(free & (far <= max(1.6 * far[free].min() + 2 * cell, 1500.0)))
+    pick = near[np.unique(np.linspace(0, len(near) - 1, 30).round().astype(int))]
+    low = _on_ground(gr, start)
+    climb = np.array([spill_level(gr, _on_ground(gr, q[k]), low) + 0.02 * far[k] for k in pick])
+    beside = np.flatnonzero(free & (np.hypot(*(q - q[pick[int(np.argmin(climb))]]).T) <= 2 * cell))
+    return int(beside[np.argmin(z[beside])])  # the middle of the line goes on the low ground there
+
+
+def _open_sides(inflows: list[Inflow], gr: G.Ground, river: np.ndarray, to, mapped: Optional[dict[str, np.ndarray]] = None, lakes: Sequence = ()) -> list[tuple[str, float]]:
+    """Let each side stream through to the river. Returns those that something stood in the way of: (name and river mile, its height). lakes: the reservoirs left out; the stream
+    comes in over the dam of one, so that dam is not cut."""
     stream, out = LineString(river), []
     near = np.arange(-60.0, 61.0, 10.0)
     disk = np.column_stack([m.ravel() for m in np.meshgrid(near, near)])
@@ -994,11 +1035,13 @@ def _open_sides(inflows: list[Inflow], gr: G.Ground, river: np.ndarray, to, mapp
         if np.isnan(z).all():
             continue
         a, b = _on_ground(gr, a), q[int(np.nanargmin(z))]
+        a = next((k.foot for u, k in lakes if u is t and k.foot is not None), a)
         line = (mapped or {}).get(str(t.get("comid")))
         if line is not None:
             way = LineString(line)
             rest = np.array(substring(way, min(way.project(Point(a)) + 50.0, way.length - 1.0), way.length).coords)
-            way = np.vstack([side_ways.bed_of(gr, np.vstack([a, rest])), b])
+            to_it = side_ways.way_down(gr, a, _on_ground(gr, rest[0])) if way.distance(Point(a)) > ras_cover.SEARCH_FT else a[None]  # the map begins the stream inside the mesh
+            way = np.vstack([to_it, side_ways.bed_of(gr, rest if len(to_it) > 1 else np.vstack([a, rest])), b])
         else:
             way = side_ways.way_down(gr, a, b)
         wide = float(np.clip(2 * ras_cover.bankfull_width_ft(sum(x.get("drainage_area_sqmi") or 0.0 for x in f.streams)), 20.0, 200.0))
