@@ -125,14 +125,26 @@ def test_nid_spillway_width_that_cannot_pass_the_discharge():
     import json
     from conftest import EX
     from openeap.hydrology import Reservoir
-    from openeap.intake import project_from_nid
+    from openeap.intake import project_from_nid, spillway_follows_pool
     from openeap.project import Dam
 
     inv = json.loads((EX / "inputs" / "nid_MD00046.json").read_text())
     inv.update(damHeight=37, maxDischarge=1707, spillwayWidth=1, normalStorage=72, maxStorage=516, surfaceArea=15)
-    proj, notes = project_from_nid(inv)
-    d = Dam(**proj["dam"])
-    o, r = d.outlets[0], Reservoir(d)
-    assert abs(o.crest_elev_ft - d.normal_pool_elev_ft) < 0.1  # not 32 ft below the streambed
-    assert abs(r.outflow(d.crest) - 1707) < 10
-    assert "would need 69 ft of water" in o.source and any("real crest" in n for n in notes)
+    for width, why in ((1, "would need 69 ft of water"), (None, "gives no spillway width")):
+        inv["spillwayWidth"] = width
+        proj, notes = project_from_nid(inv)
+        d = Dam(**proj["dam"])
+        o, r = d.outlets[0], Reservoir(d)
+        assert abs(o.crest_elev_ft - d.normal_pool_elev_ft) < 0.1  # not 32 ft below the streambed
+        assert abs(r.outflow(d.crest) - 1707) < 10
+        assert why in o.source and any("real crest" in n for n in notes)
+    dam = {**proj["dam"], "normal_pool_elev_ft": 18.2}  # the pool the lidar saw
+    assert "18.2" in spillway_follows_pool(dam) and dam["outlets"][0]["crest_elev_ft"] == 18.2
+    assert abs(Reservoir(Dam(**dam)).outflow(37.0) - 1707) < 10 and spillway_follows_pool(dam) == ""
+    dam["normal_pool_elev_ft"] = 17.0
+    assert "17 ft" in spillway_follows_pool(dam)  # it follows again
+    dam["outlets"][0]["crest_elev_ft"] = 20.0  # the engineer's own crest stays
+    assert spillway_follows_pool({**dam, "normal_pool_elev_ft": 15.0}) == "" and dam["outlets"][0]["crest_elev_ft"] == 20.0
+    inv.update(spillwayWidth=40)  # a width that can be right stays
+    o = project_from_nid(inv)[0]["dam"]["outlets"][0]
+    assert o["length_ft"] == 40 and not spillway_follows_pool({**proj["dam"], "outlets": [o], "normal_pool_elev_ft": 18.2})

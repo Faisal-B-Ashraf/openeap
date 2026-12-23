@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from .data.nid import describe, to_dam_fields
@@ -19,6 +20,54 @@ def _normal_pool(dam: dict) -> Optional[float]:
     return pool if pool is not None and pool < 0.93 * dam["height_ft"] else None  # normal and largest storage alike say nothing about the pool
 
 
+AT_POOL = "it is taken as {} ft long with its crest at the normal pool ({} ft)"  # the numbers tell whether somebody has changed them since
+_AT_POOL = re.compile(re.escape(AT_POOL).replace(r"\{\}", r"(-?[\d.]+)"))
+
+
+def nid_spillway(dam: dict, width: Optional[float], weir_c: float = 3.0) -> Optional[dict]:
+    """A free weir that passes the NID's largest discharge with the water at the top of the dam; None when the NID has no discharge.
+
+    The crest follows from the NID's width where that width can be right. One in three records gives the width of a small riser beside the
+    discharge of the whole dam: a weir that narrow would have to start far below the pool, or below the streambed. Then, and when there is
+    no width at all, the crest stands at the normal pool and the length follows."""
+    q, h = dam.get("nid_max_discharge_cfs"), dam.get("height_ft")
+    if not q or not h:
+        return None
+    head = (q / (weir_c * width)) ** (2.0 / 3.0) if width else None
+    pool = _normal_pool(dam)
+    source, crest, long = f"back-calculated from NID maxDischarge ({q:,.0f} cfs) at top of dam, C = {weir_c}", None, width
+    if head is not None:
+        crest = round(h - head, 2)
+        if crest < max((pool or 0.0) - 0.15 * h, 0.05 * h):
+            source += f"; the NID's width of {width:g} ft would need {head:,.0f} ft of water over the spillway to pass that, so "
+            crest = None
+    else:
+        source += "; the NID gives no spillway width, so "
+    if crest is None:
+        crest = round(min(max(pool or 0.8 * h, 0.3 * h), 0.95 * h), 2)
+        long = round(q / (weir_c * (h - crest) ** 1.5), 1)
+        source += AT_POOL.format(long, crest)
+    return {"name": "Spillway", "crest_elev_ft": crest, "length_ft": long, "coefficient": weir_c, "source": source}
+
+
+def spillway_follows_pool(dam: dict) -> str:
+    """Once the normal pool is known, a spillway that was set at the normal pool moves with it and still passes the same flow at the top of
+    the dam. A spillway whose crest or length somebody has entered stays. Returns what changed, or an empty text."""
+    pool, bed = dam.get("normal_pool_elev_ft"), dam.get("streambed_elev_ft") or 0.0
+    top = dam.get("crest_elev_ft") if dam.get("crest_elev_ft") is not None else bed + (dam.get("height_ft") or 0.0)
+    for o in dam.get("outlets") or []:
+        at, old = _AT_POOL.search(str(o.get("source"))), o.get("crest_elev_ft")
+        if pool is None or not at or (o.get("length_ft"), old) != (float(at[1]), float(at[2])):
+            continue
+        if abs(pool - old) < 0.05 or not bed < pool <= bed + 0.95 * (top - bed):
+            continue
+        o["length_ft"] = round(o["length_ft"] * ((top - old) / (top - pool)) ** 1.5, 1)
+        o["crest_elev_ft"] = round(float(pool), 2)
+        o["source"] = o["source"].replace(at[0], AT_POOL.format(o["length_ft"], o["crest_elev_ft"]))
+        return f"Spillway: crest moved from {old:g} to {pool:g} ft with the normal pool, length {o['length_ft']:g} ft"
+    return ""
+
+
 def project_from_nid(inv: dict[str, Any], weir_c: float = 3.0) -> tuple[dict, list[str]]:
     """Return (project dict, assumptions). Anything not in the NID record is flagged as an assumption."""
     f = to_dam_fields(inv)
@@ -34,30 +83,15 @@ def project_from_nid(inv: dict[str, Any], weir_c: float = 3.0) -> tuple[dict, li
             notes.append(f"NID has no value for {req}; enter it before running.")
     dam["streambed_elev_ft"] = 0.0
     notes.append("Elevations use a local datum with streambed = 0 ft; convert to NAVD88 before final mapping.")
-    q, h = dam.get("nid_max_discharge_cfs"), dam.get("height_ft")
-    if sw and q and h:
-        head = (q / (weir_c * sw)) ** (2.0 / 3.0)
-        crest, long = round(h - head, 2), sw
-        pool = _normal_pool(dam)
-        # One in three NID records gives the width of a small riser beside the discharge of the whole dam: a weir that narrow would have
-        # to start far below the pool, or below the streambed, to pass it.
-        narrow = crest < max((pool or 0.0) - 0.15 * h, 0.05 * h)
-        if narrow:
-            crest = round(min(max(pool or 0.0, 0.3 * h), 0.95 * h), 2)
-            long = round(q / (weir_c * (h - crest) ** 1.5), 1)
-        dam["outlets"] = [{
-            "name": "Spillway",
-            "crest_elev_ft": crest,
-            "length_ft": long,
-            "coefficient": weir_c,
-            "source": f"back-calculated from NID maxDischarge ({q:,.0f} cfs) at top of dam, C = {weir_c}"
-                      + (f"; the NID's width of {sw:g} ft would need {head:,.0f} ft of water over the spillway to pass that, so its crest is set at the "
-                         f"normal pool and the length worked out" if narrow else "")
-                      + (f"; NID spillway type {words['spillway type'].lower()}" if words.get("spillway type") else ""),
-        }]
-        notes.append(f"Spillway crest {crest} ft and length {long:g} ft back-calculated so the spillway passes the NID max discharge at the dam crest "
-                     f"(the NID's width of {sw:g} ft cannot). Enter the spillway's real crest and length." if narrow else
-                     f"Spillway crest {crest} ft back-calculated so the spillway passes the NID max discharge at the dam crest.")
+    o = nid_spillway(dam, sw, weir_c)
+    if o:
+        if words.get("spillway type"):
+            o["source"] += f"; NID spillway type {words['spillway type'].lower()}"
+        dam["outlets"] = [o]
+        notes.append(f"Spillway crest {o['crest_elev_ft']} ft"
+                     + (f" and length {o['length_ft']:g} ft" if _AT_POOL.search(o["source"]) else "")
+                     + " back-calculated so the spillway passes the NID max discharge at the dam crest."
+                     + (" Enter the spillway's real crest and length." if _AT_POOL.search(o["source"]) else ""))
         if words.get("spillway type") == "Controlled":
             notes.append("NID lists a controlled (gated) spillway; a free weir rating does not apply. Enter the gate rating.")
     proj = {

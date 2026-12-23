@@ -351,6 +351,7 @@ def apply_research(project):
     """Apply proposed project updates that an engineer approved in the research gate."""
     import shutil
 
+    from .intake import spillway_follows_pool
     from .research.evidence import set_dotted
 
     r = _make_run(project, None, offline=True)
@@ -365,6 +366,8 @@ def apply_research(project):
     if not applied:
         click.echo("No approved proposals to apply.")
         return
+    moved = spillway_follows_pool(data.get("dam") or {})
+    applied += [moved] if moved else []
     shutil.copy(project, str(project) + ".bak")
     Path(project).write_text(yaml.safe_dump(data, sort_keys=False))
     click.echo(f"Applied (backup at {project}.bak):")
