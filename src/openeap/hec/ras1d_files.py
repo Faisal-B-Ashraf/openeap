@@ -22,8 +22,8 @@ def _section(x: Section, sc: Scene1D, when: str) -> list[str]:
     step = max(sc.htab_ft, (float(max(x.z[0], x.z[-1], x.low + 10.0)) - x.low) / (MAX_HTAB - 2))
     count = int(min(np.ceil((float(x.z.max()) - x.low) / step) + 2, MAX_HTAB))
     sta, z, still = x.sta, x.z, list(x.ineffective)
-    if x.side is not None:  # past the end: a wall, the side valleys' ground from low to high, a wall
-        wall, far = max(float(z[-1]), x.side[-1, 1]) + 20.0, float(sta[-1]) + 1.0 + float(x.side[-1, 0])
+    if x.side is not None:  # past the end: a wall, the side valleys' ground from low to high, a wall the flood never passes, or the strip would carry flow
+        wall, far = max(float(z[-1]), x.side[-1, 1]) + 60.0, float(sta[-1]) + 1.0 + float(x.side[-1, 0])
         still.append((float(sta[-1]), round(far + 1.0, 1), wall))
         sta, z = np.r_[sta, sta[-1] + 0.5, sta[-1] + 1.0 + x.side[:, 0], far + 1.0], np.r_[z, z[-1], x.side[:, 1], wall]
     out = [_head(1, x.rs, x.lengths), f"XS GIS Cut Line={len(x.line)}", *pairs(x.line, 2, 16), f"Node Last Edited Time={when}",

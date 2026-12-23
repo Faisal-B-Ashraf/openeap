@@ -17,7 +17,8 @@ FT_PER_MI = 5280.0
 SECONDS = [0.1, 0.2, 0.3, 0.4, 0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 36, 40, 60]  # computation intervals HEC-RAS offers
 CELLS = [20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 400, 500]
 MAX_CELLS = 25_000  # keeps one run to minutes on an ordinary computer
-LONG_RUN_S = 3000.0  # small cells need short steps too: past this the suggestion goes to larger cells, while the flood is this many cells wide
+SIDE_VALLEYS = 1.4  # Lake Needwood: 5,280 acres of mesh where the corridor and its room are 3,508
+LONG_RUN_S = 3600.0  # small cells need short steps too: past this the suggestion goes to larger cells, while the flood is this many cells wide
 LEAST_ACROSS = 20
 EQUATIONS = {1: "Full equations, SWE-ELM", 2: "Full equations, SWE-EM (stricter)", 0: "Diffusion wave (faster)"}
 METHODS = {"froehlich_2008": "Froehlich 2008", "froehlich_1995": "Froehlich 1995", "von_thun_1990": "Von Thun and Gillette 1990"}
@@ -153,6 +154,11 @@ def _toe(s: Sheet, d, to: str) -> None:
           "The foot of the dam: half the crest and a 2.5 to 1 slope.", units="ft", low=0, high=5000)
 
 
+def mesh_sqft(reach, margin: float, miles: float) -> float:
+    """What the mesh will cover, before the first look has shown it: the screening corridor with the room beside it, and the side valleys."""
+    return SIDE_VALLEYS * (reach.corridor_area_sqft + 2 * margin * reach.length_mi * FT_PER_MI) * miles / max(reach.length_mi, 0.01)
+
+
 def _mesh(s: Sheet, run, reach, area_sqft: float) -> tuple[float, float]:
     d = run.project.dam
     s.group = "2D flow area (mesh)"
@@ -161,7 +167,7 @@ def _mesh(s: Sheet, run, reach, area_sqft: float) -> tuple[float, float]:
     margin = s.add("margin_ft", "Room beside the flood", float(max(300, round(0.15 * width, -2))), "The mesh reaches this far past the "
                    "flood on each side. A first look with large cells finds how far the flood really spreads, and the mesh covers that plus this room.", units="ft",
                    low=0, high=20000)
-    full = (area_sqft + 2 * margin * reach.length_mi * FT_PER_MI) * miles / max(reach.length_mi, 0.01)
+    full = mesh_sqft(reach, margin, miles)
     fits = [c for c in CELLS if full / c**2 <= MAX_CELLS and c >= width / 40] or CELLS[-1:]
     speed, begin = wave_speed(d.height_ft), reach.flood_start_hr()
     hours = {k: reach.hours(k, miles, begin if k != "sunny_day" else 0.0) for k in ("sunny_day", "sdf_no_breach", "sdf")}
@@ -342,8 +348,8 @@ def _compute_1d(s: Sheet, run) -> None:
     gap = min(100.0, s.get("xs_spacing_ft")) if solver == "fv" else 0.5 * s.get("xs_spacing_ft")
     s.add("step_s", "Computation interval", pick_step(gap, speed), ("The flood crosses no more than the shortest distance between two sections, at the dam, per step" if solver == "fv" else
                                                                     "The flood crosses half the distance between two sections per step") + f" at {speed:.0f} ft/s. Shorten it if the run is unstable.", units="s", kind="choice", choices={x: f"{x:g}" for x in SECONDS})
-    s.add("warmup_hr", "Time for the river to settle before the start", 6.0, "HEC-RAS first runs this long at the first flows, so that its own first guess of the water levels does not run "
-          "down the valley as a small flood.", units="hr", low=0, high=48)
+    s.add("warmup_hr", "Time for the river to settle before the sunny-day breach", 6.0, "HEC-RAS first runs this long at the river's average flow, so that its own first guess of the water "
+          "levels does not run down the valley as a small flood.", units="hr", low=0, high=48)
     if solver == "fd":
         s.add("mixed", "Mixed flow", True, "Lets the river run fast (supercritical) in steep places and below the breach. HEC recommends it for a dam break.", kind="yesno")
         if s.get("mixed"):

@@ -30,7 +30,7 @@ def plan_s(b, pl, look: bool = False) -> float:
     """The same for a plan as it is written."""
     step = 60.0 if pl.interval == "1MIN" else float(pl.interval.removesuffix("SEC"))
     if pl.one:
-        return compute_s("1d", pl.sid, len(b.scene.sections), pl.hours, step)
+        return compute_s("1d", pl.sid, len(b.scene.sections), pl.hours, step) + 5.0 * pl.one.warmup_hr
     return compute_s("2d", "look" if look else pl.sid, len(b.scene.cells), pl.hours, step)
 
 
@@ -41,18 +41,18 @@ def hms_steps() -> list[Step]:
 def ras_steps(run, sheet) -> list[Step]:
     """What run_model in ras_model.py goes through, with sizes from the variable list."""
     from .ras_model import RUNS, wanted
+    from .ras_settings import mesh_sqft
     from .ras_scene import LOOK_CELLS, ROOM_FT, Reach, folder, openings
 
     v, reach = sheet.values(), Reach.of(run)
     how, miles = str(v["method"]), float(v["length_mi"])
-    share = miles / max(reach.length_mi, 0.01)
-    area = share * (reach.corridor_area_sqft + 2 * float(v["margin_ft"]) * reach.length_mi * 5280.0)
+    area = mesh_sqft(reach, float(v["margin_ft"]), miles)
     have = any((folder(run) / "ground").glob("lidar_*.tif")) or str(v["terrain_file"]).strip().lower() != "none"
     points = (area + 2 * ROOM_FT * miles * 5280.0) / float(v["terrain_ft"]) ** 2 / 1e6
     out = [Step("ground", "Ground of the valley: " + ("already downloaded" if have else "lidar download") + ", and the terrain for HEC-RAS", 20.0 if have else 30.0 + LIDAR_S * points,
                 "" if have else "web")]
     hours = {"sunny_day": float(v["sunny_day_hours"])}
-    size = area / float(v["cell_ft"]) ** 2 if how == "2d" else miles * 5280.0 / float(v["xs_spacing_ft"]) + (3 * len(openings(reach)) if v["banks"] == "open" else 0)
+    size = area / float(v["cell_ft"]) ** 2 if how == "2d" else miles * 5280.0 / float(v["xs_spacing_ft"]) + (1.3 * len(openings(reach)) if v["banks"] == "open" else 0)
     step = float(v["step_s"])
     if how == "2d":
         small = min(size / 2, LOOK_CELLS)

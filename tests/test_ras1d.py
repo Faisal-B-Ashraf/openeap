@@ -213,13 +213,30 @@ def test_the_start_of_the_run_does_not_count_as_the_flood(one, fake):  # noqa: F
     assert q[0] == max(p.start_flow_cfs, b.scene.pilot_cfs) and q == sorted(q) and q[-1] > q[0]
     pl = ras1d_run.read(ras_run.compute(PROG, prj, i, 1, print), "sunny_day", b.scene, p.breach.trigger_elev)
     k, j = len(b.scene.valley) - 3, 20
-    was, when, high = pl.wse[:, k].copy(), pl.top_hr[k], pl.top[k]
-    pl.face_flow[:j, k], pl.wse[:j, k] = 40 * q[-1], high + 3.0  # water draining away at first
-    pl.top[k], pl.top_hr[k] = high + 3.0, 0.0
-    pl.face_flow[j:j + 5, k] = q[-1]
-    ras1d_run.settle(pl, q[2:])
-    assert pl.top[k] == pytest.approx(high) and pl.top_hr[k] == pytest.approx(when) and np.allclose(pl.wse[:j, k], was[j])
+    when, high = pl.top_hr[k], pl.top[k]
+    for least in (q[-1], 5 * q[-1]):  # down to the first flow, or the flood comes before that
+        pl.face_flow[:j, k], pl.wse[:j, k] = np.linspace(40 * q[-1], least, j), high + 3.0  # water draining away at first
+        pl.top[k], pl.top_hr[k] = high + 3.0, 0.0
+        pl.wse[j - 1, k] = high - 4.0
+        pl.face_flow[j:, k] = np.maximum(pl.face_flow[j:, k], 6 * q[-1])
+        flood = pl.face_flow[j:, k].copy()
+        ras1d_run.settle(pl, q[2:])
+        assert pl.top[k] == pytest.approx(high) and pl.top_hr[k] == pytest.approx(when) and np.allclose(pl.wse[:j - 1, k], high - 4.0)
+        assert np.array_equal(pl.face_flow[j:, k], flood)
 
+
+def test_only_the_sunny_day_run_settles_first(one, fake):  # noqa: F811
+    run = one.hms_run(one())
+    _, plans, prj, _ = ras_model.write_model(run, http=object())
+    for i, p in enumerate(plans, 1):
+        text = prj.with_suffix(f".p{i:02d}").read_text()
+        dry = p.sid == "sunny_day"
+        assert (p.one.warmup_hr > 0) == dry and ("UNET MaxInSteps= 2160 " in text) == dry and ("UNET DtIC= 0 " in text) != dry
+    # a storm whose flow falls at first and rises again keeps all of its flood
+    b, sdf = fake["built"], next(k for k, p in enumerate(plans, 1) if p.sid == "sdf")
+    r = ras1d_run.compute(PROG, prj, sdf, plans[sdf - 1], b, [("fv", 4.0)], 1, print)
+    raw = ras1d_run.read(ras_run.compute(PROG, prj, sdf, 1, print), "sdf", b.scene, None)
+    assert np.array_equal(r.face_flow, raw.face_flow) and np.array_equal(r.top, raw.top)
 
 def side_valley(g, a, c, floor, wide=160.0, long=1500.0):
     """Cut a side valley into the terrain, from the river to past the left ends of two sections. Returns (its mouth, its direction, the river's)."""

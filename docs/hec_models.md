@@ -140,7 +140,7 @@ the valley. OpenEAP
   finite difference instead; mixed flow is then on, so that the water may run fast below the breach and in steep places
   ([HEC on steep streams](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/latest/performing-a-dam-break-study-with-hec-ras/modeling-steep-streams)).
 
-The river settles for 6 hours at its first flows before the clock starts, and what still drains away after that is not taken for the flood.
+Before the sunny-day breach the river settles for 6 hours at its average flow, and what still drains away after that is not taken for the flood.
 If HEC-RAS is not stable, OpenEAP tries a shorter interval, then the other solution method, and notes what it used. It does not change a value you set.
 The flood limit is drawn on the lidar from the water levels at the sections, evenly between one and the next. Low ground that the water cannot reach from
 the river stays dry. Up the side valleys the flood is drawn at the level of the river beside them, for at most 5,000 ft.

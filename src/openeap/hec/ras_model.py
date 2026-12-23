@@ -127,7 +127,7 @@ def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
               "submergence_exponent": float(v["submergence_exponent"])}
     if one:
         common["one"] = OneD((ras1d.RIVER, ras1d.REACH, b.scene.dam_rs), str(v["solver"]), bool(v.get("mixed", True)), float(v.get("froude_limit", 1.0)),
-                             int(v.get("froude_power", 4)), float(v["ws_tol_ft"]), int(v["max_iterations"]), float(v["warmup_hr"]))
+                             int(v.get("froude_power", 4)), float(v["ws_tol_ft"]), int(v["max_iterations"]))
     else:
         common.update(equation=int(v["equation"]), courant=(float(v["courant_max"]), float(v["courant_min"])) if v["adjust_step"] else None,
                       ws_tol=float(v["ws_tol_ft"]), volume_tol=float(v["volume_tol_ft"]), max_iterations=int(v["max_iterations"]),
@@ -154,6 +154,8 @@ def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
             p0 = max(float(run.record.get("breach.sunny_day.failure_pool_elev_ft")), float(v["sunny_day_trigger_ft"]))
             out.append(Plan(sid, RUNS[sid], t0, n_dry, round(p0 + off, 2), (60, np.full(int(np.ceil(n_dry)) + 1, float(v["sunny_inflow_cfs"]) + always)), dry, br,
                             start_flow_cfs=float(v["sunny_inflow_cfs"]), **common))
+            if one:  # not in the storm: its first flows held for hours would fill the reservoir before the start
+                out[-1].one = replace(common["one"], warmup_hr=float(v["warmup_hr"]))
         else:
             out.append(Plan(sid, RUNS[sid], t0 + timedelta(hours=first), n_sdf, round(pool0 + off, 2), inflow, storm, br,
                             start_flow_cfs=float(np.interp(first, hms.t_hr, hms.outflow)), **common))

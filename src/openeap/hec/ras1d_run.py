@@ -74,11 +74,15 @@ def read(hdf: Path, sid: str, sc: Scene1D, trigger: Optional[float] = None) -> P
 
 
 def settle(pl: Plan, first: list[float]) -> None:
-    """Take out the start of the run, where water that HEC-RAS had put into the river too high or held back drains away: until the flow at a section
-    has come down to its first flow, the section keeps the water level and the flow it has then."""
+    """Take out the start of a sunny-day run, where water that HEC-RAS had put into the river too high or held back drains away. While the flow at a
+    section falls from the start, down to its first flow or until it rises again (the flood is there), the section keeps the water level and the
+    flow of the end of that fall."""
     for i, q in enumerate(first):
         f = pl.face_flow[:, i]
-        k = int(np.argmax(f <= 1.15 * q + 1.0))  # 0 also where it never does
+        up = f > np.minimum.accumulate(f) + 0.02 * f[0]
+        k = int(f[:int(up.argmax()) if up.any() else len(f)].argmin())
+        there = f[:k + 1] <= 1.15 * q + 1.0
+        k = int(there.argmax()) if there.any() else k
         if k:
             f[:k], pl.wse[:k, i] = f[k], pl.wse[k, i]
             j = int(pl.wse[:, i].argmax())
@@ -207,7 +211,8 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
         ras_files.write_plan(b.scene, pl, i, prj, ras_run.version_text(prog))
         try:
             r = read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid, b.scene, pl.breach.trigger_elev if pl.breach else None)
-            settle(r, ras1d_files.first_flows(b.scene, pl)[2:])
+            if pl.sid == "sunny_day":
+                settle(r, ras1d_files.first_flows(b.scene, pl)[2:])
             bad = [f"{what} of {x:.2f} {unit}" for what, x, most, unit in (("a water surface error", r.ws_error_ft, WORST_WS_FT, "ft"),
                                                                       ("a volume error", abs(r.volume_error_pct), WORST_VOLUME_PCT, "%")) if x > (5 * most if look else most)]
             if not bad or len(tries) == 1:
