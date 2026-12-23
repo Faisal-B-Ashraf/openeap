@@ -383,11 +383,10 @@ def test_a_match_line_on_the_page_edge_still_gets_its_tag():
     from shapely.geometry import LineString
 
     sheet = SH.Sheet(11, "detail", 600, "landscape", (LON, LAT))
-    other = SH.Sheet(12, "detail", 600, "landscape", (LON, LAT + 0.02))
     gw, gh = sheet.ground_ft
     fig, ax = plt.subplots()
     seg = LineString([(-gw / 2 + 10, gh / 2 - 5), (gw / 2 - 10, gh / 2 - 5)])  # along the top edge
-    SH._match_line(ax, sheet, other, seg, (0.0, gh / 2 - 5), [])
+    SH._match_line(ax, sheet, ("MATCH LINE: SEE SHEET 12", "SEE SHEET 12"), seg, (0.0, gh / 2 - 5), [])
     tags = [t.get_text() for t in ax.texts]
     plt.close(fig)
     assert tags and "SEE SHEET 12" in tags[0]
@@ -616,3 +615,24 @@ def test_the_title_block_text_never_overlaps(researched, monkeypatch):
                     assert min(p.x1, q.x1) - max(p.x0, q.x0) <= 1 or min(p.y1, q.y1) - max(p.y0, q.y0) <= 1.5, (orient, screening, a, b)
             assert any("27 had no room here" in t.get_text() for t in ax.texts)
             plt.close(fig)
+
+
+def test_a_mostly_empty_sheet_zooms_in():
+    """A page that another one was moved onto shows only a corner of the flood by itself: it zooms in there and loses nothing."""
+    import shapely
+    from shapely.geometry import box
+
+    from openeap.research.downstream import Frame
+
+    fr = Frame(LON, LAT)
+    sheets = [SH.Sheet(1, "detail", 600, "portrait", tuple(ll(-2000, 1500))), SH.Sheet(2, "detail", 600, "portrait", tuple(ll(0, -5500)))]
+    top = SH._frame_box(sheets[1], fr)[3]
+    flood = box(-600, -9000, 600, top + 1500)
+    pts = np.vstack([SH._flood_grid(flood), shapely.get_coordinates(shapely.segmentize(flood.boundary, 50))])
+    SH._tighten(sheets, fr, pts, SH.Settings())
+    a, b = (box(*SH._frame_box(s, fr)) for s in sheets)
+    assert sheets[0].scale < 600 and sheets[0].moved and "zoomed in" in sheets[0].why and sheets[1].scale == 600
+    assert flood.difference(a.union(b)).area < 1 and a.intersects(b)
+    fixed = [SH.Sheet(1, "detail", 600, "portrait", tuple(ll(-2000, 1500)), why="scale set in project.yaml"), sheets[1]]
+    SH._tighten(fixed, fr, pts, SH.Settings())
+    assert fixed[0].scale == 600

@@ -292,6 +292,9 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
         breaches = [sid for sid in want if sid in R.scenarios and sid != "sdf_no_breach"]
         lay.section_names = {sid: scen(sid)["label"].removesuffix(" breach") for sid in breaches}
         lay.sections = XS.collect(R, breaches, off)
+        lay.model_end = SH.limits_end(line, [floods[sid] for sid in breaches if sid in floods], (d.longitude, d.latitude))
+        if lay.model_end:
+            lay.notes.append(f"The limits end at river mile {lay.model_end:.1f} because the HEC-RAS model ends there. The flood goes on down the river")
     lay.dams = other_dams(run)
     lay.cascade_line = cascade_line(run, screening)
     if lay.cascade_line:

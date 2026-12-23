@@ -296,10 +296,16 @@ def _tighten(sheets: list[Sheet], fr: Frame, pts: np.ndarray, st: Settings) -> N
         fit = [(sc, orient) for sc in SCALES if 200 <= sc < o.scale for orient in ("portrait", "landscape")
                if (hi - lo + 2 * st.overlap_in * sc <= np.array(frame_in(orient)[2:]) * sc).all()]
         for sc, orient in fit:
-            half, mid = np.array(frame_in(orient)[2:]) * sc / 2, (lo + hi) / 2
-            g = (*(mid - half), *(mid + half))
-            if all(_share(g, r) > 0 for r in next_to) and max((_share(g, r) for r in rest), default=0.0) <= most:
-                lon, lat = fr.lonlat([mid])[0]
+            half, pad = np.array(frame_in(orient)[2:]) * sc / 2, st.overlap_in * sc
+            best = None
+            for u in sorted(np.ndindex(5, 5), key=lambda q: abs(q[0] - 2) + abs(q[1] - 2)):  # from the middle to as far off it as the strip allows
+                mid = (lo + hi) / 2 + (np.array(u) / 2 - 1) * (half - pad - (hi - lo) / 2)
+                g = (*(mid - half), *(mid + half))
+                v = max((_share(g, r) for r in rest), default=0.0)
+                if v <= most and all(_share(g, r) > 0 for r in next_to) and (best is None or v < best[0] - 0.02):
+                    best = v, mid
+            if best is not None:
+                lon, lat = fr.lonlat([best[1]])[0]
                 o.scale, o.orient, o.center, o.moved = sc, orient, (float(lon), float(lat)), True
                 o.why = "zoomed in on the flood that only this sheet shows"
                 break
@@ -683,6 +689,7 @@ class Layers:
     sections: list[dict] = field(default_factory=list)  # results at river miles (eap/sections.py)
     section_names: dict[str, str] = field(default_factory=dict)  # breach limit id -> its short name in the section labels
     limit_changes: dict[str, list[dict]] = field(default_factory=dict)  # limit id -> what the clean-up added and left out (eap/limits.py)
+    model_end: float = 0.0  # the river mile where the HEC-RAS model ends while the river goes on; 0: not known
 
 
 LINESTYLE = {"solid": "-", "dashed": (0, (7, 3.5)), "dotted": (0, (1.2, 2.2)), "dashdot": (0, (7, 2.5, 1.5, 2.5))}
@@ -861,8 +868,13 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                     bbox=dict(boxstyle="round,pad=0.15", fc="#212121", ec="none", alpha=0.8))
     else:
         for o, seg, river_at in matches:
-            _match_line(ax, sheet, o, seg, river_at, placed)
+            _match_line(ax, sheet, (f"MATCH LINE: SEE SHEET {o.number}", f"SEE SHEET {o.number}"), seg, river_at, placed)
             match_lines.append(seg)
+        end = _model_end(sheet, layers, fr, lxy, sta, s0)
+        if end is not None:
+            rm = f"{layers.model_end:.1f}"
+            _match_line(ax, sheet, (f"HEC-RAS MODEL ENDS HERE, RIVER MILE {rm}: THE FLOOD GOES ON", f"MODEL ENDS, RIVER MILE {rm}", "MODEL ENDS"), *end, placed, "#212121")
+            match_lines.append(end[0])
     if sheet.kind == "detail" and not sheet.access and layers.sections and layers.printed:
         from shapely.ops import unary_union
 
@@ -1210,7 +1222,43 @@ def _match_geom(sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta: np.
     return seg, (px, py)
 
 
-def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: list) -> None:
+def limits_end(line: list, floods: list, dam: tuple[float, float], least_ft: float = 1000.0) -> float:
+    """The river mile where the limits end while the river goes on for `least_ft` or more: the end of the model. 0 when they do not."""
+    import shapely
+
+    if len(line) < 2 or not floods:
+        return 0.0
+    fr = Frame(*dam)
+    xy = fr.xy(line)
+    sta = _stations(xy)
+    s = np.arange(0.0, sta[-1], 25.0)
+    wide = shapely.transform(shapely.union_all([g for f in floods for g in _geoms(f)]), fr.xy)
+    inside = np.flatnonzero(shapely.contains_xy(wide, np.interp(s, sta, xy[:, 0]), np.interp(s, sta, xy[:, 1])))
+    if not len(inside) or sta[-1] - s[inside[-1]] < least_ft:
+        return 0.0
+    return max(float(s[inside[-1]]) - float(project_to_line(fr.xy([dam]), xy, sta)[0][0]), 0.0) / 5280.0
+
+
+def _model_end(sheet: Sheet, layers: Layers, fr: Frame, lxy: np.ndarray, sta: np.ndarray, s0: float):
+    """(line across the flood, the river's point on it) where the HEC-RAS model ends, if this sheet shows it: the limits stop there, the flood does not."""
+    import shapely
+    from shapely.geometry import LineString
+
+    from . import sections as XS
+
+    s = s0 + 5280.0 * layers.model_end
+    if not layers.model_end or sheet.access or s > sta[-1]:
+        return None
+    x, y = float(np.interp(s, sta, lxy[:, 0])), float(np.interp(s, sta, lxy[:, 1]))
+    gw, gh = sheet.ground_ft
+    if abs(x) > gw / 2 or abs(y) > gh / 2:
+        return None
+    wide = shapely.union_all([XS._local(g, fr) for sid in layers.printed for g in _geoms(layers.floods.get(sid))])
+    seg = next((q for q in (XS.across(s - back, lxy, sta, wide) for back in (0.0, 100.0, 250.0, 500.0)) if q is not None), None)
+    return None if seg is None else (LineString(seg), (x, y))
+
+
+def _match_line(ax, sheet: Sheet, tags: tuple[str, ...], seg, river_at: tuple, placed: list, color: str = "#f50057") -> None:
     """Draw a match line and its tag ("MATCH LINE: SEE SHEET n") on the line, beside the flood, clear of
     everything already placed; a shorter tag ("SEE SHEET n") where the long one has no room."""
     from shapely.geometry import Point
@@ -1218,7 +1266,7 @@ def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: li
     gw, gh = sheet.ground_ft
     px, py = river_at
     (x0, y0), (x1, y1) = seg.coords[0], seg.coords[-1]
-    ax.plot([x0, x1], [y0, y1], color="#f50057", lw=2.0, ls=(0, (6, 3)), zorder=9)
+    ax.plot([x0, x1], [y0, y1], color=color, lw=2.0, ls=(0, (6, 3)), zorder=9)
     ang = np.degrees(np.arctan2(y1 - y0, x1 - x0))
     if ang > 90:
         ang -= 180
@@ -1235,7 +1283,7 @@ def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: li
     mx, my = (x0 + x1) / 2, (y0 + y1) / 2
     if nx * (0 - mx) + ny * (0 - my) < 0:  # point the normal into the page
         nx, ny = -nx, -ny
-    for lab in (f"MATCH LINE: SEE SHEET {other.number}", f"SEE SHEET {other.number}"):
+    for lab in tags:
         half, hh = (len(lab) * 0.072 + 0.12) * u / 2, 0.12 * u  # 8 pt bold, with its box
         # the tag is turned along the line, so keep clear of its turned outline, plus a small margin
         ex, ey = ca * half + sa * hh + 0.05 * u, sa * half + ca * hh + 0.05 * u
@@ -1247,7 +1295,7 @@ def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: li
                                   for q in placed):
                 placed.append(rect)
                 ax.text(lx, ly, lab, ha="center", va="center", rotation=ang, rotation_mode="anchor", fontsize=8,
-                        weight="bold", color="#f50057", zorder=9,
+                        weight="bold", color=color, zorder=9,
                         bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
                 return
 

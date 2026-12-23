@@ -124,3 +124,29 @@ def test_sections_and_outlined_properties_share_a_sheet(needwood, monkeypatch):
     monkeypatch.setattr(mapset, "impacts_for", homes)
     ms = mapset.build_maps(needwood)
     assert not [p for p in ms["problems"] if "failed" in p] and ms["set"]["pdf"].exists() and "properties" in ms["layers"]
+
+
+def test_the_end_of_the_model_is_marked_and_checked(needwood, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from openeap.eap import sheets as SH
+    from openeap.gates import GateReport, Status
+    from openeap.pipeline import _model_end
+
+    drawn, tag = [], SH._match_line
+    monkeypatch.setattr(SH, "_match_line", lambda ax, sheet, tags, *a: drawn.append((sheet.number, tags[0])) or tag(ax, sheet, tags, *a))
+    ms = mapset.build_maps(needwood)
+    end = next(float(n.split("river mile ")[1].split(" because")[0]) for n in ms["notes"] if "limits end" in n)
+    assert 5.0 < end < 7.0
+    marks = [(n, t) for n, t in drawn if "MODEL ENDS" in t]
+    assert marks and all(f"RIVER MILE {end:.1f}" in t for _, t in marks) and marks[0][0] == max(s.number for s in ms["sheets"] if not s.access)
+
+    def check(sdf, intact, sunny):
+        rep = GateReport(stage="hydraulics")
+        one = lambda wse, arr=None: [{"river_mile": 0.0, "peak_wse_ft": 50.0}, {"river_mile": 14.5, "peak_wse_ft": wse, "arrival_hr": arr}]  # noqa: E731
+        _model_end(rep, NS(meta={"run_by": "OpenEAP"}, scenarios={"sdf": one(sdf, 3.0), "sdf_no_breach": one(intact), "sunny_day": one(5.0, sunny)}), 2.0, 15.0)
+        return rep.checks[0]
+
+    assert check(10.0, 9.0, None).status == Status.PASS
+    far = check(14.1, 9.0, 4.0)
+    assert far.status == Status.WARN and "5.1 ft" in far.message and "sunny-day" in far.message and "reach_mi" in far.message

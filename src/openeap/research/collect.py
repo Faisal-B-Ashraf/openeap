@@ -92,10 +92,11 @@ FLOOD_STEPS = ("USGS NLDI flow path", "Sizeable dams up- and downstream (NID)",
                "Downstream locations (roads, buildings, facilities)", "Homes and road access around the flood")
 
 
-def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: float = 15.0,
+def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: Optional[float] = None,
             printer: Callable[[str], None] = print, only: Optional[tuple[str, ...]] = None) -> EvidenceLog:
     """Run every step, or the named ones (the other facts in the log stay as they are)."""
     http = http or S.Http()
+    reach_mi = reach_mi or project.reach_mi
     d = project.dam
     lon, lat = d.longitude, d.latitude
     # lidar samples below the dam, kept beside the facts: a cascade decision redraws the flood over the same ground

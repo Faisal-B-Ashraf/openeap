@@ -105,6 +105,8 @@ Range checks on methods that were not selected are reported as INFO.
 | `hydraulics.*.inundation_map` | FAIL | No inundation boundary |
 | `hydraulics.structures_covered` | WARN | Downstream locations without results |
 | `hydraulics.incremental_consequence` | WARN | 2 ft or more incremental depth at a structure for a Low hazard dam |
+| `hydraulics.bank_openings` | PASS / WARN | OpenEAP's own runs: the flow through the opening of each road and railroad bank against what an opening of its size can pass at critical flow, with the levels HEC-RAS gives above and below it. WARN over 1.2 times that, with how much higher the water above the bank would have to stand. A 2D mesh with cells wider than the opening can send much more through |
+| `hydraulics.model_end` | PASS / WARN | WARN if, at the downstream end of the model, the breach still raises the design flood by more than 2 ft or the sunny-day flood still raises the river by 1 ft: model more of the river (`reach_mi` in project.yaml) |
 | `hydraulics.fema_validation` | FAIL / WARN | 100-yr no-breach run vs FEMA effective 1% WSEL at lettered cross sections: WARN over 1 ft, FAIL over 3 ft; WARN if FEMA data exist but no 100-yr run was imported |
 | `hydraulics.model_review` | SIGNOFF | PE confirms the RAS model was reviewed |
 | `hydraulics.cascade` | PASS / WARN | Whether the imported runs include the cascade failures the engineer decided on (`cascade_dams` in `model.yaml`) |

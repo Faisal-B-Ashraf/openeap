@@ -205,6 +205,7 @@ class Project(BaseModel):
     models: Models = Field(default_factory=Models)
     mapping: Mapping = Field(default_factory=Mapping)
     research_dir: str = "research"
+    reach_mi: float = Field(15.0, gt=0, le=100, description="miles of river below the dam that research, HEC-RAS and the maps look at")
     datum_offset_ft: Optional[float] = Field(None, description="NAVD88 elevation = project elevation + offset")
     input_sources: dict[str, str] = Field(
         default_factory=dict,

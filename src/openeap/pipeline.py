@@ -1127,6 +1127,7 @@ def stage_hydraulics(run: Run) -> GateReport:
                 f"Largest incremental depth at a listed structure is {worst:.1f} ft"
                 + (f"; with a Low hazard class this suggests the classification should be revisited" if flag else "."),
                 "FEMA P-333; FEMA P-94 incremental consequence", round(worst, 2))
+    _model_end(rep, R, thr, p.reach_mi)
     _fema_validation(run, rep, R)
     rep.add("hydraulics.model_review", "hydraulics", Status.SIGNOFF,
             "Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters.",
@@ -1147,6 +1148,27 @@ def _ras_results(run: Run) -> tuple[Optional[Path], str]:
 
     meta, why = ras_model.current(run)
     return (ras_model.results(run), "") if meta is not None else (None, why)
+
+
+def _model_end(rep: GateReport, R, thr: float, reach_mi: float) -> None:
+    """Whether the runs go far enough down the river: to where the breach adds little to the flood."""
+    last = {sid: max(rows, key=lambda r: r["river_mile"]) for sid, rows in R.scenarios.items() if rows}
+    if not any(sid in last for sid in ("sdf", "sunny_day")):
+        return
+    rm, still, worst = max(r["river_mile"] for r in last.values()), [], 0.0
+    a, b = last.get("sdf"), last.get("sdf_no_breach")
+    if a and b and abs(a["river_mile"] - b["river_mile"]) < 0.05:
+        rise = a["peak_wse_ft"] - b["peak_wse_ft"]
+        worst = max(worst, rise)
+        if rise > thr:
+            still.append(f"the dam's failure still raises the design flood by {rise:.1f} ft")
+    if last.get("sunny_day", {}).get("arrival_hr") is not None:
+        still.append("the sunny-day breach flood still raises the river by 1 ft or more")
+    rep.add("hydraulics.model_end", "hydraulics", Status.WARN if still else Status.PASS,
+            f"At the last cross section with results, river mile {rm:.1f}, " + (" and ".join(still) + ". People further down the river are not on these maps. "
+            + (f"To go on, set reach_mi in project.yaml (now {reach_mi:g} miles), look up official sources again and run the models." if R.meta.get("run_by") == "OpenEAP"
+               else "Extend the HEC-RAS model further down.") if still else "the breach adds little to the flood."),
+            "FEMA P-946 (2013): map down to where the breach flood no longer matters", round(worst, 2), f"<= {thr:g} ft")
 
 
 TOO_MUCH = 1.2  # times critical flow through a bank's opening: over it the check of HEC-RAS's flow warns. The levels are read some way from the bank

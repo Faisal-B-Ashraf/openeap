@@ -43,6 +43,8 @@ a required limit has no results. On the sheets:
   above the same flood with the dam intact, the peak flow, and how many hours the water stays 1 ft up, for each breach. The EAP has a table of them at
   every river mile, and all of them are in `out/maps/layers/cross_sections.geojson`.
 - **Impacted and cut-off properties**, each with a coloured, numbered outline (next section).
+- **The end of the model**: a dark dashed line across the flood where the HEC-RAS model ends. The limits stop there, the flood
+  does not; the gate `hydraulics.model_end` says whether the breach still matters at that point.
 - **Notes**: limits and times are approximate, road crossings within the limits are assumed impassable, and
   structures are to be field verified.
 - **GIS deliverable**: each limit as a shapefile in `out/maps/gis/`, in the projection the regulator asks
@@ -175,7 +177,8 @@ its own:
    bends a page can still land on its neighbour, so once the river is covered, each page that shares more than
    20% with another is moved (or zoomed in) to where it shares least, keeping what only it shows, the strip,
    and the join to the sheets before and after it. A page that shows only the tip of a side valley is left out when a
-   neighbour can take it in by moving over (or, for next to nothing, by zooming out one step).
+   neighbour can take it in by moving over (or, for next to nothing, by zooming out one step). A page left mostly empty
+   after all this zooms in on the flood that only it shows.
 6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
    what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH
    LINE: SEE SHEET 3"), with its tag beside the flood (or a short "SEE SHEET 3" where the line is short). The scale bar moves to
