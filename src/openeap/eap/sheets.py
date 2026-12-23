@@ -881,6 +881,12 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         ax.annotate("\n".join(lines), (ox, oy), xytext=(dx * 0.12 * 72, dy * 0.12 * 72), textcoords="offset points",
                     fontsize=7.5, weight="bold", ha="left" if dx > 0 else "right", va="bottom" if dy > 0 else "top",
                     color="black", zorder=8, bbox=dict(boxstyle="round,pad=0.2", fc=c, ec="black", lw=0.6))
+    if tags:
+        status = {r["no"]: r["status"] for r in layers.impacts.properties}
+        tags.sort(key=lambda t: status.get(t[0]) != "impacted")  # the impacted ones choose their place first
+        tags, grouped = _label_neighborhoods(ax, tags, status, sheet, placed)
+        if grouped:
+            shown.add("neighborhoods")
     untagged = _tag_properties(ax, tags, sheet, placed)
     # the dam
     dx_, dy_ = fr.xy([meta["dam_lonlat"]])[0]
@@ -993,6 +999,50 @@ def _bounds_box(row: dict, fr: Frame):
     x0, y0, x1, y1 = shape(row["geometry"]).bounds
     (ax, ay), (bx, by) = fr.xy([(x0, y0), (x1, y1)])
     return box(ax, ay, bx, by)
+
+
+GROUP_MIN = 15  # dry, cut-off properties this many together, and closer than GROUP_IN on paper, get one label instead of a number each
+GROUP_IN = 0.4
+
+
+def _label_neighborhoods(ax, tags: list[tuple], status: dict, sheet: Sheet, placed: list) -> tuple[list[tuple], int]:
+    """One label for each crowded neighborhood that stays dry but loses its road access: its numbers would cover the map. Returns the tags
+    that still get a number, and how many properties the labels stand for."""
+    import shapely
+    from shapely.geometry import box
+
+    u = sheet.scale
+    gw, gh = sheet.ground_ft
+    dry = [t for t in tags if status.get(t[0]) == "access"]
+    if len(dry) < GROUP_MIN:
+        return tags, 0
+    outlines = shapely.STRtree([box(*t[1]) for t in tags])
+    near = shapely.union_all([box(*t[1]).buffer(0.15 * u, join_style="mitre") for t in dry])
+    grouped: set = set()
+    for part in shapely.get_parts(near):
+        nos = {t[0] for t in dry if part.contains(box(*t[1]).centroid)}
+        if len(nos) < GROUP_MIN or part.area / len(nos) > (GROUP_IN * u) ** 2:
+            continue
+        words = f"{len(nos)} properties: dry, road access cut off"
+        w, h = (len(words) * 0.069 + 0.1) * u, 0.17 * u
+        x0, y0, x1, y1 = part.bounds
+        c, best = part.representative_point(), None
+        for x in np.arange(max(x0 - w, -gw / 2 + 0.05 * u), min(x1, gw / 2 - 0.05 * u - w) + 1, 0.15 * u):
+            for y in np.arange(max(y0 - h, -gh / 2 + 0.05 * u), min(y1, gh / 2 - 0.05 * u - h) + 1, 0.1 * u):
+                r = (x, y, x + w, y + h)
+                if any(not (r[2] < p[0] or r[0] > p[2] or r[3] < p[1] or r[1] > p[3]) for p in placed) or not part.intersects(box(*r)):
+                    continue
+                cost = len(outlines.query(box(*r), predicate="intersects")) + 0.5 * np.hypot(x + w / 2 - c.x, y + h / 2 - c.y) / u
+                if best is None or cost < best[0]:
+                    best = (cost, r)
+        if best is None:
+            continue
+        r = best[1]
+        placed.append(r)
+        grouped |= nos
+        ax.text((r[0] + r[2]) / 2, (r[1] + r[3]) / 2, words, fontsize=7, weight="bold", ha="center", va="center", color="black", zorder=7,
+                bbox=dict(boxstyle="round,pad=0.2", fc=STATUS_COLOR["access"], ec="black", lw=0.5, alpha=0.9))
+    return [t for t in tags if t[0] not in grouped], len(grouped)
 
 
 def _tag_properties(ax, tags: list[tuple], sheet: Sheet, placed: list) -> int:
@@ -1235,9 +1285,12 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
             notes = _wrap(" ".join(notes[:most])[:-30] + " ... (all in the location table)", rx - 0.15 - left - 0.2, 6)[:most]
     if any(k.startswith("property:") for k in shown or ()) and sheet.kind == "detail":
         note = "Numbers beside the outlines: impacted property table in the EAP."
+        groups = "neighborhoods" in shown
+        if groups:
+            note += " A neighborhood under one label: numbers on the interactive map."
         if untagged:
             note += f" {untagged} had no room here (see the interactive map)."
-        if untagged or not listed:
+        if untagged or groups or not listed:
             notes += _wrap(note, rx - 0.15 - left - 0.2, 6)
     if notes:
         tb.text(left + 0.1, 0.05, "\n".join(notes), fontsize=6, va="bottom")

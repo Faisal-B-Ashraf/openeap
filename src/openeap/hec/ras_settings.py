@@ -87,10 +87,9 @@ def _roughness(s: Sheet, reach) -> None:
 
 def suggest_method(run, reach) -> tuple[str, str]:
     """(1d or 2d, why): 2D, unless the valley is too long and narrow for a mesh of this many cells to show it."""
-    wide = np.array([x["left_ft"] + x["right_ft"] for x in reach.sections], float)
     deep = np.array([x["depth_ft"] for x in reach.sections], float)
-    ratio = float(np.median(wide / np.maximum(deep, 1.0)))
-    width = float(np.median(wide))
+    width = reach.corridor_area_sqft / max(reach.length_mi * FT_PER_MI, 1)
+    ratio = width / max(float(np.median(deep)), 1.0)
     cells = width / math.sqrt(reach.corridor_area_sqft / MAX_CELLS)
     said = f"The flood here is about {width:,.0f} ft wide and {np.median(deep):.0f} ft deep over {reach.length_mi:.1f} miles."
     if cells < 8 and ratio < 40:

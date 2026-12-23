@@ -512,6 +512,27 @@ def test_a_property_number_stands_beside_its_outline_and_never_alone():
     plt.close(fig)
 
 
+def test_a_crowded_neighborhood_that_is_cut_off_gets_one_label():
+    import matplotlib.pyplot as plt
+    from shapely.geometry import box
+
+    sheet = SH.Sheet(1, "detail", 600, "landscape", (LON, LAT))
+    lots = [box(x, y, x + 80, y + 80) for x in range(0, 1000, 100) for y in range(0, 600, 100)]
+    far = [box(-3000 + 700 * i, -2500, -2900 + 700 * i, -2400) for i in range(5)]  # cut off too, but one by one
+    wet = box(1100, 0, 1200, 100)
+    tags = [(i, g.bounds, g) for i, g in enumerate([*lots, *far, wet], 1)]
+    status = {t[0]: "access" for t in tags} | {len(tags): "impacted"}
+    fig, ax = plt.subplots()
+    placed = [(400.0, 200.0, 700.0, 400.0)]
+    left, n = SH._label_neighborhoods(ax, tags, status, sheet, placed)
+    assert n == 60 and [t[0] for t in left] == [61, 62, 63, 64, 65, 66]
+    assert [t.get_text() for t in ax.texts] == ["60 properties: dry, road access cut off"]
+    r = placed[1]
+    assert box(*r).distance(box(0, 0, 980, 580)) < 100 and not box(*r).intersects(box(*placed[0]))
+    assert SH._label_neighborhoods(ax, tags[:14], status, sheet, placed) == (tags[:14], 0)  # a few keep their numbers
+    plt.close(fig)
+
+
 def test_a_sheet_of_cut_off_homes_lists_no_limit_it_does_not_show():
     import matplotlib.pyplot as plt
 

@@ -330,14 +330,15 @@ def valley_of(run, rc: Reach, v: dict, to) -> Way:
     if len(secs) < 2:
         secs = rc.sections[:2]
     margin = float(v["margin_ft"])
+    room = max(margin, 500.0, 0.25 * rc.corridor_area_sqft / max(rc.length_mi * FT_PER_MI, 1.0)) + ROOM_FT  # the same for 1D and 2D: one download
     s_end = s0 + secs[-1]["station_ft"]
     ss = np.unique(np.concatenate([np.arange(s0, s_end, 100.0), [s_end]]))
     river = here(np.column_stack([np.interp(ss, sta, lxy[:, 0]), np.interp(ss, sta, lxy[:, 1])]))
     valley, known = (shapely.transform(shape(DS._corridor(lxy, sta, s0, secs, fr, m)), lambda a: np.column_stack(to.transform(*a.T)))
-                     for m in (margin, margin + ROOM_FT))
+                     for m in (margin, room))
     # the model ends on the last section: no ground past that line, however wide the room
     mid, u, dn, half = _end(river, secs, to)
-    far_, deep = half + margin + ROOM_FT + 1000.0, margin + ROOM_FT + 1000.0
+    far_, deep = half + room + 1000.0, room + 1000.0
     past = Polygon([mid + far_ * u, mid - far_ * u, mid - far_ * u + deep * dn, mid + far_ * u + deep * dn])
     valley, known = (_piece_with(g.difference(past), river) for g in (valley, known))
     return Way(river, secs, valley, known, past)
