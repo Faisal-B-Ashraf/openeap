@@ -12,7 +12,7 @@ import pytest
 import shapely
 import yaml
 from click.testing import CliRunner
-from shapely.geometry import Polygon, shape
+from shapely.geometry import LineString, Polygon, shape
 
 import fake_ras
 import test_research as TR
@@ -697,3 +697,23 @@ def test_the_mesh_goes_up_a_side_valley_that_the_flood_backs_into():
     g.z[:, X[0] > 3000] = np.nan
     area = shapely.box(1400, 4500, 5000, 5500)
     assert ras_scene._with_ground(area, g).bounds[2] == pytest.approx(3000, abs=130)
+
+
+def test_the_mesh_stays_on_the_terrain(dam, monkeypatch):
+    # terrain that ends anywhere between two looks at it: nothing of the area is left past its end
+    for x0 in (3, 31, 45, 70, 98):
+        gr = ground.Ground(np.full((400, 400), 100.0, "float32"), float(x0), 2000.0, 5.0, 2248)
+        g = ras_scene._with_ground(Polygon([(-800, 100), (1500, 100), (1500, 1900), (-800, 1900)]), gr)
+        assert g.bounds[0] >= x0 and g.area > 0.8 * (1500 - x0) * 1800
+    # the terrain of the valley loses a corner that the mesh reaches: the mesh is drawn back from it
+    run = dam.hms_run(dam())
+    b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
+    P, before = np.array(b.scene.perimeter), len(b.scene.cells)
+    gr, west = b.ground, P[P[:, 0].argmin()]
+    lost = gr.z.copy()
+    r, c = int((gr.y1 - west[1]) / gr.step), int((west[0] - gr.x0) / gr.step)
+    lost[max(r - 60, 0):r + 60, :c + 30] = np.nan
+    monkeypatch.setattr(ras_scene, "_ground", lambda *a, **k: ground.Ground(lost, gr.x0, gr.y1, gr.step, gr.epsg))
+    b = ras_scene.build(run, session.sheet(run, "ras"), http=object())
+    edge = np.array(LineString(np.vstack([b.scene.perimeter, b.scene.perimeter[:1]])).segmentize(10.0).coords)
+    assert not np.isnan(b.ground.at(edge)).any() and 0.85 * before < len(b.scene.cells) < before

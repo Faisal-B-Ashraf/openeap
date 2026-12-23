@@ -23,7 +23,9 @@ from .programs import Program
 
 TERRAIN_TIMEOUT_S = 1800
 LOOK_EVERY_S = 5.0
-SHOW_MINIMIZED = 7  # SW_SHOWMINNOACTIVE: on the taskbar, without taking the keyboard
+OPENING_S = 30.0  # its windows appear in this time
+SHOW_MINIMIZED = 7  # SW_SHOWMINNOACTIVE
+MESSAGE_BOX = "#32770"
 TIMES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series/Time"
 QUIET = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
 
@@ -129,13 +131,13 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     if stand_in:
         env["PATH"] = str(stand_in.resolve()) + os.pathsep + env["PATH"]
     t0 = time.time()
-    behind = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=SHOW_MINIMIZED)  # its window must not catch what the user types elsewhere
-    p = subprocess.Popen([str(prog.folder / "Ras.exe"), "-c", str(prj.resolve()), str(plan.resolve())], cwd=str(prj.parent), env=env, startupinfo=behind)
+    p = subprocess.Popen([str(prog.folder / "Ras.exe"), "-c", str(prj.resolve()), str(plan.resolve())], cwd=str(prj.parent), env=env)
     told, shown = t0, say if isinstance(say, Progress) else None
     hours, looked, done = plan_hours(plan), t0, None
     while p.poll() is None:
-        time.sleep(1.0)
         now = time.time()
+        time.sleep(0.2 if now - t0 < OPENING_S else 1.0)
+        _minimize(p.pid)
         if now - t0 > timeout_s:
             _stop(p)
             raise HecError(f"HEC-RAS did not finish the plan in {timeout_s / 60:.0f} minutes and was stopped. Larger cells or a longer "
@@ -151,6 +153,27 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     if why:
         raise HecError(f"HEC-RAS did not finish the plan: {why} {messages(prj, number)}")
     return hdf
+
+
+def _minimize(pid: int) -> None:
+    """Put the windows of the HEC-RAS that was started here on the taskbar. It opens them in front, where they would catch what the user types into
+    another program. A message box stays, because someone has to answer it."""
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.windll.user32
+    kind = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def each(window, _):
+        owner, name = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid and user.IsWindowVisible(window) and not user.IsIconic(window):
+            user.GetClassNameW(window, name, 64)
+            if name.value != MESSAGE_BOX:
+                user.ShowWindowAsync(window, SHOW_MINIMIZED)
+        return True
+
+    user.EnumWindows(kind(each), 0)
 
 
 def plan_hours(plan: Path) -> float:

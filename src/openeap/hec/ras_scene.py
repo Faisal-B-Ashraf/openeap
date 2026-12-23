@@ -399,7 +399,12 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     if area.area < 0.5 * sum(g.area for g in parts):
         area = max(parts, key=lambda g: g.area)
     area = Polygon(area.exterior)
-    P, cells, problems = ras_mesh.build(area, cell)
+    for k in range(1, 5):
+        P, cells, problems = ras_mesh.build(area, cell)
+        edge = np.array(LineString(np.vstack([P, P[:1]])).segmentize(20.0).coords)
+        if not np.isnan(gr.at(edge)).any():
+            break
+        area = _piece_with(_with_ground(area, gr, 0.5 * k * cell), river)  # rounding the corners took the edge past the terrain, which HEC-RAS refuses
     if problems:
         notes.append(f"The mesh still has {problems[0]}; HEC-RAS may ask for a repair there.")
     mesh = Polygon(P)
@@ -511,8 +516,8 @@ def _ahead(line, lon: float, lat: float) -> tuple[float, float]:
     return lon + fx * 100 * 0.3048 / (111_320 * math.cos(math.radians(lat))), lat + fy * 100 * 0.3048 / 111_320
 
 
-def _with_ground(area, gr: G.Ground, step: float = 100.0):
-    """The part of an area outside the downloaded valley where there is terrain all the same (the lidar comes in tiles)."""
+def _with_ground(area, gr: G.Ground, room: float = 0.0, step: float = 100.0):
+    """The part of an area with terrain under it (the lidar comes in tiles), staying at least `room` away from where there is none."""
     if area.is_empty:
         return area
     x0, y0, x1, y1 = area.bounds
@@ -520,7 +525,7 @@ def _with_ground(area, gr: G.Ground, step: float = 100.0):
     p = np.column_stack((X.ravel(), Y.ravel()))
     p = p[shapely.contains_xy(area.buffer(step), p[:, 0], p[:, 1])]
     none = p[np.isnan(gr.at(p))]
-    h = step / 2 + gr.step
+    h = step + gr.step + room  # the terrain can end anywhere between two points of the grid
     return area.difference(shapely.unary_union(shapely.box(none[:, 0] - h, none[:, 1] - h, none[:, 0] + h, none[:, 1] + h)))
 
 

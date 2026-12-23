@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 SLOWEST, FASTEST = 8.0, 0.125  # a measured pace outside this is a hiccup, not the computer
+SURE_S = 60.0  # a step this long counts as much as what was known before
 
 
 @dataclass
@@ -194,7 +195,8 @@ class Progress:
         if s.pace and r["base"] >= 5 and took >= 1:
             t = self._measured.setdefault(s.pace, [0.0, 0.0])
             t[0], t[1] = t[0] + took, t[1] + r["base"]
-            self.pace[s.pace] = min(max(took / r["base"], FASTEST), SLOWEST)
+            old = self.pace.get(s.pace, 1.0)  # a short step says less about the long ones to come
+            self.pace[s.pace] = min(max((took + SURE_S * old) / (r["base"] + SURE_S), FASTEST), SLOWEST)
         self.round = None
 
     def end(self, ok: bool = True) -> None:

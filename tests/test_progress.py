@@ -33,9 +33,9 @@ def test_the_time_left_follows_the_pace_of_this_computer(own_home):
     c.t += 30
     v = PG.look(p.data(), c.t)
     assert v["percent"] == pytest.approx(15) and v["left_s"] == pytest.approx(170) and (v["number"], v["of"], v["label"]) == (1, 3, "First")
-    c.t += 90  # it takes 120 s and not 60: this computer is half as fast, so the second step will take 240 s
+    c.t += 90  # it takes 120 s and not 60: this computer is half as fast, so the second step will take longer too
     p.start("b")
-    assert PG.look(p.data(), c.t)["left_s"] == pytest.approx(240 + 20)
+    assert PG.look(p.data(), c.t)["left_s"] == pytest.approx(120 * (120 + 60) / (60 + 60) + 20)
     c.t += 400  # far over its time: something is always left, and the bar never goes back or reaches the end
     v = PG.look(p.data(), c.t)
     assert v["left_s"] > 20 and 80 < v["percent"] < 99

@@ -12,8 +12,8 @@ from typing import Optional
 from ..progress import Step, about, total
 
 HMS_S = 8.0
-OPEN_S = {"2d": 15.0, "1d": 85.0}  # HEC-RAS starts, works out its tables and writes its files, whatever the length of the run
-PER_MILLION_S = {"look": 1.4, "sunny_day": 0.22, "sdf_no_breach": 2.9, "sdf": 3.5}  # 2D, per million cells times intervals: dry cells cost little
+OPEN_S = {"look": 58.0, "2d": 15.0, "1d": 85.0}  # HEC-RAS starts, works out its tables and writes its files, whatever the length of the run
+PER_MILLION_S = {"look": 0.75, "sunny_day": 0.22, "sdf_no_breach": 2.9, "sdf": 3.5}  # 2D, per million cells times intervals: dry cells cost little
 PER_MILLION_1D_S = 21.0  # cross sections times intervals, wet or dry
 LAY_S = 22.0  # laying out the cross sections
 LIDAR_S = 12.0  # per million grid points downloaded
@@ -23,7 +23,7 @@ NOTE = ("You can go on working on this computer meanwhile, and close this page: 
 
 def compute_s(method: str, what: str, size: float, hours: float, step_s: float) -> float:
     """Seconds HEC-RAS needs for `hours` of flood. what: the scenario, or "look"; size: cells, or cross sections in 1D."""
-    return OPEN_S[method] + (PER_MILLION_1D_S if method == "1d" else PER_MILLION_S[what]) * size * hours * 3600 / step_s / 1e6
+    return OPEN_S["look" if method == "2d" and what == "look" else method] + (PER_MILLION_1D_S if method == "1d" else PER_MILLION_S[what]) * size * hours * 3600 / step_s / 1e6
 
 
 def plan_s(b, pl, look: bool = False) -> float:
@@ -49,7 +49,7 @@ def ras_steps(run, sheet) -> list[Step]:
     area = mesh_sqft(reach, float(v["margin_ft"]), miles)
     have = any((folder(run) / "ground").glob("lidar_*.tif")) or str(v["terrain_file"]).strip().lower() != "none"
     points = (area + 2 * ROOM_FT * miles * 5280.0) / float(v["terrain_ft"]) ** 2 / 1e6
-    out = [Step("ground", "Ground of the valley: " + ("already downloaded" if have else "lidar download") + ", and the terrain for HEC-RAS", 20.0 if have else 30.0 + LIDAR_S * points,
+    out = [Step("ground", "Ground of the valley: " + ("already downloaded" if have else "lidar download") + ", and the terrain for HEC-RAS", 35.0 if have else 45.0 + LIDAR_S * points,
                 "" if have else "web")]
     hours = {"sunny_day": float(v["sunny_day_hours"])}
     size = area / float(v["cell_ft"]) ** 2 if how == "2d" else miles * 5280.0 / float(v["xs_spacing_ft"]) + (1.3 * len(openings(reach)) if v["banks"] == "open" else 0)
