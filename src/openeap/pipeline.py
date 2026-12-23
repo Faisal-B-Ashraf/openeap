@@ -1155,7 +1155,8 @@ def _ras_run_checks(rep: GateReport, meta: dict) -> None:
     if vol:
         k = max(vol, key=vol.get)
         rep.add("hydraulics.volume_error", "hydraulics", Status.PASS if vol[k] <= 1.0 else Status.WARN,
-                f"Largest volume error in the HEC-RAS runs: {vol[k]:.2f}% ({k})." + ("" if vol[k] <= 1.0 else " Shorten the computation interval and run again."),
+                f"Largest volume error in the HEC-RAS runs: {vol[k]:.2f}% ({k})." + ("" if vol[k] <= 1.0 else " A 1D model loses some water where a nearly dry river fills; "
+                "a little over 1% in the sunny-day run is usual. Over 2%, shorten the computation interval." if one else " Shorten the computation interval and run again."),
                 guide, round(vol[k], 3), "<= 1%")
     ws = {k: v["ws_error_ft"] for k, v in runs.items() if v.get("ws_error_ft") is not None}
     if ws:

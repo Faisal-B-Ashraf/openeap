@@ -64,15 +64,20 @@ def _location(rs: str = "", area: str = "") -> str:
     return (f"Boundary Location={_name(RIVER if rs else '')},{_name(REACH if rs else '')},{_name(rs, 8)},{'':8},{'':16},{_name(area)},{'':16},{'':32}")
 
 
+def first_flows(sc: Scene1D, pl: Plan) -> list[float]:
+    """The flow at each section when the run starts: what the dam lets through, and each side stream from the section below the one it enters at."""
+    q, out = max(pl.start_flow_cfs, sc.pilot_cfs), []
+    for x in sc.sections:
+        out.append(q)
+        if x.rs in pl.side_inflows:
+            q += float(pl.side_inflows[x.rs][1][0])
+    return out
+
+
 def flow(sc: Scene1D, pl: Plan, version: str) -> str:
     out = [f"Flow Title={pl.title[:80]}", f"Program Version={version}", "Use Restart= 0 "]
-    q = max(pl.start_flow_cfs, sc.pilot_cfs)
-    out.append(f"Initial Flow Loc={_name(RIVER)},{_name(REACH)},{_name(sc.sections[0].rs, 8)},{q:g}")
-    down = [x.rs for x in sc.sections]
-    for rs in down[2:]:  # the side streams' first flows, from the section below the one they enter at
-        if rs in pl.side_inflows and rs != down[-1]:
-            q += float(pl.side_inflows[rs][1][0])
-            out.append(f"Initial Flow Loc={_name(RIVER)},{_name(REACH)},{_name(down[down.index(rs) + 1], 8)},{q:g}")
+    down, q = [x.rs for x in sc.sections], first_flows(sc, pl)
+    out += [f"Initial Flow Loc={_name(RIVER)},{_name(REACH)},{_name(rs, 8)},{q[i]:g}" for i, rs in enumerate(down) if i == 0 or q[i] != q[i - 1]]
     out += [f"Initial Storage Elev={_name(POOL)},{pl.pool_start_elev:.2f}",
             f"Initial RRR Elev={_name(RIVER)},{_name(REACH)},{_name(sc.sections[1].rs, 8)},{pl.pool_start_elev:.2f}"]
     for rs in down[2:]:
@@ -85,4 +90,4 @@ def flow(sc: Scene1D, pl: Plan, version: str) -> str:
     return "\n".join(out) + "\n"
 
 
-__all__ = ["flow", "geometry"]
+__all__ = ["first_flows", "flow", "geometry"]

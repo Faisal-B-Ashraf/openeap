@@ -71,9 +71,9 @@ beside the flood, cell size, cell and face filters; Manning's n of the stream ch
 or piping, trigger pool for each failure; inflow, side streams, downstream slope, culverts; equations, computation
 interval, Courant limits, output interval, start and length of each run, tolerances, iterations, turbulence, cores.
 
-**HEC-RAS, 1D** (57 variables, plus the land cover): the same ground, dam, breach and flows; distance between cross sections, how far they go past the flood
+**HEC-RAS, 1D** (58 variables, plus the land cover): the same ground, dam, breach and flows; distance between cross sections, how far they go past the flood
 and up the valley sides, step of their property tables; extra roughness right below the dam and how far it reaches; least flow in the river; solution method,
-computation interval, mixed flow and its two numbers, theta, tolerance, iterations.
+computation interval, time to settle before the start, mixed flow and its two numbers, theta, tolerance, iterations.
 
 ## What OpenEAP builds in HEC-RAS: 2D
 
@@ -130,6 +130,7 @@ the valley. OpenEAP
   finite difference instead; mixed flow is then on, so that the water may run fast below the breach and in steep places
   ([HEC on steep streams](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/latest/performing-a-dam-break-study-with-hec-ras/modeling-steep-streams)).
 
+The river settles for 6 hours at its first flows before the clock starts, and what still drains away after that is not taken for the flood.
 If HEC-RAS is not stable, OpenEAP tries a shorter interval, then the other solution method, and notes what it used. It does not change a value you set.
 The flood limit is drawn on the lidar from the water levels at the sections, evenly between one and the next. Low ground that the water cannot reach from
 the river stays dry. Up the side valleys the flood is drawn at the level of the river beside them, for at most 5,000 ft.

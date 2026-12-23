@@ -74,6 +74,9 @@ class Breach:
     progression: str = "linear"  # linear | sine
 
 
+WARMUP_STEP_S = 10.0
+
+
 @dataclass
 class OneD:
     """What only a 1D plan has."""
@@ -84,6 +87,7 @@ class OneD:
     froude_power: int = 4
     ws_tol: float = 0.02
     iterations: int = 20
+    warmup_hr: float = 0.0  # the river settles this long at its first flows before the clock starts
 
 
 @dataclass
@@ -228,6 +232,7 @@ def plan(pl: Plan, number: int, version: str) -> str:
           "UNET D2 TimeSlices= 1 ", f"UNET D2 Eddy Viscosity={pl.eddy_viscosity:g}" if pl.eddy_viscosity else "UNET D2 Eddy Viscosity=",
           "UNET D2 BCVolumeCheck=0", "UNET D2 Latitude="]
     one = pl.one
+    settle = f"{round(one.warmup_hr * 3600 / WARMUP_STEP_S)}" if one else "20"
     th, zt, its = (pl.theta, one.ws_tol, one.iterations) if one else (1.0, 0.02, 20)
     if one:
         froude = [f"UNET Froude Reduction={one.mixed}", f"UNET Froude Limit= {one.froude_limit:g} ", f"UNET Froude Power= {one.froude_power:g} ",
@@ -254,7 +259,7 @@ def plan(pl: Plan, number: int, version: str) -> str:
     out += [f"Output Interval={pl.output_interval}", f"Instantaneous Interval={pl.mapping_interval}", f"Mapping Interval={pl.mapping_interval}",
             "Run HTab= 1 ", "Run UNet= 1 ", "Run Sediment= 0 ", "Run PostProcess= 1 ", "Run WQNet= 0 ", "Run RASMapper= 0 ", f"UNET Theta= {th:g} ",
             f"UNET Theta Warmup= {th:g} ", f"UNET ZTol= {zt:g} ", f"UNET ZSATol= {zt:g} ", "UNET QTol=", f"UNET MxIter= {its} ", "UNET Max Iter WO Improvement= 0 ",
-            "UNET MaxInSteps= 20 ", "UNET DtIC= 0 ", "UNET DtMin= 0 ", "UNET MaxCRTS= 20 ", "UNET WFStab= 2 ", "UNET SFStab= 1 ",
+            f"UNET MaxInSteps= {settle} ", f"UNET DtIC= {WARMUP_STEP_S / 3600 if one else 0:.8g} ", "UNET DtMin= 0 ", "UNET MaxCRTS= 20 ", "UNET WFStab= 2 ", "UNET SFStab= 1 ",
             f"UNET WFX= {pl.submergence_exponent:g} ", "UNET SFX= 1 ", "UNET DSS MLevel= 4 ", "UNET Pardiso=0", "UNET DZMax Abort= 100 ", "UNET Use Existing IB Tables=-1 ",
             *froude, "UNET Time Slicing=0,0, 5 ",
             "UNET Junction Losses=0", *area,

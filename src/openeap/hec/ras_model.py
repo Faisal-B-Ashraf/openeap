@@ -126,7 +126,7 @@ def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
               "submergence_exponent": float(v["submergence_exponent"])}
     if one:
         common["one"] = OneD((ras1d.RIVER, ras1d.REACH, b.scene.dam_rs), str(v["solver"]), bool(v.get("mixed", True)), float(v.get("froude_limit", 1.0)),
-                             int(v.get("froude_power", 4)), float(v["ws_tol_ft"]), int(v["max_iterations"]))
+                             int(v.get("froude_power", 4)), float(v["ws_tol_ft"]), int(v["max_iterations"]), float(v["warmup_hr"]))
     else:
         common.update(equation=int(v["equation"]), courant=(float(v["courant_max"]), float(v["courant_min"])) if v["adjust_step"] else None,
                       ws_tol=float(v["ws_tol_ft"]), volume_tol=float(v["volume_tol_ft"]), max_iterations=int(v["max_iterations"]),

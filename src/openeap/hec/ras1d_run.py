@@ -11,7 +11,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, MultiPolygon
 
-from . import ras_files, ras_read, ras_run
+from . import ras1d_files, ras_files, ras_read, ras_run
 from .hms_model import HecError
 from .ras1d import Scene1D, between, side_valleys
 from .ras_read import BASE, SERIES, Mesh, Plan, _attr, _num
@@ -70,6 +70,18 @@ def read(hdf: Path, sid: str, sc: Scene1D, trigger: Optional[float] = None) -> P
     else:
         high, when = wse.max(axis=0), t[wse.argmax(axis=0)]
     return Plan(sid, mesh, t, wse, high, when, q, dam, pool, br, width, q[:, -1], err, ws_err, str(took or ""))
+
+
+def settle(pl: Plan, first: list[float]) -> None:
+    """Take out the start of the run, where water that HEC-RAS had put into the river too high or held back drains away: until the flow at a section
+    has come down to its first flow, the section keeps the water level and the flow it has then."""
+    for i, q in enumerate(first):
+        f = pl.face_flow[:, i]
+        k = int(np.argmax(f <= 1.15 * q + 1.0))  # 0 also where it never does
+        if k:
+            f[:k], pl.wse[:k, i] = f[k], pl.wse[k, i]
+            j = int(pl.wse[:, i].argmax())
+            pl.top[i], pl.top_hr[i] = pl.wse[j, i], pl.t_hr[j]
 
 
 class Depth1D:
@@ -194,6 +206,7 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
         ras_files.write_plan(b.scene, pl, i, prj, ras_run.version_text(prog))
         try:
             r = read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid, b.scene, pl.breach.trigger_elev if pl.breach else None)
+            settle(r, ras1d_files.first_flows(b.scene, pl)[2:])
             bad = [f"{what} of {x:.2f} {unit}" for what, x, most, unit in (("a water surface error", r.ws_error_ft, WORST_WS_FT, "ft"),
                                                                       ("a volume error", abs(r.volume_error_pct), WORST_VOLUME_PCT, "%")) if x > (5 * most if look else most)]
             if not bad or len(tries) == 1:
@@ -208,4 +221,4 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
     raise HecError(why)
 
 
-__all__ = ["Depth1D", "Places1D", "attempts", "compute", "over_the_ends", "read", "FURTHER"]
+__all__ = ["Depth1D", "Places1D", "attempts", "compute", "over_the_ends", "read", "settle", "FURTHER"]

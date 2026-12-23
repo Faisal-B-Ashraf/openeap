@@ -202,6 +202,25 @@ def test_the_flood_is_drawn_up_a_side_valley_at_the_rivers_level(one, fake):  # 
     assert np.isnan(dep.at((middle + 1200 * out + 600 * along)[None])[0])
 
 
+def test_the_start_of_the_run_does_not_count_as_the_flood(one, fake):  # noqa: F811
+    run = one.hms_run(one())
+    _, plans, prj, _ = ras_model.write_model(run, http=object())
+    i = next(k for k, p in enumerate(fake["plans"], 1) if p.sid == "sunny_day")
+    text = prj.with_suffix(f".p{i:02d}").read_text()
+    assert "UNET MaxInSteps= 2160 " in text and "UNET DtIC= 0.0027777778 " in text and "UNET WFX= 3 " in text
+    b, p = fake["built"], fake["plans"][i - 1]
+    q = ras1d_files.first_flows(b.scene, p)
+    assert q[0] == max(p.start_flow_cfs, b.scene.pilot_cfs) and q == sorted(q) and q[-1] > q[0]
+    pl = ras1d_run.read(ras_run.compute(PROG, prj, i, 1, print), "sunny_day", b.scene, p.breach.trigger_elev)
+    k, j = len(b.scene.valley) - 3, 20
+    was, when, high = pl.wse[:, k].copy(), pl.top_hr[k], pl.top[k]
+    pl.face_flow[:j, k], pl.wse[:j, k] = 40 * q[-1], high + 3.0  # water draining away at first
+    pl.top[k], pl.top_hr[k] = high + 3.0, 0.0
+    pl.face_flow[j:j + 5, k] = q[-1]
+    ras1d_run.settle(pl, q[2:])
+    assert pl.top[k] == pytest.approx(high) and pl.top_hr[k] == pytest.approx(when) and np.allclose(pl.wse[:j, k], was[j])
+
+
 def side_valley(g, a, c, floor, wide=160.0, long=1500.0):
     """Cut a side valley into the terrain, from the river to past the left ends of two sections. Returns (its mouth, its direction, the river's)."""
     out = (a.line[0] - a.line[-1]) / np.hypot(*(a.line[0] - a.line[-1]))

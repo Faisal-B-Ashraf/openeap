@@ -331,6 +331,8 @@ def _compute_1d(s: Sheet, run) -> None:
     gap = min(100.0, s.get("xs_spacing_ft")) if solver == "fv" else 0.5 * s.get("xs_spacing_ft")
     s.add("step_s", "Computation interval", pick_step(gap, speed), ("The flood crosses no more than the shortest distance between two sections, at the dam, per step" if solver == "fv" else
                                                                     "The flood crosses half the distance between two sections per step") + f" at {speed:.0f} ft/s. Shorten it if the run is unstable.", units="s", kind="choice", choices={x: f"{x:g}" for x in SECONDS})
+    s.add("warmup_hr", "Time for the river to settle before the start", 6.0, "HEC-RAS first runs this long at the first flows, so that its own first guess of the water levels does not run "
+          "down the valley as a small flood.", units="hr", low=0, high=48)
     if solver == "fd":
         s.add("mixed", "Mixed flow", True, "Lets the river run fast (supercritical) in steep places and below the breach. HEC recommends it for a dam break.", kind="yesno")
         if s.get("mixed"):
@@ -340,6 +342,6 @@ def _compute_1d(s: Sheet, run) -> None:
     s.add("theta", "Theta (implicit weighting)", 1.0, "HEC-RAS default, the most stable. 0.6 is the most accurate.", low=0.6, high=1.0, advanced=True)
     s.add("ws_tol_ft", "Water surface tolerance", 0.02, "HEC-RAS default.", units="ft", low=0.0001, high=0.5, advanced=True)
     s.add("max_iterations", "Most iterations per step", 20, "HEC-RAS default.", low=1, high=40, advanced=True)
-    s.add("submergence_exponent", "Weir flow submergence exponent", 1.0, "HEC-RAS default. Up to 3 steadies a dam or breach that is deep under water on both sides.",
-          low=1, high=3, advanced=True)
+    s.add("submergence_exponent", "Weir flow submergence exponent", 3.0, "1 to 3. With 1, the HEC-RAS default, the flow through a breach that stands deep in water drops out for a "
+          "step now and then; 3 stops that and changes the peak by about 2%.", low=1, high=3, advanced=True)
     s.add("cores", "Processor cores", 0, "0 lets HEC-RAS choose.", low=0, high=64, advanced=True)
