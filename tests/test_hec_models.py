@@ -4,10 +4,12 @@ The programs themselves are stood in for here (fake_ras.py); test_hec_live.py ru
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import h5py
 import numpy as np
 import pytest
+import shapely
 import yaml
 from click.testing import CliRunner
 from shapely.geometry import Polygon, shape
@@ -399,6 +401,26 @@ def test_flow_is_the_same_all_the_way_through_a_cut(dam, fake):
     mid = b.river[len(b.river) // 2]
     d = dep.at(np.array([mid, mid + [0, 1e6]]))
     assert d[0] > 5 and np.isnan(d[1])
+
+
+def test_the_flood_line_runs_between_the_pixels_not_along_them():
+    x, y = np.meshgrid(np.arange(2.5, 4000, 5), np.arange(3997.5, 0, -5))
+    z = 100 + np.abs((x - 2000) * 0.8 + (y - 2000) * 0.6) * 0.05  # a valley at an angle to the grid; 5 ft deep water is 100 ft wide each way
+    gr = ground.Ground(z.astype("float32"), 0.0, 4000.0, 5.0, 2248)
+    g = np.arange(50.0, 4000, 100)
+    cx, cy = (a.ravel() for a in np.meshgrid(g, g))
+    n = len(cx)
+    low = gr.at(np.column_stack((cx, cy))) - 4.0
+    m = SimpleNamespace(real=np.ones(n, bool), centers=np.column_stack((cx, cy)), low=low,
+                        face_cells=np.array([(i, i + 1) for i in range(n - 1) if (i + 1) % len(g)]))
+    pl = SimpleNamespace(mesh=m, top=np.where(low < 104.9, 105.1, low))
+    lim = ras_read.Depth(pl, gr, shapely.box(0, 0, 4000, 4000)).limit()
+    assert lim.geom_type == "Polygon" and not lim.interiors
+    assert len(shapely.get_coordinates(lim)) < 60  # long straight pieces, no steps
+    edge = shapely.get_coordinates(lim.exterior.segmentize(20.0))
+    edge = edge[((edge > 100) & (edge < 3900)).all(axis=1)]
+    off = np.abs(np.abs((edge[:, 0] - 2000) * 0.8 + (edge[:, 1] - 2000) * 0.6) - 100.0)
+    assert len(edge) > 200 and off.max() < 2.6  # within half a pixel of the true edge
 
 
 def test_a_breach_flow_that_jumps_after_the_peak_follows_the_falling_pool():

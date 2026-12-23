@@ -16,6 +16,7 @@ import numpy as np
 
 from . import imagery as IM
 from . import impacts as IP
+from . import limits as LM
 from . import sheets as SH
 
 def _fc(features: list[dict]) -> dict:
@@ -95,42 +96,19 @@ def research_locations(ev, have: list[dict], near_ft: float = 300.0) -> list[dic
     return out
 
 
-def clean_limit(geom, line: list, close_ft: float = 25.0, island_sqft: float = 20_000.0,
-                near_ft: float = 150.0) -> tuple[Any, list[str]]:
-    """Tidy a RAS Mapper limit the conservative way: close dry gaps under close_ft, fill dry islands smaller
-    than island_sqft, and drop ponds that do not reach the flow path. (shapely geometry in lon/lat, notes)."""
+def fixed_places(ev) -> tuple[list, list]:
+    """The buildings and streets that the clean-up of a limit must not change (lon/lat): footprints where research fetched them,
+    else FEMA's points."""
     import shapely
-    from shapely.geometry import LineString, MultiPolygon, Polygon
+    from shapely.geometry import shape
 
-    from ..research.downstream import Frame
+    from ..research import access as AC
 
-    c = geom.centroid
-    fr = Frame(c.x, c.y)
-    loc = shapely.transform(geom, lambda xy: fr.xy(xy))
-    path = LineString(fr.xy(line)) if len(line) >= 2 else None
-    closed = loc.buffer(close_ft / 2.0, join_style="round").buffer(-close_ft / 2.0, join_style="round")
-    closed = closed.union(loc)  # closing never takes wet ground away
-    parts = list(getattr(closed, "geoms", [closed]))
-    keep, dropped, holes_filled = [], 0.0, 0
-    for g in parts:
-        if path is not None and g.distance(path) > near_ft and len(parts) > 1:
-            dropped += g.area
-            continue
-        holes = [h for h in g.interiors if Polygon(h).area >= island_sqft]
-        holes_filled += len(g.interiors) - len(holes)
-        keep.append(Polygon(g.exterior, holes))
-    if not keep:  # nothing touches the flow path (a different line?): keep it all rather than lose the limit
-        keep, dropped = parts, 0.0
-    out = keep[0] if len(keep) == 1 else MultiPolygon(keep)
-    notes = []
-    if dropped:
-        notes.append(f"dropped ponds not connected to the flow path ({dropped / 43560:.1f} ac)")
-    if holes_filled:
-        notes.append(f"filled {holes_filled} dry islands under {island_sqft / 43560:.2f} ac")
-    gain = (out.area - loc.area) / 43560
-    if gain > 0.05:
-        notes.append(f"closed dry gaps under {close_ft:g} ft (+{gain:.1f} ac)")
-    return shapely.transform(out, lambda xy: fr.lonlat(xy)), notes
+    data = AC.load(ev)
+    if data is None:
+        pts = (ev.first("downstream.building_points") if ev is not None else None) or []
+        return [shapely.Point(b["lon"], b["lat"]).buffer(20.0 / 364_000.0) for b in pts], []
+    return [shape(f["geometry"]) for f in data["footprints"]], [shapely.LineString(r["coords"]) for r in data["roads"] if len(r["coords"]) > 1]
 
 
 def impacts_for(run, floods: dict[str, Any], line: list, parcels: Optional[dict], points: list[dict],
@@ -207,20 +185,22 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
     R = run.cache.get("ras")
     rule = rule_for(p)
     line = (ev.first("watershed.downstream_flowline") if ev is not None else None) or [[d.longitude, d.latitude]]
-    floods, labels, screening, notes = {}, {}, False, []
+    floods, labels, screening, notes, changes = {}, {}, False, [], {}
     styles = {}
     if R is not None and R.inundation:
+        homes, streets = fixed_places(ev)
+        m = p.mapping
         for sid, gj in R.inundation.items():
             geoms = SH._geoms(gj)
             if not geoms:
                 continue
-            g, nt = clean_limit(unary_union(geoms), line)
-            floods[sid] = mapping(g)
+            cl = LM.clean_limit(unary_union(geoms), line, homes, streets, m.gap_ft, m.patch_ac, m.island_ac)
+            floods[sid], changes[sid] = mapping(cl.geom), cl.changes
             sc = scen(sid)
             labels[sid] = sc["legend"]
             styles[sid] = {"color": sc["color"], "style": sc["style"], "short": sc["label"]}
-            if nt:
-                notes.append(f"{sc['label']} limit: " + "; ".join(nt))
+            if cl.notes:
+                notes.append(f"{sc['label']} limit: " + "; ".join(cl.notes))
     if not floods and ev is not None:
         fl = ev.first("downstream.screening_flood")
         if fl:
@@ -277,7 +257,7 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
     imp = impacts_for(run, judged, line, parcels, bpts, screening) if judged else None
     lay = SH.Layers(line=line, floods=floods, flood_labels=labels, locations=locs, buildings=bpts,
                     parcels=parcels, screening=screening, synthetic=bool(R and R.meta.get("synthetic")),
-                    printed=printed, limit_style=styles, notes=notes, impacts=imp)
+                    printed=printed, limit_style=styles, notes=notes, impacts=imp, limit_changes=changes)
     if R is not None and not screening:
         from . import sections as XS
 
@@ -354,6 +334,10 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
         put(f"flood_{sid}", _fc([_feature(json.loads(json.dumps(mapping(x))), scenario=sid,
                                           label=layers.flood_labels.get(sid, sid),
                                           printed=sid in layers.printed or layers.screening) for x in geoms]))
+    (ldir / "limit_changes.geojson").unlink(missing_ok=True)
+    if any(layers.limit_changes.values()):
+        put("limit_changes", _fc([_feature(json.loads(json.dumps(mapping(c["geometry"]))), limit=sid, what=c["what"], acres=c["acres"])
+                                  for sid, cs in layers.limit_changes.items() for c in cs]))
     put("flow_path", _fc([_feature({"type": "LineString", "coordinates": layers.line}, name="NHDPlus flow path")]))
     (ldir / "cross_sections.geojson").unlink(missing_ok=True)
     if layers.sections and layers.printed:

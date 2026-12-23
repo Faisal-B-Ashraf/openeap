@@ -10,7 +10,7 @@ Scenario ids: `sunny_day` (fair-weather breach), `sdf` (breach during the spillw
 | `profiles.csv` | yes | `scenario, xs, river_mile, peak_flow_cfs, peak_wse_ft, max_depth_ft, arrival_hr, peak_hr` (one row per cross section per scenario; river mile 0 at the dam); optional `duration_hr`, how long the water stays 1 ft up |
 | `structures.csv` | recommended | `structure, scenario, river_mile, max_depth_ft, arrival_hr, peak_hr` (names must match `downstream` in the project; `hec/ras_downstream_locations.geojson` has them as points to load as RAS Mapper reference points) |
 | `hydrograph_<scenario>.csv` | recommended | `time_hr, flow_cfs` at the dam (enables the volume check) |
-| `inundation_<scenario>.geojson` | yes for every limit the regulator's rule requires (`hec/ras_plans.md` lists them; NY Class C: `sdf`, `sunny_day` and `sdf_no_breach`) | The limit: the ground where RAS Mapper's Depth (Max) is over 0.1 ft, exported as WGS84 GeoJSON polygons. OpenEAP closes dry gaps under 25 ft, fills dry islands under about 0.5 ac and drops ponds that do not reach the flow path, and says so in the map notes |
+| `inundation_<scenario>.geojson` | yes for every limit the regulator's rule requires (`hec/ras_plans.md` lists them; NY Class C: `sdf`, `sunny_day` and `sdf_no_breach`) | The limit: the ground where RAS Mapper's Depth (Max) is over 0.1 ft, exported as WGS84 GeoJSON polygons. OpenEAP draws it as one clear line and says in the map notes what it added and left out (docs/maps.md, "A clean flood line") |
 
 Time convention: `arrival_hr` and `peak_hr` are hours after breach initiation. Arrival is when the water is 1 ft above the dam-intact run's water surface (FEMA P-946, Section 11.3.2.5), or your agency's threshold. The maps round both to 5 minutes (h:mm).
 

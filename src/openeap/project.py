@@ -181,6 +181,11 @@ class Mapping(BaseModel):
     label_limit: int = Field(18, description="labeled places per sheet before it zooms in")
     home_limit: int = Field(120, description="numbered properties per sheet before it zooms in")
     max_detail_scale: int = Field(2000, description="largest detail-sheet scale, feet per inch")
+    gap_ft: float = Field(25.0, ge=0, description="flood line: dry gaps narrower than this are closed and wet strips narrower than this "
+                          "left out (never at a building; 0: neither)")
+    patch_ac: float = Field(0.25, ge=0, description="flood line: separate wet patches smaller than this are left out, unless at a building or street")
+    island_ac: Optional[float] = Field(None, ge=0, description="flood line: the largest dry island that is filled (none: all, as buildings on "
+                                       "them count as surrounded)")
     overrides: list[SheetOverride] = Field(default_factory=list)
     access_checks: list[AccessCheck] = Field(default_factory=list, description="field checks of road access: bridges "
                                              "that stay above the water, and homes the road test gets wrong")

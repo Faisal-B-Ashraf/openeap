@@ -20,6 +20,8 @@ STYLES = {
     "flood_screening": ("Screening corridor (not an inundation map)", "Polygon", "fill",
                         {"color": "255,179,0,70", "outline_color": "230,81,0,255", "outline_width": "0.5",
                          "outline_style": "dash"}, None),
+    "limit_changes": ("What the clean-up of the flood line added and left out", "Polygon", "fill",
+                      {"color": "255,255,255,120", "outline_color": "255,23,68,255", "outline_width": "0.3"}, None),
     "flow_path": ("Flow path (NHDPlus)", "Line", "line", {"line_color": "79,195,247,255", "line_width": "0.5"}, None),
     "cross_sections": ("Cross sections: times, depths and flows", "Line", "line", {"line_color": "0,0,0,255", "line_width": "0.6"}, "river_mile"),
     "roads_closed": ("Roads inside the limit (closed)", "Line", "line", {"line_color": "255,109,0,255", "line_width": "0.8"}, None),
@@ -106,7 +108,7 @@ def _limit_style(sid: str) -> tuple:
 def write(path: Path, layers: dict[str, Path], dam) -> Path:
     floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
     order = ["dam", "other_dams", "locations", "access_check", "structures", "properties", "buildings", "sheets", "roads_cut_off",
-             "roads_closed", "cross_sections", "flow_path", *floods, "flood_screening", "parcels"]  # top of the layer list first
+             "roads_closed", "cross_sections", "flow_path", *floods, "flood_screening", "limit_changes", "parcels"]  # top of the layer list first
     present = [k for k in order if k in layers]
     ids = {k: f"{k}_{uuid.uuid4().hex[:12]}" for k in present}
     img_id = f"usgs_imagery_{uuid.uuid4().hex[:12]}"
@@ -115,7 +117,7 @@ def write(path: Path, layers: dict[str, Path], dam) -> Path:
         name, geom, kind, props, label = STYLES[k] if k in STYLES else _limit_style(k.removeprefix("flood_"))
         src = "./" + layers[k].relative_to(path.parent).as_posix()
         tree.append(f'<layer-tree-layer id="{ids[k]}" name={quoteattr(name)} source={quoteattr(src)} '
-                    f'providerKey="ogr" checked="{"Qt::Unchecked" if k in ("sheets", "parcels") or (k == "buildings" and "structures" in layers) else "Qt::Checked"}" '
+                    f'providerKey="ogr" checked="{"Qt::Unchecked" if k in ("sheets", "parcels", "limit_changes") or (k == "buildings" and "structures" in layers) else "Qt::Checked"}" '
                     f'expanded="0"><customproperties/></layer-tree-layer>')
         maplayers.append(
             f'<maplayer type="vector" geometry="{geom}" autoRefreshEnabled="0" labelsEnabled="{1 if label else 0}">'

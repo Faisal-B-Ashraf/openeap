@@ -33,8 +33,8 @@ limits that differ by under 2% of their area are drawn as one line with a combin
 The hydraulics stage writes `hec/ras_plans.md`, the HEC-RAS plans to run for those limits, and the gate fails if
 a required limit has no results. On the sheets:
 
-- **Limits**: the ground where the HEC-RAS maximum depth is over 0.1 ft. OpenEAP closes dry gaps under 25 ft,
-  fills small dry islands and drops ponds that do not reach the river, and lists what it did in the map notes.
+- **Limits**: the ground where the HEC-RAS maximum depth is over 0.1 ft, drawn as one clear line (see
+  "A clean flood line" below). What was added and left out is in the map notes.
 - **Arrival times** at each labeled place, for each breach: "SDF breach 1:10, 8.1 ft", in h:mm from the start
   of the breach, rounded to 5 minutes. Arrival is 1 ft above the dam-intact water surface (FEMA P-946,
   Section 11.3.2.5). The EAP lists each scenario's critical locations with depth, arrival and peak time.
@@ -47,6 +47,30 @@ a required limit has no results. On the sheets:
   structures are to be field verified.
 - **GIS deliverable**: each limit as a shapefile in `out/maps/gis/`, in the projection the regulator asks
   for (NYSDEC Class C: UTM zone 18, NAD83, meters), else the dam's UTM zone.
+
+## A clean flood line
+
+HEC-RAS results are depths on a grid, and their raw edge steps from pixel to pixel, rings every knoll and runs up
+every ditch. At 1 in = 500 ft that prints as a smear. OpenEAP draws the line in two steps:
+
+1. **From the model** (`hec/ras_read.py`): the line runs where the depth passes 0.1 ft between the grid points, and
+   its corners are rounded over two pixels of the terrain (about 10 ft). It stays within about a pixel of the
+   computed edge, and no wet strip is lost.
+2. **On the maps** (`eap/limits.py`), also for limits exported from RAS Mapper:
+
+| What | Setting in `project.yaml`, under `mapping` | Default |
+|---|---|---|
+| Dry islands are filled. Whoever is on one has water all around and is counted as impacted | `island_ac`: the largest one filled | all |
+| Dry gaps are closed, such as a road crown between two flooded ditches | `gap_ft` | under 25 ft |
+| Wet strips are left out, such as a ditch | `gap_ft` | under 25 ft wide |
+| Separate wet patches are left out | `patch_ac` | under 0.25 ac |
+| Ponds away from the flow path are left out | | over 150 ft from it |
+
+Wet strips, patches and ponds stay where they touch a building or a street, and strips stay where they follow the
+stream or join two wet areas. OpenEAP then checks that the buildings inside the line are the ones the model reaches
+or surrounds, no more and no fewer; if they are not, it draws the model's own line and says so. Every piece added or
+left out is in `out/maps/layers/limit_changes.geojson`, also in the QGIS project (switched off), so that you can lay
+it over the imagery.
 
 ## Impacted properties and homes that lose their road
 

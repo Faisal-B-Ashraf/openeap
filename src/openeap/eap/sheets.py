@@ -607,6 +607,7 @@ class Layers:
     cascade_line: str = ""  # which cascade failures the flood includes
     sections: list[dict] = field(default_factory=list)  # results at river miles (eap/sections.py)
     section_names: dict[str, str] = field(default_factory=dict)  # breach limit id -> its short name in the section labels
+    limit_changes: dict[str, list[dict]] = field(default_factory=dict)  # limit id -> what the clean-up added and left out (eap/limits.py)
 
 
 LINESTYLE = {"solid": "-", "dashed": (0, (7, 3.5)), "dotted": (0, (1.2, 2.2)), "dashdot": (0, (7, 2.5, 1.5, 2.5))}

@@ -15,7 +15,7 @@ from typing import Optional
 import numpy as np
 import shapely
 import yaml
-from shapely.geometry import LineString, MultiPolygon, Polygon, mapping, shape
+from shapely.geometry import LineString, MultiPolygon, Polygon, mapping
 
 from ..research import downstream as DS
 from .hms_model import HecError
@@ -27,6 +27,7 @@ SERIES = f"{BASE}/Unsteady Time Series"
 WET_FT = 0.1  # the limit on the maps: ground under more water than this
 ARRIVAL_FT = 1.0  # FEMA P-946 Section 11.3.2.5: water 1 ft above the run with the dam intact
 MAX_PIXELS = 25e6
+EDGE_FT = 1.0  # depths further than this from the limit's are cut to it before the line is drawn, so that a deep cell beside a dry one does not push it out
 
 
 @dataclass
@@ -194,35 +195,45 @@ class Depth:
         return np.where(inside, np.nan_to_num(np.fmax(d, 0.0)), np.nan)
 
     def limit(self, least: float = WET_FT):
-        """The flooded ground as one shape, in the model's feet."""
-        from rasterio import features
-        from rasterio.transform import from_origin
+        """The flooded ground as one shape, in the model's feet. The line runs between the grid points where the depth passes `least`, not along
+        the pixels, and its corners are rounded over two pixels (eap/limits.py)."""
+        from contourpy import FillType, contour_generator
+
+        from ..eap.limits import smoothed
 
         x0, y0, x1, y1 = self.area.bounds
         g = self.ground
         k = max(int(np.ceil(np.sqrt((x1 - x0) * (y1 - y0) / g.step**2 / MAX_PIXELS))), int(np.ceil(5.0 / g.step)))
         s = g.step * k
-        xs, ys = np.arange(x0 + s / 2, x1, s), np.arange(y1 - s / 2, y0, -s)
-        wet = np.zeros((len(ys), len(xs)), "uint8")
-        rows = max(int(2e6 // max(len(xs), 1)), 1)
+        xs, ys = np.arange(x0 - s / 2, x1 + s, s), np.arange(y0 - s / 2, y1 + s, s)  # one row of points outside, so that every line closes
+        rows = max(int(2e6 // max(len(xs), 1)), 2)
+        polys = []
+        last = None
         for r in range(0, len(ys), rows):
             Y, X = np.meshgrid(ys[r:r + rows], xs, indexing="ij")
             p = np.column_stack((X.ravel(), Y.ravel()))
+            over = np.full(len(p), -EDGE_FT)
             ok = np.flatnonzero(shapely.contains_xy(self.area, p[:, 0], p[:, 1]))
             if len(ok):
                 q = p[ok]
-                z = g.at(q)
-                hit = np.nan_to_num(self.surface(q) - z, nan=-1.0) > least
-                flat = np.zeros(len(p), "uint8")
-                flat[ok[hit]] = 1
-                wet[r:r + rows] = flat.reshape(X.shape)
-        polys = [shape(j) for j, v in features.shapes(wet, mask=wet == 1, connectivity=8, transform=from_origin(x0, y1, s, s)) if v == 1]
+                over[ok] = np.clip(np.nan_to_num(self.surface(q) - g.at(q) - least, nan=-EDGE_FT), -EDGE_FT, EDGE_FT)
+            over = over.reshape(X.shape)
+            y = ys[r:r + rows]
+            if last is not None:  # the strips share a row
+                over, y = np.vstack([last[0], over]), np.concatenate([last[1], y])
+            last = over[-1:], y[-1:]
+            if len(y) < 2 or not (over > 0).any():
+                continue
+            pts, offs = contour_generator(xs, y, over, name="serial", fill_type=FillType.OuterOffset).filled(0.0, 2 * EDGE_FT)
+            for c, o in zip(pts, offs):
+                rings = [c[i:j] for i, j in zip(o[:-1], o[1:]) if j - i > 3]
+                if rings:
+                    polys.append(Polygon(rings[0], rings[1:]).buffer(0))
         least_area = (self.near / 2) ** 2
-        polys = [Polygon(q.exterior, [h for h in q.interiors if Polygon(h).area > least_area]) for q in polys if q.area > least_area]
-        if not polys:
-            return MultiPolygon()
-        g2 = shapely.unary_union([q.simplify(0.75 * s).buffer(0) for q in polys])
-        return g2
+        g2 = shapely.unary_union(polys)
+        polys = [Polygon(q.exterior, [h for h in q.interiors if Polygon(h).area > least_area]) for q in shapely.get_parts(g2)
+                 if q.geom_type == "Polygon" and q.area > least_area]
+        return smoothed(shapely.unary_union(polys), s) if polys else MultiPolygon()
 
 
 # ------------------------------------------------------------------ times and flows
