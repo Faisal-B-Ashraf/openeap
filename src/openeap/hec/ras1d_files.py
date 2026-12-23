@@ -32,7 +32,7 @@ def _section(x: Section, sc: Scene1D, when: str) -> list[str]:
         # permanent: the water above that height flows, the area below it never does, because switching it on at once upsets the run
         out += [f"#XS Ineff= {len(still)} ,-1 ", *table([v for q in still for v in q], 9), "Permanent Ineff=", "".join("T".rjust(8) for _ in still)]
     return out + [f"Bank Sta={x.banks[0]:g},{x.banks[1]:g}", "XS Rating Curve= 0 ,0", f"XS HTab Starting El and Incr={x.low + 0.1:.2f},{step:.2f}, {count} ",
-                  "Exp/Cntr=0.3,0.1", ""]
+                  *([f"Exp/Cntr(USF)={x.loss[0]:g},{x.loss[1]:g}"] if x.loss else []), "Exp/Cntr=0.3,0.1", ""]
 
 
 def geometry(sc: Scene1D, version: str) -> str:

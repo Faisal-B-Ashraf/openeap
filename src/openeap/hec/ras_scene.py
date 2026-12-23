@@ -23,7 +23,7 @@ from shapely.geometry import LineString, Point, Polygon
 from ..research import downstream as DS
 from ..research.terrain import flow_direction
 from . import ground as G
-from . import ras_mesh
+from . import banks, ras_cover, ras_mesh
 from .hms_model import HecError
 from .ras_files import Inflow, Scene
 
@@ -399,8 +399,13 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     if area.area < 0.5 * sum(g.area for g in parts):
         area = max(parts, key=lambda g: g.area)
     area = Polygon(area.exterior)
+    tops = []
+    if v.get("bank_faces") and not look and rc.crossings:
+        line = LineString(river)
+        at = [line.project(Point(to.transform(c["longitude"], c["latitude"]))) for c in rc.crossings if "at the dam" not in (c.get("note") or "")]
+        tops = banks.lines(gr, river, ras_cover.channel_line(gr, river), secs, at, toe + 4 * cell, line.length - 3 * cell)
     for k in range(1, 5):
-        P, cells, problems = ras_mesh.build(area, cell)
+        P, cells, problems = ras_mesh.build(area, cell, tops)
         edge = np.array(LineString(np.vstack([P, P[:1]])).segmentize(20.0).coords)
         if not np.isnan(gr.at(edge)).any():
             break
@@ -408,6 +413,8 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     if problems:
         notes.append(f"The mesh still has {problems[0]}; HEC-RAS may ask for a repair there.")
     mesh = Polygon(P)
+    if tops:
+        notes.append(f"{len(tops)} road and railroad banks across the valley have cell faces along their tops, so that no water runs through them.")
     say(f"2D mesh: {len(cells):,} cells of {cell:g} ft over {mesh.area / SQFT_PER_ACRE:,.0f} acres")
 
     # the dam: its crest and spillways, then the breach where the river leaves

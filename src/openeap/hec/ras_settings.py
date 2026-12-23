@@ -260,6 +260,9 @@ def _flows(s: Sheet, run, reach, one: bool) -> None:
         s.add("banks", "Road and railroad banks across the valley", "open", f"{len(reach.crossings)} roads and railroads cross the river. Where one with a real opening ({len(openings(reach))}) "
               "stands on a bank, a cross section along its top lets the water through the opening and over the road, so the bank holds water back. Small culverts are left out.",
               kind="choice", choices={"open": "In the model, with their openings", "none": "Left out"})
+        s.add("bank_contraction", "Loss where the water narrows into an opening", 0.3, "HEC-RAS manual: 0.3 for a bridge, times the change in velocity head.", low=0, high=1, advanced=True)
+        s.add("bank_expansion", "Loss where it widens below an opening", 0.5, "HEC-RAS manual: 0.5 for a bridge. Without these two the water above a bank comes out too low.",
+              low=0, high=1, advanced=True)
         return
     real = openings(reach)
     names = {"bridge": "with a bridge in the National Bridge Inventory", "railroad": "under a railroad", "large stream": "where the river drains over 5 sq mi"}
@@ -270,6 +273,8 @@ def _flows(s: Sheet, run, reach, one: bool) -> None:
           choices={"bridges": "Bridges open, culverts blocked", "closed": "All blocked", "open": "All open"})
     s.add("opening_ft", "Width of those openings", 0.0, "0 makes each as wide as the stream beside it (20 to 200 ft, from the lidar). Enter a width if you know "
           "the bridges.", units="ft", low=0, high=2000)
+    s.add("bank_faces", "Cell faces along road and railroad banks", True, "Lines the cells up along the top of each bank that stands 3 ft or more above the valley floor, as breaklines do. "
+          "Without it part of the flood runs through the banks.", kind="yesno")
 
 
 def _compute_2d(s: Sheet, run, cell: float) -> None:

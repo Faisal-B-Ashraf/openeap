@@ -34,8 +34,7 @@ MAX_N = 18  # and 20 changes of Manning's n
 MAX_INEFF = 8
 SIDE_FT = 5000.0  # how far up a side valley the river's flood is followed
 SCOUR_FT = 2640.0  # how far below the dam the channel may be cut down to the streambed
-BESIDE_FT = 150.0  # from the top of a road bank to the sections above and below it, past the foot of a wide road
-CLEAR_FT = 200.0  # and from those to the next ones: between two sections 76 ft apart and unlike each other HEC-RAS swung to 7 times the flow
+CLEAR_FT = 300.0  # from the section along a road bank to the next ones: between sections close together and unlike each other HEC-RAS swung to 7 times the flow
 STUB_FT = 20.0  # length of the two sections in the reservoir; its water is in the storage area
 
 
@@ -53,6 +52,7 @@ class Section:
     ineffective: list[tuple[float, float, float]] = field(default_factory=list)  # (from, to, holds still water up to this elevation)
     open_end: tuple[bool, bool] = (False, False)  # the ground there is lower than the section should reach
     bank: bool = False  # it runs along the top of a road or railroad bank
+    loss: Optional[tuple[float, float]] = None  # (expansion, contraction) on the way to the next section, as shares of the change in velocity head
     side: Optional[np.ndarray] = None  # (width, ground) of the side valleys beside it: they hold water but carry none
 
     @property
@@ -118,7 +118,7 @@ def spacing(depth_ft: float, slope: float) -> float:
 
 def places(end: float, first: float, step: float, keep_off: list[float], results_at: list[float] = (), gap: float = 75.0, on: list[float] = ()) -> np.ndarray:
     """Distances below the dam for the sections: close together at the dam, then every `step`, none beside or on the banks of `keep_off`. The one
-    nearest to each place where results are reported moves there. The banks of `on` get three: one along the top, one on each side."""
+    nearest to each place where results are reported moves there. The banks of `on` get one each, with none close beside it."""
     out, d = [first], min(step, 100.0)
     while out[-1] + d < end - 0.5 * step:
         out.append(out[-1] + d)
@@ -130,9 +130,8 @@ def places(end: float, first: float, step: float, keep_off: list[float], results
         if i not in taken and out[i - 1] + 90.0 < s < out[i + 1] - 90.0:
             out[i] = float(s)
             taken.add(i)
-    keep = [s for i, s in enumerate(out) if i in (0, len(out) - 1) or not (any(abs(s - k) < gap for k in keep_off) or any(abs(s - k) < BESIDE_FT + CLEAR_FT for k in on))]
-    more = [s for k in on for s in (k - BESIDE_FT, k, k + BESIDE_FT) if s == k or (min(abs(s - np.array(keep))) >= 100.0 and all(abs(s - q) >= 100.0 for q in on))]
-    return np.unique(np.r_[keep, more])
+    keep = [s for i, s in enumerate(out) if i in (0, len(out) - 1) or not (any(abs(s - k) < gap for k in keep_off) or any(abs(s - k) < CLEAR_FT for k in on))]
+    return np.unique(np.r_[keep, list(on)])
 
 
 @dataclass
@@ -194,8 +193,8 @@ class Valley:
         return off, self.ground.at(p + off[:, None] * left), low[0], low[1]
 
 
-def road_bank(v: Valley, s: float, least_ft: float = 3.0) -> Optional[tuple[np.ndarray, float, float]]:
-    """(point, direction of the valley there, height) of the line along the top of the road bank that crosses the stream near s: the line that holds
+def road_bank(v: Valley, s: float, least_ft: float = 3.0) -> Optional[tuple[np.ndarray, float, float, float]]:
+    """(point, direction of the valley there, height, level at which water runs over) of the line along the top of the road bank that crosses the stream near s: the line that holds
     water back the highest before it runs over somewhere beside the opening, over what the ground above and below it does. None under `least_ft`."""
     p0, a0 = v.stream_at(s)[0], v.heading(s)
     wide = {side: float(np.clip(0.95 * np.interp(s, v.k, v.half[side]), 150.0, 1000.0)) for side in v.half}
@@ -215,13 +214,13 @@ def road_bank(v: Valley, s: float, least_ft: float = 3.0) -> Optional[tuple[np.n
             h = top[i] - max(top[i - 5], top[i - 7], top[i + 5], top[i + 7])
             score = h - 0.1 * off[i]  # of lines that hold back the same, the one that keeps to the road
             if best is None or score > best[3] + 1e-6:
-                best = (p0 + (20.0 * i - 240.0) * down, a, float(h), score)
+                best = (p0 + (20.0 * i - 240.0) * down, a, float(h), score, float(top[i]))
     if best is None or best[2] < least_ft:
         return None
-    p, a, h, _ = best
+    p, a, h, _, over = best
     left = np.array([-math.sin(a), math.cos(a)])
     on = shapely.get_coordinates(LineString(v.channel).intersection(LineString([p - 250.0 * left, p + 250.0 * left])))
-    return (on[np.argmin(np.hypot(*(on - p).T))] if len(on) else p), a, h  # where the line crosses the stream
+    return (on[np.argmin(np.hypot(*(on - p).T))] if len(on) else p), a, h, over  # where the line crosses the stream
 
 
 def along_the_top(v: Valley, p: np.ndarray, ang: float, t: np.ndarray, z: np.ndarray, height: float) -> np.ndarray:
@@ -364,10 +363,10 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     if str(v["banks"]) == "open":
         for p in spots:
             s = float(line.project(Point(p)))
-            top = road_bank(val, s) if first + 2 * BESIDE_FT < s < end - 2 * BESIDE_FT else None
-            if top is not None and all(abs(s - k) > 3 * BESIDE_FT for k in tops):
+            top = road_bank(val, s) if first + CLEAR_FT < s < end - CLEAR_FT else None
+            if top is not None and all(abs(s - k) > CLEAR_FT for k in tops):
                 tops[s] = top
-    banks_at = [s for s in banks_at if all(abs(s - k) > BESIDE_FT for k in tops)]
+    banks_at = [s for s in banks_at if all(abs(s - k) > CLEAR_FT for k in tops)]
     want = places(end, first, float(v["xs_spacing_ft"]), banks_at, [x["station_ft"] for x in secs], on=list(tops))
     lines = cut_lines(val, want, fixed=tops)
     if len(lines) < 5:
@@ -418,6 +417,8 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
         ch = max(chain[i + 1] - chain[i], 1.0)
         lob, rob = (float(np.hypot(*(_over(b, k) - _over(a, k)))) for k in (0, 1))
         a.lengths = tuple(round(float(np.clip(q, 0.4 * ch, 1.6 * ch)), 1) for q in (lob, ch, rob))
+        if a.bank or b.bank:
+            a.loss = (float(v["bank_expansion"]), float(v["bank_contraction"]))
 
     if cut[0] > 1.0:
         notes.append(f"The lidar shows the water of the stream below the dam, not its bed. The channel is cut down to the streambed at the dam ({d.streambed_elev_ft:g} ft) down to "

@@ -723,3 +723,34 @@ def test_hec_ras_gets_every_path_in_quotes():
     from openeap.hec import ras_run
 
     assert ras_run._order("C:/HEC/Ras.exe", "C:/t/x.prj", "C:/t/x.p01") == '"C:/HEC/Ras.exe" -c "C:/t/x.prj" "C:/t/x.p01"'
+
+
+def test_cell_faces_lie_on_the_crest_of_a_road_bank():
+    """A road 16 ft above a valley floor 1,000 ft wide, 20 degrees off square and curved, with an opening at the stream: without its line in the mesh
+    faces lie on the valley floor and let water through it."""
+    from openeap.hec import banks
+
+    X, Y = np.meshgrid(np.arange(-2000, 2000, 5.0) + 2.5, np.arange(0, -8000, -5.0) - 2.5)
+    a = np.radians(20)
+    off = lambda x, y: x * np.sin(a) + (y + 4000) * np.cos(a) - 60 * np.sin(x / 180)  # noqa: E731
+    z = 100 + 0.001 * Y + np.clip(np.abs(X) - 500, 0, None) * 0.3 - 4.0 * (np.abs(X) < 20)
+    z = np.where(np.abs(X) > 30, np.maximum(z, np.minimum(112.0, 118 - 0.5 * np.abs(off(X, Y)))), z)
+    g = ground.Ground(z.astype("float32"), -2000.0, 0.0, 5.0, 2248)
+    river = np.array([(0.0, y) for y in np.arange(0, -7901, -100.0)])
+    secs = [{"station_ft": s, "left_ft": 520.0, "right_ft": 520.0, "depth_ft": 18.0} for s in range(0, 8000, 1000)]
+    tops = banks.lines(g, river, river, secs, [2000.0, 3990.0], 100.0, 7800.0)
+    assert len(tops) == 1  # nothing crosses at 2,000 ft
+    lowest = []
+    for t in ([], tops):
+        P, pts, problems = ras_mesh.build(Polygon([(-700, -100), (700, -100), (700, -7800), (-700, -7800)]), 100.0, t)
+        area = Polygon(P)
+        i, cells = ras_mesh.cells_of(area, pts)
+        assert not problems and sum(c.area for c in cells) == pytest.approx(area.area, rel=1e-6)
+        assert max(ras_mesh.sides(c, area) for c in cells) <= ras_mesh.MAX_SIDES
+        m, n = shapely.STRtree(cells).query(cells, predicate="touches")
+        m, n = m[m < n], n[m < n]
+        up = off(*pts[i].T) > 0
+        faces = shapely.intersection(cells[m], cells[n])[up[m] != up[n]]
+        xy = np.vstack([shapely.get_coordinates(shapely.segmentize(f, 3.0)) for f in faces if shapely.length(f) > 1])
+        lowest.append(float(g.at(xy[np.abs(xy[:, 0]) > 36]).min()))
+    assert lowest[0] < 97 and lowest[1] > 106  # where it runs into the hillside

@@ -281,6 +281,13 @@ def _stay(pl: Plan, base: Optional[Plan], cells, ground, since=None) -> tuple[np
     return out, stay
 
 
+def _in_order(arr: np.ndarray, up: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The flood gets to no place later than to the next one below it: where a low, wide valley floor lets the water rise only a foot or so, the first
+    foot can take longer than the way on. Such a place gets the time of the one below, and stays wet that much longer."""
+    first = np.where(np.isnan(arr), np.nan, np.fmin.accumulate(arr[::-1])[::-1])
+    return first, up + arr - first
+
+
 class Cuts:
     """Flow down the valley past any distance from the dam: the sum over every face between the cells above it and below it."""
 
@@ -446,6 +453,8 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
             above = got[i - 1] if i and method != "1d" else 0.0  # a 1D river has settled before the breach: every rise after it is the flood
             arr[i], up[i] = (x[0] for x in _stay(pl, ref, np.array([c]), pl.mesh.low[[c]], np.array([above])))
             got[i] = above if np.isnan(arr[i]) else max(arr[i], above)
+        if method == "1d":
+            arr, up = _in_order(arr, up)
         for i, c in enumerate(cells):
             rm, q = (0.0, pl.dam_flow) if i == 0 else (secs[i - 1][0], look.flow(secs[i - 1][1]))
             rows.append({"scenario": sid, "xs": "Dam" if i == 0 else f"RM {rm:.2f}", "river_mile": round(rm, 2), "peak_flow_cfs": round(float(q.max())),

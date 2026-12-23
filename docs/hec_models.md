@@ -76,12 +76,12 @@ or III), PMP depth, where the heaviest rain falls, areal reduction; drainage are
 abstraction, impervious area, transform method, lag, peak rate factor, base flow; starting pool, normal pool, crest,
 weir coefficients, every outlet, storage curve; curve number and lag of each side stream; time step, length and start of the run.
 
-**HEC-RAS, 2D** (65 variables, plus one for each kind of land cover in the valley): map projection, datum, terrain; river length, room
+**HEC-RAS, 2D** (66 variables, plus one for each kind of land cover in the valley): map projection, datum, terrain; river length, room
 beside the flood, cell size, cell and face filters; Manning's n of the stream channel and of each kind of land cover, width of the channel; crest width and weir coefficient; breach formula, width, side slopes, time to form, overtopping
 or piping, trigger pool for each failure; inflow, side streams, downstream slope, culverts; equations, computation
 interval, Courant limits, output interval, start and length of each run, tolerances, iterations, turbulence, cores.
 
-**HEC-RAS, 1D** (58 variables, plus the land cover): the same ground, dam, breach and flows; distance between cross sections, how far they go past the flood
+**HEC-RAS, 1D** (60 variables, plus the land cover): the same ground, dam, breach and flows; distance between cross sections, how far they go past the flood
 and up the valley sides, step of their property tables; extra roughness right below the dam and how far it reaches; least flow in the river; solution method,
 computation interval, time to settle before the start, mixed flow and its two numbers, theta, tolerance, iterations.
 
@@ -110,6 +110,8 @@ The spillway goes where the ground below the dam is low enough to take its flow,
 on a hillside they would hold water above the pool and make the breach flow jump. If the sunny-day flood has not passed the end of the valley when
 its run ends, OpenEAP runs it again for longer. A first look at the largest flood,
 on a wide mesh of large cells, shows how far the water spreads. The real mesh then covers that ground and the room beside it, no more.
+Where a road or railroad crosses the valley on a bank of 3 ft or more, the cells are lined up in pairs along its top, so that the faces between
+them lie on the crest, as with a breakline. On a plain grid a quarter of the flood ran through one railroad bank of the Lake Needwood model.
 OpenEAP lowers the breach trigger if HEC-RAS's
 own pool peaks lower than HEC-HMS's. When the pool and the water below the
 dam stand almost level after the peak, HEC-RAS's flow through the breach jumps between steps; the hydrograph at the dam then follows the
@@ -127,8 +129,9 @@ the valley. OpenEAP
 - counts the side valleys the flood backs into as storage: the nearest section gets a strip that holds as much water at each level and carries none. Without
   it the flood would arrive too soon and too large far down the valley;
 - lays a section along the top of each road or railroad bank that has a real opening (a bridge, a railroad, a stream draining over 5 square miles), with
-  one section 150 ft away on each side and none closer, because HEC-RAS swings between sections that are very close together. The water goes through the
-  opening and over the road, and the bank holds the rest back;
+  no other section within 300 ft, because HEC-RAS swings between sections that are close together and unlike each other. The water goes through the
+  opening and over the road, and the bank holds the rest back. Where the water narrows into the opening and widens again it loses 0.3 and 0.5 of the change
+  in velocity head ([HEC on these losses](https://www.hec.usace.army.mil/confluence/rasdocs/rasum/6.5/entering-and-editing-geometric-data/viewing-and-editing-data-through-tables/contraction-and-expansion-coefficients-unsteady-flow));
 - cuts the channel down to the streambed at the dam where the lidar shows the stream's water instead of its bed (at most half a mile), so that the breach can drain;
 - gives each its stream channel between the banks and the land cover's Manning's n beside it, doubled right below the dam and back to normal over half a mile
   ([HEC's guidance](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.3/performing-a-dam-break-study-with-hec-ras/mannings-roughness-coefficients) is
@@ -152,7 +155,7 @@ the river stays dry. Up the side valleys the flood is drawn at the level of the 
 
 - Other dams that fail too (cascade) are not in these runs. The hydraulics gate says so; add them in HEC-RAS and bring the results.
 - Buildings are part of the "developed" land cover classes, not separate blocks. Manning's n of one land cover class does not change with depth.
-- No breaklines along roads and levees. Look at the mesh near high road banks.
+- Cell faces follow the banks of roads and railroads that cross the river, not levees or roads beside it. Look at the mesh there.
 - Bridges are openings in the terrain, not structures with a deck: OpenEAP cuts the bank open where there is a bridge in the National
   Bridge Inventory, a railroad, or a river that drains over 5 square miles, as wide as the stream beside it. Smaller culverts stay
   blocked. You can block or open them all on the list. State guidance differs: Maryland's, for one, goes by the size of the culvert and

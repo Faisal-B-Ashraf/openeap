@@ -1,4 +1,4 @@
-"""The 2D mesh: cell centers on a regular grid inside the flow area, checked by the rules HEC-RAS applies.
+"""The 2D mesh: cell centers on a regular grid inside the flow area and in pairs along road banks, checked by the rules HEC-RAS applies.
 
 HEC-RAS turns the centers into cells (Voronoi polygons cut at the perimeter) and refuses a mesh where a cell is in two
 pieces, holds no center or has more than eight sides. The same construction is made here first and mended, so that the
@@ -34,30 +34,54 @@ def grid(poly: Polygon, cell: float, clear: float = 0.35) -> np.ndarray:
     return p[shapely.contains_xy(inner, p[:, 0], p[:, 1])]
 
 
-def cells_of(poly: Polygon, pts: np.ndarray, edge_only: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
-    """(index of the center, its cell cut at the perimeter). edge_only: only cells whose center is that near the edge."""
+def along(poly: Polygon, pts: np.ndarray, cell: float, banks: list[tuple[np.ndarray, int]], clear: float = 0.35) -> tuple[np.ndarray, list]:
+    """The centers with pairs of them along each bank in place of those near it, and the stretches of the banks that now have faces on them."""
+    from .banks import pairs
+
+    inner = poly.buffer(-clear * cell)
+    new, faces = np.empty((0, 2)), []
+    for line, at in banks:
+        a, b = pairs(line, at, cell)
+        ok = shapely.contains_xy(inner, a[:, 0], a[:, 1]) & shapely.contains_xy(inner, b[:, 0], b[:, 1])
+        if len(new):  # another bank close by was there first
+            ok &= np.array([min(np.hypot(*(new - p).T).min(), np.hypot(*(new - q).T).min()) >= 0.6 * cell for p, q in zip(a, b)])
+        if not ok.any():
+            continue
+        a, b = a[ok], b[ok]
+        new = np.vstack([new, a, b])
+        half = np.column_stack([-(a - b)[:, 1], (a - b)[:, 0]]) / 2
+        faces += list(shapely.linestrings(np.stack([(a + b) / 2 - half, (a + b) / 2 + half], axis=1)))
+    if not faces:
+        return pts, []
+    far = shapely.distance(shapely.points(pts), shapely.multilinestrings(faces)) >= 1.15 * cell
+    return np.vstack([pts[far], new]), faces
+
+
+def cells_of(poly: Polygon, pts: np.ndarray, edge_only: float = 0.0, faces: list = ()) -> tuple[np.ndarray, np.ndarray]:
+    """(index of the center, its cell cut at the perimeter). edge_only: only cells whose center is that near the edge or one of the faces."""
     vor = shapely.get_parts(shapely.voronoi_polygons(shapely.multipoints(pts), extend_to=poly.buffer(10 * np.sqrt(poly.area))))
     tree = shapely.STRtree(vor)
     who, cell = tree.query(shapely.points(pts), predicate="intersects")
     first = np.unique(who, return_index=True)[1]
     order, geoms = who[first], vor[cell[first]]
     if edge_only:
-        near = shapely.distance(shapely.points(pts[order]), poly.exterior) <= edge_only
+        near = shapely.distance(shapely.points(pts[order]), shapely.union_all([poly.exterior, *faces])) <= edge_only
         order, geoms = order[near], geoms[near]
     return order, shapely.intersection(geoms, poly)
 
 
-def build(poly: Polygon, cell: float) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """(perimeter corners, cell centers, what is still wrong). The area is smoothed to the cell size first."""
+def build(poly: Polygon, cell: float, banks: list[tuple[np.ndarray, int]] = ()) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """(perimeter corners, cell centers, what is still wrong). The area is smoothed to the cell size first. banks: the crests that faces lie on."""
     area = smooth(poly, cell)
     shapely.prepare(area)
     pts = grid(area, cell)
     if len(pts) < 4:
         raise ValueError(f"the flow area is too small for {cell:g} ft cells")
+    pts, faces = along(area, pts, cell, banks)
     problems: list[str] = []
     for _ in range(8):
         problems = []
-        order, geoms = cells_of(area, pts, 2.0 * cell)
+        order, geoms = cells_of(area, pts, 2.0 * cell, faces)
         add, drop = [], []
         for i, g in zip(order, geoms):
             parts = [q for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon"]

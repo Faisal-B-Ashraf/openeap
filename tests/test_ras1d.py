@@ -268,6 +268,10 @@ def test_a_side_valley_is_storage_beside_the_nearest_sections(one):
     text = ras1d_files._section(v[have[0]], b.scene, "now")
     n = int(text[text.index(next(x for x in text if x.startswith("#Sta/Elev")))].split("=")[1])
     assert n == len(v[have[0]].sta) + len(v[have[0]].side) + 2 <= 500 and any(x.startswith("#XS Ineff=") for x in text)
+    assert not any("USF" in x for x in text)
+    v[have[0]].loss = (0.5, 0.3)  # at a road bank
+    text = ras1d_files._section(v[have[0]], b.scene, "now")
+    assert text[text.index("Exp/Cntr=0.3,0.1") - 1] == "Exp/Cntr(USF)=0.5,0.3"
 
 
 def test_a_road_bank_gets_a_section_along_its_top():
@@ -283,14 +287,14 @@ def test_a_road_bank_gets_a_section_along_its_top():
     river = np.array([(0.0, y) for y in np.arange(0, -7901, -100.0)])
     secs = [{"station_ft": s, "left_ft": 320.0, "right_ft": 320.0, "depth_ft": 15.0} for s in range(0, 8000, 1000)]
     v = ras1d.Valley(river, river, secs, g, 0.3, 500.0)
-    p, a, h = ras1d.road_bank(v, 3990.0)
+    p, a, h, over = ras1d.road_bank(v, 3990.0)
     left = np.array([-np.sin(a), np.cos(a)])
     assert h > 6 and np.degrees(np.arccos(abs(left @ [np.cos(turn), -np.sin(turn)]))) < 6
     t, zz, *_ = v.reach(p, a, 3990.0)
     assert zz[(np.abs(t) > 60) & (np.abs(t) < 250)].min() > 107 and zz.min() < 97
     assert ras1d.road_bank(v, 2000.0) is None
     at = ras1d.places(7900.0, 100.0, 500.0, [], [], on=[3990.0])
-    assert {3840.0, 3990.0, 4140.0} <= set(at) and np.diff(at[at > 2000]).min() >= 150
+    assert 3990.0 in at and np.diff(at[at > 2000]).min() >= 300
     lines = ras1d.cut_lines(v, at, fixed={3990.0: (p, a)})
     assert any(s == 3990.0 and q is p for s, q, _ in lines) and len(lines) >= len(at) - 2
 
@@ -308,12 +312,20 @@ def test_a_curved_road_bank_keeps_its_height_and_its_opening():
     river = np.array([(0.0, y) for y in np.arange(0, -7901, -100.0)])
     secs = [{"station_ft": s, "left_ft": 320.0, "right_ft": 320.0, "depth_ft": 18.0} for s in range(0, 8000, 1000)]
     v = ras1d.Valley(river, river, secs, g, 0.3, 500.0)
-    p, a, h = ras1d.road_bank(v, 3990.0)
+    p, a, h, over = ras1d.road_bank(v, 3990.0)
     assert h > 5 and abs(p[1] + 4000) < 45
     t, zz, *_ = v.reach(p, a, 3990.0)
     road = ras1d.along_the_top(v, p, a, t, zz, h)
     beside = (np.abs(t) > 60) & (np.abs(t) < 300)
     assert (zz[beside] < 105).any() and road[beside].min() > 111 and road[np.abs(t) < 25].max() < 97
+
+
+def test_arrival_times_go_down_the_valley_in_order():
+    from openeap.hec import ras_read
+
+    nan = np.nan
+    arr, up = ras_read._in_order(np.array([0.1, 1.0, 6.7, 5.9, nan, 7.0, nan]), np.array([1.0, 2.0, 1.0, nan, nan, 3.0, nan]))
+    assert np.allclose(arr, [0.1, 1.0, 5.9, 5.9, nan, 7.0, nan], equal_nan=True) and np.allclose(up, [1.0, 2.0, 1.8, nan, nan, 3.0, nan], equal_nan=True)
 
 
 def test_the_places_of_the_sections():
