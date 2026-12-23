@@ -9,14 +9,15 @@ from typing import Callable, Optional
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, MultiPolygon
+from shapely.geometry import LineString, MultiPolygon, Polygon
 
 from . import ras_files, ras_read, ras_run
 from .hms_model import HecError
 from .ras1d import Scene1D, between
 from .ras_read import BASE, SERIES, Mesh, Plan, _attr, _num
 
-TALLER = (1.0, 1.8, 3.0)  # how much further up the valley sides, one try after the other
+FURTHER = (1.0, 1.8, 3.0)  # how much further than the list says a section may go for high ground, one look after the other
+SIDE_FT = 5000.0  # how far up a side valley the flood is drawn at the river's level
 WORST_WS_FT, WORST_VOLUME_PCT = 0.5, 2.0  # past these errors a finished run counts as unstable
 
 
@@ -94,6 +95,35 @@ class Depth1D:
         self.which = features.rasterize([(q, i + 1) for i, q in reversed(list(enumerate(quads)))], out_shape=shp, transform=from_origin(self.x0, self.y1, s, s), dtype="int32")
         self.stream = LineString(sc.river_line[2:])
         self._limit = None
+        self._up_side_valleys()
+
+    def _up_side_valleys(self) -> None:
+        """Beyond the ends of the sections the water of a side valley stands as high as the river beside it. A 1D model does not know that ground, so
+        it is added to the map here: all that is lower than the river's water, no lower than its bed, and joined to the flood."""
+        from scipy.spatial import cKDTree
+
+        v, top = self.sc.valley, self.pl.top
+        at, level, bed, near = [], [], [], []
+        for k in range(len(v) - 1):
+            for end in (0, -1):
+                p, q = v[k].line[end], v[k + 1].line[end]
+                f = np.linspace(0.0, 1.0, max(int(np.hypot(*(q - p)) / 30.0), 1) + 1)
+                at.append(p + f[:, None] * (q - p))
+                level.append(top[k] * (1 - f) + top[k + 1] * f)
+                bed.append(v[k].low * (1 - f) + v[k + 1].low * f - 1.0)
+                near.append(k + (f > 0.5))
+        self.edge, self.edge_level, self.edge_cell = np.vstack(at), np.concatenate(level), np.concatenate(near).astype(int)
+        self.tree = cKDTree(self.edge)
+        wet = self.ground.at(self.edge) < self.edge_level
+        self.side = MultiPolygon()
+        if not wet.any():
+            return
+        g = ras_read.low_ground(self.edge[wet], self.edge_level[wet], self.area, self.ground, 60.0, SIDE_FT, max(15.0, self.ground.step), np.concatenate(bed)[wet])
+        if g is None:
+            return
+        ends = [_beyond(v[0], v[1], 1.0), _beyond(v[-1], v[-2], 1.0)]  # not behind the dam, nor past the end of the model
+        self.side = g.buffer(1.0).difference(shapely.unary_union(ends))
+        self.area = self.area.union(self.side)
 
     def _between(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(number of the section above each point, -1 outside; how far the point is from it to the next one, 0 to 1)."""
@@ -110,20 +140,29 @@ class Depth1D:
 
     def cell(self, xy) -> np.ndarray:
         """The nearest cross section to each point, -1 outside the model."""
-        i, f = self._between(np.asarray(xy, float).reshape(-1, 2))
-        return np.where(i < 0, -1, i + (f > 0.5))
+        p = np.asarray(xy, float).reshape(-1, 2)
+        i, f = self._between(p)
+        out = np.where(i < 0, -1, i + (f > 0.5))
+        up = (i < 0) & shapely.contains_xy(self.side, p[:, 0], p[:, 1])
+        if up.any():
+            out[up] = self.edge_cell[self.tree.query(p[up])[1]]
+        return out
 
     def surface(self, p: np.ndarray) -> np.ndarray:
         i, f = self._between(p)
         k = np.maximum(i, 0)
         z = self.pl.top[k] * (1 - f) + self.pl.top[np.minimum(k + 1, len(self.a) - 1)] * f
-        return np.where(i < 0, np.nan, z)
+        z = np.where(i < 0, np.nan, z)
+        up = (i < 0) & shapely.contains_xy(self.side, p[:, 0], p[:, 1])
+        if up.any():
+            z[up] = self.edge_level[self.tree.query(p[up])[1]]
+        return z
 
     def at(self, xy) -> np.ndarray:
         p = np.asarray(xy, float).reshape(-1, 2)
         d = self.surface(p) - self.ground.at(p)
         wet = shapely.contains_xy(self.limit().buffer(self.step), p[:, 0], p[:, 1])
-        return np.where(self._between(p)[0] < 0, np.nan, np.where(wet, np.nan_to_num(np.fmax(d, 0.0)), 0.0))
+        return np.where(self.cell(p) < 0, np.nan, np.where(wet, np.nan_to_num(np.fmax(d, 0.0)), 0.0))
 
     def limit(self, least: float = ras_read.WET_FT):
         if self._limit is None:
@@ -150,9 +189,23 @@ class Places1D:
         return self.pl.face_flow[:, self.near(s)].astype(float)
 
 
+def _beyond(a, b, more: float) -> Polygon:
+    """The ground on the far side of section a, seen from section b."""
+    p, q = a.line[0], a.line[-1]
+    u = (q - p) / np.hypot(*(q - p))
+    n = np.array([-u[1], u[0]])
+    n = n if n @ (b.at - a.at) < 0 else -n
+    p, q = p - 1000.0 * u - more * n, q + 1000.0 * u - more * n
+    return Polygon([p, q, q + 2 * SIDE_FT * n, p + 2 * SIDE_FT * n])
+
+
 def over_the_ends(pl: Plan, sc: Scene1D) -> list[int]:
     """The cross sections whose end the water rises above."""
     return [i for i, x in enumerate(sc.valley) if pl.top[i] > min(x.z[0], x.z[-1]) + 0.05]
+
+
+def words(how: tuple[str, float]) -> str:
+    return f"{'finite volume' if how[0] == 'fv' else 'finite difference'} at {how[1]:g} s"
 
 
 def attempts(v: dict, sheet) -> list[tuple[str, float]]:
@@ -165,8 +218,9 @@ def attempts(v: dict, sheet) -> list[tuple[str, float]]:
     return list(dict.fromkeys((m, x) for m in solvers for x in steps))
 
 
-def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], timeout_s: float, say: Callable[[str], None], notes: list[str]) -> Plan:
-    """One plan with the first way of computing it that works; `tries` is left starting there, for the plans after it."""
+def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], timeout_s: float, say: Callable[[str], None], look: bool = False) -> Plan:
+    """One plan with the first way of computing it that works; `tries` is left starting there, for the plans after it. look: only for a first look
+    at the water levels, so errors up to five times larger will do."""
     from .ras_model import _interval
 
     why = ""
@@ -177,7 +231,7 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
         try:
             r = read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid, b.scene, pl.breach.trigger_elev if pl.breach else None)
             bad = [f"{what} of {x:.2f} {unit}" for what, x, most, unit in (("a water surface error", r.ws_error_ft, WORST_WS_FT, "ft"),
-                                                                      ("a volume error", abs(r.volume_error_pct), WORST_VOLUME_PCT, "%")) if x > most]
+                                                                      ("a volume error", abs(r.volume_error_pct), WORST_VOLUME_PCT, "%")) if x > (5 * most if look else most)]
             if not bad or len(tries) == 1:
                 return r
             why = f"it finished with {' and '.join(bad)}"
@@ -186,10 +240,8 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
                 raise
             why = str(e)[:300]
         tries.pop(0)
-        words = f"{'finite volume' if tries[0][0] == 'fv' else 'finite difference'} at {tries[0][1]:g} s"
-        say(f"The {pl.title.lower()} run was not stable ({why}). Trying again with {words}")
-        notes[:] = [n for n in notes if not n.startswith("HEC-RAS was not stable")] + [f"HEC-RAS was not stable with the first settings, so the runs use {words}."]
+        say(f"The {pl.title.lower()} run was not stable ({why}). Trying again with {words(tries[0])}")
     raise HecError(why)
 
 
-__all__ = ["Depth1D", "Places1D", "attempts", "compute", "over_the_ends", "read", "TALLER"]
+__all__ = ["Depth1D", "Places1D", "attempts", "compute", "over_the_ends", "read", "FURTHER"]

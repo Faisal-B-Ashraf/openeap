@@ -167,8 +167,8 @@ def model_folder(run, method: str) -> Path:
     return folder(run) / ("model_1d" if method == "1d" else "model")
 
 
-def write_model(run, say: Callable[[str], None] = lambda s: None, version: str = "6.20", http=None, look: bool = False, wet=None, more: float = 1.0):
-    """Write the whole HEC-RAS project. Returns (built scene, plans, .prj file, notes). look, wet: see ras_scene.build; more: see ras1d.build."""
+def write_model(run, say: Callable[[str], None] = lambda s: None, version: str = "6.20", http=None, look: bool = False, wet=None, water=None, more: float = 1.0):
+    """Write the whole HEC-RAS project. Returns (built scene, plans, .prj file, notes). look, wet: see ras_scene.build; water, more: see ras1d.build."""
     from pyproj import CRS
 
     hms, why = hms_model.current(run)
@@ -177,7 +177,7 @@ def write_model(run, say: Callable[[str], None] = lambda s: None, version: str =
     sheet = RS.ras(run)
     v = sheet.values()
     try:
-        b = ras1d.build(run, sheet, http, say, more) if v["method"] == "1d" else build(run, sheet, http, say, look, wet)
+        b = ras1d.build(run, sheet, http, say, water, more) if v["method"] == "1d" else build(run, sheet, http, say, look, wet)
     except ValueError as e:
         raise HecError(f"The HEC-RAS geometry could not be made: {e}") from None
     plans, notes = make_plans(run, v, b, hms)
@@ -188,7 +188,7 @@ def write_model(run, say: Callable[[str], None] = lambda s: None, version: str =
         ras_cover.write_layer(out / ras_cover.FOLDER, b.cover.codes, b.cover.x0, b.cover.y1, b.cover.step, b.epsg, b.cover.table)
     (out / "Terrain").mkdir(exist_ok=True)
     (out / "Terrain" / "Projection.prj").write_text(CRS.from_epsg(b.epsg).to_wkt("WKT1_ESRI"))
-    if wet is None:  # the first look already has the same ground
+    if wet is None and water is None:  # the first look already has the same ground
         b.ground.save(out / "Terrain" / "ground_ft.tif")
     (folder(run) / "layout.geojson").write_text(json.dumps(outline(b)))
     return b, plans, prj, b.notes + notes
@@ -232,18 +232,31 @@ def _run_2d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
 
 def _run_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say):
     say(f"Values from the list: 1D, cross sections every {v['xs_spacing_ft']:g} ft, interval {v['step_s']:g} s, {v['length_mi']:g} miles of river")
-    tries = ras1d_run.attempts(v, sheet)
-    for more in ras1d_run.TALLER:
-        b, plans, prj, notes = write_model(run, say, ras_run.version_text(prog), http, more=more)
-        done, wide = _compute(sheet, plans, b, prj, prog, notes, lambda i, pl: ras1d_run.compute(prog, prj, i, pl, b, tries, timeout_s, say, notes), say)
-        high = {pl.title: over for pl in plans if (over := ras1d_run.over_the_ends(done[pl.sid], b.scene))}
-        if not high or more == ras1d_run.TALLER[-1]:
+    tries, water = ras1d_run.attempts(v, sheet), None
+    first, version = tries[0], ras_run.version_text(prog)
+    for more in ras1d_run.FURTHER:  # quick looks at the largest flood, until the cross sections are long enough for it
+        b, plans, prj, notes = write_model(run, say, version, http, water=water, more=more)
+        i, quick, longest = _largest(plans, v, 3.0)
+        say(f"A first look at how high the flood rises ({quick.title.lower()})")
+        ways = list(dict.fromkeys([(first[0], longest), *tries]))
+        r = ras1d_run.compute(prog, prj, i, quick, b, ways, timeout_s, say, look=True)
+        tries = [x for x in ways if x in tries] or tries  # what was not stable here is not tried again
+        over = ras1d_run.over_the_ends(r, b.scene)
+        if not over:
             break
-        say(f"The water rose above the ends of {max(map(len, high.values()))} cross sections. Making them longer and running again")
-    for title, over in high.items():
-        miles = sorted({round(b.scene.valley[i].s / 5280, 1) for i in over})
-        wide.append(f"The {title.lower()} rises above the ends of {len(over)} cross sections (river mile {', '.join(f'{m:g}' for m in miles[:8])}{' and others' if len(miles) > 8 else ''}). "
-                    "HEC-RAS holds it there with a wall, so it is too deep and too narrow. The flood leaves the valley at such places: use 2D for this dam.")
+        water = np.array([x.s for x in b.scene.valley]), r.top
+        say(f"The water rises above the ends of {len(over)} cross sections. Making them longer")
+    else:
+        b, plans, prj, notes = write_model(run, say, version, http, water=water, more=more)
+    done, wide = _compute(sheet, plans, b, prj, prog, notes, lambda i, pl: ras1d_run.compute(prog, prj, i, pl, b, tries, timeout_s, say), say)
+    if tries[0] != first:
+        notes.append(f"HEC-RAS was not stable with {ras1d_run.words(first)}, so the runs use {ras1d_run.words(tries[0])}.")
+    for pl in plans:
+        over = ras1d_run.over_the_ends(done[pl.sid], b.scene)
+        if over:
+            miles = sorted({round(b.scene.valley[i].s / 5280, 1) for i in over})
+            wide.append(f"The {pl.title.lower()} rises above the ends of {len(over)} cross sections (river mile {', '.join(f'{m:g}' for m in miles[:8])}{' and others' if len(miles) > 8 else ''}). "
+                        "HEC-RAS holds it there with a wall, so the water in the model is too deep and too narrow. The flood leaves the valley at such places: use 2D for this dam.")
     if (prog.folder / "RasProcess.exe").exists():
         try:
             _terrain(prog, prj, say)  # only for looking at the results in RAS Mapper
@@ -320,16 +333,22 @@ def _volume(pl: Plan) -> float:
     return float(np.trapezoid(q) * dt * 60 / 43560)
 
 
-def _first_look(plans: list[Plan], b: Built, v: dict, prj: Path, prog: Program, timeout_s: float, say):
-    """The ground the largest flood covers, from a quick run on a wide mesh of large cells."""
+def _largest(plans: list[Plan], v: dict, longer: float) -> tuple[int, Plan, float]:
+    """(number, plan, interval in seconds) of a quick run of the largest flood, with an interval up to `longer` times the one on the list."""
     i, pl = next(((i, p) for i, p in enumerate(plans, 1) if p.sid == "sdf"), (len(plans), plans[-1]))
-    longer = [x for x in RS.SECONDS if x <= float(v["step_s"]) * b.scene.cell_ft / float(v["cell_ft"])]  # larger cells allow longer steps
-    quick = replace(pl, interval=_interval(max(longer)))
+    step = float(max(x for x in RS.SECONDS if x <= float(v["step_s"]) * max(longer, 1.0)))
+    quick = replace(pl, interval=_interval(step))
     if pl.breach is not None:  # certain to fail, also when the pool comes up a little lower than in HEC-HMS
         quick.breach = replace(pl.breach, trigger_elev=round(pl.breach.trigger_elev - 1.0, 2))
-    say(f"A first look at how far the flood spreads ({pl.title.lower()}, cells of {b.scene.cell_ft:g} ft)")
+    return i, quick, step
+
+
+def _first_look(plans: list[Plan], b: Built, v: dict, prj: Path, prog: Program, timeout_s: float, say):
+    """The ground the largest flood covers, from a quick run on a wide mesh of large cells."""
+    i, quick, _ = _largest(plans, v, b.scene.cell_ft / float(v["cell_ft"]))  # larger cells allow longer steps
+    say(f"A first look at how far the flood spreads ({quick.title.lower()}, cells of {b.scene.cell_ft:g} ft)")
     ras_files.write_plan(b.scene, quick, i, prj, ras_run.version_text(prog))
-    r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
+    r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), quick.sid)
     wet, more = ras_read.wet_ground(r, b.scene), ras_read.backwater(r, b.scene, b.ground)
     return wet if more is None else wet.union(more)
 

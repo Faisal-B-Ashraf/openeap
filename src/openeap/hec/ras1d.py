@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Optional
 
 import numpy as np
 import shapely
@@ -31,6 +31,7 @@ MAX_POINTS = 450  # HEC-RAS takes 500 points a section
 MAX_HTAB = 100  # and 100 levels in the table of its hydraulic properties
 MAX_N = 18  # and 20 changes of Manning's n
 MAX_INEFF = 8
+SCOUR_FT = 2640.0  # how far below the dam the channel may be cut down to the streambed
 STUB_FT = 20.0  # length of the two sections in the reservoir; its water is in the storage area
 
 
@@ -135,7 +136,8 @@ class Valley:
     ground: G.Ground
     rise: float  # how far above the screening flood the sections reach, as a share of its depth
     room: float
-    more: float = 1.0
+    more: float = 1.0  # how much further than that they may go for high ground
+    water: Optional[tuple[np.ndarray, np.ndarray]] = None  # (stations, water levels) of a first run: used instead of the screening flood
 
     def __post_init__(self):
         self.sta = DS._stations(self.river)
@@ -164,10 +166,13 @@ class Valley:
         deep = float(np.interp(s, self.k, self.depth))
         step = max(self.ground.step, 5.0)
         near = np.arange(-60.0, 61.0, step)
-        top = float(np.nanmin(self.ground.at(p + near[:, None] * left))) + deep + self.more * max(self.rise * deep, 5.0)
+        bed = float(np.nanmin(self.ground.at(p + near[:, None] * left)))
+        if self.water is not None:
+            deep = max(float(np.interp(s, *self.water)) - bed, 1.0)
+        top = bed + deep + max(self.rise * deep, 5.0)
         ends, low = [], []
         for sign, side in ((1, "left"), (-1, "right")):
-            most = 1.5 * float(np.interp(s, self.k, self.half[side])) + self.more * self.room
+            most = self.more * (1.5 * float(np.interp(s, self.k, self.half[side])) + self.room)
             t = np.arange(0.0, most + step, step)
             z = self.ground.at(p + sign * t[:, None] * left)
             gone = np.flatnonzero(np.isnan(z))
@@ -278,8 +283,9 @@ def still_water(sta: np.ndarray, z: np.ndarray, banks: tuple[float, float], leas
 # ------------------------------------------------------------------ the scene
 
 
-def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, more: float = 1.0) -> S2.Built:
-    """The 1D model of the project. more: how much further up the valley sides than the list says (after a run that reached a section's end)."""
+def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, water: Optional[tuple] = None, more: float = 1.0) -> S2.Built:
+    """The 1D model of the project. water: (stations, highest water) of a first run that rose above the end of a section; the sections then go up to
+    that. more: how much further than the list says they may go to get there."""
     d, v = run.project.dam, sheet.values()
     rc = S2.Reach.of(run)
     off, epsg, toe, notes = S2.datum_of(v), int(v["epsg"]), float(v["toe_ft"]), []
@@ -293,7 +299,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, mo
     cover = S2._cover(rc, gr, river, way.known, epsg, v, http, say, notes) if str(v["n_by"]) == "cover" else None
     channel = cover.line if cover is not None else RC.channel_line(gr, river)
 
-    val = Valley(river, channel, secs, gr, float(v["xs_rise"]), float(v["margin_ft"]), more)
+    val = Valley(river, channel, secs, gr, float(v["xs_rise"]), float(v["margin_ft"]), more, water)
     end = min(secs[-1]["station_ft"], float(val.sta[-1]))
     first = max(toe, 30.0)
     line = LineString(river)
@@ -306,6 +312,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, mo
     own = float(v.get("channel_ft") or 0.0)
     out: list[Section] = []
     chain = []
+    bed, cut = d.streambed_elev_ft + off, (0.0, 0.0)
     for s, q, ang in lines:
         t, z, open_l, open_r = val.reach(q, ang, s)
         left = np.array([-math.sin(ang), math.cos(ang)])
@@ -333,6 +340,10 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, mo
         ns = _with_channel(runs_of_n(x, rough), b, float(v["channel_n"]) if cover is not None else float(v["manning_n"]))
         f = 1.0 + (float(v["near_dam_n"]) - 1.0) * max(1.0 - (s - first) / max(float(v["near_dam_ft"]), 1.0), 0.0)
         ns = [(a, round(q_ * f, 3)) for a, q_ in ns]
+        inside, floor = (sta > b[0]) & (sta < b[1]), bed - 0.1 - 0.0002 * (s - first)
+        if s - first <= SCOUR_FT and inside.any() and z[inside].min() > floor:
+            cut = (max(cut[0], float(z[inside].min()) - floor), s - first)
+            z = np.where(inside, floor, z)
         full, zfull = sta, z
         sta, z = thin(sta, z, list(b))
         out.append(Section(s, f"{round(end - s) + 1}", ends, c, sta, z, b, ns, ineffective=still_water(full, zfull, b), open_end=(open_l, open_r)))
@@ -342,9 +353,12 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, mo
         lob, rob = (float(np.hypot(*(_over(b, k) - _over(a, k)))) for k in (0, 1))
         a.lengths = tuple(round(float(np.clip(q, 0.4 * ch, 1.6 * ch)), 1) for q in (lob, ch, rob))
 
+    if cut[0] > 1.0:
+        notes.append(f"The lidar shows the water of the stream below the dam, not its bed. The channel is cut down to the streambed at the dam ({d.streambed_elev_ft:g} ft) down to "
+                     f"{first + cut[1]:,.0f} ft below it, at most {cut[0]:.0f} ft deep, so that the breach can drain.")
     # the dam, and two short sections in the reservoir above it
     low = out[0].low
-    bed = round(max(d.streambed_elev_ft + off, low + 0.1), 2)
+    bed = round(max(bed, low + 0.1), 2)
     C = float(d.crest_coefficient)
     notches = [(o.length_ft * o.coefficient / C, o.crest_elev_ft + off) for o in d.outlets if o.length_ft * o.coefficient > 0 and o.crest_elev_ft < d.crest]
     W = sum(w for w, _ in notches)

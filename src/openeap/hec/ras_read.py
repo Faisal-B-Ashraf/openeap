@@ -335,15 +335,18 @@ def wet_ground(pl: Plan, scene, least: float = 0.5):
 def backwater(pl: Plan, scene, ground, far_ft: float = 5000.0, step: float = 30.0):
     """Ground past the edge of the first look's mesh that the water standing at that edge would run onto, mostly up side valleys: all that is
     lower than the water there and joined to it, at most far_ft away. None if there is none."""
+    e = touches_edge(pl, scene, inflows=False)
+    return low_ground(pl.mesh.centers[e], pl.top[e], Polygon(scene.perimeter), ground, scene.cell_ft, far_ft, step) if len(e) else None
+
+
+def low_ground(at: np.ndarray, level: np.ndarray, area, ground, near_ft: float, far_ft: float, step: float, floor: Optional[np.ndarray] = None):
+    """Ground outside `area` that is lower than the water at the nearest of the points `at` on its edge, and joined to one of them. floor: the
+    lowest ground that counts at each point. None if there is none."""
     from rasterio import features
     from rasterio.transform import from_origin
     from scipy.ndimage import label
     from scipy.spatial import cKDTree
 
-    e = touches_edge(pl, scene, inflows=False)
-    if not len(e):
-        return None
-    at, level = pl.mesh.centers[e], pl.top[e]
     s = max(step, ground.step)
     gx1, gy0 = ground.x0 + ground.z.shape[1] * ground.step, ground.y1 - ground.z.shape[0] * ground.step
     (x0, y0), (x1, y1) = np.maximum(at.min(axis=0) - far_ft, (ground.x0, gy0)), np.minimum(at.max(axis=0) + far_ft, (gx1, ground.y1))
@@ -351,17 +354,20 @@ def backwater(pl: Plan, scene, ground, far_ft: float = 5000.0, step: float = 30.
     if nc < 1 or nr < 1:
         return None
     tf = from_origin(x0, y1, s, s)
-    past = features.rasterize([(Polygon(scene.perimeter), 1)], out_shape=(nr, nc), transform=tf, dtype="uint8") == 0
+    past = features.rasterize([(area, 1)], out_shape=(nr, nc), transform=tf, dtype="uint8") == 0
     r, c = np.nonzero(past)
     p = np.column_stack((x0 + (c + 0.5) * s, y1 - (r + 0.5) * s))
     d, i = cKDTree(at).query(p, distance_upper_bound=far_ft)
     ok = np.isfinite(d)
     r, c, p, d, i = r[ok], c[ok], p[ok], d[ok], i[ok]
-    ok = ground.at(p) < level[i]
+    z = ground.at(p)
+    ok = z < level[i]
+    if floor is not None:
+        ok &= z >= floor[i]
     wet = np.zeros((nr, nc), bool)
     wet[r[ok], c[ok]] = True
     lab, _ = label(wet)
-    near = ok & (d <= scene.cell_ft + 2 * s)
+    near = ok & (d <= near_ft + 2 * s)
     wet &= np.isin(lab, np.unique(lab[r[near], c[near]]))
     if not wet.any():
         return None

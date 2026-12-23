@@ -41,7 +41,7 @@ def test_openeap_asks_1d_or_2d_and_runs_nothing_until_it_is_answered(dam, fake):
 def test_each_kind_of_model_has_its_own_variables(one):
     s = session.sheet(one.hms_run(one()), "ras")
     keys = {v.key for v in s.vars}
-    assert {"xs_spacing_ft", "xs_rise", "near_dam_n", "pilot_cfs", "solver", "step_s", "mixed", "froude_power", "theta", "htab_ft", "sdf_bottom_width_ft", "channel_n",
+    assert {"xs_spacing_ft", "xs_rise", "near_dam_n", "pilot_cfs", "solver", "step_s", "theta", "htab_ft", "sdf_bottom_width_ft", "channel_n",
             "sunny_day_hours"} <= keys
     assert not keys & {"cell_ft", "equation", "courant_max", "eddy", "breach_floor", "inflow_slope"}
     assert all(v.why.strip() and v.value is not None for v in s.vars) and not [v for v in s.changed if v.key != "method"]
@@ -89,7 +89,11 @@ def test_the_geometry_and_flow_files(one):
     u, p = (prj.with_suffix(f".{e}{i:02d}").read_text() for e in "up")
     assert "Initial RRR Elev=River           ,Below dam       ," in u and u.count("Boundary Location=") == 2 + len(b.scene.inflows)
     assert f"Breach Loc=River           ,Below dam       ,{b.scene.dam_rs:<8},True," in p
-    assert "UNET Froude Reduction=True" in p and "UNET 1D Methodology=Finite Difference" in p and "D2" not in p
+    assert "UNET 1D Methodology=Finite Volume" in p and "D2" not in p
+    session.edit(one.path, run, "ras", {"solver": "fd"})
+    _, _, prj, _ = ras_model.write_model(one.hms_run(one()), http=object())
+    p = prj.with_suffix(f".p{i:02d}").read_text()
+    assert "UNET Froude Reduction=True" in p and "UNET 1D Methodology=Finite Difference" in p
 
 
 def test_the_1d_results_reach_the_gate_the_maps_and_the_places(one, fake):  # noqa: F811
@@ -135,27 +139,75 @@ def test_an_unstable_run_is_tried_again_with_a_shorter_step_then_the_other_solve
         t = prj.with_suffix(f".p{i:02d}").read_text()
         way = ("fv" if "Finite Volume" in t else "fd", t.split("Computation Interval=")[1].split("\n")[0].strip())
         tried.append(way)
-        if way[0] == "fd":
+        if way[0] == "fv":
             raise HecError("HEC-RAS did not finish the plan: Unsteady Went Unstable.")
         return good(prog, prj, i, limit, say)
 
     monkeypatch.setattr(ras_run, "compute", compute)
     meta = ras_model.run_model(run, lambda s: None, PROG, http=object())
-    assert [w[0] for w in tried] == ["fd", "fd", "fv", "fv", "fv"] and tried[0][1] != tried[1][1] and tried[2][1] == tried[0][1]
-    assert sum("not stable" in n for n in meta["notes"]) == 1
+    # the first look finds out: a long interval, the one on the list, a shorter one, then the other method, which the three runs then use
+    assert [w[0] for w in tried] == ["fv", "fv", "fv", "fd", "fd", "fd", "fd"] and len({w[1] for w in tried[:3]}) == 3 and {w[1] for w in tried[3:]} == {tried[1][1]}
+    assert sum("not stable" in n and "finite difference" in n for n in meta["notes"]) == 1
     session.edit(one.path, one.hms_run(one()), "ras", {"solver": "fd", "step_s": 1})  # what the user sets is not changed behind their back
     v = session.sheet(one.hms_run(one()), "ras")
-    assert ras1d_run.attempts(v.values(), v) == [("fd", 1), ("fv", 1)] and v.var("step_s").changed
+    assert ras1d_run.attempts(v.values(), v) == [("fd", 1)] and v.var("step_s").changed
 
 
 def test_water_over_the_end_of_a_section_makes_the_sections_longer(one, fake, monkeypatch):  # noqa: F811
     run = one.hms_run(one())
-    seen = []
-    real = ras1d.build
-    monkeypatch.setattr(ras1d, "build", lambda *a, **k: seen.append(a[4] if len(a) > 4 else k.get("more")) or real(*a, **k))
+    seen, computed = [], []
+    real, go = ras1d.build, ras_run.compute
+
+    def build(run, sheet, http, say, water, more):
+        seen.append((more, water, real(run, sheet, http, say, water, more)))
+        return seen[-1][2]
+
+    monkeypatch.setattr(ras1d, "build", build)
+    monkeypatch.setattr(ras_run, "compute", lambda prog, prj, i, *a: computed.append(i) or go(prog, prj, i, *a))
     monkeypatch.setattr(ras1d_run, "over_the_ends", lambda pl, sc: [3] if len(seen) < 2 else [])
     meta = ras_model.run_model(run, lambda s: None, PROG, http=object())
-    assert seen == [1.0, 1.8] and not any("rises above the ends" in n for n in meta["notes"])
+    assert [x[0] for x in seen] == [1.0, 1.8] and seen[0][1] is None and not any("rises above the ends" in n for n in meta["notes"])
+    assert computed == [2, 2, 3, 1, 2]  # two quick looks at the largest flood, then each run once
+    s, top = seen[1][1]
+    for x in seen[1][2].scene.valley[2:-2]:
+        assert x.open_end[0] or x.z[0] >= np.interp(x.s, s, top) + 4.0 - 1.0
+
+
+def test_the_channel_below_the_dam_goes_down_to_the_streambed(one):
+    y = yaml.safe_load(one.path.read_text())
+    y["dam"]["streambed_elev_ft"] = y["dam"].get("streambed_elev_ft", 0.0) - 4.0  # as if the lidar showed 4 ft of water
+    one.path.write_text(yaml.safe_dump(y))
+    run = one.hms_run(one())
+    b = ras1d.build(run, session.sheet(run, "ras"), http=object())
+    want = y["dam"]["streambed_elev_ft"] + b.datum
+    near = [x for x in b.scene.valley if x.s < 2000]
+    assert len(near) > 3 and all(x.low <= want for x in near) and b.low_ground < want and near[0].low > want - 1
+    assert sum("cut down to the streambed" in n for n in b.notes) == 1
+    _, plans, _, notes = ras_model.write_model(run, http=object())
+    assert plans[-1].breach.bottom_elev == pytest.approx(want, abs=0.02) and not any("breach stops" in n for n in notes)
+
+
+def test_the_flood_is_drawn_up_a_side_valley_at_the_rivers_level(one, fake):  # noqa: F811
+    run = one.hms_run(one())
+    ras_model.run_model(run, lambda s: None, PROG, http=object())
+    b = fake["built"]
+    i = next(k for k, p in enumerate(fake["plans"], 1) if p.sid == "sdf")
+    pl = ras1d_run.read(ras_model.model_folder(run, "1d") / f"openeap.p{i:02d}.hdf", "sdf", b.scene, fake["plans"][i - 1].breach.trigger_elev)
+    before = ras1d_run.Depth1D(pl, b.ground, b.scene).limit()
+    a, c = b.scene.valley[6], b.scene.valley[7]
+    g = b.ground
+    out = (a.line[0] - a.line[-1]) / np.hypot(*(a.line[0] - a.line[-1]))
+    middle, along = (a.line[0] + c.line[0]) / 2, (c.line[0] - a.line[0]) / np.hypot(*(c.line[0] - a.line[0]))
+    # a side valley, 160 ft wide and 1,500 ft long, its floor 3 ft under the river's water, from the river to past the ends of the sections
+    for t in np.arange(-np.hypot(*(a.at - a.line[0])), 1500.0, 5.0):
+        for w in np.arange(-80.0, 81.0, 5.0):
+            p = middle + t * out + w * along
+            r_, c_ = int((g.y1 - p[1]) / g.step), int((p[0] - g.x0) / g.step)
+            g.z[r_, c_] = min(g.z[r_, c_], pl.top[6] - 3.0)
+    dep = ras1d_run.Depth1D(pl, g, b.scene)
+    far = middle + 1200.0 * out
+    assert dep.limit().area - before.area > 160 * 1000 and dep.at(far[None])[0] == pytest.approx(3.0, abs=1.5) and dep.cell(far[None])[0] in (6, 7)
+    assert np.isnan(dep.at((middle + 1200 * out + 600 * along)[None])[0])
 
 
 def test_the_places_of_the_sections():

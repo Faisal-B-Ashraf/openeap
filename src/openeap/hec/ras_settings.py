@@ -324,11 +324,12 @@ def _sections(s: Sheet, run, reach) -> float:
 def _compute_1d(s: Sheet, run) -> None:
     d = run.project.dam
     s.group = "Computation"
-    solver = s.add("solver", "Solution method", "fd", "The finite difference method is HEC-RAS's long-standing 1D solver. Finite volume (new in 6.0) copes better with steep and nearly "
-                   "dry rivers. If the one chosen here does not finish, OpenEAP tries a shorter interval and then the other one, and says so.", kind="choice", choices=SOLVERS)
+    solver = s.add("solver", "Solution method", "fv", "Finite volume (new in HEC-RAS 6.0) copes with a sudden flood in a nearly dry river. Finite difference, the older 1D method, is quicker "
+                   "but goes unstable there more often. If the one chosen here does not finish, OpenEAP tries a shorter interval and then the other one, and says so.", kind="choice", choices=SOLVERS)
     speed = wave_speed(d.height_ft)
-    s.add("step_s", "Computation interval", pick_step(0.5 * s.get("xs_spacing_ft"), speed), f"The flood crosses half the distance between two sections per step at {speed:.0f} ft/s "
-          "near the dam. Shorten it if the run is unstable.", units="s", kind="choice", choices={x: f"{x:g}" for x in SECONDS})
+    gap = min(100.0, s.get("xs_spacing_ft")) if solver == "fv" else 0.5 * s.get("xs_spacing_ft")
+    s.add("step_s", "Computation interval", pick_step(gap, speed), ("The flood crosses no more than the shortest distance between two sections, at the dam, per step" if solver == "fv" else
+                                                                    "The flood crosses half the distance between two sections per step") + f" at {speed:.0f} ft/s. Shorten it if the run is unstable.", units="s", kind="choice", choices={x: f"{x:g}" for x in SECONDS})
     if solver == "fd":
         s.add("mixed", "Mixed flow", True, "Lets the river run fast (supercritical) in steep places and below the breach. HEC recommends it for a dam break.", kind="yesno")
         if s.get("mixed"):

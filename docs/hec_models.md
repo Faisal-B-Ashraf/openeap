@@ -112,19 +112,23 @@ the valley. OpenEAP
 
 - puts the sections at most 0.15 of the depth over the bed slope apart (Samuels' rule) and never over 500 ft, closer together at the dam, square to the valley,
   and turns them until none crosses another;
-- runs them up both valley sides until they are well above the flood. If the water still reaches the end of one, it makes them longer and runs again;
+- runs them up both valley sides until they are well above the flood. Quick first looks at the largest flood show whether the water reaches the end of
+  one; if so, the sections go up to that water and beyond;
+- cuts the channel down to the streambed at the dam where the lidar shows the stream's water instead of its bed (at most half a mile), so that the breach can drain;
 - gives each its stream channel between the banks and the land cover's Manning's n beside it, doubled right below the dam and back to normal over half a mile
   ([HEC's guidance](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.3/performing-a-dam-break-study-with-hec-ras/mannings-roughness-coefficients) is
   to double it; the distance is OpenEAP's choice);
 - marks low ground behind a ridge as storage that carries no flow until the water passes the ridge (ineffective flow area);
 - keeps at least 1% of the breach's peak in the river, because a 1D model gets unstable in a nearly dry one
   ([HEC's rule of thumb](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.2/performing-a-dam-break-study-with-hec-ras/initial-conditions-and-low-flow));
-- turns on mixed flow, so that the water may run fast below the breach and in steep places
+- solves it with the finite volume method, which holds up better when a flood wave runs down a nearly dry river
+  ([HEC on the 1D options](https://www.hec.usace.army.mil/confluence/rasdocs/r2dum/6.5/running-a-model-with-2d-flow-areas/new-1d-computational-options)). You can choose
+  finite difference instead; mixed flow is then on, so that the water may run fast below the breach and in steep places
   ([HEC on steep streams](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/latest/performing-a-dam-break-study-with-hec-ras/modeling-steep-streams)).
 
 If HEC-RAS is not stable, OpenEAP tries a shorter interval, then the other solution method, and notes what it used. It does not change a value you set.
 The flood limit is drawn on the lidar from the water levels at the sections, evenly between one and the next. Low ground that the water cannot reach from
-the river stays dry.
+the river stays dry. Side valleys are not in a 1D model, so OpenEAP draws the flood up them at the level of the river beside them, for at most 5,000 ft.
 
 ## What it does not do yet
 

@@ -173,7 +173,8 @@ def messages(prj: Path, number: int) -> str:
             text += f.read_text(errors="replace") + "\n"
     if not text:
         text = _hdf_messages(prj.with_suffix(f".p{number:02d}.hdf"))
-    bad = [ln.strip() for ln in text.splitlines() if re.search(r"error|unstable|abort|fail|not found|invalid", ln, re.I)]
+    table = re.compile(r"(percent|volume|wsel|flow|accounting|minimum|maximum)\s+error|error\s+(percent|in|\()|\berror\b[\s\d.%-]*$", re.I)  # the headings of its error tables
+    bad = [ln.strip() for ln in text.splitlines() if re.search(r"error|unstable|abort|fail|not found|invalid", ln, re.I) and not table.search(ln.strip())]
     return "It says: " + " | ".join(dict.fromkeys(bad))[:600] if bad else (f"Last lines: {_last(text)}" if text.strip() else "")
 
 
