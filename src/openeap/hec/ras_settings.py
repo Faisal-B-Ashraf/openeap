@@ -306,7 +306,7 @@ def _sections(s: Sheet, run, reach) -> float:
     slope = max((x["ground_ft"] - y["ground_ft"]) / max(y["station_ft"] - x["station_ft"], 1.0), 1e-4) if "ground_ft" in x else reach.end_slope
     gap = spacing(depth, slope)
     s.add("xs_spacing_ft", "Distance between cross sections", gap, f"Samuels' rule, 0.15 of the depth over the slope of the bed ({0.15 * depth / slope:,.0f} ft here), but no more than "
-          "500 ft, because the front of a breach flood is steep. Closer at the dam. None stands on a road bank.", units="ft", low=50, high=5000)
+          "500 ft, because the front of a breach flood is steep. Closer at the dam and beside road banks.", units="ft", low=50, high=5000)
     width = reach.corridor_area_sqft / max(reach.length_mi * FT_PER_MI, 1)
     s.add("margin_ft", "Room beside the flood", float(max(500, round(0.25 * width, -2))), "How far past the screening flood a cross section may go to find high ground.",
           units="ft", low=0, high=20000)
