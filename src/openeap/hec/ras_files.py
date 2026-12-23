@@ -226,10 +226,13 @@ def plan(pl: Plan, number: int, version: str) -> str:
     end = pl.start + timedelta(hours=pl.hours)
     when = lambda t: f"{t:%d%b%Y},{t:%H%M}".upper()  # noqa: E731
     short = pl.title[:24].ljust(64)
+    # said outright: HEC-RAS otherwise takes its older formulation, which its SWE-EM equations refuse
+    turbulence = [f"UNET D2 Turbulence Formulation={'Conservative' if pl.eddy_viscosity else 'None'}"] + (
+        [f"UNET D2 Eddy Viscosity={pl.eddy_viscosity:g}", f"UNET D2 Transverse Eddy Viscosity={pl.eddy_viscosity / 3:g}"] if pl.eddy_viscosity else ["UNET D2 Eddy Viscosity="])
     d2 = [f"UNET D2 Theta= {pl.theta:g} ", f"UNET D2 Theta Warmup= {pl.theta:g} ", f"UNET D2 Z Tol= {pl.ws_tol:g} ",
           f"UNET D2 Volume Tol= {pl.volume_tol:g} ", f"UNET D2 Max Iterations= {pl.max_iterations} ", f"UNET D2 Equation= {pl.equation} ",
           f"UNET D2 TotalICTime={pl.warmup_hr:g}" if pl.warmup_hr else "UNET D2 TotalICTime=", "UNET D2 RampUpFraction=0.5",
-          "UNET D2 TimeSlices= 1 ", f"UNET D2 Eddy Viscosity={pl.eddy_viscosity:g}" if pl.eddy_viscosity else "UNET D2 Eddy Viscosity=",
+          "UNET D2 TimeSlices= 1 ", *turbulence,
           "UNET D2 BCVolumeCheck=0", "UNET D2 Latitude="]
     one = pl.one
     warm = bool(one and one.warmup_hr)

@@ -59,3 +59,27 @@ def test_what_hec_ras_refuses_before_computing_is_shown(tmp_path):
     (tmp_path / "openeap.p02.data_errors.txt").write_text("Storage Area: Reservoir       \r\n - Volume Elevation relationship does not have increasing volume.\r\n")
     said = ras_run.messages(tmp_path / "openeap.prj", 2)
     assert "refused the data" in said and "Storage Area: Reservoir" in said and "does not have increasing volume" in said
+
+
+def test_two_unnamed_streams_at_one_place_keep_their_own_floods():
+    from openeap.side_inflows import coincident_inflows
+
+    t = {"name": "Unnamed tributary", "river_mile": 0.4, "curve_number": 75.0, "watershed_slope_pct": 4.0, "receiving_river": False, "mean_flow_cfs": 1.0}
+    streams = [{**t, "comid": 1, "drainage_area_sqmi": 1.0, "hydraulic_length_ft": 9000.0}, {**t, "comid": 2, "drainage_area_sqmi": 2.0, "hydraulic_length_ft": 14000.0},
+               {**t, "comid": 3, "drainage_area_sqmi": 0.05, "hydraulic_length_ft": 1500.0}]  # the last is too small to model
+    storm = np.r_[np.zeros(40), np.full(20, 0.3), np.zeros(200)]
+    rows, hydro, _ = coincident_inflows(streams, None, storm, "storm", 6.0, 1.0, False, 0.1)
+    assert len(hydro) == 2 and [r.get("label") in hydro for r in rows] == [True, True, False]
+    assert hydro[rows[1]["label"]].max() > hydro[rows[0]["label"]].max()
+
+
+def test_no_normal_storage_still_gives_a_pool():
+    from openeap.hydrology import Reservoir
+    from openeap.project import Dam
+
+    base = dict(nid_id="X", name="X", latitude=40.0, longitude=-80.0, state="PA", hazard_class="High", height_ft=20.0, crest_length_ft=500.0, max_storage_acft=900.0,
+                surface_area_acres=60.0, drainage_area_sqmi=1.0, dam_type="earthen", normal_storage_acft=0.0, streambed_elev_ft=0.0)
+    dry = Reservoir(Dam(**base))
+    assert dry.dam.normal_pool_elev_ft == 16.0 and "80%" in dry.normal_pool_assumed
+    weir = Reservoir(Dam(**base, outlets=[{"name": "Spillway", "crest_elev_ft": 14.0, "length_ft": 40.0}]))
+    assert weir.dam.normal_pool_elev_ft == 14.0 and "spillway" in weir.normal_pool_assumed

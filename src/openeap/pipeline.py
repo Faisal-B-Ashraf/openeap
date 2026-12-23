@@ -389,6 +389,10 @@ def stage_intake(run: Run) -> GateReport:
     res = run.reservoir()
     rec.put("reservoir.stage_storage_method", res.fit_note)
     rec.put("dam.normal_pool_elev_ft", round(d.normal_pool_elev_ft, 2) if d.normal_pool_elev_ft is not None else None, "ft", res.fit_note)
+    if res.normal_pool_assumed:
+        rep.add("intake.normal_pool_assumed", "intake", Status.SIGNOFF,
+                f"Nothing gives the normal pool or the normal storage, so the pool is assumed {res.normal_pool_assumed} ({d.normal_pool_elev_ft:.1f} ft). "
+                "The sunny-day failure starts from it: enter the real one.", value=round(d.normal_pool_elev_ft, 2))
     if d.stage_storage and res.normal_pool_given and d.normal_storage_acft > 0:
         s_at = res.elev_storage(d.normal_pool_elev_ft)
         err = (s_at - d.normal_storage_acft) / d.normal_storage_acft * 100
@@ -650,7 +654,7 @@ def _hms_results(run: Run, rep: GateReport, own):
             q = res.side.get(str(r["comid"]))
             if q is not None:
                 r["peak_cfs"], r["time_to_peak_hr"] = round(float(q.max())), round(float(res.t_hr[q.argmax()]), 2)
-                ss["hydrographs"][f"{r['name']} (RM {r['river_mile']:g})"] = q
+                ss["hydrographs"][r.get("label") or f"{r['name']} (RM {r['river_mile']:g})"] = q
         _write_side_streams(run.outdir / "side_stream_inflows.csv", ss["hydrographs"], ss["dt_hr"])
     ok = abs(dq) <= 10 and abs(dz) <= 1.0
     other = [t for k, t in (("loss_method", "loss"), ("transform_method", "transform")) if run.project.models.hms.get(k, "scs") != "scs"]

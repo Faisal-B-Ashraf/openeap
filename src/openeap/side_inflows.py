@@ -70,7 +70,9 @@ def coincident_inflows(streams: list[dict], dam, storm_incr_in, storm_label: str
                        storm_factor=round(storm.total_in / float(base.sum()), 6) if base.sum() > 0 else 1.0,
                        storm_basis=how, peak_cfs=round(float(q.max())), time_to_peak_hr=round(float(q.argmax() * dt), 2),
                        peak_cfs_per_sqmi=round(float(q.max()) / a), neh_length_ft=round(S.neh_flow_length_ft(a), -1))
-            hydro[f"{t['name']} (RM {t['river_mile']:g})"] = q
+            here = f"{t['name']} (RM {t['river_mile']:g})"
+            row["label"] = next(x for x in (here, *(f"{here[:-1]}, no. {k})" for k in range(2, 99))) if x not in hydro)  # two unnamed streams can meet the river at one place
+            hydro[row["label"]] = q
         elif not (t.get("receiving_river") and t["drainage_area_sqmi"] > TR.MAX_STORM_SQMI):
             why = ("under 0.1 sq mi" if t["drainage_area_sqmi"] < TR.MIN_SQMI else t.get("error") or
                    ("over 100 sq mi" if t["drainage_area_sqmi"] > TR.MAX_STORM_SQMI else

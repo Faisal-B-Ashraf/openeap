@@ -237,8 +237,18 @@ class Reservoir:
     fit_note: str = field(init=False, default="")
     area_matched: bool = field(init=False, default=True)
     normal_pool_given: bool = field(init=False, default=False)
+    normal_pool_assumed: str = field(init=False, default="")  # where the normal pool came from when nothing gives it
 
     def __post_init__(self) -> None:
+        self._fit()
+        d = self.dam
+        if d.normal_pool_elev_ft is None:  # no normal storage either: a pool must stand somewhere for a fair-weather failure
+            if d.outlets:
+                d.normal_pool_elev_ft, self.normal_pool_assumed = min(o.crest_elev_ft for o in d.outlets), "at the lowest spillway crest"
+            else:
+                d.normal_pool_elev_ft, self.normal_pool_assumed = d.streambed_elev_ft + 0.8 * (d.crest - d.streambed_elev_ft), "at 80% of the dam's height"
+
+    def _fit(self) -> None:
         d = self.dam
         self.normal_pool_given = d.normal_pool_elev_ft is not None
         bed, crest = d.streambed_elev_ft, d.crest

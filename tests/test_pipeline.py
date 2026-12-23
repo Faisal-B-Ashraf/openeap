@@ -118,3 +118,21 @@ def test_nid_intake_mapping():
     d = proj["dam"]
     assert d["hazard_class"] == "High" and d["height_ft"] == 65 and d["max_storage_acft"] == 7023
     assert abs(d["outlets"][0]["crest_elev_ft"] - 51.88) < 0.02
+
+
+def test_nid_spillway_width_that_cannot_pass_the_discharge():
+    """One in three NID records with a width and a discharge: 1 ft for a riser beside the discharge of the whole dam."""
+    import json
+    from conftest import EX
+    from openeap.hydrology import Reservoir
+    from openeap.intake import project_from_nid
+    from openeap.project import Dam
+
+    inv = json.loads((EX / "inputs" / "nid_MD00046.json").read_text())
+    inv.update(damHeight=37, maxDischarge=1707, spillwayWidth=1, normalStorage=72, maxStorage=516, surfaceArea=15)
+    proj, notes = project_from_nid(inv)
+    d = Dam(**proj["dam"])
+    o, r = d.outlets[0], Reservoir(d)
+    assert abs(o.crest_elev_ft - d.normal_pool_elev_ft) < 0.1  # not 32 ft below the streambed
+    assert abs(r.outflow(d.crest) - 1707) < 10
+    assert "would need 69 ft of water" in o.source and any("real crest" in n for n in notes)

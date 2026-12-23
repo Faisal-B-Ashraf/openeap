@@ -693,6 +693,8 @@ def _low_ground(gr: G.Ground, mesh: Polygon, ax: Axis, ro: float, toe: float, ce
     b = Point(ax.at + (toe + cell) * ax.down + ro * ax.left).buffer(2.0 * cell).intersection(mesh)
     if b.is_empty:
         b = mesh.intersection(Point(ax.at).buffer(toe + 4 * cell))
+    if b.is_empty:
+        raise HecError("The mesh does not come near the dam, so the dam is probably not where its coordinates say. Check its place on the map.")
     x0, y0, x1, y1 = b.bounds
     s = max(gr.step, 5.0)
     X, Y = np.meshgrid(np.arange(x0, x1, s), np.arange(y0, y1, s))

@@ -685,7 +685,10 @@ def derive_proposals(project, ev: EvidenceLog) -> None:
 
         normal = Reservoir(d.model_copy(deep=True)).storage_elev(d.normal_storage_acft)
         how = "normal pool implied by the storage curve"
-    if pool is not None and normal is not None and abs(pool - normal) > 3.0:
+    if pool is not None and normal is None:
+        ev.propose("dam.normal_pool_elev_ft", round(pool, 1), f"Nothing gives the normal pool or the normal storage; on the lidar date the pool stood at {pool:.1f} ft "
+                   "(project datum, tied through the dam crest).", ["reservoir.water_surface_navd88_ft", "project.datum_offset_ft"])
+    elif pool is not None and normal is not None and abs(pool - normal) > 3.0:
         ev.propose("dam.normal_pool_elev_ft", round(pool, 1),
                    f"Pool on the lidar date ({pool:.1f} ft on the project datum, tied through the dam crest) differs from "
                    f"the {how} ({normal:.1f} ft) by more than 3 ft; confirm the normal pool and the stage-storage curve "
