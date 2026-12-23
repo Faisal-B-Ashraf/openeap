@@ -127,12 +127,13 @@ the valley. OpenEAP
 - counts the side valleys the flood backs into as storage: the nearest section gets a strip that holds as much water at each level and carries none. Without
   it the flood would arrive too soon and too large far down the valley;
 - lays a section along the top of each road or railroad bank that has a real opening (a bridge, a railroad, a stream draining over 5 square miles), with
-  one section on each side. The water goes through the opening and over the road, and the bank holds the rest back;
+  one section 150 ft away on each side and none closer, because HEC-RAS swings between sections that are very close together. The water goes through the
+  opening and over the road, and the bank holds the rest back;
 - cuts the channel down to the streambed at the dam where the lidar shows the stream's water instead of its bed (at most half a mile), so that the breach can drain;
 - gives each its stream channel between the banks and the land cover's Manning's n beside it, doubled right below the dam and back to normal over half a mile
   ([HEC's guidance](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.3/performing-a-dam-break-study-with-hec-ras/mannings-roughness-coefficients) is
   to double it; the distance is OpenEAP's choice);
-- marks low ground behind a ridge as storage that carries no flow until the water passes the ridge (ineffective flow area);
+- marks low ground behind a ridge as storage: below the top of the ridge it carries no flow, above it the water flows (permanent ineffective flow area);
 - keeps at least 1% of the breach's peak in the river, because a 1D model gets unstable in a nearly dry one
   ([HEC's rule of thumb](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.2/performing-a-dam-break-study-with-hec-ras/initial-conditions-and-low-flow));
 - solves it with the finite volume method, which holds up better when a flood wave runs down a nearly dry river
