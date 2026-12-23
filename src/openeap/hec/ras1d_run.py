@@ -19,6 +19,7 @@ from .ras_read import BASE, SERIES, Mesh, Plan, _attr, _num
 
 FURTHER = (1.0, 1.8, 3.0)  # how much further than the list says a section may go for high ground, one look after the other
 WORST_WS_FT, WORST_VOLUME_PCT = 0.5, 2.0  # past these errors a finished run counts as unstable
+START_HR = 0.25  # in this time HEC-RAS's first guess of the water in the river gives way to the storm's flow
 
 
 def _text(v) -> str:
@@ -83,8 +84,21 @@ def settle(pl: Plan, first: list[float]) -> None:
         k = int(f[:int(up.argmax()) if up.any() else len(f)].argmin())
         there = f[:k + 1] <= 1.15 * q + 1.0
         k = int(there.argmax()) if there.any() else k
-        if k:
-            f[:k], pl.wse[:k, i] = f[k], pl.wse[k, i]
+        _from(pl, i, k)
+
+
+def skip_start(pl: Plan) -> None:
+    """Take the first quarter of an hour out of a storm: the water of HEC-RAS's first guess that runs off then is not the flood."""
+    k = int(np.searchsorted(pl.t_hr, pl.t_hr[0] + START_HR))
+    for i in range(pl.wse.shape[1] if 0 < k < len(pl.t_hr) else 0):
+        _from(pl, i, k)
+
+
+def _from(pl: Plan, i: int, k: int) -> None:
+    """Section i keeps the flow and the water level of output k until then."""
+    if k:
+        pl.face_flow[:k, i], pl.wse[:k, i] = pl.face_flow[k, i], pl.wse[k, i]
+        if pl.top_hr[i] < pl.t_hr[k]:
             j = int(pl.wse[:, i].argmax())
             pl.top[i], pl.top_hr[i] = pl.wse[j, i], pl.t_hr[j]
 
@@ -213,6 +227,8 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
             r = read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid, b.scene, pl.breach.trigger_elev if pl.breach else None)
             if pl.sid == "sunny_day":
                 settle(r, ras1d_files.first_flows(b.scene, pl)[2:])
+            else:
+                skip_start(r)
             bad = [f"{what} of {x:.2f} {unit}" for what, x, most, unit in (("a water surface error", r.ws_error_ft, WORST_WS_FT, "ft"),
                                                                       ("a volume error", abs(r.volume_error_pct), WORST_VOLUME_PCT, "%")) if x > (5 * most if look else most)]
             if not bad or len(tries) == 1:
@@ -229,4 +245,4 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
     raise HecError(why)
 
 
-__all__ = ["Depth1D", "Places1D", "attempts", "compute", "over_the_ends", "read", "settle", "FURTHER"]
+__all__ = ["Depth1D", "Places1D", "attempts", "compute", "over_the_ends", "read", "settle", "skip_start", "FURTHER"]

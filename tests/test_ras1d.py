@@ -236,7 +236,13 @@ def test_only_the_sunny_day_run_settles_first(one, fake):  # noqa: F811
     b, sdf = fake["built"], next(k for k, p in enumerate(plans, 1) if p.sid == "sdf")
     r = ras1d_run.compute(PROG, prj, sdf, plans[sdf - 1], b, [("fv", 4.0)], 1, print)
     raw = ras1d_run.read(ras_run.compute(PROG, prj, sdf, 1, print), "sdf", b.scene, None)
-    assert np.array_equal(r.face_flow, raw.face_flow) and np.array_equal(r.top, raw.top)
+    k = int(np.searchsorted(r.t_hr, r.t_hr[0] + 0.25))
+    assert np.array_equal(r.face_flow[k:], raw.face_flow[k:]) and np.array_equal(r.top, raw.top) and (r.face_flow[:k] == r.face_flow[k]).all()
+    # HEC-RAS's first guess of the water, gone after a few minutes, is not the flood
+    top, when = raw.top[5], raw.top_hr[5]
+    raw.face_flow[:2, 5], raw.wse[:2, 5], raw.top[5], raw.top_hr[5] = 1e6, top + 9.0, top + 9.0, raw.t_hr[0]
+    ras1d_run.skip_start(raw)
+    assert raw.face_flow[:, 5].max() < 1e6 and raw.top[5] == pytest.approx(top) and raw.top_hr[5] == pytest.approx(when)
 
 def side_valley(g, a, c, floor, wide=160.0, long=1500.0):
     """Cut a side valley into the terrain, from the river to past the left ends of two sections. Returns (its mouth, its direction, the river's)."""
