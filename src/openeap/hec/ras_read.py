@@ -128,6 +128,28 @@ def read(hdf: Path, sid: str) -> Plan:
                 flows.get(OUTLET, np.zeros(len(t))), err, ws_err, str(took or ""), {k: v for k, v in flows.items() if k != OUTLET})
 
 
+def smooth_fall(pl: Plan, elev_volume: list[tuple[float, float]], inflow: tuple[int, np.ndarray], least: float = 0.1) -> bool:
+    """After the peak the water stands almost level on both sides of a breach, and HEC-RAS's flow through it then jumps from one step to the
+    next, even back into the reservoir, while the pool falls steadily. The flow is then taken from the pool: what flowed in less what the
+    reservoir gained. True where that was needed (a jump of more than `least` of the peak)."""
+    k = int(np.argmax(pl.dam_flow))
+    if pl.breach_hr is None or len(pl.t_hr) - k < 4 or np.abs(np.diff(pl.dam_flow[k:])).max() <= 2 * least * pl.dam_flow[k]:
+        return False
+    e, v = np.array(elev_volume, float).T
+    stored = np.interp(pl.pool, e, v) * 43560.0
+    dt, q = inflow
+    t_in = np.arange(len(q)) * dt / 60.0
+    into = np.interp(pl.t_hr - pl.t_hr[0], t_in, q)
+    sec = np.diff(pl.t_hr) * 3600.0
+    mean = (into[1:] + into[:-1]) / 2 - np.diff(stored) / np.maximum(sec, 1.0)  # over each step between two outputs
+    mid = (pl.t_hr[1:] + pl.t_hr[:-1]) / 2
+    flow = np.interp(pl.t_hr[k + 1:], mid, mean)
+    if np.abs(flow - pl.dam_flow[k + 1:]).max() <= least * pl.dam_flow[k]:
+        return False
+    pl.dam_flow = np.concatenate([pl.dam_flow[:k + 1], np.clip(flow, 0.0, pl.dam_flow[k])])
+    return True
+
+
 # ------------------------------------------------------------------ depth on the ground
 
 

@@ -81,7 +81,9 @@ on a hillside they would hold water above the pool and make the breach flow jump
 its run ends, OpenEAP runs it again for longer. A first look at the largest flood,
 on a wide mesh of large cells, shows how far the water spreads. The real mesh then covers that ground and the room beside it, no more.
 OpenEAP lowers the breach trigger if HEC-RAS's
-own pool peaks lower than HEC-HMS's. All of this is noted in the gate report.
+own pool peaks lower than HEC-HMS's. When the pool and the water below the
+dam stand almost level after the peak, HEC-RAS's flow through the breach jumps between steps; the hydrograph at the dam then follows the
+falling pool. All of this is noted in the gate report.
 
 ## What it does not do yet
 

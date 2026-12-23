@@ -211,6 +211,9 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
             raise HecError(f"The dam did not breach in the {pl.title.lower()} run: the pool reached {r.pool.max() - b.datum:.2f} ft and the breach starts at "
                            f"{pl.breach.trigger_elev - b.datum:.2f} ft. Lower that number on the HEC-RAS list.")
         say(f"{pl.title}: peak flow at the dam {r.dam_flow.max():,.0f} cfs, highest pool {r.pool.max() - b.datum:.2f} ft")
+        if ras_read.smooth_fall(r, b.scene.elev_volume, pl.pool_inflow):
+            notes.append(f"{pl.title}: after the peak the water stands almost level on both sides of the breach, and the flow HEC-RAS writes for it jumps from step to "
+                         "step. The hydrograph at the dam therefore follows the falling pool from there on. The water in the valley is not changed.")
         done[pl.sid] = r
         n = ras_read.still_rising(r)
         if n and pl.sid != "sdf_no_breach":

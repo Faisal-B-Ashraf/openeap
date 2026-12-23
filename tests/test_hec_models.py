@@ -401,6 +401,24 @@ def test_flow_is_the_same_all_the_way_through_a_cut(dam, fake):
     assert d[0] > 5 and np.isnan(d[1])
 
 
+def test_a_breach_flow_that_jumps_after_the_peak_follows_the_falling_pool():
+    t = np.arange(0.0, 6.01, 1 / 12)
+    ev = [(300.0, 0.0), (340.0, 8000.0)]  # 200 ac-ft a foot
+    true = np.where(t < 1.0, 0.0, np.where(t < 1.5, (t - 1.0) * 2 * 60000.0, 60000.0 * np.exp(-(t - 1.5) / 0.6)))
+    into = 500.0
+    gone = np.r_[0.0, np.cumsum((true[1:] + true[:-1]) / 2 * np.diff(t) * 3600)] - into * t * 3600
+    pool = 338.0 - gone / 43560.0 / 200.0
+    said = true.copy()
+    k = np.flatnonzero(t > 2.0)
+    said[k] += np.where(np.arange(len(k)) % 3 == 0, -40000.0, 15000.0)
+    pl = ras_read.Plan("sdf", None, t, None, None, None, None, said, pool, 1.0, None, None, 0.2, 0.0)
+    assert ras_read.smooth_fall(pl, ev, (60, np.full(8, into)))
+    after = t > 1.5
+    assert pl.dam_flow.max() == said.max() and np.abs(pl.dam_flow[after] - true[after]).max() < 0.04 * true.max() and (pl.dam_flow >= 0).all()
+    pl.dam_flow = true.copy()
+    assert not ras_read.smooth_fall(pl, ev, (60, np.full(8, into))) and (pl.dam_flow == true).all()  # a steady one is left as HEC-RAS has it
+
+
 def test_a_side_stream_filling_the_bed_is_not_the_arrival_of_the_flood():
     t = np.arange(0, 20.1, 0.25)
     side = 2.0 * np.clip(t / 3, 0, 1)  # a side stream wets the dry bed 2 ft deep in the first 3 hours
