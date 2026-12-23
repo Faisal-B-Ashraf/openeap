@@ -330,7 +330,8 @@ def _first_look(plans: list[Plan], b: Built, v: dict, prj: Path, prog: Program, 
     say(f"A first look at how far the flood spreads ({pl.title.lower()}, cells of {b.scene.cell_ft:g} ft)")
     ras_files.write_plan(b.scene, quick, i, prj, ras_run.version_text(prog))
     r = ras_read.read(ras_run.compute(prog, prj, i, timeout_s, say), pl.sid)
-    return ras_read.wet_ground(r, b.scene)
+    wet, more = ras_read.wet_ground(r, b.scene), ras_read.backwater(r, b.scene, b.ground)
+    return wet if more is None else wet.union(more)
 
 
 def _longer(pl: Plan, hours: float, b: Built, prj: Path, number: int, prog: Program) -> None:

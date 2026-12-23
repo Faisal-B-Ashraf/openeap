@@ -61,6 +61,13 @@ def test_a_section_crosses_the_flood_at_the_river_and_not_a_pond_beside_it():
     assert sorted(seg[:, 0]) == pytest.approx([-300, 300]) and seg[:, 1] == pytest.approx([-5000, -5000])
 
 
+def test_a_section_goes_on_over_a_road_bank_in_the_flood():
+    river = np.array([[0.0, 0.0], [0.0, -10000.0]])
+    flood = Polygon([(-300, 0), (900, 0), (900, -10000), (-300, -10000)]).difference(Polygon([(200, -20000), (260, -20000), (260, 20000), (200, 20000)]))
+    seg = XS.across(5000.0, river, np.array([0.0, 10000.0]), flood)
+    assert sorted(seg[:, 0]) == pytest.approx([-300, 900])
+
+
 def test_the_base_flow_counts_in_the_volume_check(needwood):
     R = needwood.cache["ras"]
     rep = needwood.reports["hydraulics"]

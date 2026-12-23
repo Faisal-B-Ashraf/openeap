@@ -12,6 +12,7 @@ import numpy as np
 from ..research.downstream import VALLEY_HALF_FT, Frame, _stations, project
 
 REACH_FT = 8000.0  # half the longest section drawn
+DRY_FT = 400.0  # a section goes on over dry ground up to this wide, such as a road bank, when the flood is on both sides of it
 CHAR_W, LINE_H, TYPE_PT = 0.0523, 0.107, 6.3  # a monospaced character and a line, in inches of paper
 APART_IN = 9.0  # one section for about this much river on the paper
 
@@ -70,7 +71,18 @@ def across(s: float, line: np.ndarray, sta: np.ndarray, flood) -> Optional[np.nd
     if not parts:
         return None
     best = min(parts, key=lambda g: (g.distance(Point(p)), -g.length))
-    return np.asarray(best.coords)[[0, -1]] if best.distance(Point(p)) < 500 else None
+    if best.distance(Point(p)) >= 500:
+        return None
+    along = lambda g: sorted(float((np.asarray(q) - p) @ n) for q in np.asarray(g.coords)[[0, -1]])  # noqa: E731
+    lo, hi = along(best)
+    spans = sorted(map(along, parts))
+    for a, b in spans:
+        if a > hi and a - hi <= DRY_FT:
+            hi = b
+    for a, b in reversed(spans):
+        if b < lo and lo - b <= DRY_FT:
+            lo = a
+    return np.array([p + hi * n, p + lo * n])
 
 
 def _hits(a: tuple, b: tuple) -> bool:

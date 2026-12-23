@@ -332,14 +332,50 @@ def wet_ground(pl: Plan, scene, least: float = 0.5):
     return Polygon(g.exterior)
 
 
-def touches_edge(pl: Plan, scene, least: float = 0.5) -> np.ndarray:
-    """Cells on the edge where the flood stands against the end of the mesh and would spread further. The dam's side, the downstream
-    end and the inflow lines do not count."""
+def backwater(pl: Plan, scene, ground, far_ft: float = 5000.0, step: float = 30.0):
+    """Ground past the edge of the first look's mesh that the water standing at that edge would run onto, mostly up side valleys: all that is
+    lower than the water there and joined to it, at most far_ft away. None if there is none."""
+    from rasterio import features
+    from rasterio.transform import from_origin
+    from scipy.ndimage import label
+    from scipy.spatial import cKDTree
+
+    e = touches_edge(pl, scene, inflows=False)
+    if not len(e):
+        return None
+    at, level = pl.mesh.centers[e], pl.top[e]
+    s = max(step, ground.step)
+    gx1, gy0 = ground.x0 + ground.z.shape[1] * ground.step, ground.y1 - ground.z.shape[0] * ground.step
+    (x0, y0), (x1, y1) = np.maximum(at.min(axis=0) - far_ft, (ground.x0, gy0)), np.minimum(at.max(axis=0) + far_ft, (gx1, ground.y1))
+    nc, nr = int((x1 - x0) / s), int((y1 - y0) / s)
+    if nc < 1 or nr < 1:
+        return None
+    tf = from_origin(x0, y1, s, s)
+    past = features.rasterize([(Polygon(scene.perimeter), 1)], out_shape=(nr, nc), transform=tf, dtype="uint8") == 0
+    r, c = np.nonzero(past)
+    p = np.column_stack((x0 + (c + 0.5) * s, y1 - (r + 0.5) * s))
+    d, i = cKDTree(at).query(p, distance_upper_bound=far_ft)
+    ok = np.isfinite(d)
+    r, c, p, d, i = r[ok], c[ok], p[ok], d[ok], i[ok]
+    ok = ground.at(p) < level[i]
+    wet = np.zeros((nr, nc), bool)
+    wet[r[ok], c[ok]] = True
+    lab, _ = label(wet)
+    near = ok & (d <= scene.cell_ft + 2 * s)
+    wet &= np.isin(lab, np.unique(lab[r[near], c[near]]))
+    if not wet.any():
+        return None
+    return shapely.unary_union([shapely.geometry.shape(g) for g, _ in features.shapes(wet.astype("uint8"), mask=wet, transform=tf)])
+
+
+def touches_edge(pl: Plan, scene, least: float = 0.5, inflows: bool = True) -> np.ndarray:
+    """Cells on the edge where the flood stands against the end of the mesh and would spread further. The dam's side and the downstream
+    end do not count, nor the inflow lines with inflows=True."""
     m = pl.mesh
     e = np.flatnonzero(m.edge & (pl.top > m.low + least))
     if not len(e):
         return e
-    skip = [LineString(scene.outlet_line).buffer(4 * scene.cell_ft)] + [LineString(i.line).buffer(4 * scene.cell_ft) for i in scene.inflows]
+    skip = [LineString(scene.outlet_line).buffer(4 * scene.cell_ft)] + [LineString(i.line).buffer(4 * scene.cell_ft) for i in scene.inflows if inflows]
     d = scene.dam_line
     mid = d[len(d) // 2]
     skip.append(shapely.Point(mid).buffer(np.hypot(*(d[-1] - d[0])) + 6 * scene.cell_ft))

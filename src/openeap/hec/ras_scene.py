@@ -297,6 +297,7 @@ class Way:
     secs: list[dict]
     valley: Polygon  # the screening flood and the room beside it
     known: Polygon  # that and ROOM_FT more: the ground to download
+    past: Polygon  # beyond the downstream end of the model
 
 
 def projection(epsg: int):
@@ -339,7 +340,7 @@ def valley_of(run, rc: Reach, v: dict, to) -> Way:
     far_, deep = half + margin + ROOM_FT + 1000.0, margin + ROOM_FT + 1000.0
     past = Polygon([mid + far_ * u, mid - far_ * u, mid - far_ * u + deep * dn, mid + far_ * u + deep * dn])
     valley, known = (_piece_with(g.difference(past), river) for g in (valley, known))
-    return Way(river, secs, valley, known)
+    return Way(river, secs, valley, known, past)
 
 
 def dam_in_ground(run, rc: Reach, known: Polygon, to, epsg: int, off: float, toe: float, v: dict, http, say, notes: list[str]) -> tuple[G.Ground, Axis, float]:
@@ -372,11 +373,12 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     if look:
         valley, margin = known, margin + ROOM_FT
         cell = max(2.0 * cell, math.ceil(math.sqrt(known.area / LOOK_CELLS) / 10) * 10.0)
-    elif wet is not None:
-        valley = shapely.unary_union([wet.buffer(max(margin, 3 * cell)), LineString(river).buffer(3 * cell)]).intersection(known)
 
     L = float(d.crest_length_ft)
     gr, ax, ro = dam_in_ground(run, rc, known, to, epsg, off, toe, v, http, say, notes)
+    if wet is not None:
+        room = shapely.unary_union([wet.buffer(max(margin, 3 * cell)), LineString(river).buffer(3 * cell)])
+        valley = _piece_with(room.intersection(known.union(_with_ground(room.difference(known), gr))).difference(way.past), river)
 
     # the 2D area: the valley from the foot of the dam down
     wide = max(np.hypot(*(np.array(valley.bounds[2:]) - np.array(valley.bounds[:2]))), 2 * L)
@@ -505,6 +507,19 @@ def _brief(e: Exception) -> str:
 def _ahead(line, lon: float, lat: float) -> tuple[float, float]:
     fx, fy = flow_direction([tuple(q) for q in line], lon, lat)
     return lon + fx * 100 * 0.3048 / (111_320 * math.cos(math.radians(lat))), lat + fy * 100 * 0.3048 / 111_320
+
+
+def _with_ground(area, gr: G.Ground, step: float = 100.0):
+    """The part of an area outside the downloaded valley where there is terrain all the same (the lidar comes in tiles)."""
+    if area.is_empty:
+        return area
+    x0, y0, x1, y1 = area.bounds
+    X, Y = np.meshgrid(np.arange(x0, x1 + step, step), np.arange(y0, y1 + step, step))
+    p = np.column_stack((X.ravel(), Y.ravel()))
+    p = p[shapely.contains_xy(area.buffer(step), p[:, 0], p[:, 1])]
+    none = p[np.isnan(gr.at(p))]
+    h = step / 2 + gr.step
+    return area.difference(shapely.unary_union(shapely.box(none[:, 0] - h, none[:, 1] - h, none[:, 0] + h, none[:, 1] + h)))
 
 
 def _ground(run, area, epsg: int, v: dict, http, say) -> G.Ground:

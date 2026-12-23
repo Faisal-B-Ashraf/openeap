@@ -665,3 +665,35 @@ def test_the_agent_must_show_the_list_before_it_runs_a_program(dam, fake, monkey
     ag.variables_callback = lambda sheet, why: {"changes": {"cell_ft": None}, "run": False}
     r = ag.dispatch("review_hec_variables", {"program": "ras", "explanation": "again"})
     assert not r["engineer_said_run"] and "review_hec_variables first" in ag.dispatch("run_hec", {"program": "ras"})["error"]
+
+
+def test_the_mesh_goes_up_a_side_valley_that_the_flood_backs_into():
+    from types import SimpleNamespace as NS
+
+    # a valley floor at 100 ft from x = 0 to 1,000, a side valley at 102 ft going east from it at y = 4,500 to 5,500, hills at 200 ft
+    X, Y = np.meshgrid(np.arange(-3000, 9000, 20.0) + 10, np.arange(10000, 0, -20.0) - 10)
+    z = np.where((X > 0) & (X < 1000), 100.0, np.where((X >= 1000) & (Y > 4500) & (Y < 5500), 102.0, 200.0))
+    z[(X > 5000) & (X < 5400)] = 200.0  # closed off further up
+    g = ground.Ground(z.astype("float32"), -3000.0, 10000.0, 20.0, 2263)
+    cell = 200.0
+    cx, cy = (a.ravel() for a in np.meshgrid(np.arange(100, 1500, cell), np.arange(100, 10000, cell)))
+    low = g.at(np.column_stack((cx, cy)))
+    n = len(cx)
+    edge = (cx < 101) | (cx > 1299) | (cy < 101) | (cy > 9899)
+    ghosts = np.flatnonzero(edge)
+    m = ras_read.Mesh(np.vstack([np.column_stack((cx, cy)), np.column_stack((cx, cy))[ghosts]]), np.r_[low, low[ghosts]],
+                      np.column_stack((ghosts, n + np.arange(len(ghosts)))), np.ones(len(ghosts)), np.r_[np.ones(n, bool), np.zeros(len(ghosts), bool)])
+    top = np.where(m.low < 150, 110.0, m.low)
+    sc = NS(cell_ft=cell, perimeter=np.array([(0, 0), (1400, 0), (1400, 10000), (0, 10000)], float), inflows=[NS(line=np.array([(1400, 4600), (1400, 5400)], float))],
+            outlet_line=np.array([(0, 0), (1000, 0)], float), dam_line=np.array([(0, 10000), (500, 10000), (1000, 10000)], float))
+    pl = NS(mesh=m, top=top)
+    got = ras_read.backwater(pl, sc, g)
+    x0, y0, x1, y1 = got.bounds
+    assert x0 == pytest.approx(1400, abs=40) and x1 == pytest.approx(5000, abs=40) and y0 == pytest.approx(4500, abs=40) and y1 == pytest.approx(5500, abs=40)
+    assert ras_read.backwater(pl, sc, g, far_ft=1000.0).bounds[2] < 2500
+    pl.top = np.where(m.low < 101, 101.0, m.low)  # lower than the floor of the side valley
+    assert ras_read.backwater(pl, sc, g) is None
+    # no mesh where there is no terrain
+    g.z[:, X[0] > 3000] = np.nan
+    area = shapely.box(1400, 4500, 5000, 5500)
+    assert ras_scene._with_ground(area, g).bounds[2] == pytest.approx(3000, abs=130)

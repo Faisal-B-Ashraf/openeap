@@ -615,7 +615,7 @@ STYLE = {
     "flood": dict(fc="#1e88e5", ec="#0d47a1", alpha=0.42, lw=1.2),
     "flood_screening": dict(fc="#ffb300", ec="#e65100", alpha=0.28, lw=1.4, ls="--"),
     "line": dict(color="#4fc3f7", lw=1.0),
-    "parcel": dict(fc="none", ec="#fff176", lw=0.4, alpha=0.8),
+    "parcel": dict(fc="none", ec="#e0e0e0", lw=0.4, alpha=0.8),
 }
 ROAD_STYLE = {"closed": dict(color="#ff6d00", lw=2.0), "cut": dict(color=STATUS_COLOR["access"], lw=1.8, ls=(0, (4, 2)))}
 DAM_COLOR = {True: "#ff9100", False: "#e0e0e0"}  # another dam that fails too, or not
@@ -1147,8 +1147,9 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     n_det = sum(1 for s in sheets if s.kind == "detail")
     left = W * 0.38
     colw = left - 0.25
-    tb.text(0.12, TITLE_H - 0.35, "EMERGENCY ACTION PLAN: INUNDATION MAP", fontsize=10.5 if colw < 3.6 else 11,
-            weight="bold")
+    title = tb.text(0.12, TITLE_H - 0.35, "EMERGENCY ACTION PLAN: INUNDATION MAP", fontsize=11, weight="bold")
+    wide = title.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi
+    title.set_fontsize(11 * min(1.0, colw / wide))
     y = TITLE_H - 0.60
     rows = [(f"{meta['dam']}" + (f" (NID {meta['nid']})" if meta.get("nid") else ""), 10, {}),
             (layers.flood_labels.get(scenario, scenario) if layers.screening else layers.rule_line, 8, {})]
@@ -1223,7 +1224,7 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
             if shown is not None and f"road:{kind}" in shown:
                 handles.append(Line2D([], [], **ROAD_STYLE[kind], label=lab))
     if layers.parcels:
-        handles.append(Patch(fc="none", ec="#c0a000", label="Tax parcel"))
+        handles.append(Patch(fc="none", ec="#9e9e9e", label="Tax parcel"))
     rx = W * 0.70
     notes: list[str] = []
     if listed:
