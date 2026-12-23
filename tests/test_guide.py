@@ -425,3 +425,16 @@ def test_web_ui_guided_setup_renders(tmp_path, monkeypatch):
     assert not at.exception
     assert yaml.safe_load(d.path.read_text())["hydrology"]["lag_hr"] == 1.5
     assert any("Notification contacts" in s.value for s in at.subheader)  # moves on; PMP and downstream are not asked
+
+
+def test_the_app_answers_only_on_this_computer(monkeypatch):
+    import subprocess
+
+    from click.testing import CliRunner
+
+    from openeap.cli import main
+
+    seen = []
+    monkeypatch.setattr(subprocess, "call", lambda cmd: seen.append(cmd) or 0)
+    assert CliRunner().invoke(main, ["ui", "--port", "8555"]).exit_code == 0
+    assert seen[0][seen[0].index("--server.address") + 1] == "localhost" and "8555" in seen[0]
