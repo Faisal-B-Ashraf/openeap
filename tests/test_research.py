@@ -824,3 +824,17 @@ def test_land_cover_comes_from_usgs_when_the_mrlc_server_is_down():
     http.up = False
     with pytest.raises(OSError, match="500"):  # both down: the first server's error is the one that is told
         LC.class_grid(http, (-77.11, 39.09, -77.10, 39.10))
+
+
+def test_side_stream_line_runs_down_its_main_stem_to_the_mouth():
+    from openeap.research import tributaries as TR
+
+    def seg(comid, *xy):
+        return {"properties": {"nhdplus_comid": str(comid)}, "geometry": {"type": "LineString", "coordinates": [list(p) for p in xy]}}
+
+    class Nldi:
+        def get_json(self, url, params=None):
+            assert url.endswith("/comid/5/navigation/UM/flowlines") and params["distance"] == 8.0
+            return {"features": [seg(9, (-77.03, 39.03), (-77.02, 39.02)), seg(5, (-77.01, 39.01), (-77.0, 39.0)), seg(7, (-77.02, 39.02), (-77.01, 39.01))]}
+
+    assert TR.path_to_mouth(Nldi(), 5) == [(-77.03, 39.03), (-77.02, 39.02), (-77.01, 39.01), (-77.0, 39.0)]

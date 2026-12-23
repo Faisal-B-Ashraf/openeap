@@ -115,6 +115,22 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
     return {"side_streams": out, "reach_end_area_sqmi": round(end_da, 2), "mainstem_names": names}
 
 
+def path_to_mouth(http: S.Http, comid: int, km: float = 8.0) -> list[tuple[float, float]]:
+    """The mapped line of a side stream from up to `km` above its mouth down to it, along its main stem. comid: its last flowline."""
+    feats = S.nldi_navigate(http, comid, "UM", "flowlines", km)
+    own = [f for f in feats if str((f.get("properties") or {}).get("nhdplus_comid")) == str(comid)]
+    if not own:
+        return []
+    segs = [ln for f in feats if f is not own[0] for ln in _lines(f)]
+    out = [q for ln in _lines(own[0]) for q in ln]
+    while segs:  # flowlines run downstream: the next one up ends where this one starts
+        j = min(range(len(segs)), key=lambda k: math.dist(segs[k][-1], out[0]))
+        if math.dist(segs[j][-1], out[0]) > 0.0005:
+            break
+        out = segs.pop(j)[:-1] + out
+    return out
+
+
 def basin_inputs(http: S.Http, comid: int, n_points: int = 120) -> dict[str, Any]:
     """Drainage area, hydraulic length, land slope and curve number for one side stream (same methods as the dam's)."""
     from . import landcover as LC

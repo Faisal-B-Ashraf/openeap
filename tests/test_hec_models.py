@@ -765,29 +765,59 @@ def _side_valley(dam_ft: float = 30.0):
     return ground.Ground(z.astype("float32"), -1000.0, 0.0, 5.0, 2248)
 
 
+class _Same:
+    def transform(self, x, y):
+        return x, y
+
+
 def test_a_side_stream_gets_through_the_bank_across_its_valley():
     from openeap.hec import side_ways
     from openeap.hec.ras_files import Inflow
 
     river = np.array([(0.0, y) for y in np.arange(0, -3901, -100.0)])
-    g = _side_valley()
     a, b = np.array([1800.0, -2000.0]), np.array([0.0, -2000.0])
-    assert ras_scene.spill_level(g, a, b) > 130
-    flow = Inflow("Side 1", np.array([[1800.0, -2100.0], [1800.0, -1900.0]]), 0.01, [{"name": "Mill Run", "drainage_area_sqmi": 4.0, "mouth": (0.0, -2000.0)}])
+    flow = Inflow("Side 1", np.array([[1800.0, -2100.0], [1800.0, -1900.0]]), 0.01,
+                  [{"name": "Mill Run", "comid": 7, "drainage_area_sqmi": 4.0, "mouth": (0.0, -2000.0)}])
+    mapped = {"7": np.array([(2600.0, -2050.0), (1500.0, -1950.0), (800.0, -2060.0), (0.0, -2000.0)])}  # a map line lies beside the bed
+    for lines in ({}, mapped):
+        g = _side_valley()
+        assert ras_scene.spill_level(g, a, b) > 130
+        before = g.z.copy()
+        (name, h), = ras_scene._open_sides([flow], g, river, _Same(), lines)
+        assert name == "Mill Run at river mile 0.4" and h == pytest.approx(29.5, abs=1)
+        assert ras_scene.spill_level(g, a, b) < 119
+        cut = np.argwhere(before - g.z > 0.5)
+        x = g.x0 + (cut[:, 1] + 0.5) * g.step
+        assert x.min() > 850 and x.max() < 950 and (g.z <= before).all()  # nothing but the bank
+        assert not ras_scene._open_sides([flow], g, river, _Same(), lines)  # it is open now
+    assert side_ways.open_way(_side_valley(-10.0), np.array([a, b]), 60.0) == 0.0  # nothing in the way
 
-    class Same:
-        def transform(self, x, y):
-            return x, y
 
+def test_ground_that_a_side_stream_has_to_cross_is_not_cut():
+    from openeap.hec import side_ways
+
+    g = _side_valley()
+    x = g.x0 + (np.arange(g.z.shape[1]) + 0.5) * g.step
+    g.z = np.where((x > 300) & (x < 1700), np.maximum(g.z, 125.0), g.z).astype("float32")  # a ridge 1,400 ft wide, and the bank on top of it
     before = g.z.copy()
-    (name, h), = ras_scene._open_sides([flow], g, river, Same())
-    assert name == "Mill Run at river mile 0.4" and h == pytest.approx(29.5, abs=1)
-    assert ras_scene.spill_level(g, a, b) < 119
+    assert side_ways.open_way(g, np.array([[1900.0, -2000.0], [0.0, -2000.0]]), 60.0) == pytest.approx(10.0, abs=0.5)
     cut = np.argwhere(before - g.z > 0.5)
-    x = g.x0 + (cut[:, 1] + 0.5) * g.step
-    assert x.min() > 850 and x.max() < 950 and (g.z <= before).all()  # nothing but the bank
-    assert not ras_scene._open_sides([flow], g, river, Same())  # it is open now
-    assert side_ways.open_way(_side_valley(-10.0), a, b, 60.0) == 0.0  # nothing in the way
+    at = x[cut[:, 1]]
+    assert at.min() > 850 and at.max() < 950 and float(g.z[cut[:, 0], cut[:, 1]].min()) == pytest.approx(125.0, abs=0.1)
+
+
+def test_a_side_stream_comes_in_where_its_mapped_line_crosses_the_edge_of_the_mesh():
+    from shapely.geometry import box
+
+    mesh = box(-500, -3500, 1500, -200)
+    line = np.array([(2500.0, -900.0), (1800.0, -900.0), (1200.0, -1000.0), (1700.0, -1500.0), (900.0, -1800.0), (0.0, -2000.0)])
+    at, way = ras_scene._way_in(line, mesh)
+    assert at[0] == pytest.approx(1500.0) and -1600 < at[1] < -1500  # the first place where it leaves the mesh, going up from the mouth
+    assert tuple(way[0]) == pytest.approx(tuple(at)) and tuple(way[-1]) == (0.0, -2000.0) and len(way) == 3
+    at, _ = ras_scene._way_in(line[2:], mesh.difference(box(1100, -1700, 1600, -900)))
+    assert at[0] <= 1500
+    at, _ = ras_scene._way_in(line, box(-500, -3500, -100, -200))  # the mouth lies just outside
+    assert tuple(at) == (0.0, -2000.0)
 
 
 def test_water_that_the_river_feeds_is_told_from_a_side_streams_pond():

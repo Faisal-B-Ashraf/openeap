@@ -1,12 +1,13 @@
-"""The way of a side stream from the edge of the 2D mesh to the river. Its water enters the model where the side valley leaves the mesh. Lidar shows the road
-banks on that way as solid, because it does not see their culverts, and the same goes for a dam: the water would fill the ground behind them and
-reach the river late or never. So the way is opened, and the side stream's whole flow gets through."""
+"""The way of a side stream from the edge of the 2D mesh to the river. Its water enters the model where the stream's mapped line crosses the edge of the mesh.
+Lidar shows the road banks on its way as solid, because it does not see their culverts, and the same goes for a dam: the water would fill the ground behind
+them and reach the river late or never. So what stands across the stream's bed is opened, and nothing else is."""
 
 from __future__ import annotations
 
 import numpy as np
 
 SOLID_FT = 2.0  # lower rises than this on the way are the ground's own
+BANK_FT = 1000.0  # a dam or a road bank is not thicker than this along the stream; longer rises are ground that the water has to cross (or a buried stream)
 
 
 def way_down(gr, a: np.ndarray, b: np.ndarray, step: float = 15.0, room: float = 600.0) -> np.ndarray:
@@ -40,26 +41,47 @@ def way_down(gr, a: np.ndarray, b: np.ndarray, step: float = 15.0, room: float =
     return np.vstack([a, np.column_stack((X.ravel()[k], Y.ravel()[k])), b])
 
 
-def open_way(gr, a: np.ndarray, b: np.ndarray, width: float) -> float:
-    """Cut through what stands across the way from a to b, down to the lowest ground before it. Changes the terrain; returns the height of the highest thing cut."""
+def bed_of(gr, line: np.ndarray) -> np.ndarray:
+    """The stream's own bed in the lidar along its mapped line."""
+    from .ras_cover import channel_line
+
+    return channel_line(gr, line)
+
+
+def open_way(gr, way: np.ndarray, width: float) -> float:
+    """Cut through the banks across a stream, down to its bed beside them. way: the line of the bed, going down. Changes the terrain; returns the
+    height of the highest bank."""
+    from scipy.ndimage import grey_opening, label
     from shapely import get_coordinates
     from shapely.geometry import LineString
 
-    way = get_coordinates(LineString(way_down(gr, a, b)).segmentize(gr.step))
+    way = get_coordinates(LineString(way).segmentize(gr.step))
     z = gr.at(way)
-    if np.isnan(z[0]) or np.isnan(z[-1]):
+    ok = ~np.isnan(z)
+    way, z = way[ok], z[ok]
+    if len(z) < 3:
         return 0.0
-    bed = np.fmax(np.fmin.accumulate(z), z[-1])  # the water does not run uphill, nor lower than the river
-    over = np.nan_to_num(z - bed, nan=0.0)
-    if over.max() < SOLID_FT:
+    u = np.r_[0.0, np.cumsum(np.hypot(*np.diff(way, axis=0).T))]
+    n = int(u[-1] / gr.step) + 1  # evenly spaced
+    at = np.linspace(0.0, u[-1], n)
+    way = np.column_stack([np.interp(at, u, way[:, k]) for k in (0, 1)])
+    z = gr.at(way)
+    z = np.where(np.isnan(z), np.nanmin(z), z)
+    size = max(int(BANK_FT / gr.step), 3)
+    bed = grey_opening(np.pad(z, size, mode="edge"), size=size)[size:-size]  # the profile without the rises shorter than a bank can be
+    over = z - bed
+    part = label(over > 0.25)[0]
+    high = [k for k in range(1, part.max() + 1) if over[part == k].max() >= SOLID_FT]
+    if not high:
         return 0.0
     half = max(width / 2, gr.step)
     r = int(np.ceil(half / gr.step))
     dy, dx = np.mgrid[-r: r + 1, -r: r + 1]
     disk = np.hypot(dx, dy) * gr.step <= half
     dy, dx = dy[disk], dx[disk]
-    for p, e in zip(way[over > 0.25], bed[over > 0.25]):
+    cut = np.isin(part, high)
+    for p, e in zip(way[cut], bed[cut]):
         rows, cols = int((gr.y1 - p[1]) / gr.step) + dy, int((p[0] - gr.x0) / gr.step) + dx
-        ok = (rows >= 0) & (rows < gr.z.shape[0]) & (cols >= 0) & (cols < gr.z.shape[1])
-        gr.z[rows[ok], cols[ok]] = np.fmin(gr.z[rows[ok], cols[ok]], e)
-    return float(over.max())
+        on = (rows >= 0) & (rows < gr.z.shape[0]) & (cols >= 0) & (cols < gr.z.shape[1])
+        gr.z[rows[on], cols[on]] = np.fmin(gr.z[rows[on], cols[on]], e)
+    return float(over[cut].max())

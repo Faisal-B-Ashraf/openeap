@@ -112,9 +112,10 @@ its run ends, OpenEAP runs it again for longer. A first look at the largest floo
 on a wide mesh of large cells, shows how far the water spreads. The real mesh then covers that ground and the room beside it, no more.
 Where a road or railroad crosses the valley on a bank of 3 ft or more, the cells are lined up in pairs along its top, so that the faces between
 them lie on the crest, as with a breakline. On a plain grid a quarter of the flood ran through one railroad bank of the Lake Needwood model.
-A side stream enters where its valley leaves the mesh. If a road bank or a dam stands between that place and the river, the lidar shows it as solid
-and the stream would fill the ground behind it, so OpenEAP cuts it open there and the notes list it. A reservoir on a side stream then holds
-nothing back, which is on the safe side.
+A side stream enters where its mapped line (NHDPlus) crosses the edge of the mesh, and OpenEAP finds its bed in the lidar from there to the river.
+If a road bank or a dam stands across that bed, the lidar shows it as solid and the stream would fill the ground behind it, so OpenEAP cuts the bank
+open, down to the bed beside it, and the notes list it. Rises longer than 1,000 ft are left as they are: that is ground over a buried stream, and
+a flood runs over it. A reservoir on a side stream then holds nothing back, which is on the safe side.
 OpenEAP lowers the breach trigger if HEC-RAS's
 own pool peaks lower than HEC-HMS's. When the pool and the water below the
 dam stand almost level after the peak, HEC-RAS's flow through the breach jumps between steps; the hydrograph at the dam then follows the
