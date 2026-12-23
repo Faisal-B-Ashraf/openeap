@@ -48,13 +48,13 @@ def smoothed(geom, pixel_ft: float):
 
 
 def clean_limit(geom, line: list, keep: Optional[list] = None, streets: Optional[list] = None, gap_ft: float = 25.0,
-                patch_ac: float = 0.25, island_ac: Optional[float] = None, near_ft: float = 150.0) -> Clean:
+                patch_ac: float = 0.25, island_ac: Optional[float] = None, near_ft: float = 150.0, fed: Optional[list] = None) -> Clean:
     """One clear outline of a limit (shapely, lon/lat).
 
     - Dry islands are filled, up to island_ac (None: all). Whoever is on one is surrounded by water and counted as impacted.
     - Dry gaps under gap_ft are closed, except where that would take in a building the model neither reaches nor surrounds.
     - Wet strips under gap_ft and separate patches under patch_ac are left out, and so are ponds that lie more than near_ft
-      from the flow path, except along the flow path, at a building and on a street.
+      from the flow path, except along the flow path, at a building and on a street, and where the river's flood is known to feed them (`fed`).
 
     line: the flow path; keep: the buildings (shapely, lon/lat); streets: the street centrelines (shapely, lon/lat)."""
     import shapely
@@ -134,8 +134,12 @@ def clean_limit(geom, line: list, keep: Optional[list] = None, streets: Optional
     far = np.array([path is not None and p.distance(path) > near_ft for p in parts])
     if far.any() and not far.all():  # all of them: a different line, so nothing can be said
         drop = far & ~at_something(parts)
+        if fed:  # backwater behind a road, joined to the river through a gap too narrow to draw
+            hit = shapely.STRtree(np.array(parts, dtype=object)).query(np.array([to_xy(q).buffer(-1.0) for q in fed], dtype=object), predicate="intersects")[1]
+            drop[np.unique(hit)] = False
         if ac := changed("pond off the flow path", [p for p, d in zip(parts, drop) if d], -1):
-            notes.append(f"dropped ponds not connected to the flow path ({ac:.1f} ac)")
+            notes.append(f"left out ponds away from the flow path that the river does not feed ({ac:.1f} ac)" if fed is not None else
+                         f"dropped ponds not connected to the flow path ({ac:.1f} ac)")
         g = _union([p for p, d in zip(parts, drop) if not d])
 
     if r > 0:

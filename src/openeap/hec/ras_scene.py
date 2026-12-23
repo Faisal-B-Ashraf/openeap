@@ -23,7 +23,7 @@ from shapely.geometry import LineString, Point, Polygon
 from ..research import downstream as DS
 from ..research.terrain import flow_direction
 from . import ground as G
-from . import banks, ras_cover, ras_mesh
+from . import banks, ras_cover, ras_mesh, side_ways
 from .hms_model import HecError
 from .openings import Bank, along
 from .ras_files import Inflow, Scene
@@ -442,6 +442,11 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
     n = _open_crossings([to.transform(c["longitude"], c["latitude"]) for c, _ in cuts_at], gr, river, float(v.get("opening_ft") or 0.0)) if cuts_at else 0
     if n:
         notes.append(f"{n} road and railroad crossings were solid in the lidar and were opened in the terrain" + (f", {v['opening_ft']:g} ft wide." if v.get("opening_ft") else ", as wide as the stream beside them."))
+    through = _open_sides(inflows, gr, river, to)
+    if through:
+        notes.append(f"{len(through)} side stream{'s' if len(through) > 1 else ''} would have been held back by a road bank or a dam that the lidar shows as solid: "
+                     + ", ".join(f"{name} ({h:.0f} ft)" for name, h in through) + ". The terrain is cut open there, so that all of the stream's water gets to the river. "
+                     "A reservoir on it holds nothing back in this model.")
     shut = blocked(gr, river)
     if shut:
         notes.append("Banks still across the river, where water ponds first: " + ", ".join(f"river mile {m:g} ({h:.0f} ft)" for m, h in shut[:8])
@@ -862,6 +867,34 @@ def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: flo
     for n, (c, rows) in enumerate(got, 1):
         lines.append(Inflow(f"Side {n}", _along(edge, c, 1.4 * cell, 0.1 * cell, mesh), slope, rows))
     return lines
+
+
+def _open_sides(inflows: list[Inflow], gr: G.Ground, river: np.ndarray, to) -> list[tuple[str, float]]:
+    """Let each side stream through to the river. Returns those that something stood in the way of: (name and river mile, its height)."""
+    stream, out = LineString(river), []
+    near = np.arange(-60.0, 61.0, 10.0)
+    disk = np.column_stack([m.ravel() for m in np.meshgrid(near, near)])
+    for f in inflows:
+        t = max(f.streams, key=lambda x: x.get("drainage_area_sqmi") or 0.0)
+        a = np.array(LineString(f.line).interpolate(0.5, normalized=True).coords[0])
+        s = stream.project(Point(to.transform(*t["mouth"])))
+        q = np.array(stream.interpolate(s).coords[0]) + disk
+        z = gr.at(q)
+        if np.isnan(z).all():
+            continue
+        wide = float(np.clip(2 * ras_cover.bankfull_width_ft(sum(x.get("drainage_area_sqmi") or 0.0 for x in f.streams)), 20.0, 200.0))
+        h = side_ways.open_way(gr, _on_ground(gr, a), q[int(np.nanargmin(z))], wide)
+        if h:
+            out.append((f"{t.get('name') or 'an unnamed stream'} at river mile {s / FT_PER_MI:.1f}", h))
+    return out
+
+
+def _on_ground(gr: G.Ground, p: np.ndarray, reach: float = 40.0) -> np.ndarray:
+    """The lowest ground right beside a point."""
+    near = np.arange(-reach, reach + 1.0, 10.0)
+    q = p + np.column_stack([m.ravel() for m in np.meshgrid(near, near)])
+    z = gr.at(q)
+    return p if np.isnan(z).all() else q[int(np.nanargmin(z))]
 
 
 BIG_STREAM_SQMI = 5.0  # a road over a river that drains more than this has a real opening, on record or not

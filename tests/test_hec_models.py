@@ -754,3 +754,49 @@ def test_cell_faces_lie_on_the_crest_of_a_road_bank():
         xy = np.vstack([shapely.get_coordinates(shapely.segmentize(f, 3.0)) for f in faces if shapely.length(f) > 1])
         lowest.append(float(g.at(xy[np.abs(xy[:, 0]) > 36]).min()))
     assert lowest[0] < 97 and lowest[1] > 106  # where it runs into the hillside
+
+
+def _side_valley(dam_ft: float = 30.0):
+    """The river runs south along x = 0; a side stream comes down from the east at y = -2000, behind a bank across its valley at x = 900."""
+    X, Y = np.meshgrid(np.arange(-1000, 3000, 5.0) + 2.5, np.arange(0, -4000, -5.0) - 2.5)
+    z = 100 + 0.002 * Y + np.minimum(np.abs(X), 0.15 * np.abs(Y + 2000) + 0.01 * np.abs(X)) * (X > 0) + 0.2 * np.abs(X) * (X <= 0)
+    bank = np.abs(X - 900) < 20
+    z = np.where(bank, np.maximum(z, 105 + dam_ft), z)
+    return ground.Ground(z.astype("float32"), -1000.0, 0.0, 5.0, 2248)
+
+
+def test_a_side_stream_gets_through_the_bank_across_its_valley():
+    from openeap.hec import side_ways
+    from openeap.hec.ras_files import Inflow
+
+    river = np.array([(0.0, y) for y in np.arange(0, -3901, -100.0)])
+    g = _side_valley()
+    a, b = np.array([1800.0, -2000.0]), np.array([0.0, -2000.0])
+    assert ras_scene.spill_level(g, a, b) > 130
+    flow = Inflow("Side 1", np.array([[1800.0, -2100.0], [1800.0, -1900.0]]), 0.01, [{"name": "Mill Run", "drainage_area_sqmi": 4.0, "mouth": (0.0, -2000.0)}])
+
+    class Same:
+        def transform(self, x, y):
+            return x, y
+
+    before = g.z.copy()
+    (name, h), = ras_scene._open_sides([flow], g, river, Same())
+    assert name == "Mill Run at river mile 0.4" and h == pytest.approx(29.5, abs=1)
+    assert ras_scene.spill_level(g, a, b) < 119
+    cut = np.argwhere(before - g.z > 0.5)
+    x = g.x0 + (cut[:, 1] + 0.5) * g.step
+    assert x.min() > 850 and x.max() < 950 and (g.z <= before).all()  # nothing but the bank
+    assert not ras_scene._open_sides([flow], g, river, Same())  # it is open now
+    assert side_ways.open_way(_side_valley(-10.0), a, b, 60.0) == 0.0  # nothing in the way
+
+
+def test_water_that_the_river_feeds_is_told_from_a_side_streams_pond():
+    from types import SimpleNamespace as NS
+
+    from shapely.geometry import box
+
+    g = _side_valley()
+    river = np.array([(0.0, y) for y in np.arange(0, -3901, -100.0)])
+    parts = [box(-50, -2500, 50, -1500), box(300, -2040, 500, -1960), box(1200, -2040, 1400, -1960)]  # at the river; beside it; behind the bank
+    dep = NS(surface=lambda p: np.where(p[:, 0] < 900, 112.0, 118.0))
+    assert ras_read.fed(parts, dep, g, river).tolist() == [True, True, False]

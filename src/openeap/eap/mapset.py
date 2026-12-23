@@ -221,7 +221,9 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
             geoms = SH._geoms(gj)
             if not geoms:
                 continue
-            cl = LM.clean_limit(unary_union(geoms), line, homes, streets, m.gap_ft, m.patch_ac, m.island_ac)
+            said = [f for f in gj.get("features", []) if "from_river" in (f.get("properties") or {})]  # OpenEAP's own runs know which water is the river's
+            river = [g for f in said if f["properties"]["from_river"] for q in SH._geoms(f["geometry"]) for g in getattr(q, "geoms", [q])]
+            cl = LM.clean_limit(unary_union(geoms), line, homes, streets, m.gap_ft, m.patch_ac, m.island_ac, fed=river if said else None)
             floods[sid], changes[sid] = mapping(cl.geom), cl.changes
             sc = scen(sid)
             labels[sid] = sc["legend"]

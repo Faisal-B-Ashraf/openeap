@@ -206,6 +206,33 @@ class Depth:
         return draw_limit(self.area, self.ground, lambda p: self.surface(p) - self.ground.at(p), least, self.near / 2)
 
 
+def fed(parts: list, dep, ground, river: np.ndarray, near_ft: float = 150.0) -> np.ndarray:
+    """Which pieces of a limit the river's flood reaches, also through a gap too narrow to draw: at the river, or with no ground on the lowest way to it higher
+    than the piece's own water."""
+    from .ras_scene import spill_level
+
+    line, out = LineString(river), np.ones(len(parts), bool)
+    for i, p in enumerate(parts):
+        if p.distance(line) <= near_ft:
+            continue
+        x0, y0, x1, y1 = p.bounds
+        s = max(ground.step, np.sqrt((x1 - x0) * (y1 - y0) / 2000.0))
+        q = np.column_stack([m.ravel() for m in np.meshgrid(np.arange(x0, x1 + s, s), np.arange(y0, y1 + s, s))])
+        q = q[shapely.contains_xy(p, q[:, 0], q[:, 1])]
+        q = q if len(q) else shapely.get_coordinates(p.representative_point())
+        z = ground.at(q)
+        if np.isnan(z).all():
+            continue
+        a = q[int(np.nanargmin(z))]
+        level = float(dep.surface(a[None])[0])
+        near = np.array(line.interpolate(line.project(Polygon(p.exterior).centroid)).coords[0])
+        beside = near + np.column_stack([m.ravel() for m in np.meshgrid(np.arange(-60.0, 61.0, 10.0), np.arange(-60.0, 61.0, 10.0))])
+        z = ground.at(beside)
+        if np.isfinite(level) and not np.isnan(z).all():
+            out[i] = spill_level(ground, a, beside[int(np.nanargmin(z))]) <= level + 0.5
+    return out
+
+
 def draw_limit(area: Polygon, ground, depth, least: float, smallest_ft: float):
     """The ground in `area` under more than `least` of water; depth(points) is NaN where it is dry. The line runs between the grid points where the
     depth passes `least`, not along the pixels, and its corners are rounded over two pixels (eap/limits.py). Patches and dry spots under
@@ -483,10 +510,17 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
         kept = openings.held(pl, look, built.banks, off)
         _csv(out / f"hydrograph_{sid}.csv", [{"time_hr": round(float(t) - zero, 4), "flow_cfs": round(float(q), 1)} for t, q in zip(pl.t_hr, pl.dam_flow)])
         lim = dep.limit()
-        ll = shapely.transform(lim, lambda x: np.column_stack(back.transform(*x.T)))
-        ll = shapely.set_precision(ll, 1e-6)
-        (out / f"inundation_{sid}.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": [
-            {"type": "Feature", "properties": {"scenario": sid, "depth_over_ft": WET_FT, "acres": round(lim.area / 43560, 1)}, "geometry": mapping(ll)}]}))
+        parts = [p for p in shapely.get_parts(lim) if p.area > 0]
+        by = np.ones(len(parts), bool) if method == "1d" else fed(parts, dep, gr, river)
+        feats = []
+        for joined in (True, False):  # apart: water that the river's flood does not feed, such as a side stream's pond
+            g = MultiPolygon([p for p, j in zip(parts, by) if j == joined])
+            if g.is_empty:
+                continue
+            ll = shapely.set_precision(shapely.transform(g, lambda x: np.column_stack(back.transform(*x.T))), 1e-6)
+            feats.append({"type": "Feature", "properties": {"scenario": sid, "depth_over_ft": WET_FT, "acres": round(g.area / 43560, 1), "from_river": joined},
+                          "geometry": mapping(ll)})
+        (out / f"inundation_{sid}.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
         summary[sid] = {"peak_dam_flow_cfs": round(float(pl.dam_flow[k])), "peak_pool_ft": round(float(pl.pool.max()) - off, 2),
                         "breach_start_hr": None if pl.breach_hr is None else round(float(pl.breach_hr), 3), "flooded_acres": round(lim.area / 43560, 1),
                         "volume_error_pct": None if np.isnan(pl.volume_error_pct) else round(pl.volume_error_pct, 3),

@@ -209,3 +209,17 @@ def test_location_types_get_the_right_symbol_and_dry_places_read_not_reached():
     assert map_kind("public facility") == map_kind("residential") == map_kind(None) == "facility"
     assert _times({"max_depth_ft": 0.0, "arrival_hr": 0.75, "peak_hr": 1.25}) == ["not reached", "not reached"]
     assert _times({"max_depth_ft": 1.4, "arrival_hr": 0.17, "peak_hr": 0.42}) == ["0:10", "0:25"]
+
+
+def test_backwater_the_river_feeds_stays_on_the_map():
+    import shapely
+    from shapely.geometry import box
+
+    from openeap.research.downstream import Frame
+
+    fr = Frame(-77.0, 39.0)
+    ll = lambda g: shapely.transform(g, lambda xy: fr.lonlat(xy))  # noqa: E731
+    behind, pond = box(600, -4000, 900, -3000), box(3000, -2000, 3300, -1700)
+    out, c = _flood(VALLEY, behind.bounds, pond.bounds, fed=[ll(box(*VALLEY)), ll(behind)])
+    assert out.covers(behind.buffer(-5)) and not out.intersects(pond.buffer(-5))
+    assert any("the river does not feed (2.1 ac)" in n for n in c.notes)
