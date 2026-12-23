@@ -22,6 +22,7 @@ class Lake:
     """A reservoir on a side stream."""
     area: object  # what the mesh leaves out: the reservoir and the upstream half of its dam
     height: float  # of the dam above the stream below it, ft
+    foot: Optional[np.ndarray] = None  # where the stream goes on below the dam
 
 
 def way_down(gr, a: np.ndarray, b: np.ndarray, step: float = 15.0, room: float = 600.0) -> np.ndarray:
@@ -156,9 +157,12 @@ def lake_on(gr, way: np.ndarray, flood_at: Callable[[np.ndarray], float], cell_f
         w = gr.z[r0:r1:s, c0:c1:s]
         w = np.where(np.isnan(w), np.inf, w)
         cell = lambda p: (int((gr.y1 - p[1]) / gr.step - r0) // s, int((p[0] - gr.x0) / gr.step - c0) // s)  # noqa: E731
-        pool = label(w <= level + min(5.0, (over - level) / 2), structure=np.ones((3, 3)))[0]
         at = cell(way[i[len(i) // 2]])
-        if not pool[at] or pool[cell(way[toe])] == pool[at]:
+        for full in (over - 0.75, level + min(5.0, (over - level) / 2)):  # filled to just under its lowest way out, so that the slope up to the crest goes too
+            pool = label(w <= full, structure=np.ones((3, 3)))[0]
+            if pool[at] and pool[cell(way[toe])] != pool[at]:
+                break
+        else:
             continue
         pool = pool == pool[at]
         away = distance_transform_edt(~pool)
@@ -168,5 +172,5 @@ def lake_on(gr, way: np.ndarray, flood_at: Callable[[np.ndarray], float], cell_f
         t = rasterio.transform.from_origin(gr.x0 + c0 * gr.step, gr.y1 - r0 * gr.step, gr.step * s, gr.step * s)
         area = unary_union([shape(g).buffer(0) for g, on in rasterio.features.shapes(gone.astype("uint8"), mask=gone, transform=t) if on])
         area = max(getattr(area, "geoms", [area]), key=lambda g: g.area)
-        return Lake(area.simplify(gr.step * s), float(z[c] - below.min()))
+        return Lake(area.simplify(gr.step * s), float(z[c] - below.min()), way[toe])
     return None

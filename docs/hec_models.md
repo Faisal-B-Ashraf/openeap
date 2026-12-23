@@ -54,7 +54,7 @@ Before anything runs, OpenEAP lists the steps with the time each takes on your c
 can leave the page meanwhile. Keep the computer on and awake.
 
 The times come from the size of the model (cells or cross sections, computation interval, hours of flood) and from runs measured on Lake Needwood, 14 miles of
-valley, on an ordinary 8-core computer: 48 to 68 minutes in 2D, 11 in 1D. OpenEAP compares them with what your computer really needs, so the next estimate is closer.
+valley, on an ordinary 8-core computer: 43 to 68 minutes in 2D, 11 in 1D. OpenEAP compares them with what your computer really needs, so the next estimate is closer.
 It keeps those few numbers in a file of its own (`%LOCALAPPDATA%\OpenEAP\pace.json`, or `~/.cache/openeap/pace.json`), nothing about your project.
 
 ## 1D or 2D?
@@ -73,14 +73,14 @@ How far the two are apart on Lake Needwood, design flood with the breach (HEC-RA
 
 | River mile | Peak flow 1D / 2D, 1,000 cfs | Highest water 1D / 2D, ft | Water up 1 ft after, hours, 1D / 2D |
 |---|---|---|---|
-| 2.2 | 127 / 129 | -3.4 / 1.4 | 0.41 / 0.43 |
-| 4.2 | 109 / 111 | -21.8 / -24.0 | 0.76 / 0.79 |
-| 6.2, above a railroad bank | 73 / 88 | -23.1 / -29.8 | 1.14 / 1.17 |
-| 8.2, below it | 59 / 74 | -66.5 / -62.0 | 2.16 / 1.68 |
-| 14.2 | 61 / 70 | -110.3 / -103.0 | 3.98 / 3.15 |
+| 2.2 | 127 / 130 | -3.4 / 1.6 | 0.41 / 0.44 |
+| 4.2 | 109 / 112 | -21.8 / -23.7 | 0.76 / 0.80 |
+| 6.2, above a railroad bank | 73 / 89 | -23.1 / -29.1 | 1.14 / 1.18 |
+| 8.2, below it | 60 / 76 | -66.5 / -61.7 | 2.16 / 1.69 |
+| 14.2 | 61 / 71 | -110.3 / -102.7 | 3.98 / 3.20 |
 
-Down to the railroad they agree within 3% in flow and 1 to 5 ft in level. At the railroad 1D holds back more water than 2D does; see
-[how much passes under a bridge](#how-much-passes-under-a-bridge). Of all the ground that either model floods, both flood 82%.
+Down to mile 4 they agree within about 3% in flow and 2 to 5 ft in level. At the railroad 1D holds back more water than 2D does; see
+[how much passes under a bridge](#how-much-passes-under-a-bridge). Of all the ground that either model floods, both flood 84%.
 
 ## What is on the lists
 
@@ -171,9 +171,9 @@ the river stays dry. Up the side valleys the flood is drawn at the level of the 
 ## How much passes under a bridge
 
 A bank across the valley makes the flood squeeze through its opening, and an opening passes no more than critical flow at the water level above it. OpenEAP holds
-the flow HEC-RAS sends through each bank against that (`hydraulics.bank_openings`). On Lake Needwood, 2D sent about 75,000 cfs through a railroad opening some 50 ft
-wide where at most about 57,000 can pass at that level: the whole drop of 18 ft happened across one row of cell faces, because the cells (100 ft) are wider than the
-opening. The water above the bank is then too low on the 2D maps, by up to 10 ft there, and the flow below it too high. The 1D model, with a section
+the flow HEC-RAS sends through each bank against that (`hydraulics.bank_openings`). On Lake Needwood, 2D sent about 77,000 cfs through a railroad opening some 50 ft
+wide where at most about 64,000 can pass at that level: the whole drop of 18 ft happened across one row of cell faces, because the cells (100 ft) are wider than the
+opening. The water above the bank is then too low on the 2D maps, by up to 7 ft there, and the flow below it too high. The 1D model, with a section
 along the top of the bank, stayed within what can pass. Where homes stand above such a bank, put the real bridge or culvert into HEC-RAS.
 
 ## What it does not do yet

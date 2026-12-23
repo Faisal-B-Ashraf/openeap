@@ -144,7 +144,9 @@ def change(data: dict, v: Var, raw: Any) -> Any:
     if v.is_input:
         src = data.setdefault("input_sources", {})
         before = m.setdefault("before", {})
-        before.setdefault(v.key, {"value": _walk(data, v.key), "source": src.get(v.key)})
+        now = _walk(data, v.key)
+        # a value the project leaves to OpenEAP (the lag, the PMP) is worked out from the project as it is, so after the change it would be the user's own
+        before.setdefault(v.key, {"value": now, "source": src.get(v.key), **({"suggested": v.suggested} if now is None else {})})
         _put(data, v.key, x)
         src[v.key] = f"user: changed on the {'HEC-HMS' if v.program == 'hms' else 'HEC-RAS'} variable list ({date.today().isoformat()})"
     else:
@@ -211,7 +213,7 @@ class Sheet:
         """A project input. computed: what OpenEAP uses while project.yaml has no value."""
         now = _walk(self._data, path)
         old = self._before.get(path)
-        first = old.get("value") if isinstance(old, dict) else now
+        first = (old.get("suggested") if old.get("value") is None else old["value"]) if isinstance(old, dict) else now
         v = Var(path, self.program, self.group, label, computed if first is None else first, why, is_input=True, **kw)
         v.value = computed if now is None else now
         v.changed = old is not None and not same(v.value, v.suggested)
