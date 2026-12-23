@@ -54,7 +54,7 @@ Before anything runs, OpenEAP lists the steps with the time each takes on your c
 can leave the page meanwhile. Keep the computer on and awake.
 
 The times come from the size of the model (cells or cross sections, computation interval, hours of flood) and from runs measured on Lake Needwood, 14 miles of
-valley, on an ordinary 8-core computer: 34 minutes in 2D, 12 in 1D. OpenEAP compares them with what your computer really needs, so the next estimate is closer.
+valley, on an ordinary 8-core computer: 48 to 68 minutes in 2D, 11 in 1D. OpenEAP compares them with what your computer really needs, so the next estimate is closer.
 It keeps those few numbers in a file of its own (`%LOCALAPPDATA%\OpenEAP\pace.json`, or `~/.cache/openeap/pace.json`), nothing about your project.
 
 ## 1D or 2D?
@@ -68,6 +68,19 @@ It keeps those few numbers in a file of its own (`%LOCALAPPDATA%\OpenEAP\pace.js
 
 Both use the same HEC-HMS flows, lidar, Manning's n, breach and runs, and both fill the same maps, depths and arrival times. Each keeps its own HEC-RAS
 project (`out/hec/ras/model` and `model_1d`), so you can run one, change your answer, and run the other. The maps use the last one you ran.
+
+How far the two are apart on Lake Needwood, design flood with the breach (HEC-RAS 6.2; elevations from the streambed at the dam):
+
+| River mile | Peak flow 1D / 2D, 1,000 cfs | Highest water 1D / 2D, ft | Water up 1 ft after, hours, 1D / 2D |
+|---|---|---|---|
+| 2.2 | 127 / 129 | -3.4 / 1.4 | 0.41 / 0.43 |
+| 4.2 | 109 / 111 | -21.8 / -24.0 | 0.76 / 0.79 |
+| 6.2, above a railroad bank | 73 / 88 | -23.1 / -29.8 | 1.14 / 1.17 |
+| 8.2, below it | 59 / 74 | -66.5 / -62.0 | 2.16 / 1.68 |
+| 14.2 | 61 / 70 | -110.3 / -103.0 | 3.98 / 3.15 |
+
+Down to the railroad they agree within 3% in flow and 1 to 5 ft in level. At the railroad 1D holds back more water than 2D does; see
+[how much passes under a bridge](#how-much-passes-under-a-bridge). Of all the ground that either model floods, both flood 82%.
 
 ## What is on the lists
 
