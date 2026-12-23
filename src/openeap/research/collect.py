@@ -92,10 +92,11 @@ FLOOD_STEPS = ("USGS NLDI flow path", "Sizeable dams up- and downstream (NID)",
                "Downstream locations (roads, buildings, facilities)", "Homes and road access around the flood")
 
 
-def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: float = 15.0,
+def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: Optional[float] = None,
             printer: Callable[[str], None] = print, only: Optional[tuple[str, ...]] = None) -> EvidenceLog:
     """Run every step, or the named ones (the other facts in the log stay as they are)."""
     http = http or S.Http()
+    reach_mi = reach_mi or project.reach_mi
     d = project.dam
     lon, lat = d.longitude, d.latitude
     # lidar samples below the dam, kept beside the facts: a cascade decision redraws the flood over the same ground
@@ -251,18 +252,20 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
         if not geom:
             raise ValueError("needs the NHDPlus basin")
         pts = S.grid_in_polygon(geom, 150)
-        classes = LC.nlcd_at(http, pts)
+        used: dict[str, str] = {}
+        classes = LC.nlcd_at(http, pts, used=used)
+        cover, address = " and ".join(used), next(iter(used.values()), "")
         groups = LC.soil_groups_at(http, pts)
         c = LC.composite_cn(classes, groups)
-        src = f"MRLC {LC.NLCD_NAME} land cover + NRCS SSURGO soil groups, TR-55 Table 2-2"
-        ev.add(key="hydrology.curve_number", value=c.cn, source=src, url=f"{LC.MRLC_WCS}?coverageId={LC.NLCD_COVERAGE}",
+        src = f"{cover} land cover + NRCS SSURGO soil groups, TR-55 Table 2-2"
+        ev.add(key="hydrology.curve_number", value=c.cn, source=src, url=address,
                origin="derived",
                method=f"area-weighted SCS curve number (ARC II) at {c.points} grid points in the NHDPlus basin: the TR-55 "
                       "Table 2-2 value for the NLCD class and the SSURGO hydrologic soil group at each point (dominant "
                       "soil group of the map unit; dual groups use D, undrained). Table in config/curve_numbers.yaml",
                note=c.summary())
         ev.add(key="watershed.land_cover_pct", value={k: round(v, 1) for k, v in c.land_cover_pct.items()}, units="%",
-               source=f"MRLC {LC.NLCD_NAME}", url=f"{LC.MRLC_WCS}?coverageId={LC.NLCD_COVERAGE}", origin="derived",
+               source=cover, url=address, origin="derived",
                method=f"share of {c.points} grid points in the NHDPlus basin")
         ev.add(key="watershed.soil_group_pct", value={k: round(v, 1) for k, v in c.soil_group_pct.items()}, units="%",
                source="NRCS SSURGO via Soil Data Access", url=LC.SDA, origin="derived",
@@ -604,33 +607,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: f
     step("Downstream locations (roads, buildings, facilities)", locations)
 
     # ---- footprints and the road network around the flood: which homes it reaches and which it cuts off --------
-    def homes_and_access():
-        from shapely.geometry import shape
-
-        from . import access as AC
-        from . import downstream as DS
-
-        fl = ev.get("downstream.screening_flood")
-        if not fl:
-            raise ValueError("needs the screening corridor")
-        if not ev.path:
-            raise ValueError("needs a research folder to save the roads and footprints in")
-        floods = [shape(DS.corridor_polygon(fl[-1].value))]
-        ras = AC.ras_limits(project)
-        line = state.get("flowline") or ev.first("watershed.downstream_flowline")
-        cor = DS.Corridor(fl[-1].value, line, lon, lat) if line else None
-        got = AC.gather(http, floods + ras, (lon, lat), Path(ev.path).parent, cor, S.dep_sampler(http, saved=samples))
-        around = "the screening corridor" + (" and the imported HEC-RAS limits" if ras else "")
-        ev.add(key="downstream.road_network", value=got["roads"], origin="derived",
-               source="U.S. Census Bureau TIGER/Line roads (TIGERweb)", url=DS.TIGER,
-               method=f"every drivable road within {AC.ROAD_MARGIN_FT / 5280:g} miles of {around}, for the cut-off "
-                      "access check on the maps; the ground along those in the corridor from 3DEP lidar", note=f"{got['roads']['count']:,} roads")
-        ev.add(key="downstream.footprints", value=got["footprints"], origin="derived",
-               source="FEMA USA Structures footprints (ORNL / FEMA Geospatial Response Office)", url=DS.USA_STRUCTURES,
-               method=f"building footprints within {AC.FLOOD_MARGIN_FT:g} ft of {around}, and along the roads it could "
-                      "cut off", note=f"{got['footprints']['count']:,} buildings")
-
-    step("Homes and road access around the flood", homes_and_access)
+    step("Homes and road access around the flood", lambda: homes_and_access(project, ev, http, state.get("flowline"), samples))
     # a fact this run wrote again replaces the earlier run's, even if its source or URL changed since; facts from
     # steps that failed this time, and the web agent's and the engineer's facts, stay
     fresh = {(f.key, f.origin) for f in ev.facts if id(f) not in earlier and f.origin in ("official_api", "derived")}
@@ -683,7 +660,10 @@ def derive_proposals(project, ev: EvidenceLog) -> None:
 
         normal = Reservoir(d.model_copy(deep=True)).storage_elev(d.normal_storage_acft)
         how = "normal pool implied by the storage curve"
-    if pool is not None and normal is not None and abs(pool - normal) > 3.0:
+    if pool is not None and normal is None:
+        ev.propose("dam.normal_pool_elev_ft", round(pool, 1), f"Nothing gives the normal pool or the normal storage; on the lidar date the pool stood at {pool:.1f} ft "
+                   "(project datum, tied through the dam crest).", ["reservoir.water_surface_navd88_ft", "project.datum_offset_ft"])
+    elif pool is not None and normal is not None and abs(pool - normal) > 3.0:
         ev.propose("dam.normal_pool_elev_ft", round(pool, 1),
                    f"Pool on the lidar date ({pool:.1f} ft on the project datum, tied through the dam crest) differs from "
                    f"the {how} ({normal:.1f} ft) by more than 3 ft; confirm the normal pool and the stage-storage curve "
@@ -693,3 +673,32 @@ def derive_proposals(project, ev: EvidenceLog) -> None:
     if dd is not None and sorted(x.get("name") or "" for x in dd) != sorted(project.downstream_dams_reviewed or []):
         ev.propose("downstream_dams_reviewed", [x.get("name") for x in dd],
                    "Dams found on the downstream mainstem by USGS NLDI.", ["watershed.downstream_dams"])
+
+
+def homes_and_access(project, ev: EvidenceLog, http, line=None, samples: Optional[dict] = None) -> None:
+    """The building footprints and the road network around the flood: which homes it reaches and which it cuts off."""
+    from shapely.geometry import shape
+
+    from . import access as AC
+    from . import downstream as DS
+
+    d = project.dam
+    fl = ev.get("downstream.screening_flood")
+    if not fl:
+        raise ValueError("needs the screening corridor")
+    if not ev.path:
+        raise ValueError("needs a research folder to save the roads and footprints in")
+    floods = [shape(DS.corridor_polygon(fl[-1].value))]
+    ras = AC.ras_limits(project)
+    line = line or ev.first("watershed.downstream_flowline")
+    cor = DS.Corridor(fl[-1].value, line, d.longitude, d.latitude) if line else None
+    got = AC.gather(http, floods + ras, (d.longitude, d.latitude), Path(ev.path).parent, cor, S.dep_sampler(http, saved=samples if samples is not None else {}))
+    around = "the screening corridor" + (" and the imported HEC-RAS limits" if ras else "")
+    ev.add(key="downstream.road_network", value=got["roads"], origin="derived",
+           source="U.S. Census Bureau TIGER/Line roads (TIGERweb)", url=DS.TIGER,
+           method=f"every drivable road within {AC.ROAD_MARGIN_FT / 5280:g} miles of {around}, for the cut-off "
+                  "access check on the maps; the ground along those in the corridor from 3DEP lidar", note=f"{got['roads']['count']:,} roads")
+    ev.add(key="downstream.footprints", value=got["footprints"], origin="derived",
+           source="FEMA USA Structures footprints (ORNL / FEMA Geospatial Response Office)", url=DS.USA_STRUCTURES,
+           method=f"building footprints within {AC.FLOOD_MARGIN_FT:g} ft of {around}, and along the roads it could "
+                  "cut off", note=f"{got['footprints']['count']:,} buildings")

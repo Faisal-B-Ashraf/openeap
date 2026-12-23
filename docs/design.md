@@ -23,8 +23,10 @@ flowchart LR
   A14[NOAA Atlas 14] --> H[Hydrology gate]
   PMP[HMR-51 maps, bundled; or state PMP study] --> H
   I --> H --> B[Breach gate]
-  B --> HEC[HMS/RAS setup sheets]
-  HEC -.engineer runs HEC-RAS.-> RAS[RAS results]
+  H --> HMS[HEC-HMS, run by OpenEAP]
+  HMS --> B
+  B --> RAS[HEC-RAS, run by OpenEAP with the HMS flows]
+  PE2((Engineer reviews every variable)) --> HMS & RAS
   RAS --> Y[Hydraulics gate]
   B --> Y --> E[EAP gate]
   E --> DOCX[Draft EAP .docx/.md]
@@ -41,6 +43,10 @@ flowchart LR
 ## Screening hydraulics
 
 `breach.simulate_breach` is a level-pool reservoir draining through a linearly growing trapezoidal breach (NWS DAMBRK breach weir equation). It gives an independent peak outflow for the breach gate and for checking HEC-RAS. It is not a substitute for unsteady routing.
+
+## HEC-HMS and HEC-RAS
+
+`hec/settings.py` and `hec/ras_settings.py` list every variable with a suggested value and the reason; what the engineer changes is kept in `project.yaml` under `models:`. `hec/hms_model.py` and `hec/ras_model.py` write the native files, run the installed program and read its results. Each run stores a fingerprint of its inputs, so results that no longer match the project are reported as out of date. See [HEC-HMS and HEC-RAS](hec_models.md).
 
 ## Extending
 

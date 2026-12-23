@@ -9,6 +9,13 @@ No AI is needed for any of this. The list of inputs, the order, the checks and t
 data in [`src/openeap/config/requirements.yaml`](../src/openeap/config/requirements.yaml), which you can
 edit (add a state-specific input, tighten a range, change a fallback).
 
+## Before you start: HEC-HMS and HEC-RAS
+
+OpenEAP runs both programs, so both must be installed on the same computer. Setup looks for them first, says which it
+found and links to the official download page of any that is missing. You can do the whole setup before you install them.
+Their variables are not setup questions: OpenEAP fills in every one and shows you the two lists before it runs each
+program. See [HEC-HMS and HEC-RAS](hec_models.md).
+
 ## How it decides what to ask
 
 The rule: **OpenEAP never asks for what open data can supply or compute.** It asks only where a human
@@ -34,7 +41,7 @@ decision or a document is genuinely needed.
    (`research.auto.*`, `intake.outlet.*`), where the PE reviews it once with everything else.
 5. **Asked.** Only: a conflict between sources (e.g. NID drainage area vs the USGS basin), a value offered by a
    document or the web research agent (to confirm), and inputs no public service has: notification
-   contacts and your HEC-RAS results (and the PMP west of the 105th meridian). A required
+   contacts (and the PMP west of the 105th meridian). A required
    one blocks the run until it is in; the page says which stage would stop.
 
 | Status | Meaning | Asked? |
@@ -196,7 +203,7 @@ Publication 92-55E, Section 5.3.
    | Downstream locations | Name, type, latitude, longitude (fixes a missing minus sign), river mile |
    | Contacts | Role, organization, phone, levels (e.g. `1;2;3`), who they notify |
    | NOAA Atlas 14 CSV | Checks it parses, saves it in `inputs/` |
-   | HEC-RAS results (zip) | Checks the OpenEAP results format, saves it in `ras_results/` |
+   | HEC-RAS results of your own (zip), if you have a model | Checks the OpenEAP results format, saves it in `ras_results/` |
 
 4. **I don't have it**: shows exactly what OpenEAP will assume, calculate or download instead, and
    which gate check will flag it.

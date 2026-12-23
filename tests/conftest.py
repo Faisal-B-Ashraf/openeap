@@ -12,3 +12,11 @@ def example(tmp_path):
     dst = tmp_path / "lake_needwood"
     shutil.copytree(EX, dst, ignore=shutil.ignore_patterns("out", "signoffs.yaml", "ras_results", "research", "sample_output"))
     return dst
+
+
+@pytest.fixture(autouse=True)
+def own_home(tmp_path_factory, monkeypatch):
+    """What OpenEAP remembers about the computer stays out of the tests."""
+    d = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("OPENEAP_HOME", str(d))
+    return d

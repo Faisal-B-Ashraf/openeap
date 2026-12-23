@@ -80,7 +80,7 @@ def test_new_from_nid_records_sources_and_asks_only_for_real_gaps(tmp_path):
     assert st["dam.dam_type"].status == "done"
     asked = [s.req.path for s in E.assess(d) if s.ask]
     # without research: the lag (needs length and slope), contacts and HEC-RAS results
-    assert asked == ["hydrology.lag_hr", "contacts", "ras_results_dir"]
+    assert asked == ["hydrology.lag_hr", "contacts"]
     assert "Look up official sources" in st["hydrology.lag_hr"].message
     ready = E.readiness(E.assess(d))
     assert ready["research"] == [] and ready["intake"] == []
@@ -132,7 +132,7 @@ def test_autofill_takes_official_values_without_asking(tmp_path):
     assert st["dam.drainage_area_sqmi"].status == "conflict"  # NID 12.8 vs the USGS basin 11.0: a real judgment call
     assert st["dam.height_ft"].status == "done"  # lidar never offers a dam height
     asked = [s.req.path for s in E.assess(d) if s.ask]
-    assert asked == ["dam.drainage_area_sqmi", "contacts", "ras_results_dir"]
+    assert asked == ["dam.drainage_area_sqmi", "contacts"]
     ds = st["downstream"]  # found by research, filled in without asking
     assert ds.status == "done" and "filled in automatically" in ds.source and len(ds.value) == 2
     assert d.get("downstream")[1]["count"] == 14 and "Census TIGER" in ds.source
@@ -233,7 +233,7 @@ def test_completed_draft_validates_and_runs(tmp_path):
     assert errs == [] and proj.dam.name == "Lake Needwood"
     assert proj.input_sources["hydrology.pmp_24hr_in"].startswith("user:")
     ready = E.readiness(E.assess(d))
-    assert [s.req.path for s in ready["eap"]] == ["ras_results_dir"]
+    assert ready["eap"] == []  # OpenEAP runs HEC-RAS itself, so its results are not asked for
 
 
 # ----------------------------------------------------------------------------- files

@@ -478,14 +478,14 @@ items:
   # ------------------------------------------------------------------ Hydraulics
   - path: ras_results_dir
     group: Hydraulic model results
-    label: HEC-RAS results (CSV export, see docs/ras_results_format.md)
+    label: Results of your own HEC-RAS model (only if you have one)
     kind: file
-    need: required
+    need: optional
     used_by: [hydraulics, eap]
-    why: Arrival times, depths and inundation boundaries in the EAP come from your HEC-RAS breach runs.
-    get: Run HEC-RAS with the setup sheet OpenEAP writes (out/hec_ras_setup.md), then export the results.
+    why: OpenEAP builds and runs HEC-RAS for you (HEC models page). If you already have a dam breach model of this dam, its results can be used instead.
+    get: Export them from your HEC-RAS model as docs/ras_results_format.md describes, in one zip file.
     files: [ras_results]
-    fallback: {kind: none, text: The pipeline stops at the hydraulics gate until results are added.}
+    fallback: {kind: none, text: OpenEAP runs HEC-RAS itself on the HEC models page., flagged_by: hydraulics.results}
 
   # ------------------------------------------------------------------ Project (cover page)
   - path: project.name

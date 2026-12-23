@@ -383,11 +383,10 @@ def test_a_match_line_on_the_page_edge_still_gets_its_tag():
     from shapely.geometry import LineString
 
     sheet = SH.Sheet(11, "detail", 600, "landscape", (LON, LAT))
-    other = SH.Sheet(12, "detail", 600, "landscape", (LON, LAT + 0.02))
     gw, gh = sheet.ground_ft
     fig, ax = plt.subplots()
     seg = LineString([(-gw / 2 + 10, gh / 2 - 5), (gw / 2 - 10, gh / 2 - 5)])  # along the top edge
-    SH._match_line(ax, sheet, other, seg, (0.0, gh / 2 - 5), [])
+    SH._match_line(ax, sheet, ("MATCH LINE: SEE SHEET 12", "SEE SHEET 12"), seg, (0.0, gh / 2 - 5), [])
     tags = [t.get_text() for t in ax.texts]
     plt.close(fig)
     assert tags and "SEE SHEET 12" in tags[0]
@@ -441,6 +440,37 @@ def test_a_winding_river_with_many_homes_still_gets_sheets_that_barely_overlap(s
     assert all(SH._share(a, b) > 0 for a, b in zip(boxes, boxes[1:]))  # each still joins the next
     assert flood.difference(shapely.union_all([shapely.box(*b) for b in boxes])).area < 1e-4 * flood.area
     assert all(s.rm_from < s.rm_to for s in river)
+
+
+def test_a_sheet_for_the_tip_of_a_side_valley_only_is_left_out():
+    """The flood runs a little way up a side valley, just past the edge of the river's sheets: a neighbour moves over and shows it."""
+    import shapely
+    from shapely.geometry import box
+
+    from openeap.research.downstream import Frame
+
+    fr = Frame(LON, LAT)
+    none = np.zeros((0, 2))
+
+    def at(no, x, y):
+        return SH.Sheet(no, "detail", 600, "portrait", tuple(ll(x, y)))
+
+    w, h = at(1, 0, 0).ground_ft
+    end = 1200 - 2 * h  # the river's flood fills two sheets
+    flood = shapely.union_all([box(-400, end, 400, 0), box(400, -3200, 4000, -3000)])
+    pts = np.vstack([SH._flood_grid(flood), shapely.get_coordinates(shapely.segmentize(flood.boundary, 50))])
+    sheets = [at(1, 0, -h / 2 + 200), at(2, w * 0.8, -3100), at(3, 0, -h * 1.5 + 900)]
+    assert w / 2 < 4000 < w  # the tip is off the river's sheets, and one of them can take it
+    SH._absorb(sheets, fr, pts, none, none, SH.Settings())
+    assert [s.number for s in sheets] == [1, 2] and sheets[0].moved
+    boxes = shapely.union_all([box(*SH._frame_box(s, fr)) for s in sheets])
+    assert flood.difference(boxes).area < 1
+    # a side valley too long for that keeps its sheet
+    far = shapely.union_all([box(-400, end, 400, 0), box(400, -3200, w * 1.2, -3000)])
+    pts = np.vstack([SH._flood_grid(far), shapely.get_coordinates(shapely.segmentize(far.boundary, 50))])
+    sheets = [at(1, 0, -h / 2 + 200), at(2, w * 0.8, -3100), at(3, 0, -h * 1.5 + 900)]
+    SH._absorb(sheets, fr, pts, none, none, SH.Settings())
+    assert len(sheets) == 3
 
 
 def test_cut_off_homes_outside_the_flood_sheets_get_their_own():
@@ -512,6 +542,27 @@ def test_a_property_number_stands_beside_its_outline_and_never_alone():
     plt.close(fig)
 
 
+def test_a_crowded_neighborhood_that_is_cut_off_gets_one_label():
+    import matplotlib.pyplot as plt
+    from shapely.geometry import box
+
+    sheet = SH.Sheet(1, "detail", 600, "landscape", (LON, LAT))
+    lots = [box(x, y, x + 80, y + 80) for x in range(0, 1000, 100) for y in range(0, 600, 100)]
+    far = [box(-3000 + 700 * i, -2500, -2900 + 700 * i, -2400) for i in range(5)]  # cut off too, but one by one
+    wet = box(1100, 0, 1200, 100)
+    tags = [(i, g.bounds, g) for i, g in enumerate([*lots, *far, wet], 1)]
+    status = {t[0]: "access" for t in tags} | {len(tags): "impacted"}
+    fig, ax = plt.subplots()
+    placed = [(400.0, 200.0, 700.0, 400.0)]
+    left, n = SH._label_neighborhoods(ax, tags, status, sheet, placed)
+    assert n == 60 and [t[0] for t in left] == [61, 62, 63, 64, 65, 66]
+    assert [t.get_text() for t in ax.texts] == ["60 properties: dry, road access cut off"]
+    r = placed[1]
+    assert box(*r).distance(box(0, 0, 980, 580)) < 100 and not box(*r).intersects(box(*placed[0]))
+    assert SH._label_neighborhoods(ax, tags[:14], status, sheet, placed) == (tags[:14], 0)  # a few keep their numbers
+    plt.close(fig)
+
+
 def test_a_sheet_of_cut_off_homes_lists_no_limit_it_does_not_show():
     import matplotlib.pyplot as plt
 
@@ -552,7 +603,7 @@ def test_the_title_block_text_never_overlaps(researched, monkeypatch):
             SH._title_block(fig, sheet, [sheet], lay, "screening", {"dam": "West Branch Dam", "nid": "NY00029",
                             "parcel_credit": "Parcels: NYS Tax Parcels Public (NYS ITS Geospatial Services)"},
                             "Imagery: Maryland six-inch aerial imagery (MD iMAP), with USGS NAIP where it has no coverage",
-                            [f"{k} bldgs, RM {k}.{k}, a place with a long name" for k in range(2, 14)], on, untagged=27)
+                            [f"{k} buildings, RM {k}.{k}, a place with a long name" for k in range(2, 14)], on, untagged=27)
             r = fig.canvas.get_renderer()
             ax = fig.axes[0]
             boxes = [(t.get_text()[:40], t.get_window_extent(r)) for t in ax.texts]
@@ -564,3 +615,24 @@ def test_the_title_block_text_never_overlaps(researched, monkeypatch):
                     assert min(p.x1, q.x1) - max(p.x0, q.x0) <= 1 or min(p.y1, q.y1) - max(p.y0, q.y0) <= 1.5, (orient, screening, a, b)
             assert any("27 had no room here" in t.get_text() for t in ax.texts)
             plt.close(fig)
+
+
+def test_a_mostly_empty_sheet_zooms_in():
+    """A page that another one was moved onto shows only a corner of the flood by itself: it zooms in there and loses nothing."""
+    import shapely
+    from shapely.geometry import box
+
+    from openeap.research.downstream import Frame
+
+    fr = Frame(LON, LAT)
+    sheets = [SH.Sheet(1, "detail", 600, "portrait", tuple(ll(-2000, 1500))), SH.Sheet(2, "detail", 600, "portrait", tuple(ll(0, -5500)))]
+    top = SH._frame_box(sheets[1], fr)[3]
+    flood = box(-600, -9000, 600, top + 1500)
+    pts = np.vstack([SH._flood_grid(flood), shapely.get_coordinates(shapely.segmentize(flood.boundary, 50))])
+    SH._tighten(sheets, fr, pts, SH.Settings())
+    a, b = (box(*SH._frame_box(s, fr)) for s in sheets)
+    assert sheets[0].scale < 600 and sheets[0].moved and "zoomed in" in sheets[0].why and sheets[1].scale == 600
+    assert flood.difference(a.union(b)).area < 1 and a.intersects(b)
+    fixed = [SH.Sheet(1, "detail", 600, "portrait", tuple(ll(-2000, 1500)), why="scale set in project.yaml"), sheets[1]]
+    SH._tighten(fixed, fr, pts, SH.Settings())
+    assert fixed[0].scale == 600

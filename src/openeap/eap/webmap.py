@@ -40,10 +40,10 @@ const over = {};
 const style = {...DATA.limit_styles,
                flood_screening: {color: '#e65100', fillColor: '#ffb300', fillOpacity: 0.25, weight: 1.5, dashArray: '6 4'},
                roads_closed: {color: '#ff6d00', weight: 4}, roads_cut_off: {color: '#00e676', weight: 4, dashArray: '8 5'},
-               flow_path: {color: '#4fc3f7', weight: 2}, parcels: {color: '#fff176', weight: 0.6, fill: false},
+               flow_path: {color: '#4fc3f7', weight: 2}, cross_sections: {color: '#000', weight: 3}, parcels: {color: '#fff176', weight: 0.6, fill: false},
                sheets: {color: '#f50057', weight: 1.5, fill: false, dashArray: '4 4'}};
 const names = {...DATA.limit_names,
-               flood_screening: 'Screening corridor (not an inundation map)', flow_path: 'Flow path (NHDPlus)',
+               flood_screening: 'Screening corridor (not an inundation map)', flow_path: 'Flow path (NHDPlus)', cross_sections: 'Cross sections (click for times and depths)',
                properties: DATA.screening ? 'Properties in the corridor (numbered; green: may lose access)'
                                           : 'Impacted (magenta) and cut-off (green) properties',
                structures: 'Buildings impacted (red) or cut off (dark green)',
@@ -98,7 +98,7 @@ def write(path: Path, layers: dict[str, Path], dam, screening: bool) -> Path:
     from .scenarios import scenario
 
     floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
-    order = ["parcels", "flood_screening", *floods, "flow_path", "roads_closed", "roads_cut_off",
+    order = ["parcels", "flood_screening", *floods, "flow_path", "cross_sections", "roads_closed", "roads_cut_off",
              "buildings", "properties", "structures", "access_check", "locations", "sheets", "other_dams", "dam"]
     dash = {"solid": None, "dashed": "8 5", "dotted": "2 4", "dashdot": "8 4 2 4"}
     sty, nam = {}, {}

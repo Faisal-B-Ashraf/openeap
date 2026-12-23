@@ -1,0 +1,225 @@
+"""Manning's n by land cover for HEC-RAS: the land cover classes of the valley with the stream channel drawn into them, written as a RAS
+Mapper land cover layer (a GeoTIFF of class numbers and an HDF5 table of names and n values) and tied to the geometry.
+
+HEC-RAS works out the n of every cell face from this layer, at every depth: a face across the stream has the channel's n when the water is
+low and a mix of channel and flood plain when it is high."""
+
+from __future__ import annotations
+
+import math
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+CHANNEL, UNKNOWN = 1, 0  # class numbers that the National Land Cover Database does not use
+GRID_FT = 10.0
+FOLDER, LAYER = "LandCover", "LandCover"
+SEARCH_FT = 200.0  # the mapped river line can lie this far from the channel in the lidar
+MAX_NODES = 4_000_000
+
+
+def bankfull_width_ft(area_sqmi: float) -> float:
+    """Bank to bank width of a stream from its drainage area: the nationwide curve of Bieger and others (2015), JAWRA 51(3), W = 2.70 A^0.352
+    (m, km2)."""
+    return 2.70 * (max(area_sqmi, 0.01) * 2.589988) ** 0.352 / 0.3048
+
+
+def channel_line(gr, river: np.ndarray, search: float = SEARCH_FT, step: float = GRID_FT) -> np.ndarray:
+    """The stream's own line in the lidar near the mapped one: the way down the valley that stays on the lowest ground."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    from ..research import downstream as DS
+
+    sta = DS._stations(river)
+    x0, y1 = river[:, 0].min() - search - step, river[:, 1].max() + search + step
+    nc, nr = int((river[:, 0].max() + search + step - x0) / step) + 1, int((y1 - river[:, 1].min() + search + step) / step) + 1
+    k = int(math.ceil(search / step))
+    d = np.arange(-k, k + 1)
+    disk = np.array([(r, c) for r in d for c in d if r * r + c * c <= k * k])
+    p = np.arange(0.0, sta[-1], step)
+    at = np.column_stack([((y1 - np.interp(p, sta, river[:, 1])) / step).astype(int), ((np.interp(p, sta, river[:, 0]) - x0) / step).astype(int)])
+    key = np.unique((at[:, None, :] + disk[None]).reshape(-1, 2) @ np.array([nc, 1]))
+    if len(key) > MAX_NODES or len(p) < 3:
+        return river
+    r, c = key // nc, key % nc
+    xy = np.column_stack([x0 + (c + 0.5) * step, y1 - (r + 0.5) * step])
+    z = gr.at(xy)
+    z = np.where(np.isnan(z), np.nanmax(z) if np.isfinite(z).any() else 0.0, z)
+    s = DS.project(xy, river, sta)[0]
+    # height above the lowest ground within 100 ft up and down the river
+    b = np.minimum((s / 50.0).astype(int), int(sta[-1] / 50.0))
+    low = np.full(b.max() + 1, np.inf)
+    np.minimum.at(low, b, z)
+    low = np.array([low[max(i - 2, 0):i + 3].min() for i in range(len(low))])
+    up = np.maximum(z - low[b], 0.0)
+    cost = 1.0 + np.minimum(up, 20.0) ** 2
+    rows, cols, w = [], [], []
+    for dr, dc in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        to = key + dr * nc + dc
+        j = np.searchsorted(key, to)
+        ok = (j < len(key)) & (key[np.minimum(j, len(key) - 1)] == to) & (c + dc >= 0) & (c + dc < nc)
+        i = np.flatnonzero(ok)
+        rows.append(i)
+        cols.append(j[ok])
+        w.append(0.5 * (cost[i] + cost[j[ok]]) * math.hypot(dr, dc))
+    rows, cols, w = (np.concatenate(a) for a in (rows, cols, w))
+    g = coo_matrix((w, (rows, cols)), shape=(len(key), len(key))).tocsr()
+    first, last = (int(np.flatnonzero(m)[np.argmin(up[m])]) for m in (s <= s.min() + 50.0, s >= s.max() - 50.0))
+    before = dijkstra(g, directed=False, indices=first, return_predecessors=True)[1]
+    path = [last]
+    while path[-1] != first:
+        k = int(before[path[-1]])
+        if k < 0:
+            return river
+        path.append(k)
+    line = xy[path[::-1]]
+    keep = np.r_[np.arange(0, len(line) - 1, 3), len(line) - 1]  # every third point: the steps of the grid smooth out
+    return line[keep]
+
+
+def classes(http, epsg: int, x0: float, y1: float, nr: int, nc: int, step: float, got: Optional[dict] = None) -> tuple[np.ndarray, Optional[Exception]]:
+    """(the land cover class of every grid cell, 0 where there is none; the error if a part did not arrive).
+
+    `got` keeps the parts that arrived, so that a second call asks only for the rest."""
+    from pyproj import Transformer
+
+    from ..research import landcover as LC
+
+    back = Transformer.from_crs(epsg, 4326, always_xy=True)
+    u, v = (np.linspace(-1, 1, 7),) * 2
+    U, V = np.meshgrid(u, v)
+    lon, lat = back.transform(x0 + (U.ravel() + 1) / 2 * nc * step, y1 - (V.ravel() + 1) / 2 * nr * step)
+    terms = lambda a, b: [np.ones_like(a), a, b, a * b, a * a, b * b]  # noqa: E731 - within a foot or two over a valley
+    A = np.column_stack(terms(U.ravel(), V.ravel()))
+    fit = [np.linalg.lstsq(A, q, rcond=None)[0] for q in (lon, lat)]
+    a = 2 * (np.arange(nc) + 0.5) / nc - 1
+    out = np.zeros((nr, nc), "uint8")
+    m = 0.002
+    got = {} if got is None else got
+    error = None
+    T = LC.TILE_DEG
+    for i in range(int((lon.min() - m) // T), int((lon.max() + m) // T) + 1):
+        for j in range(int((lat.min() - m) // T), int((lat.max() + m) // T) + 1):
+            box = (max(lon.min() - m, i * T), max(lat.min() - m, j * T), min(lon.max() + m, (i + 1) * T), min(lat.max() + m, (j + 1) * T))
+            if box[2] - box[0] > 0.0005 and box[3] - box[1] > 0.0005 and box not in got:
+                try:
+                    got[box] = LC.class_grid(http, box)
+                except AttributeError:  # no web access in this run
+                    raise
+                except Exception as e:  # noqa: BLE001 (the other parts may still arrive)
+                    error = e
+    for r0 in range(0, nr, 1000):
+        b = 2 * (np.arange(r0, min(r0 + 1000, nr)) + 0.5) / nr - 1
+        B, A_ = np.meshgrid(b, a, indexing="ij")
+        x, y = (sum(c * t for c, t in zip(f, terms(A_, B))) for f in fit)
+        part = out[r0:r0 + 1000]
+        for g in got.values():
+            z = np.asarray(g.rows, "uint8")
+            c = np.rint((x - g.b) / g.a).astype(int) - g.col0
+            r = np.rint((y - g.d) / g.c).astype(int) - g.row0
+            ok = (r >= 0) & (r < z.shape[0]) & (c >= 0) & (c < z.shape[1])
+            part[ok] = np.where(z[r[ok], c[ok]] > 0, z[r[ok], c[ok]], part[ok])
+    return out, error
+
+
+def nearest(cover: np.ndarray, xy: np.ndarray, codes: list, x0: float, y1: float, step: float, block_ft: float = 100.0) -> np.ndarray:
+    """Cells without a class get the one of the nearest sample point: patches, but far better than one value everywhere."""
+    from scipy.spatial import cKDTree
+
+    known = np.array([bool(c) for c in codes])
+    if not known.any():
+        return cover
+    k = max(int(block_ft / step), 1)
+    nr, nc = cover.shape
+    X, Y = np.meshgrid(x0 + (np.arange(0, nc, k) + k / 2) * step, y1 - (np.arange(0, nr, k) + k / 2) * step)
+    near = cKDTree(np.asarray(xy)[known]).query(np.column_stack((X.ravel(), Y.ravel())))[1]
+    patch = np.array([int(c) for c in codes if c], "uint8")[near].reshape(X.shape)
+    patch = np.repeat(np.repeat(patch, k, axis=0), k, axis=1)[:nr, :nc]
+    return np.where(cover > 0, cover, patch)
+
+
+def draw_channel(cover: np.ndarray, line: np.ndarray, width_at, x0: float, y1: float, step: float) -> np.ndarray:
+    """The stream drawn into the classes, as wide as `width_at(feet along the line)` says."""
+    from rasterio.features import rasterize
+    from rasterio.transform import from_origin
+    from shapely.geometry import LineString
+
+    from ..research import downstream as DS
+
+    sta = DS._stations(line)
+    shapes, n = [], max(int(sta[-1] / 2640.0), 1)
+    for k in range(n):
+        a, b = sta[-1] * k / n, sta[-1] * (k + 1) / n
+        i = (sta >= a - 1e-6) & (sta <= b + 1e-6)
+        part = np.vstack([[np.interp(a, sta, line[:, 0]), np.interp(a, sta, line[:, 1])], line[i], [np.interp(b, sta, line[:, 0]), np.interp(b, sta, line[:, 1])]])
+        shapes.append((LineString(part).buffer(max(width_at((a + b) / 2), step) / 2), CHANNEL))
+    return rasterize(shapes, out=cover, transform=from_origin(x0, y1, step, step))
+
+
+def write_layer(folder: Path, cover: np.ndarray, x0: float, y1: float, step: float, epsg: int, table: list[tuple[int, str, float]]) -> Path:
+    """LandCover.tif and LandCover.hdf as RAS Mapper 6 and later writes them. table: (class number, name, Manning's n)."""
+    import h5py
+    import rasterio
+    from pyproj import CRS
+    from rasterio.enums import Resampling
+    from rasterio.transform import from_origin
+
+    folder.mkdir(parents=True, exist_ok=True)
+    tif, hdf = folder / f"{LAYER}.tif", folder / f"{LAYER}.hdf"
+    for f in (tif, hdf):
+        f.unlink(missing_ok=True)
+    with rasterio.open(tif, "w", driver="GTiff", height=cover.shape[0], width=cover.shape[1], count=1, dtype="int32", crs=f"EPSG:{epsg}",
+                       transform=from_origin(x0, y1, step, step), tiled=True, blockxsize=256, blockysize=256, compress="deflate") as f:
+        f.write(cover.astype("int32"), 1)
+        f.build_overviews([k for k in (2, 4, 8, 16, 32) if max(cover.shape) // k > 128] or [2], Resampling.nearest)
+    w = max(len(n) for _, n, _ in table) + 1
+    with h5py.File(hdf, "w") as f:
+        for k, v in (("File Type", "HEC Land Cover"), ("GUID", str(uuid.uuid4())), ("LC Type", "LandCover"),
+                     ("Projection", CRS.from_epsg(epsg).to_wkt("WKT1_ESRI")), ("Version", "2.0")):
+            f.attrs[k] = np.bytes_(v)
+        kw = {"maxshape": (None,), "chunks": (100,), "compression": "gzip"}
+        f.create_dataset("Raster Map", data=np.array([(i, n.encode()) for i, n, _ in table], dtype=[("ID", "<i4"), ("Name", f"S{w}")]), **kw)
+        f.create_dataset("Variables", data=np.array([(n.encode(), v, 0.0) for _, n, v in table],
+                                                    dtype=[("Name", f"S{w}"), ("ManningsN", "<f4"), ("Percent Impervious", "<f4")]), **kw)
+    return hdf
+
+
+def associate(geometry: Path, layer: Path) -> None:
+    """Tie the layer to a geometry file (.g##.hdf), the way RAS Mapper's Manage Layer Associations does."""
+    import h5py
+
+    when = datetime.fromtimestamp(layer.stat().st_mtime).strftime("%d%b%Y %H:%M:%S").upper()
+    with h5py.File(geometry, "r+") as f:
+        a = f["Geometry"].attrs
+        a["Land Cover Filename"] = np.bytes_(".\\" + str(layer.relative_to(geometry.parent)).replace("/", "\\"))
+        a["Land Cover Layername"] = np.bytes_(layer.stem)
+        a["Land Cover File Date"] = a["Land Cover Date Last Modified"] = np.bytes_(when)
+
+
+def values(hdf: Path, area: str) -> np.ndarray:
+    """The different Manning's n values in the face tables of a geometry or result file."""
+    import h5py
+
+    with h5py.File(hdf, "r") as f:
+        t = f.get(f"Geometry/2D Flow Areas/{area}/Faces Area Elevation Values")
+        return np.unique(np.round(t[:, 3], 4)) if t is not None and len(t) else np.zeros(0)
+
+
+def used(hdf: Path, area: str) -> Optional[tuple[float, float, float]]:
+    """(lowest, middle, highest) Manning's n over the cell faces in a geometry or result file."""
+    import h5py
+
+    with h5py.File(hdf, "r") as f:
+        t = f.get(f"Geometry/2D Flow Areas/{area}/Faces Area Elevation Values")
+        if t is None or not len(t):
+            return None
+        n = t[:, 3]
+        n = n[n > 0]
+        return (float(n.min()), float(np.median(n)), float(n.max())) if len(n) else None
+
+
+__all__ = ["bankfull_width_ft", "channel_line", "classes", "draw_channel", "write_layer", "associate", "nearest", "used", "values"]

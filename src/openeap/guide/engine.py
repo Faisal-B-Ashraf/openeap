@@ -31,6 +31,7 @@ from typing import Any, Optional
 
 import yaml
 
+from ..intake import spillway_follows_pool
 from .catalog import Catalog, Requirement, load_catalog
 
 _MISSING = object()
@@ -556,6 +557,9 @@ def autofill(draft: Draft, catalog: Optional[Catalog] = None, ev=None) -> list[s
             elif src.startswith("assumed:") and _is_auto(src) and value != fv:  # follows the dam's state
                 draft.record(path, fv, f"assumed: {ftext} ({AUTO} {today()})")
                 changes.append(f"{req.label}: {_fmt(fv)} ({ftext})")
+    moved = spillway_follows_pool(draft.data.get("dam") or {})
+    if moved:
+        changes.append(moved)
     return changes
 
 

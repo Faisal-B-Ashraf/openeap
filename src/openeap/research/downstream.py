@@ -143,7 +143,7 @@ def flood_day_side_flows(project, streams: list[dict], ddf_loader: Optional[Call
     rows, hydro, _ = coincident_inflows(streams, d, storm.incr_in, storm.label, storm.total_in, ratio, pmf, dt)
     out = []
     for r in rows:
-        q = hydro.get(f"{r['name']} (RM {r['river_mile']:g})")
+        q = hydro.get(r.get("label"))
         if q is not None:
             out.append({"name": r["name"], "river_mile": float(r["river_mile"]), "drainage_area_sqmi": r["drainage_area_sqmi"],
                         "storm_in": r["storm_in"], "peak_cfs": r["peak_cfs"], "time_to_peak_hr": r["time_to_peak_hr"],

@@ -1,8 +1,10 @@
 """OpenEAP web UI (Streamlit). Launch with `openeap ui`.
 
-Two pages:
+Three pages:
   Guided setup     asks for each input OpenEAP needs, explains why and where it goes, reads the
                    files you have, and says what it will assume or calculate for anything you don't.
+  HEC models       every HEC-HMS and HEC-RAS variable with OpenEAP's suggestion and its reason; change
+                   any of them, then OpenEAP runs both programs.
   Run and review   runs the gates, takes sign-offs, and builds the draft EAP.
 """
 
@@ -19,7 +21,12 @@ from openeap import DISCLAIMER, __version__
 from openeap.guide import engine as E
 from openeap.guide.catalog import load_catalog
 from openeap.guide.files import FILE_KINDS, extract_text, read_file
-from openeap.pipeline import STAGE_FUNCS, STAGES, Run
+from openeap.hec import session as HS
+from openeap.hec import settings as HV
+from openeap.hec.hms_model import HecError
+from openeap.hec.programs import find_hms, find_ras
+from openeap.pipeline import STAGES, Run, map_steps, run_stages
+from openeap.progress import Progress, about, spent, words
 from openeap.project import Project
 
 st.set_page_config(page_title="OpenEAP", layout="wide")
@@ -35,7 +42,7 @@ ss.setdefault("doc_sugg", [])
 ss.setdefault("flash", [])
 
 with st.sidebar:
-    page = st.radio("Page", ["1. Guided setup", "2. Run and review"], label_visibility="collapsed")
+    page = st.radio("Page", ["1. Guided setup", "2. HEC models", "3. Run and review"], label_visibility="collapsed")
     path = st.text_input("Project file", default, help="A project.yaml. Guided setup creates one if it does not exist.")
     engineer = st.text_input("Your name for sign-offs (e.g. Jane Doe, PE)")
 
@@ -59,7 +66,28 @@ def show_flash() -> None:
 # =============================================================================
 
 
+def programs_box(short: bool = False) -> dict:
+    """Whether HEC-HMS and HEC-RAS are on this computer, and where to get them."""
+    progs = {"hms": find_hms(), "ras": find_ras()}
+    ok = all(p.usable for p in progs.values())
+    if short and ok:
+        st.caption("Installed on this computer: " + ", ".join(f"{p.name} {p.version}" for p in progs.values()) + ".")
+        return progs
+    with st.container(border=True):
+        st.markdown(f"**You need HEC-HMS and HEC-RAS on this computer.** {HS.INTRO}")
+        for col, p in zip(st.columns(2), progs.values()):
+            if p.usable:
+                col.success(p.message())
+            else:
+                col.error(p.message())
+                col.link_button(f"Download {p.name} (official USACE page)", p.url)
+        if not ok:
+            st.caption("Install what is missing, then reload this page. You can fill in Guided setup meanwhile.")
+    return progs
+
+
 def start_new(path: Path) -> None:
+    programs_box()
     st.subheader("Start a new dam")
     st.write("Tell OpenEAP which dam this is. Everything else is asked for one item at a time.")
     a, b = st.tabs(["I have the NID ID", "The dam has no NID ID"])
@@ -387,6 +415,7 @@ def setup_page(path: Path) -> None:
     if not path.exists():
         start_new(path)
         return
+    programs_box(short=True)
     draft = E.Draft.load(path)
     cat = load_catalog()
     refresh_if_old(draft)
@@ -405,7 +434,7 @@ def setup_page(path: Path) -> None:
     ready = E.readiness(states)
     stop = next((s for s in E.STAGE_ORDER if ready[s]), None)
     if stop is None:
-        st.success("Everything needed to run is in. Go to Run and review.")
+        st.success("Everything needed is in. Go to HEC models to look over and run HEC-HMS and HEC-RAS.")
     else:
         st.info(f"The pipeline would stop at the {stop} stage until these are provided: "
                 + ", ".join(s.req.label for s in ready[stop]))
@@ -436,7 +465,8 @@ def setup_page(path: Path) -> None:
             q = next((s for s in states if s.req.path == ss.focus), None)
         q = q or E.next_question(states, tuple(ss.skipped))
         if q is None:
-            st.success("Nothing left to ask." + (" Some items were skipped; open them below." if ss.skipped else ""))
+            st.success("Nothing left to ask." + (" Some items were skipped; open them below." if ss.skipped else "") + "  \n**Next comes the modeling:** open "
+                       "*2. HEC models* on the left. It shows every variable, and says what the runs do and how long they take before anything starts.")
         else:
             question_card(draft, q)
 
@@ -460,6 +490,233 @@ def setup_page(path: Path) -> None:
 
 
 # =============================================================================
+# HEC models
+# =============================================================================
+
+
+def variable_row(path: Path, r: Run, program: str, v: HV.Var, n: int) -> None:
+    """One variable: what it is and why, the value in use, and a way back to the suggestion."""
+    key = f"v-{program}-{v.key}"
+    a, b, c = st.columns([6, 3, 1], vertical_alignment="center")
+    units = f" {v.units}" if v.units else ""
+    a.markdown(f"**{v.label}**{' (' + v.units + ')' if v.units else ''}" + (" 🔵" if v.changed else "") + f"  \n<small>{v.why}</small>"
+               + (f"  \n<small>You changed it. OpenEAP suggests {v.shown_suggestion}{units}.</small>" if v.changed else ""), unsafe_allow_html=True)
+    if v.kind == "note":
+        b.markdown(v.shown)
+        return
+    now = v.shown
+    wkey = f"{key}-{now}"  # a new widget when the value changes from elsewhere
+
+    def save(raw) -> None:
+        try:
+            for x in HS.edit(path, r, program, {v.key: raw}):
+                flash(x)
+        except ValueError as e:
+            flash(str(e), "error")
+        ss.pop("hec", None)
+
+    def typed() -> None:
+        save(ss[wkey])
+
+    if v.kind == "choice":
+        opts = [str(x) for x in v.choices.values()]
+        b.selectbox(v.label, opts, index=opts.index(now) if now in opts else None, key=wkey, on_change=typed, label_visibility="collapsed")
+    elif v.kind == "yesno":
+        b.selectbox(v.label, ["yes", "no"], index=0 if v.value else 1, key=wkey, on_change=typed, label_visibility="collapsed")
+    else:
+        b.text_input(v.label, now, key=wkey, on_change=typed, label_visibility="collapsed", placeholder="enter a value")
+    if v.changed:
+        c.button("Undo", key=f"{key}-undo", on_click=save, args=(None,), help=f"Back to OpenEAP's suggestion: {v.shown_suggestion}{units}")
+
+
+def variable_list(path: Path, r: Run, s: HV.Sheet) -> None:
+    n = len(s.changed)
+    st.caption(f"{len(s.vars)} variables, all filled in. Change any of them; it is saved at once in project.yaml."
+               + (f" You changed {n} (🔵)." if n else ""))
+    for i, g in enumerate(s.groups):
+        rows = [v for v in s.vars if v.group == g and not v.advanced]
+        if rows:
+            mine = sum(v.changed for v in rows)
+            with st.expander(f"{g} ({len(rows)})" + (f"  🔵 {mine} changed" if mine else ""), expanded=i < 2 or bool(mine)):
+                for k, v in enumerate(rows):
+                    variable_row(path, r, s.program, v, k)
+    rest = [v for v in s.vars if v.advanced]
+    if rest:
+        with st.expander(f"Settings the program itself has a default for ({len(rest)})", expanded=any(v.changed for v in rest)):
+            for k, v in enumerate(rest):
+                variable_row(path, r, s.program, v, 1000 + k)
+
+
+def question(path: Path, r: Run, v: HV.Var) -> None:
+    """A choice that OpenEAP does not make for the user. The rest of the list depends on it, so it comes first."""
+    st.subheader(v.label)
+    keys, times = list(v.choices), HS.answer_times(r, v)
+    pick = st.radio(v.label, keys, index=None, captions=[f"Takes {times[k]} on this computer." if k in times else "" for k in keys], format_func=lambda k: str(v.choices[k]) + ("  (OpenEAP suggests this one)" if k == v.suggested else ""),
+                    label_visibility="collapsed", key=f"ask-{v.key}")
+    st.caption(v.why)
+    st.caption("You can change your answer later; it is the first line of the list.")
+    if st.button("Go on", type="primary", disabled=pick is None, key=f"answer-{v.key}"):
+        try:
+            flash(" ".join(HS.edit(path, r, v.program, {v.key: pick})))
+        except ValueError as e:
+            flash(str(e), "error")
+        st.rerun()
+
+
+def bar_in(place):
+    """A `watch` for progress.Progress that keeps a bar in one place on the page."""
+    def show(v: dict) -> None:
+        place.progress(v["percent"] / 100, text=f"{v['label'] or 'Starting'}: {words(v)}")
+
+    return show
+
+
+def ahead_box(r: Run, what: str) -> None:
+    """What the user is getting into: the steps of the run and how long they take, before the button."""
+    a = HS.ahead(r, what)
+    with st.container(border=True):
+        st.markdown(f"**What happens when you run {HS.PROGRAMS[what]}**: it takes **{a['total']}** on this computer.")
+        if len(a["steps"]) > 1:
+            st.markdown("\n".join(f"{i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)))
+        st.caption(a["note"])
+
+
+def going(names: str, now: dict) -> None:
+    """How far the run is: a bar, the time left, and the steps done and to come."""
+    p = now["progress"]
+    with st.container(border=True):
+        if p is None:
+            st.markdown(f"**{names} is starting**")
+            st.progress(0, text=f"{now['minutes']:.0f} min so far")
+        else:
+            st.markdown(f"**{names} is running**, step {p['number']} of {p['of']}: {p['label']}" if p["number"] else f"**{names} is running**")
+            st.progress(p["percent"] / 100, text=words(p))
+            icon = {"done": "✅", "now": "⏳", "next": "▫️"}
+            st.markdown("  \n".join(f"{icon[x['state']]} {x['label']}" + (f" ({spent(x['took'])})" if x["state"] == "done" else f" ({about(x['est'])})" if x["state"] == "next" else "")
+                                    for x in p["steps"] if x["state"] in icon))
+        st.caption("You can leave this page or go on working; the run goes on. Keep the computer switched on and awake.")
+        with st.expander("What the programs say"):
+            st.text("\n".join(now["lines"][-15:]))
+
+
+def job_box(path: Path, outdir: Path) -> bool:
+    """The run that goes on in the background. True while it runs."""
+    s = HS.state(outdir)
+    if not s["what"]:
+        return False
+    names = {"hms": "HEC-HMS", "ras": "HEC-RAS", "all": "HEC-HMS and HEC-RAS"}[s["what"]]
+    if s["running"]:
+        @st.fragment(run_every=3)
+        def watch() -> None:
+            now = HS.state(outdir)
+            if not now["running"]:
+                ss.pop("hec", None)
+                ss.pop("run", None)
+                st.rerun()
+            going(names, now)
+            if st.button("Stop the run"):
+                HS.stop(outdir)
+                st.rerun()
+
+        watch()
+        return True
+    if s["ok"]:
+        st.success(f"{names} finished in {max(s['minutes'], 0.1):.1f} min.  \n" + "  \n".join(x for x in s["lines"][-7:] if x != "Done."))
+    else:
+        st.error(f"{names} did not finish. {s['error']}")
+    return False
+
+
+def models_page(path: Path) -> None:
+    st.header("HEC models")
+    st.write("OpenEAP builds the HEC-HMS and HEC-RAS models, runs them, and passes the flows from HEC-HMS to HEC-RAS. Below is every variable it "
+             "will use, with the value it suggests and why. Look them over, change what you want, then run.")
+    show_flash()
+    progs = programs_box(short=True)
+    if not path.exists():
+        st.info("No project file yet. Start with Guided setup.")
+        return
+    try:
+        p = Project.load(path)
+    except Exception as e:
+        st.warning(f"The project is not complete yet; finish Guided setup first.\n\n{e}")
+        return
+    outdir = Path(p.root) / "out"
+    busy = job_box(path, outdir)
+    stamp = (str(path), path.stat().st_mtime)
+    if (ss.get("hec") or {}).get("stamp") != stamp:
+        with st.spinner("Working out the suggested values"):
+            r = Run(p, outdir, offline=bool(os.environ.get("OPENEAP_OFFLINE")))
+            why = HS.prepare(r)
+            h: dict = {"stamp": stamp, "run": r, "why": why}
+            for k in ("hms", "ras") if not why else ():
+                try:
+                    h[k] = HS.sheet(r, k)
+                except (HecError, ValueError) as e:
+                    h[f"{k}_why"] = str(e)
+            ss["hec"] = h
+    h = ss["hec"]
+    if h["why"]:
+        st.warning(h["why"] + " Finish Guided setup first.")
+        return
+    r = h["run"]
+    from openeap.hec import hms_model, ras_model
+
+    hms_now, hms_old = hms_model.current(r)
+    t1, t2 = st.tabs(["Step 1: HEC-HMS, the flood at the dam", "Step 2: HEC-RAS, the flood below the dam"])
+
+    def run_button(what: str, label: str, off: str) -> None:
+        if st.button(label, type="primary", key=f"go-{what}", disabled=bool(off) or busy, help=off or None):
+            try:
+                HS.start(path, what, outdir)
+            except HecError as e:
+                flash(str(e), "error")
+            st.rerun()
+        if off:
+            st.caption(off)
+
+    with t1:
+        if hms_now is None and not busy:
+            ahead_box(r, "hms")
+        run_button("hms", "Run HEC-HMS", "" if progs["hms"].usable else progs["hms"].message())
+        if hms_now is not None:
+            c = st.columns(3)
+            c[0].metric("Peak inflow", f"{hms_now.inflow.max():,.0f} cfs")
+            c[1].metric("Peak outflow", f"{hms_now.outflow.max():,.0f} cfs")
+            c[2].metric("Highest pool", f"{hms_now.elev.max():.2f} ft")
+        elif hms_old:
+            st.warning(hms_old)
+        for ch in r.reports["hydrology"].checks:
+            if ch.id == "hydrology.hms" and hms_now is not None:
+                st.caption(ch.message)
+        variable_list(path, r, h["hms"])
+    with t2:
+        if "ras" not in h:
+            st.warning(h.get("ras_why", ""))
+            return
+        if h["ras"].open:
+            for v in h["ras"].open:
+                question(path, r, v)
+            return
+        off = progs["ras"].message() if not progs["ras"].usable else "" if hms_now is not None else (
+            "Run HEC-HMS first: HEC-RAS takes its flows from it.")
+        meta, old = ras_model.current(r)
+        if meta is None and not busy:
+            ahead_box(r, "ras")
+        run_button("ras", "Run HEC-RAS", off)
+        if meta is not None:
+            st.dataframe(pd.DataFrame([{"run": ras_model.RUNS.get(k, k), "peak flow at the dam (cfs)": x["peak_dam_flow_cfs"], "highest pool (ft)": x["peak_pool_ft"],
+                                        "flooded (acres)": x["flooded_acres"], "volume error (%)": x["volume_error_pct"], "computed in": x["compute_time"]}
+                                       for k, x in meta["summary"].items()]), width="stretch", hide_index=True)
+            for x in meta["notes"]:
+                st.caption(x)
+            st.caption(f"The HEC-RAS project is {meta['project']}; open it in HEC-RAS to look at the model and the results. Go to Run and review for the maps and the EAP.")
+        elif old:
+            st.warning(old)
+        variable_list(path, r, h["ras"])
+
+
+# =============================================================================
 # Run and review
 # =============================================================================
 
@@ -480,10 +737,9 @@ def review_page(path: Path) -> None:
     if run_btn or "run" not in ss or ss.get("path") != str(path):
         p = Project.load(path)
         r = Run(p, Path(p.root) / "out", offline=offline)
-        narrative = ss.get("narrative", {})
-        for s in STAGES:
-            STAGE_FUNCS[s](r, narrative) if s == "eap" else STAGE_FUNCS[s](r)
-        r.save()
+        shown = st.empty()
+        run_stages(r, STAGES, narrative=ss.get("narrative", {}), watch=bar_in(shown))
+        shown.empty()
         ss.update(run=r, path=str(path))
 
     r: Run = ss["run"]
@@ -536,7 +792,7 @@ def review_page(path: Path) -> None:
             from openeap.agent import EAPAgent
 
             with st.spinner("Claude is writing; every number is checked against the calculation record"):
-                ag = EAPAgent(r, signoff_callback=lambda *a: {"decision": "deferred"})
+                ag = EAPAgent(r, signoff_callback=lambda *a: {"decision": "deferred"}, project_file=r.project.root and Path(r.project.root) / "project.yaml")
                 ss["narrative"] = ag.draft_narrative(printer=lambda s: None)
             st.success("Narrative drafted. Press 'Run pipeline' to rebuild the EAP.")
 
@@ -556,11 +812,17 @@ def maps_tab(r: Run) -> None:
     ms = r.cache.get("maps")
     mdir = r.outdir / "maps"
     if st.button("Build map sheets now" if not ms else "Rebuild map sheets",
-                 help="Uses the HEC-RAS inundation boundaries when imported, else the screening corridor."):
+                 help="Uses the HEC-RAS flood limits once HEC-RAS has run, else the screening corridor."):
         from openeap.eap import mapset
 
-        with st.spinner("Drawing the sheets on aerial imagery (the first build downloads the imagery)"):
+        shown = st.empty()
+        r.say = Progress(map_steps(r), watch=bar_in(shown))
+        try:
             ms = mapset.build_maps(r)
+            r.say.end()
+        finally:
+            r.say = None
+        shown.empty()
         r.cache["maps"] = ms
     if not ms or not ms.get("sheets"):
         st.info("No map sheets yet. They are built with the draft EAP, or press the button above.")
@@ -568,7 +830,7 @@ def maps_tab(r: Run) -> None:
             st.warning(pr)
         return
     if ms.get("is_screening"):
-        st.warning("HEC-RAS results are not imported yet: the sheets show the screening corridor, not an inundation map.")
+        st.warning("HEC-RAS has not run yet: the sheets show the screening corridor, not an inundation map.")
     det = [x for x in ms["sheets"] if x.kind == "detail"]
     st.dataframe(pd.DataFrame([{"sheet": x.number, "river miles": f"{x.rm_from:g} to {x.rm_to:g}",
                                 "scale (1 in =)": f"{x.scale:,} ft", "orientation": x.orient, "labeled places": x.labels,
@@ -607,5 +869,7 @@ def maps_tab(r: Run) -> None:
 
 if page.startswith("1"):
     setup_page(Path(path))
+elif page.startswith("2"):
+    models_page(Path(path))
 else:
     review_page(Path(path))

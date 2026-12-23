@@ -20,7 +20,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from .. import DISCLAIMER, __version__
+from .. import DISCLAIMER, __version__, progress
 from ..gates import GateReport, Status
 from . import flowchart
 from .provenance import PHONE_RE, untraced_numbers
@@ -179,9 +179,10 @@ def default_sections(run) -> dict[str, list[Block]]:
     blocks = [("p", f"The limits this EAP maps are set by {rule.name} for a {rule.class_name} dam: "
                     + "; ".join(scen(x)["label"] for x in rule.required) + f" ({rule.source}; "
                     + " ".join(rule.ref.split()).rstrip(". ") + ")." + (f" {rule.merge}" if rule.merge else "")),
-              ("p", "Each limit is the ground where the maximum depth in the engineer-supplied HEC-RAS results is over "
-                    "0.1 ft, drawn as its own line on one map set. Arrival is when the water rises 1 ft above the "
-                    "dam-intact run, measured from the start of the breach and rounded to 5 minutes (FEMA P-946, "
+              ("p", f"Each limit is the ground where the maximum depth in {_whose_results(R)} is over "
+                    "0.1 ft, drawn as its own line on one map set. " + _how_drawn(R) + "Arrival is when the water rises 1 ft above the "
+                    "dam-intact run at the same time (for the sunny-day failure: above the river's level before it), measured from the start of the "
+                    "breach and rounded to 5 minutes (FEMA P-946, "
                     "Section 11.3.2.5). Structures inside a breach limit are marked as impacted. The map set is an "
                     f"index sheet and {len(det)} detail sheets on 11 x 17 paper, each at its own scale"
                     + (f" (1 in = {min(s.scale for s in det):,} to {max(s.scale for s in det):,} ft)" if det else "")
@@ -204,6 +205,7 @@ def default_sections(run) -> dict[str, list[Block]]:
             blocks.append(("p", f"{scen(sid)['label']}: critical locations ({when})"))
             blocks.append(("table", ["Location", "River mile", "Max depth (ft)", "Arrival (h:mm)", "Peak (h:mm)"],
                            [[k, _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), *_times(v)] for k, v in sres.items()]))
+    blocks += _section_blocks(ms)
     blocks += _impact_blocks(ms)
     if det:
         blocks.append(("table", ["Sheet", "River miles", "Scale (1 in =)", "Why this scale"],
@@ -371,8 +373,14 @@ def _impact_gates(run, ms: dict, rep: GateReport) -> None:
     if imp.uncovered_ac >= 1.0:
         rep.add("eap.impact_coverage", "eap", Status.WARN,
                 f"{imp.uncovered_ac:,.0f} acres of the flood lie outside the area where buildings were fetched, so properties "
-                "there are missing. Look up official sources again: it now uses the imported HEC-RAS limits.",
+                "there are missing. OpenEAP looks them up by itself when it makes the maps with an internet connection; build the EAP again.",
                 value=imp.uncovered_ac)
+    if imp.decks:
+        rep.add("eap.bridge_decks", "eap", Status.INFO,
+                f"{len(imp.decks)} footprint{'s' if len(imp.decks) > 1 else ''} in the building data {'are' if len(imp.decks) > 1 else 'is'} left out as the deck of a "
+                "bridge: a road runs along it from end to end over the river, and no address or people are recorded there. At "
+                + "; ".join(f"{y:.5f}, {x:.5f}" for x, y in imp.decks[:5]) + ("; ..." if len(imp.decks) > 5 else "") + " (latitude, longitude).",
+                value=len(imp.decks))
     from .mapset import parcels_for
 
     ev = run.evidence()
@@ -565,7 +573,8 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
         rep.add(f"eap.map.{sid}", "eap", Status.PASS if ok else Status.FAIL,
                 f"{scen(sid)['label']} limit (required by {rule.source.split(',')[0]}) "
                 + (f"drawn from the imported HEC-RAS limit on the index and {n} detail sheets." if ok else
-                   "is missing: no HEC-RAS limit imported (inundation_" + sid + ".geojson)."), rule.source)
+                   "is missing: " + (f"no HEC-RAS limit imported (inundation_{sid}.geojson)." if R is None or sid not in R.inundation else
+                                     "the map sheets could not be made. The reason is in the map problems below.")), rule.source)
     _impact_gates(run, ms, rep)
     _cascade_gates(run, rep)
     for i, pr in enumerate(ms.get("problems", [])[:5]):
@@ -577,10 +586,49 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
             rep.add(f"eap.upstream.{st}", "eap", Status.FAIL, f"The {st} gate is not open; the EAP is built on unapproved inputs.")
     rep.add("eap.pe_approval", "eap", Status.SIGNOFF,
             "Professional Engineer review and approval of the complete draft EAP.")
+    progress.of(run.say).start("eap_document")
     md = write_markdown(run, sections, run.outdir / "EAP_draft.md")
     dx = write_docx(run, sections, run.outdir / "EAP_draft.docx")
     run.cache["eap_files"] = {"markdown": md, "docx": dx}
     return run.cache["eap_files"]
+
+
+def _whose_results(R) -> str:
+    return "OpenEAP's own HEC-RAS runs" if R is not None and R.meta.get("run_by") == "OpenEAP" else "the engineer-supplied HEC-RAS results"
+
+
+def _how_drawn(R) -> str:
+    """How the limits come from the model, where OpenEAP ran it."""
+    if R is None or R.meta.get("run_by") != "OpenEAP":
+        return ""
+    if R.meta.get("method") == "1d":
+        return ("The model is one-dimensional: HEC-RAS gives the highest water at cross sections, and the limit follows the lidar ground at the levels "
+                "in between. Up a side valley it is drawn at the level of the river beside it, which is on the safe side where the flood passes quickly. ")
+    return "The model is two-dimensional: HEC-RAS gives the highest water in each cell of a mesh over the valley, and the limit follows the lidar ground. "
+
+
+def _section_blocks(ms: dict) -> list[tuple]:
+    """The flood of each breach at whole river miles (every cross section of the results is in the GIS layer)."""
+    from .sheets import hmm
+
+    secs = [x for x in ms.get("sections") or [] if abs(x["river_mile"] - round(x["river_mile"])) < 0.011]
+    if len(secs) < 3:
+        secs = ms.get("sections") or []
+    out: list[tuple] = []
+    for sid, name in (ms.get("section_names") or {}).items():
+        got = [(x["river_mile"], x["cases"][sid]) for x in secs if sid in x["cases"]]
+        if not got:
+            continue
+        rise, stay = (any(c.get(k) is not None for _, c in got) for k in ("rise_ft", "duration_hr"))
+        out.append(("p", f"{name} breach down the valley, times from the start of the breach"
+                         + (". Rise is above the same flood with the dam intact" if rise else "")
+                         + (". Hours up is how long the water stays 1 ft above its level before the breach flood (a dash: longer than the run)" if stay else "") + "."))
+        out.append(("table", ["River mile", "Arrival (h:mm)", "Peak (h:mm)", f"Highest water (ft, {secs[0]['datum']})", "Depth (ft)",
+                              *(["Rise (ft)"] if rise else []), "Peak flow (cfs)", *(["Hours up"] if stay else [])],
+                    [[f"{rm:g}", hmm(c["arrival_hr"]), hmm(c["peak_hr"]), _fmt(c["peak_wse_ft"], 1), _fmt(c["max_depth_ft"], 1),
+                      *([_fmt(c.get("rise_ft"), 1)] if rise else []), _fmt(c["peak_flow_cfs"]),
+                      *(["-" if c["duration_hr"] is None else _fmt(c["duration_hr"], 1)] if stay else [])] for rm, c in got]))
+    return out
 
 
 def _times(row: dict) -> list[str]:

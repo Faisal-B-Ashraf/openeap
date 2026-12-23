@@ -10,11 +10,17 @@ import click
 import yaml
 
 from . import DISCLAIMER, __version__
-from .pipeline import STAGES, Run, run_all
+from .pipeline import STAGES, Run, run_stages
+from .progress import Bar
 from .project import Project
 
 ICON = {"PASS": "✓", "WARN": "!", "FAIL": "✗", "SIGNOFF": "✎", "INFO": "·"}
 COLOR = {"PASS": "green", "WARN": "yellow", "FAIL": "red", "SIGNOFF": "cyan", "INFO": "white"}
+
+
+for _out in (sys.stdout, sys.stderr):  # Windows writes to a file in its own code page, which lacks some of the signs used here
+    if hasattr(_out, "reconfigure"):
+        _out.reconfigure(errors="replace")
 
 
 def _print_report(rep, log, verbose=False):
@@ -97,15 +103,8 @@ def setup(project, nid_id, name, lat, lon, ai, model, research):
 def run(project, outdir, offline, limits, through, verbose):
     """Run the deterministic pipeline; stop at the first closed gate."""
     r = _make_run(project, outdir, offline, limits)
-    if through:
-        from .pipeline import STAGE_FUNCS
-
-        reps = []
-        for s in STAGES[: STAGES.index(through) + 1]:
-            reps.append(STAGE_FUNCS[s](r))
-        r.save()
-    else:
-        reps = run_all(r)
+    with Bar(sys.stdout if sys.stdout.isatty() else None) as bar:
+        reps = run_stages(r, STAGES[: STAGES.index(through) + 1] if through else STAGES, not through, say=bar)
     for rep in reps:
         _print_report(rep, r.signoffs, verbose)
     from .hec import hms, ras
@@ -113,10 +112,135 @@ def run(project, outdir, offline, limits, through, verbose):
     if "breach" in r.reports:
         files = hms.write_setup(r, r.outdir / "hec") + ras.write_setup(r, r.outdir / "hec")
         click.echo(f"\nHEC setup sheets: {', '.join(f.name for f in files)}")
+        if not r.cache.get("ras"):
+            click.echo(f"Next: `openeap models {project}` shows every HEC-HMS and HEC-RAS variable and runs both programs.")
     if "eap_files" in r.cache:
         click.echo(f"Draft EAP: {r.cache['eap_files']['docx']}")
     click.echo(f"Calculation record: {r.outdir / 'calc_record.json'}")
     click.secho(DISCLAIMER, fg="red")
+
+
+def _print_programs() -> bool:
+    from .hec.programs import find_all
+    from .hec.session import INTRO
+
+    click.echo(INTRO)
+    good = True
+    for p in find_all():
+        good &= p.usable
+        click.secho(f"  {'✓' if p.usable else '✗'} {p.message()}", fg="green" if p.usable else "red")
+    return good
+
+
+def _print_sheet(s, advanced: bool = True) -> None:
+    from .hec.session import PROGRAMS
+
+    click.secho(f"\n== {PROGRAMS[s.program]}: the variables OpenEAP will use ==", bold=True)
+    group = None
+    for i, v in enumerate(s.vars, 1):
+        if v.advanced and not advanced:
+            continue
+        if v.group != group:
+            group = v.group
+            click.secho(f"\n{group}", bold=True)
+        units = f" {v.units}" if v.units else ""
+        click.secho(f"  {i:>3}. {v.label}: {v.shown or 'not set'}{units}" + ("   (not answered yet; this is the suggestion)" if v in s.open else
+                                                                                  f"   (you chose it; suggested {v.shown_suggestion}{units})" if v.changed and v.ask else
+                                                                                  f"   (you changed it; suggested {v.shown_suggestion}{units})" if v.changed else ""),
+                    fg="cyan" if v.changed else None)
+        click.echo(f"       {v.why}" + (f" Choices: {'; '.join(map(str, v.choices.values()))}." if v.kind == "choice" else ""))
+
+
+def _ask(v, run) -> str:
+    """A choice that OpenEAP does not make for the user."""
+    from .hec.session import answer_times
+
+    click.secho(f"\n{v.label}", bold=True)
+    times = answer_times(run, v)
+    for k, words in v.choices.items():
+        click.echo(f"  {k}: {words}" + (f", takes {times[k]} on this computer" if k in times else "") + ("  (OpenEAP suggests this one)" if k == v.suggested else ""))
+    click.echo(f"  {v.why}")
+    return click.prompt("Your choice", type=click.Choice([str(k) for k in v.choices], case_sensitive=False))
+
+
+@main.command()
+@click.argument("project", type=click.Path(exists=True))
+@click.option("-o", "--outdir", type=click.Path())
+@click.option("--offline", is_flag=True, help="never call public web services")
+@click.option("--list", "show", type=click.Choice(["hms", "ras"]), help="only show the variable list of one program")
+@click.option("--set", "sets", multiple=True, metavar="PROGRAM:NAME=VALUE", help="change a variable, e.g. --set ras:cell_ft=75 (repeatable)")
+@click.option("--reset", "resets", multiple=True, metavar="PROGRAM:NAME", help="back to OpenEAP's suggestion (repeatable)")
+@click.option("--run", "what", type=click.Choice(["hms", "ras", "all"]), help="run without questions")
+@click.option("--done-file", type=click.Path(), hidden=True)
+def models(project, outdir, offline, show, sets, resets, what, done_file):
+    """HEC-HMS and HEC-RAS: look over every variable, change what you want, and let OpenEAP run them.
+
+    With no options it goes through both programs: the list first, your changes, then the run."""
+    import time
+
+    from .hec import session as HS
+    from .hec.hms_model import HecError
+
+    out = Path(outdir or Path(Project.load(project).root) / "out")
+
+    def fresh():
+        r = HS.open_run(project, out, offline)
+        why = HS.prepare(r)
+        if why:
+            raise click.ClickException(why)
+        return r
+
+    try:
+        for item in [(*x.split(":", 1), "set") for x in sets] + [(*x.split(":", 1), "reset") for x in resets]:
+            if len(item) != 3 or item[0] not in HS.PROGRAMS or (item[2] == "set" and "=" not in item[1]):
+                raise click.ClickException("Write a change as hms:name=value or ras:name=value")
+            k, _, val = item[1].partition("=")
+            click.echo("\n".join(HS.edit(Path(project), fresh(), item[0], {k: val if item[2] == "set" else None})))
+        if show:
+            _print_sheet(HS.sheet(fresh(), show))
+        if what:
+            with Bar(sys.stdout) as bar:
+                HS.run_programs(Path(project), what, bar, out, offline, announce=True)
+            click.echo("Done.")
+        if done_file:
+            Path(done_file).write_text(json.dumps({"ok": True, "ended": time.time()}))
+        if sets or resets or show or what:
+            return
+        ready = _print_programs()
+        for program in HS.PROGRAMS:
+            while True:
+                s = HS.sheet(fresh(), program)
+                if s.open:  # the rest of the list depends on the answer
+                    click.secho("\n".join(HS.edit(Path(project), fresh(), program, {v.key: _ask(v, s.run) for v in s.open})), fg="cyan")
+                    continue
+                _print_sheet(s, advanced=False)
+                more = sum(v.advanced for v in s.vars)
+                click.echo(f"\n{more} more settings are at the program's own defaults: `openeap models {project} --list {program}` shows them." if more else "")
+                a = click.prompt("Type 'number=value' to change a line, 'number=' for the suggestion, or press Enter to go on", default="", show_default=False)
+                if not a.strip():
+                    break
+                k, eq, val = a.partition("=")
+                try:
+                    if not eq:
+                        raise ValueError("write it as number=value")
+                    click.secho("\n".join(HS.edit(Path(project), fresh(), program, {k.strip(): val.strip() or None})), fg="cyan")
+                except ValueError as e:
+                    click.secho(str(e), fg="red")
+            if not ready:
+                click.secho(f"{HS.PROGRAMS[program]} was not run: install what is missing first.", fg="yellow")
+                continue
+            click.echo("\n" + HS.ahead_text(s.run, program))
+            if click.confirm(f"Run {HS.PROGRAMS[program]} now?", default=True):
+                with Bar(sys.stdout) as bar:
+                    HS.run_programs(Path(project), program, bar, out, offline)
+    except (HecError, ValueError) as e:
+        if done_file:
+            Path(done_file).write_text(json.dumps({"ok": False, "error": str(e), "ended": time.time()}))
+        raise click.ClickException(str(e)) from None
+    except Exception as e:
+        if done_file:
+            Path(done_file).write_text(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}", "ended": time.time()}))
+        raise
 
 
 @main.command()
@@ -179,7 +303,7 @@ def signoff(project, check_id, engineer, reject, note, value):
 def agent(project, outdir, offline, model, effort, skip_research):
     """Run the Claude agent: it drives the stages, explains findings, asks you for sign-offs,
     and writes the EAP narrative under the number-provenance check."""
-    from .agent import EAPAgent, cli_signoff_prompt
+    from .agent import EAPAgent, cli_signoff_prompt, cli_variables_prompt
 
     r = _make_run(project, outdir, offline)
     if not r.evidence().facts and not offline and not skip_research:
@@ -187,7 +311,9 @@ def agent(project, outdir, offline, model, effort, skip_research):
 
         click.secho("Stage 0: research (official sources and web search)", bold=True)
         click.echo(ResearchAgent(r, model=model, effort=effort).run(printer=click.echo))
-    ag = EAPAgent(r, signoff_callback=cli_signoff_prompt, model=model, effort=effort)
+    _print_programs()
+    ag = EAPAgent(r, signoff_callback=cli_signoff_prompt, model=model, effort=effort, variables_callback=cli_variables_prompt, project_file=Path(project),
+                  stream=sys.stdout)
     final = ag.run(printer=lambda s: click.echo(s))
     click.echo("\n" + final)
 
@@ -225,6 +351,7 @@ def apply_research(project):
     """Apply proposed project updates that an engineer approved in the research gate."""
     import shutil
 
+    from .intake import spillway_follows_pool
     from .research.evidence import set_dotted
 
     r = _make_run(project, None, offline=True)
@@ -239,6 +366,8 @@ def apply_research(project):
     if not applied:
         click.echo("No approved proposals to apply.")
         return
+    moved = spillway_follows_pool(data.get("dam") or {})
+    applied += [moved] if moved else []
     shutil.copy(project, str(project) + ".bak")
     Path(project).write_text(yaml.safe_dump(data, sort_keys=False))
     click.echo(f"Applied (backup at {project}.bak):")

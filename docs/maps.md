@@ -33,16 +33,46 @@ limits that differ by under 2% of their area are drawn as one line with a combin
 The hydraulics stage writes `hec/ras_plans.md`, the HEC-RAS plans to run for those limits, and the gate fails if
 a required limit has no results. On the sheets:
 
-- **Limits**: the ground where the HEC-RAS maximum depth is over 0.1 ft. OpenEAP closes dry gaps under 25 ft,
-  fills small dry islands and drops ponds that do not reach the river, and lists what it did in the map notes.
+- **Limits**: the ground where the HEC-RAS maximum depth is over 0.1 ft, drawn as one clear line (see
+  "A clean flood line" below). What was added and left out is in the map notes.
 - **Arrival times** at each labeled place, for each breach: "SDF breach 1:10, 8.1 ft", in h:mm from the start
   of the breach, rounded to 5 minutes. Arrival is 1 ft above the dam-intact water surface (FEMA P-946,
-  Section 11.3.2.5). The EAP lists each scenario's critical locations with depth, arrival and peak time.
+  Section 11.3.2.5), or for the sunny-day failure 1 ft above the river's level before it. The EAP lists each scenario's critical locations with depth, arrival and peak time.
+- **Cross sections**: one to three black lines across the flood on each detail sheet, each with a box giving the
+  arrival and peak times, the highest water (NAVD88 when the project datum is tied to it), the depth, the rise
+  above the same flood with the dam intact, the peak flow, and how many hours the water stays 1 ft up, for each breach. The EAP has a table of them at
+  every river mile, and all of them are in `out/maps/layers/cross_sections.geojson`.
 - **Impacted and cut-off properties**, each with a coloured, numbered outline (next section).
+- **The end of the model**: a dark dashed line across the flood where the HEC-RAS model ends. The limits stop there, the flood
+  does not; the gate `hydraulics.model_end` says whether the breach still matters at that point.
 - **Notes**: limits and times are approximate, road crossings within the limits are assumed impassable, and
   structures are to be field verified.
 - **GIS deliverable**: each limit as a shapefile in `out/maps/gis/`, in the projection the regulator asks
   for (NYSDEC Class C: UTM zone 18, NAD83, meters), else the dam's UTM zone.
+
+## A clean flood line
+
+HEC-RAS results are depths on a grid, and their raw edge steps from pixel to pixel, rings every knoll and runs up
+every ditch. At 1 in = 500 ft that prints as a smear. OpenEAP draws the line in two steps:
+
+1. **From the model** (`hec/ras_read.py`): the line runs where the depth passes 0.1 ft between the grid points, and
+   its corners are rounded over two pixels of the terrain (about 10 ft). It stays within about a pixel of the
+   computed edge, and no wet strip is lost.
+2. **On the maps** (`eap/limits.py`), also for limits exported from RAS Mapper:
+
+| What | Setting in `project.yaml`, under `mapping` | Default |
+|---|---|---|
+| Dry islands are filled. Whoever is on one has water all around and is counted as impacted | `island_ac`: the largest one filled | all |
+| Dry gaps are closed, such as a road crown between two flooded ditches | `gap_ft` | under 25 ft |
+| Wet strips are left out, such as a ditch | `gap_ft` | under 25 ft wide |
+| Separate wet patches are left out | `patch_ac` | under 0.25 ac |
+| Ponds away from the flow path are left out, but not those the river's flood feeds (known for OpenEAP's own runs) | | over 150 ft from it |
+
+Wet strips, patches and ponds stay where they touch a building or a street, and strips stay where they follow the
+stream or join two wet areas. OpenEAP then checks that the buildings inside the line are the ones the model reaches
+or surrounds, no more and no fewer; if they are not, it draws the model's own line and says so. Every piece added or
+left out is in `out/maps/layers/limit_changes.geojson`, also in the QGIS project (switched off), so that you can lay
+it over the imagery.
 
 ## Impacted properties and homes that lose their road
 
@@ -106,8 +136,10 @@ state. Research fetches them and keeps them in `research/footprints.geojson` and
 HEC-RAS results the same test runs on the screening corridor and is labeled that way: it shows where to look,
 not who floods. The corridor is a band with a margin, so lidar ground decides inside it: a home above the screening
 water surface is dry, and only its access is tested, and a stretch of road above it stays open
-(`research/roads_high.geojson`). Bridges have no deck in bare-earth lidar, so they stay closed. Import the results,
-look up official sources again if the limit runs outside the area fetched (`eap.impact_coverage`), and sign off the list (`eap.impacted_properties`). Owner names are never kept.
+(`research/roads_high.geojson`). Bridges have no deck in bare-earth lidar, so they stay closed. Once there are HEC-RAS results, OpenEAP fetches the
+buildings and roads again by itself where the limit runs outside the area it had looked at (`eap.impact_coverage` says so
+when it could not). A footprint that is really the deck of a bridge (a road runs along it from end to end over the river, and the data give it no
+address and no people; where they name a use, it must also be long and narrow) is left out and listed (`eap.bridge_decks`). Sign off the list (`eap.impacted_properties`). Owner names are never kept.
 
 ## Other dams on the river
 
@@ -144,7 +176,9 @@ its own:
    east-west; where it runs diagonally, north-up pages share a corner triangle (up to about 20%). On tight
    bends a page can still land on its neighbour, so once the river is covered, each page that shares more than
    20% with another is moved (or zoomed in) to where it shares least, keeping what only it shows, the strip,
-   and the join to the sheets before and after it.
+   and the join to the sheets before and after it. A page that shows only the tip of a side valley is left out when a
+   neighbour can take it in by moving over (or, for next to nothing, by zooming out one step). A page left mostly empty
+   after all this zooms in on the flood that only it shows.
 6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
    what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH
    LINE: SEE SHEET 3"), with its tag beside the flood (or a short "SEE SHEET 3" where the line is short). The scale bar moves to

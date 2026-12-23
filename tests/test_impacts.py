@@ -169,6 +169,22 @@ def test_ground_the_research_did_not_look_at_is_reported():
     assert imp.uncovered_ac == pytest.approx(1000 * 1000 / 43560, abs=0.2)
 
 
+def test_a_bridge_deck_in_the_building_data_is_not_a_house():
+    def deck(**kw):
+        return {**house(0, 0), "geometry": mapping(geo(box(-90, -2020, 90, -1980))), "id": "deck", "occ": "Unclassified", "pop": None, **kw}
+
+    imp = judge([deck(), house(150, -1000)])  # Main St runs along it, over the river
+    assert len(imp.structures) == 1 and one(imp, 0, -2000) is None and len(imp.decks) == 1
+    assert np.allclose(FR.xy([imp.decks[0]])[0], (0, -2000), atol=1)
+    assert judge([deck(occ="Residential")]).decks  # long and narrow, under the road: a bridge whatever the data call it
+    short = {**deck(occ="Residential"), "geometry": mapping(geo(box(-30, -2020, 30, -1980)))}
+    for real in (short, deck(pop=2), deck(addr="1 Main St")):  # somebody may live there: it stays
+        assert one(judge([real]), 0, -2000)["status"] == "impacted"
+    mill = {**deck(), "geometry": mapping(geo(box(-90, -2500, 90, -2460)))}  # over the river, but no road runs along it
+    assert one(judge([mill]), 0, -2480)["status"] == "impacted"
+    assert not judge([deck()], roads=[road("Side St", (0, -1000), (0, -3000))]).decks  # a road across it, not along it
+
+
 def test_no_road_data_means_no_access_answer():
     imp = IP.assess([house(0, -1000), house(1500, -4100)], {"sdf": SDF}, [], None, None, RIVER, (LON, LAT))
     assert not imp.has_roads and imp.count("impacted") == 1 and "road access" not in imp.summary()
@@ -269,3 +285,47 @@ def test_the_ground_along_the_roads_in_the_corridor_decides():
     (a, b), (c, d) = [(q[0], q[-1]) for q in xs]
     assert a == pytest.approx(-460, abs=45) and b == pytest.approx(-275, abs=45)
     assert c == pytest.approx(275, abs=45) and d == pytest.approx(500, abs=2)
+
+
+def test_the_buildings_are_fetched_again_where_the_hec_ras_flood_goes_further(monkeypatch, tmp_path):
+    from types import SimpleNamespace as NS
+
+    from openeap import progress
+    from openeap.eap import mapset
+    from openeap.research import access as AC
+    from openeap.research import collect as RC
+    from openeap.research.evidence import EvidenceLog
+
+    ev = EvidenceLog(path=str(tmp_path / "evidence.json"))
+    for key in ("downstream.road_network", "downstream.footprints"):
+        ev.add(key=key, value={"file": "old"}, origin="derived", source="x", url="", method="")
+    said, asked = [], []
+    bar = progress.Progress([progress.Step("map_buildings", "Buildings", 300.0, "web")], said.append)
+    run = NS(offline=False, project=NS(dam=NS(longitude=LON, latitude=LAT)), say=bar, evidence=lambda: ev)
+    layers = NS(screening=False, impacts=IP.Impacts(uncovered_ac=203.0))
+    monkeypatch.setattr(AC, "ras_limits", lambda p: [SDF])
+
+    def fetch(project, log, http, line=None, samples=None):
+        asked.append(1)
+        assert not log.get("downstream.footprints")
+        samples["1,1"] = 5.0
+        for key in ("downstream.road_network", "downstream.footprints"):
+            log.add(key=key, value={"file": "new"}, origin="derived", source="x", url="", method="")
+
+    monkeypatch.setattr(RC, "homes_and_access", fetch)
+    assert mapset.fetch_buildings_again(run, layers) and ev.first("downstream.footprints")["file"] == "new"
+    assert "203 acres" in " ".join(said) and bar.steps[0].state == "now"
+    ev.first("downstream.footprints")["zone"] = mapping(geo(box(-600, -7000, 600, 100)))
+    assert mapset.flood_outside_ac(run) == pytest.approx(1000 * 1000 / 43560, abs=0.2)
+    assert (tmp_path / RC.SAMPLES_FILE).exists() and (tmp_path / "evidence.json").exists()
+
+    def down(*a, **k):
+        raise OSError("no answer")
+
+    monkeypatch.setattr(RC, "homes_and_access", down)
+    assert not mapset.fetch_buildings_again(run, layers) and ev.first("downstream.footprints")["file"] == "new"  # what there was stays
+    monkeypatch.setattr(RC, "homes_and_access", fetch)
+    for r, x in ((NS(**{**vars(run), "offline": True}), layers), (run, NS(screening=True, impacts=layers.impacts)),
+                 (run, NS(screening=False, impacts=IP.Impacts(uncovered_ac=0.4)))):
+        assert not mapset.fetch_buildings_again(r, x)
+    assert len(asked) == 1

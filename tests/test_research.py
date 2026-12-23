@@ -308,6 +308,18 @@ def test_collect_records_cited_facts(researched):
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
 
 
+def test_a_side_channel_does_not_bring_the_rivers_water_twice():
+    """Below mile 5 of the Savannah River an island splits it; the smaller channel comes back with a drainage area of 7,164 square miles, the river's own."""
+    from openeap.research import tributaries as TR
+
+    main = {1: {"totdasqkm": 18510.0}, 2: {"totdasqkm": 18555.0}, 3: {"totdasqkm": 18700.0}}
+    above = {2: main[1], 3: main[2]}
+    side = [{"comid": 7, "dnhydroseq": 2, "totdasqkm": 18553.0}, {"comid": 8, "dnhydroseq": 2, "totdasqkm": 40.0}, {"comid": 9, "dnhydroseq": 3, "totdasqkm": 120.0}]
+    own = TR._own_areas(side, main, above)
+    assert own[7] == pytest.approx(5.0 * TR.SQKM_TO_SQMI) and own[8] == pytest.approx(40 * TR.SQKM_TO_SQMI) and own[9] == pytest.approx(120 * TR.SQKM_TO_SQMI)
+    assert [t["comid"] for t in TR.modeled([{"comid": 7, "drainage_area_sqmi": 1.9, "side_channel": True}, {"comid": 8, "drainage_area_sqmi": 15.4}])] == [8]
+
+
 def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     run, ev = researched
     flood = ev.first("downstream.screening_flood")
@@ -791,3 +803,50 @@ def test_side_stream_hydrographs_are_summed_in_time_not_by_peak():
     by = {x["river_mile"]: x["side_cfs"] for x in fl["sections"]}
     assert by[0.2] == 0 and by[0.45] == 10_000 and by[0.7] == pytest.approx(10_000, abs=1)  # not 20,000
     assert "hydrograph_cfs" not in fl["side_flows"][0]
+
+
+def test_land_cover_comes_from_usgs_when_the_mrlc_server_is_down():
+    import numpy as np
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_origin
+
+    from openeap.research import landcover as LC
+
+    class Down:
+        up = True
+
+        def get_text(self, url, params=None):
+            raise OSError("500 Proxy Error")
+
+        def get_bytes(self, url, params=None):
+            assert url == LC.ANNUAL_WCS and dict(params)["time"].startswith("2021")
+            if not self.up:
+                return b"<html>Proxy Error</html>"
+            z = np.full((40, 40), 41, "uint8")
+            z[:, 20:] = 21
+            z[0] = LC.ANNUAL_NONE
+            with MemoryFile() as m:
+                with m.open(driver="GTiff", height=40, width=40, count=1, dtype="uint8", crs="EPSG:4326", transform=from_origin(-77.105, 39.105, 0.00025, 0.00025)) as f:
+                    f.write(z, 1)
+                return m.read()
+
+    http, used = Down(), {}
+    assert LC.nlcd_at(http, [(-77.104, 39.1), (-77.0969, 39.1), (-77.104, 39.10495)], used=used) == [41, 21, None]
+    assert list(used) == ["USGS Annual NLCD 2021 (Collection 1)"]
+    http.up = False
+    with pytest.raises(OSError, match="500"):  # both down: the first server's error is the one that is told
+        LC.class_grid(http, (-77.11, 39.09, -77.10, 39.10))
+
+
+def test_side_stream_line_runs_down_its_main_stem_to_the_mouth():
+    from openeap.research import tributaries as TR
+
+    def seg(comid, *xy):
+        return {"properties": {"nhdplus_comid": str(comid)}, "geometry": {"type": "LineString", "coordinates": [list(p) for p in xy]}}
+
+    class Nldi:
+        def get_json(self, url, params=None):
+            assert url.endswith("/comid/5/navigation/UM/flowlines") and params["distance"] == 8.0
+            return {"features": [seg(9, (-77.03, 39.03), (-77.02, 39.02)), seg(5, (-77.01, 39.01), (-77.0, 39.0)), seg(7, (-77.02, 39.02), (-77.01, 39.01))]}
+
+    assert TR.path_to_mouth(Nldi(), 5) == [(-77.03, 39.03), (-77.02, 39.02), (-77.01, 39.01), (-77.0, 39.0)]

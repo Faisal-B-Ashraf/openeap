@@ -158,12 +158,13 @@ def balanced_storm(ddf: DDF, ari: int, dt_hr: float, duration_hr: float = 24.0, 
 # --- runoff and unit hydrograph -------------------------------------------------
 
 
-def scs_excess(hyeto: Hyetograph, cn: float, ia_ratio: float = 0.2) -> np.ndarray:
+def scs_excess(hyeto: Hyetograph, cn: float, ia_ratio: float = 0.2, impervious_pct: float = 0.0) -> np.ndarray:
     s = 1000.0 / cn - 10.0
     ia = ia_ratio * s
     p = np.cumsum(hyeto.incr_in)
     q = np.where(p > ia, (p - ia) ** 2 / (p - ia + s), 0.0)
-    return np.diff(np.concatenate([[0.0], q]))
+    imp = impervious_pct / 100.0
+    return np.diff(np.concatenate([[0.0], q])) * (1.0 - imp) + hyeto.incr_in * imp
 
 
 def scs_lag_hr(length_ft: float, cn: float, slope_pct: float) -> float:
@@ -174,6 +175,21 @@ def scs_lag_hr(length_ft: float, cn: float, slope_pct: float) -> float:
 
 _UH_T = [0, .1, .2, .3, .4, .5, .6, .7, .8, .9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.2, 3.4, 3.6, 3.8, 4.0, 4.5, 5.0]
 _UH_Q = [0, .030, .100, .190, .310, .470, .660, .820, .930, .990, 1.0, .990, .930, .860, .780, .680, .560, .460, .390, .330, .280, .207, .147, .107, .077, .055, .040, .029, .021, .015, .011, .005, 0]
+
+
+def _gamma_exponent(prf: float) -> float:
+    """m in the gamma unit hydrograph q/qp = (t/tp)^m exp(m (1 - t/tp)) that has this peak rate factor
+    (NEH 630 Ch. 16: PRF = 645.33 over the area under the dimensionless curve)."""
+    from math import exp, lgamma, log
+
+    lo, hi = 0.05, 60.0
+    for _ in range(80):
+        m = 0.5 * (lo + hi)
+        if 645.33 / exp(m + lgamma(m + 1) - (m + 1) * log(m)) < prf:
+            lo = m
+        else:
+            hi = m
+    return 0.5 * (lo + hi)
 
 
 @dataclass
@@ -188,8 +204,14 @@ class UnitHydrograph:
 def scs_unit_hydrograph(area_sqmi: float, lag_hr: float, dt_hr: float, peak_rate_factor: float = 484.0) -> UnitHydrograph:
     tp = dt_hr / 2.0 + lag_hr
     qp = peak_rate_factor * area_sqmi / tp
-    t = np.arange(0, 5.0 * tp + dt_hr, dt_hr)
-    q = np.interp(t / tp, _UH_T, _UH_Q) * qp
+    if abs(peak_rate_factor - 484.0) < 1.0:  # the standard table (NEH 630 Table 16-1)
+        t = np.arange(0, 5.0 * tp + dt_hr, dt_hr)
+        q = np.interp(t / tp, _UH_T, _UH_Q) * qp
+    else:
+        m = _gamma_exponent(peak_rate_factor)
+        t = np.arange(0, tp * (5.0 + 20.0 / m) + dt_hr, dt_hr)
+        x = np.maximum(t / tp, 1e-9)
+        q = np.exp(m * (np.log(x) + 1.0 - x)) * qp
     area_ft2 = area_sqmi * 27_878_400.0
     vol_in = q.sum() * dt_hr * 3600.0 / area_ft2 * 12.0
     q_norm = q / vol_in
@@ -214,11 +236,19 @@ class Reservoir:
     storage_elev: Callable[[float], float] = field(init=False)
     fit_note: str = field(init=False, default="")
     area_matched: bool = field(init=False, default=True)
-    dam_weir_coefficient: float = 2.6
-
     normal_pool_given: bool = field(init=False, default=False)
+    normal_pool_assumed: str = field(init=False, default="")  # where the normal pool came from when nothing gives it
 
     def __post_init__(self) -> None:
+        self._fit()
+        d = self.dam
+        if d.normal_pool_elev_ft is None:  # no normal storage either: a pool must stand somewhere for a fair-weather failure
+            if d.outlets:
+                d.normal_pool_elev_ft, self.normal_pool_assumed = min(o.crest_elev_ft for o in d.outlets), "at the lowest spillway crest"
+            else:
+                d.normal_pool_elev_ft, self.normal_pool_assumed = d.streambed_elev_ft + 0.8 * (d.crest - d.streambed_elev_ft), "at 80% of the dam's height"
+
+    def _fit(self) -> None:
         d = self.dam
         self.normal_pool_given = d.normal_pool_elev_ft is not None
         bed, crest = d.streambed_elev_ft, d.crest
@@ -284,7 +314,7 @@ class Reservoir:
             if h > o.crest_elev_ft:
                 q += o.coefficient * o.length_ft * (h - o.crest_elev_ft) ** 1.5
         if h > self.dam.crest:
-            q += self.dam_weir_coefficient * self.dam.crest_length_ft * (h - self.dam.crest) ** 1.5
+            q += self.dam.crest_coefficient * self.dam.crest_length_ft * (h - self.dam.crest) ** 1.5
         return q
 
 
@@ -349,24 +379,37 @@ def route(res: Reservoir, inflow_cfs: np.ndarray, dt_hr: float, start_elev: floa
 def design_storm(hyd, ddf: Optional[DDF], req: SDFRequirement, dt: float) -> tuple[Hyetograph, float]:
     """The spillway design storm and the flow ratio applied to its runoff (the hydrology stage's rule)."""
     if req.kind == "ari":
-        ari = int(req.value)
-        if ddf is None:
-            raise ValueError("Atlas 14 table required for a frequency-based SDF")
-        if hyd.storm_method == "atlas14_balanced":
-            storm = balanced_storm(ddf, ari, dt)
-        else:
-            storm = scs_storm(ddf.depth(ari, 24.0), dt, "II" if hyd.storm_method == "scs_type_ii" else "III")
-        ratio = req.flow_ratio
+        storm = frequency_storm(hyd, ddf, int(req.value), dt, hyd.storm_depth_in)
     else:
         if hyd.pmp_24hr_in is None:
             raise ValueError("pmp_24hr_in is required for a PMF-based SDF")
         if ddf is not None and hyd.storm_method == "atlas14_balanced":
-            shape = balanced_storm(ddf, max(ddf.aris), dt)
+            shape = balanced_storm(ddf, max(ddf.aris), dt, peak_frac=hyd.storm_peak_pct / 100.0)
             storm = Hyetograph(dt, shape.incr_in * hyd.pmp_24hr_in / shape.total_in, f"PMP {hyd.pmp_24hr_in:.1f} in, Atlas 14 balanced shape")
         else:
             storm = scs_storm(hyd.pmp_24hr_in, dt, "III" if hyd.storm_method == "scs_type_iii" else "II")
-        ratio = req.flow_ratio
-    return storm, ratio
+        storm = _areal(storm, hyd.areal_reduction)
+    return storm, req.flow_ratio if hyd.flow_ratio is None else hyd.flow_ratio
+
+
+def frequency_storm(hyd, ddf: Optional[DDF], ari: int, dt: float, depth_in: Optional[float] = None) -> Hyetograph:
+    """The Atlas 14 storm of one recurrence interval, by the project's storm method; depth_in replaces the Atlas 14 depth."""
+    if ddf is None:
+        raise ValueError("Atlas 14 table required for a frequency-based SDF")
+    if hyd.storm_method == "atlas14_balanced":
+        storm = balanced_storm(ddf, ari, dt, hyd.storm_duration_hr, hyd.storm_peak_pct / 100.0)
+    else:  # the SCS types are 24-hour distributions
+        storm = scs_storm(ddf.depth(ari, 24.0), dt, "II" if hyd.storm_method == "scs_type_ii" else "III")
+    if depth_in:
+        storm = Hyetograph(dt, storm.incr_in * depth_in / storm.total_in,
+                           f"{storm.label.rsplit(',', 1)[0]}, {depth_in:.2f} in (entered)")
+    return _areal(storm, hyd.areal_reduction)
+
+
+def _areal(storm: Hyetograph, factor: float) -> Hyetograph:
+    if factor == 1.0:
+        return storm
+    return Hyetograph(storm.dt_hr, storm.incr_in * factor, f"{storm.label}, x{factor:g} for the watershed's size")
 
 
 def design_inflow(dam: Dam, hyd, ddf: Optional[DDF], req: SDFRequirement) -> tuple[np.ndarray, dict]:
@@ -381,9 +424,9 @@ def design_inflow(dam: Dam, hyd, ddf: Optional[DDF], req: SDFRequirement) -> tup
             info["lag_method"] = "NRCS lag equation (NEH 630 Ch. 15)"
         else:
             raise ValueError("Provide hydrology.lag_hr or hydraulic_length_ft and watershed_slope_pct")
-    excess = scs_excess(storm, hyd.curve_number)
-    uh = scs_unit_hydrograph(dam.drainage_area_sqmi, lag, dt)
-    q = runoff_hydrograph(excess, uh) * ratio
+    excess = scs_excess(storm, hyd.curve_number, hyd.initial_abstraction_ratio, hyd.impervious_pct)
+    uh = scs_unit_hydrograph(dam.drainage_area_sqmi, lag, dt, hyd.peak_rate_factor)
+    q = (runoff_hydrograph(excess, uh) + hyd.baseflow_cfs) * ratio
     info.update(
         storm=storm.label,
         rain_in=storm.total_in,

@@ -19,6 +19,7 @@ import numpy as np
 
 from . import breach as br
 from . import pmp as pmp_maps
+from . import progress
 from .data import atlas14
 from .gates import GateReport, SignoffLog, Status, load_limits, range_check
 from .hydrology import Reservoir, design_inflow, route, sdf_requirement
@@ -37,6 +38,7 @@ class Run:
     reports: dict[str, GateReport] = field(default_factory=dict)
     cache: dict[str, Any] = field(default_factory=dict)
     offline: bool = False
+    say: Any = None  # a progress.Progress while run_stages goes on
 
     def __post_init__(self) -> None:
         self.outdir = Path(self.outdir)
@@ -387,6 +389,10 @@ def stage_intake(run: Run) -> GateReport:
     res = run.reservoir()
     rec.put("reservoir.stage_storage_method", res.fit_note)
     rec.put("dam.normal_pool_elev_ft", round(d.normal_pool_elev_ft, 2) if d.normal_pool_elev_ft is not None else None, "ft", res.fit_note)
+    if res.normal_pool_assumed:
+        rep.add("intake.normal_pool_assumed", "intake", Status.SIGNOFF,
+                f"Nothing gives the normal pool or the normal storage, so the pool is assumed {res.normal_pool_assumed} ({d.normal_pool_elev_ft:.1f} ft). "
+                "The sunny-day failure starts from it: enter the real one.", value=round(d.normal_pool_elev_ft, 2))
     if d.stage_storage and res.normal_pool_given and d.normal_storage_acft > 0:
         s_at = res.elev_storage(d.normal_pool_elev_ft)
         err = (s_at - d.normal_storage_acft) / d.normal_storage_acft * 100
@@ -590,6 +596,14 @@ def stage_hydrology(run: Run) -> GateReport:
     else:
         rep.add("hydrology.attenuation", "hydrology", Status.PASS,
                 f"Peak outflow {rr.peak_outflow:,.0f} cfs <= peak inflow {rr.peak_inflow:,.0f} cfs.")
+    if info.get("lag_method", "").startswith("NRCS lag equation") and d.drainage_area_sqmi > LAG_EQ_MAX_SQMI:
+        rep.add("hydrology.lag_range", "hydrology", Status.WARN,
+                f"The lag ({info['lag_hr']:.2f} hr) comes from the NRCS lag equation, developed on watersheds up to 9.2 sq "
+                f"mi (a reasonable upper limit may be about {LAG_EQ_MAX_SQMI:g} sq mi); this basin is "
+                f"{d.drainage_area_sqmi:g} sq mi. Check it with the velocity method (TR-55 travel time) or a calibrated "
+                "HEC-HMS model.", "NRCS NEH 630 Ch. 15", value=d.drainage_area_sqmi)
+    _side_streams(run, rep, info, dt, req)
+    rr = _hms_results(run, rep, rr)
     over = rr.peak_elev - d.crest
     rec.put("sdf.overtopping_depth_ft", round(max(over, 0.0), 2), "ft")
     rec.put("sdf.freeboard_ft", round(max(-over, 0.0), 2), "ft")
@@ -601,16 +615,57 @@ def stage_hydrology(run: Run) -> GateReport:
         rep.add("hydrology.overtopping", "hydrology", Status.PASS,
                 f"The SDF passes with {-over:.2f} ft of freeboard; the hydrologic breach is modeled as piping at peak pool.",
                 value=round(-over, 2))
-    if info.get("lag_method", "").startswith("NRCS lag equation") and d.drainage_area_sqmi > LAG_EQ_MAX_SQMI:
-        rep.add("hydrology.lag_range", "hydrology", Status.WARN,
-                f"The lag ({info['lag_hr']:.2f} hr) comes from the NRCS lag equation, developed on watersheds up to 9.2 sq "
-                f"mi (a reasonable upper limit may be about {LAG_EQ_MAX_SQMI:g} sq mi); this basin is "
-                f"{d.drainage_area_sqmi:g} sq mi. Check it with the velocity method (TR-55 travel time) or a calibrated "
-                "HEC-HMS model.", "NRCS NEH 630 Ch. 15", value=d.drainage_area_sqmi)
     _write_hydrograph(run.outdir / "sdf_routing.csv", rr)
-    _side_streams(run, rep, info, dt, req)
     run.reports["hydrology"] = rep
     return rep
+
+
+def _hms_results(run: Run, rep: GateReport, own):
+    """HEC-HMS's design flood in place of OpenEAP's own routing, once HEC-HMS has run with today's inputs; OpenEAP's
+    stays as the check. Returns the routing that governs."""
+    from .hec import hms_model
+    from .hydrology import RoutingResult
+
+    rec, h = run.record, run.project.hydrology
+    rec.put("sdf.screening", {"peak_inflow_cfs": round(own.peak_inflow), "peak_outflow_cfs": round(own.peak_outflow),
+                              "peak_pool_elev_ft": round(own.peak_elev, 2)}, "", "OpenEAP's own SCS runoff and level-pool routing")
+    res, why = hms_model.current(run)
+    run.cache["hms"] = res
+    if res is None:
+        rep.add("hydrology.hms", "hydrology", Status.WARN,
+                (why or "HEC-HMS has not run yet.") + " Until it does, OpenEAP's own calculation of the design flood stands in: peak "
+                f"inflow {own.peak_inflow:,.0f} cfs, peak pool {own.peak_elev:.2f} ft. Look over the HEC-HMS list and run it "
+                "(HEC models page, or `openeap models`).", value="stale" if why else "not run")
+        return own
+    dq, dz = 100 * (res.outflow.max() / max(own.peak_outflow, 1e-9) - 1), res.elev.max() - own.peak_elev
+    version = res.meta.get("version") or ""
+    vin, vout = (float(np.trapezoid(q, res.t_hr)) * 3600 / 43560 for q in (res.inflow, res.outflow))
+    err = 100 * (vin - vout - (res.storage_acft[-1] - res.storage_acft[0])) / max(vin, 1e-9)
+    rr = RoutingResult(res.t_hr, res.inflow, res.outflow, res.elev, res.storage_acft, float(err))
+    run.cache["sdf_routing"] = rr
+    by = f"HEC-HMS {version}".strip()
+    rec.put("sdf.peak_inflow_cfs", round(rr.peak_inflow), "cfs", by, "USACE HEC-HMS")
+    rec.put("sdf.peak_outflow_cfs", round(rr.peak_outflow), "cfs", by, "USACE HEC-HMS")
+    rec.put("sdf.peak_pool_elev_ft", round(rr.peak_elev, 2), "ft", by, "USACE HEC-HMS")
+    rec.put("sdf.time_of_peak_pool_hr", round(float(rr.t_hr[rr.elev.argmax()]), 2), "hr", by)
+    ss = run.cache.get("side_streams")
+    if ss and res.side:
+        for r in ss["rows"]:
+            q = res.side.get(str(r["comid"]))
+            if q is not None:
+                r["peak_cfs"], r["time_to_peak_hr"] = round(float(q.max())), round(float(res.t_hr[q.argmax()]), 2)
+                ss["hydrographs"][r.get("label") or f"{r['name']} (RM {r['river_mile']:g})"] = q
+        _write_side_streams(run.outdir / "side_stream_inflows.csv", ss["hydrographs"], ss["dt_hr"])
+    ok = abs(dq) <= 10 and abs(dz) <= 1.0
+    other = [t for k, t in (("loss_method", "loss"), ("transform_method", "transform")) if run.project.models.hms.get(k, "scs") != "scs"]
+    rep.add("hydrology.hms", "hydrology", Status.PASS if ok else Status.WARN,
+            f"{by} computed the design flood: peak inflow {rr.peak_inflow:,.0f} cfs, peak outflow {rr.peak_outflow:,.0f} cfs, peak pool "
+            f"{rr.peak_elev:.2f} ft. OpenEAP's own check gives {own.peak_outflow:,.0f} cfs and {own.peak_elev:.2f} ft"
+            + (" (the two agree)." if ok else f", so they differ by {dq:+.0f}% and {dz:+.2f} ft. "
+               + (f"HEC-HMS uses another {' and '.join(other)} method than the check, which keeps the SCS ones: a difference is expected, "
+                  "confirm that it makes sense." if other else "Look for the reason before going on.")),
+            "USACE HEC-HMS", value=f"{rr.peak_outflow:.0f}:{rr.peak_elev:.2f}")
+    return rr
 
 
 LAG_EQ_MAX_SQMI = 19.0  # NEH 630 Ch. 15: lag equation data 1.3 ac to 9.2 sq mi; upper limit perhaps 19 sq mi
@@ -640,17 +695,16 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
         return
     ratio = float(info["flow_ratio"])
     pmf = req.kind == "pmf_fraction"
+    own = run.project.models.hms  # curve numbers and lags the engineer changed on the HEC-HMS list
+    streams = [{**t, "curve_number": own.get(f"side_{t['comid']}_cn", t.get("curve_number")),
+                "suggested_cn": t.get("curve_number"),
+                "lag_hr": own.get(f"side_{t['comid']}_lag_hr", t.get("lag_hr"))} for t in streams]
     rows, hydro, skipped = coincident_inflows(streams, d, info["storm_increments_in"], info["storm"], info["rain_in"],
                                               ratio, pmf, dt)
     run.cache["side_streams"] = {"rows": rows, "hydrographs": hydro, "dt_hr": dt}
     path = run.outdir / "side_stream_inflows.csv"
     if hydro:
-        n = max(len(q) for q in hydro.values())
-        with open(path, "w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["time_hr"] + [f"{k} cfs" for k in hydro])
-            for i in range(n):
-                w.writerow([f"{i * dt:.4f}"] + [f"{q[i]:.1f}" if i < len(q) else "0.0" for q in hydro.values()])
+        _write_side_streams(path, hydro, dt)
     elif path.exists():
         path.unlink()
     rec.put("side_streams", rows, "", "NHDPlus side streams; coincident design storm, SCS CN, SCS lag and unit hydrograph",
@@ -672,11 +726,11 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
                 f"{len(hydro)} side streams below the dam get the design storm ({info['storm']}) at the same time as the "
                 f"dam's watershed: {depth}scaled like the dam's flood (x{ratio:g}). Largest: {big['name']} at RM "
                 f"{big['river_mile']:g}, {big['drainage_area_sqmi']:g} sq mi, {big.get('storm_in', 0):g} in, peak "
-                f"{big['peak_cfs']:,} cfs.{bigger} Enter them in HEC-RAS as lateral inflow hydrographs "
-                "(hec/ras_side_streams.md, ras_side_stream_inflows.csv); their peaks come at different times, so they "
-                "are not added here. Run the design flood twice with the same side-stream inflows, with and without the "
-                "breach: the difference in depth and arrival time is what the breach adds (incremental hazard), and that "
-                "is what the inundation maps must show.",
+                f"{big['peak_cfs']:,} cfs.{bigger} They go into the HEC-RAS model where each "
+                "stream meets the valley (hec/ras_side_streams.md); their peaks come at different times, so they are not "
+                "added here. The design flood runs twice with the same side-stream inflows, with and without the breach: "
+                "the difference in depth and arrival time is what the breach adds (incremental hazard), and that is what "
+                "the inundation maps must show.",
                 "FEMA P-946 (2013); NRCS NEH 630", value=len(hydro))
         wide = [r for r in rows if r.get("peak_cfs") and r["drainage_area_sqmi"] > LAG_EQ_MAX_SQMI]
         if wide:
@@ -715,6 +769,15 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
                 "Listed but not given a storm: " + "; ".join(skipped) + ".")
 
 
+def _write_side_streams(path: Path, hydro: dict, dt: float) -> None:
+    n = max(len(q) for q in hydro.values())
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["time_hr"] + [f"{k} cfs" for k in hydro])
+        for i in range(n):
+            w.writerow([f"{i * dt:.4f}"] + [f"{q[i]:.1f}" if i < len(q) else "0.0" for q in hydro.values()])
+
+
 def _write_hydrograph(path: Path, rr) -> None:
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
@@ -748,7 +811,21 @@ def breach_scenarios(run: Run) -> list[dict]:
             "failure_elev": rr.peak_elev,
             "inflow_cfs": rr.peak_inflow,
         })
+    for sc in scen:  # how the dam fails can be changed on the HEC-RAS variable list
+        sc["suggested_mode"] = sc["mode"]
+        sc["mode"] = run.project.models.ras.get(f"{sc['id']}_mode", sc["mode"])
     return scen
+
+
+def _own_breach(run: Run, sid: str, est, hb: float):
+    """The breach with the engineer's width, slope or time from the HEC-RAS variable list, or None when none was changed."""
+    own = {k: run.project.models.ras.get(f"{sid}_{k}") for k in ("bottom_width_ft", "side_slope", "formation_hr")}
+    if all(v is None for v in own.values()):
+        return None
+    z = float(est.z if own["side_slope"] is None else own["side_slope"])
+    w = float(est.bottom_width_ft if own["bottom_width_ft"] is None else own["bottom_width_ft"])
+    tf = float(est.tf_hr if own["formation_hr"] is None else own["formation_hr"])
+    return br.BreachEstimate(est.method, w + z * hb, z, tf, "changed by the engineer on the HEC-RAS variable list; suggested by " + est.reference, _hb=hb)
 
 
 def stage_breach(run: Run) -> GateReport:
@@ -775,6 +852,7 @@ def stage_breach(run: Run) -> GateReport:
         ens = br.ensemble(x)
         rec.put(f"breach.{sid}.label", sc["label"])
         rec.put(f"breach.{sid}.mode", sc["mode"])
+        rec.put(f"breach.{sid}.suggested_mode", sc["suggested_mode"])
         rec.put(f"breach.{sid}.hw_ft", round(hw, 2), "ft", "failure pool - streambed")
         rec.put(f"breach.{sid}.vw_acft", round(vw), "ac-ft", run.reservoir().fit_note)
         rec.put(f"breach.{sid}.failure_pool_elev_ft", round(sc["failure_elev"], 2), "ft")
@@ -840,10 +918,21 @@ def stage_breach(run: Run) -> GateReport:
                     f"Selected method '{selected}' has no full geometry; choose froehlich_2008, froehlich_1995 or von_thun_1990.")
             continue
         hsel = sims[selected]
+        est = next(e for e in ens["objects"] if e.method == selected)
+        rec.put(f"breach.{sid}.suggested", {"bottom_width_ft": round(est.bottom_width_ft, 1), "z": est.z, "tf_hr": round(est.tf_hr, 2)}, "", selected,
+                est.reference)
+        own = _own_breach(run, sid, est, hb)
+        if own is not None:
+            est = own
+            init = d.crest if sc["mode"] == "overtopping" else d.streambed_elev_ft + 0.5 * hw
+            hsel = br.simulate_breach(est, res, sc["failure_elev"], d.streambed_elev_ft, init, sc["inflow_cfs"])
+            range_check(rep, f"breach.{sid}.own.width", est.bavg_ft / hb, L["width_over_height"],
+                        f"{sc['label']} / your values: average breach width / dam height", "", L["source"])
+            range_check(rep, f"breach.{sid}.own.z", est.z, L["side_slope_z"], "Your values: breach side slope (H:1V)", "", L["source"])
+            range_check(rep, f"breach.{sid}.own.tf", est.tf_hr, L["failure_time_hr"], "Your values: breach formation time", "hr", L["source"])
         ratio = hsel.peak_cfs / reg_median
         range_check(rep, f"breach.{sid}.peak_vs_regression", ratio, pk["sim_vs_regression_median"],
                     f"{sc['label']}: simulated peak ({selected}) / regression median", "", pk["source"])
-        est = next(e for e in ens["objects"] if e.method == selected)
         rec.put(f"breach.{sid}.selected_method", selected)
         rec.put(f"breach.{sid}.selected_bavg_ft", round(est.bavg_ft, 1), "ft", selected, est.reference)
         rec.put(f"breach.{sid}.selected_bottom_width_ft", round(est.bottom_width_ft, 1), "ft", selected)
@@ -936,19 +1025,25 @@ def stage_hydraulics(run: Run) -> GateReport:
             ("The project lists its own limits to map: " if rule.overridden else "Limits the EAP must map, from ")
             + rule.describe() + f" Rule picked by {rule.picked_by}.", rule.source,
             value=",".join(rule.required))
-    rdir = p.path(p.ras_results_dir) if p.ras_results_dir else None
-    if not rdir or not rdir.exists():
+    rdir, stale = _ras_results(run)
+    if rdir is None:
         plans = ", ".join(scenario(x)["label"] for x in rule.required)
         rep.add("hydraulics.results", "hydraulics", Status.FAIL,
-                f"No HEC-RAS results imported. Run the plans in hec/ras_plans.md ({plans} required), export results "
-                "in the OpenEAP format (see docs/ras_results_format.md), and set ras_results_dir.")
+                (stale or "HEC-RAS has not run yet.") + f" The EAP needs these runs: {plans}. Look over the HEC-RAS list and run it (HEC models "
+                "page, or `openeap models`). To use a HEC-RAS model of your own instead, export its results (docs/ras_results_format.md) "
+                "and set ras_results_dir.", value="stale" if stale else "not run")
         run.reports["hydraulics"] = rep
         return rep
 
     R = load_results(rdir)
     run.cache["ras"] = R
     meta = R.meta
-    rec.put("ras.software", meta.get("software", "unknown"), reference="engineer-supplied results")
+    own = meta.get("run_by") == "OpenEAP"
+    rec.put("ras.software", meta.get("software", "unknown"), reference="run by OpenEAP" if own else "engineer-supplied results")
+    if stale:
+        rep.add("hydraulics.stale", "hydraulics", Status.WARN, stale, value="stale")
+    if own:
+        _ras_run_checks(rep, meta)
     if meta.get("synthetic"):
         rep.add("hydraulics.synthetic", "hydraulics", Status.WARN,
                 "These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model. Do not use for an actual EAP.",
@@ -966,7 +1061,7 @@ def stage_hydraulics(run: Run) -> GateReport:
         arr = [r["arrival_hr"] for r in rows if r.get("arrival_hr") is not None]
         rec.put(f"ras.{sid}.peak_at_dam_cfs", round(peaks[0]), "cfs", "HEC-RAS")
         rec.put(f"ras.{sid}.reach_length_mi", round(rows[-1]["river_mile"] - rows[0]["river_mile"], 2), "mi", "HEC-RAS")
-        if any(b < a - 1e-6 for a, b in zip(arr, arr[1:])):
+        if any(b < a - 5 / 60 for a, b in zip(arr, arr[1:])):  # the maps show arrival to 5 minutes
             rep.add(f"hydraulics.{sid}.arrival_order", "hydraulics", Status.FAIL,
                     f"{sid}: flood-wave arrival time decreases downstream; check the time reference and cross-section order.")
         else:
@@ -986,7 +1081,7 @@ def stage_hydraulics(run: Run) -> GateReport:
             vol = float(np.trapezoid(q, t) * 3600 / 43560)
             avail = run.record.get(f"breach.{sid}.vw_acft")
             if avail:
-                inflow_vol = 0.0
+                inflow_vol = float(((meta.get("summary") or {}).get(sid) or {}).get("inflow_acft") or 0.0)  # OpenEAP's own runs say it
                 rr = run.cache.get("sdf_routing")
                 if sid == "sdf" and rr is not None:
                     inflow_vol = float(np.trapezoid(rr.inflow, rr.t_hr) * 3600 / 43560)
@@ -1032,12 +1127,95 @@ def stage_hydraulics(run: Run) -> GateReport:
                 f"Largest incremental depth at a listed structure is {worst:.1f} ft"
                 + (f"; with a Low hazard class this suggests the classification should be revisited" if flag else "."),
                 "FEMA P-333; FEMA P-94 incremental consequence", round(worst, 2))
+    _model_end(rep, R, thr, p.reach_mi)
     _fema_validation(run, rep, R)
     rep.add("hydraulics.model_review", "hydraulics", Status.SIGNOFF,
             "Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters.",
             value=meta.get("software", "unknown"))
     run.reports["hydraulics"] = rep
     return rep
+
+
+def _ras_results(run: Run) -> tuple[Optional[Path], str]:
+    """(folder of the HEC-RAS results in use, a warning). A folder the engineer set wins over the runs OpenEAP made."""
+    p = run.project
+    if p.ras_results_dir:
+        d = p.path(p.ras_results_dir)
+        if d.exists():
+            return d, ""
+        return None, f"The results folder {p.ras_results_dir} is not there."
+    from .hec import ras_model
+
+    meta, why = ras_model.current(run)
+    return (ras_model.results(run), "") if meta is not None else (None, why)
+
+
+def _model_end(rep: GateReport, R, thr: float, reach_mi: float) -> None:
+    """Whether the runs go far enough down the river: to where the breach adds little to the flood."""
+    last = {sid: max(rows, key=lambda r: r["river_mile"]) for sid, rows in R.scenarios.items() if rows}
+    if not any(sid in last for sid in ("sdf", "sunny_day")):
+        return
+    rm, still, worst = max(r["river_mile"] for r in last.values()), [], 0.0
+    a, b = last.get("sdf"), last.get("sdf_no_breach")
+    if a and b and abs(a["river_mile"] - b["river_mile"]) < 0.05:
+        rise = a["peak_wse_ft"] - b["peak_wse_ft"]
+        worst = max(worst, rise)
+        if rise > thr:
+            still.append(f"the dam's failure still raises the design flood by {rise:.1f} ft")
+    if last.get("sunny_day", {}).get("arrival_hr") is not None:
+        still.append("the sunny-day breach flood still raises the river by 1 ft or more")
+    rep.add("hydraulics.model_end", "hydraulics", Status.WARN if still else Status.PASS,
+            f"At the last cross section with results, river mile {rm:.1f}, " + (" and ".join(still) + ". People further down the river are not on these maps. "
+            + (f"To go on, set reach_mi in project.yaml (now {reach_mi:g} miles), look up official sources again and run the models." if R.meta.get("run_by") == "OpenEAP"
+               else "Extend the HEC-RAS model further down.") if still else "the breach adds little to the flood."),
+            "FEMA P-946 (2013): map down to where the breach flood no longer matters", round(worst, 2), f"<= {thr:g} ft")
+
+
+TOO_MUCH = 1.2  # times critical flow through a bank's opening: over it the check of HEC-RAS's flow warns. The levels are read some way from the bank
+
+
+def _ras_run_checks(rep: GateReport, meta: dict) -> None:
+    """How well HEC-RAS closed its own books in the runs OpenEAP made, and what OpenEAP had to adjust."""
+    one = meta.get("method") == "1d"
+    guide = "HEC-RAS User's Manual, Performing a 1D Unsteady Flow Analysis" if one else "HEC-RAS 2D Modeling User's Manual"
+    rep.add("hydraulics.method", "hydraulics", Status.INFO, "The HEC-RAS model is 1D: one water level per cross section, and flow only along the river. Where the flood "
+            "spreads over flat ground, runs up a side valley or takes another way, a 2D model shows it better." if one else
+            "The HEC-RAS model is 2D: a mesh of cells over the valley.", guide, value="1D" if one else "2D")
+    runs = meta.get("summary") or {}
+    vol = {k: abs(v["volume_error_pct"]) for k, v in runs.items() if v.get("volume_error_pct") is not None}
+    if vol:
+        k = max(vol, key=vol.get)
+        rep.add("hydraulics.volume_error", "hydraulics", Status.PASS if vol[k] <= 1.0 else Status.WARN,
+                f"Largest volume error in the HEC-RAS runs: {vol[k]:.2f}% ({k})." + ("" if vol[k] <= 1.0 else " A 1D model loses some water where a nearly dry river fills; "
+                "a little over 1% in the sunny-day run is usual. Over 2%, shorten the computation interval." if one else " Shorten the computation interval and run again."),
+                guide, round(vol[k], 3), "<= 1%")
+    ws = {k: v["ws_error_ft"] for k, v in runs.items() if v.get("ws_error_ft") is not None}
+    if ws:
+        k = max(ws, key=ws.get)
+        rep.add("hydraulics.ws_error", "hydraulics", Status.PASS if ws[k] <= 0.5 else Status.WARN,
+                f"Largest water surface error at any step: {ws[k]:.3f} ft ({k})." + ("" if ws[k] <= 0.5 else " Shorten the computation interval and run again."),
+                guide, round(ws[k], 4), "<= 0.5 ft")
+    rows = [(k, b) for k, v in runs.items() for b in v.get("banks") or [] if b["can_pass_cfs"] > 0]
+    if rows:
+        over: dict[float, tuple] = {}  # the worst run at each bank
+        for k, b in rows:
+            r = b["peak_flow_cfs"] / b["can_pass_cfs"]
+            if r > TOO_MUCH and r > over.get(b["river_mile"], (0.0,))[0]:
+                over[b["river_mile"]] = (r, k, b)
+        n = len({b["river_mile"] for _, b in rows})
+        most = max(b["peak_flow_cfs"] / b["can_pass_cfs"] for _, b in rows)
+        said = [f"river mile {m:g} ({k}): {b['peak_flow_cfs']:,} cfs, where at most about {round(b['can_pass_cfs'], -3):,} can pass with the water above it at "
+                f"{b['level_above_ft']:g} ft; to pass that flow it would have to stand up to {b['higher_ft']:.0f} ft higher" for m, (_, k, b) in sorted(over.items())]
+        text = (f"HEC-RAS sends more water through {len(over)} of {n} road and railroad banks than openings of their size can pass at critical flow: "
+                + "; ".join(said) + ". So the flood above these banks can be higher than the maps show, and lower below them. "
+                + ("Enter" if one else "The mesh cells are wider than the openings. Compare with the 1D model, and enter")
+                + " the real bridge or culvert in HEC-RAS where homes stand above the bank.") if over else (
+                f"The water HEC-RAS sends through the openings of {n} road and railroad bank{'s' if n > 1 else ''} is no more than openings of their size can pass "
+                f"(at most {100 * most:.0f}% of critical flow).")
+        rep.add("hydraulics.bank_openings", "hydraulics", Status.WARN if over else Status.PASS, text,
+                "Chow, Open-Channel Hydraulics (1959), critical flow", round(most, 2), f"<= {TOO_MUCH:g}")
+    if meta.get("notes"):
+        rep.add("hydraulics.run_notes", "hydraulics", Status.INFO, "From the runs: " + meta["notes"])
 
 
 def _cascade_results(run: Run, rep: GateReport, meta: dict) -> None:
@@ -1132,11 +1310,44 @@ STAGE_FUNCS = {
 def run_all(run: Run, stop_at_closed_gate: bool = True, narrative: Optional[dict[str, str]] = None) -> list[GateReport]:
     """Run stages in order. With stop_at_closed_gate, stop after the first gate that is not open,
     so nothing downstream is built on unapproved inputs."""
-    out = []
-    for s in STAGES:
-        rep = stage_eap(run, narrative) if s == "eap" else STAGE_FUNCS[s](run)
-        out.append(rep)
-        run.save()
-        if stop_at_closed_gate and not rep.is_open(run.signoffs):
-            break
+    return run_stages(run, STAGES, stop_at_closed_gate, narrative)
+
+
+def map_steps(run: Optional[Run] = None) -> list[progress.Step]:
+    """What build_maps goes through. It corrects the sizes once it knows how many sheets there are."""
+    from .eap.mapset import flood_outside_ac
+
+    more = run is not None and not run.offline and flood_outside_ac(run) >= 1.0
+    return [progress.Step("map_layers", "Roads, buildings and properties in the flood", 40.0, "maps"),
+            *([progress.Step("map_buildings", "Buildings and roads where the flood goes further than they were looked up", 300.0, "web")] if more else []),
+            progress.Step("map_imagery", "Aerial imagery for the map sheets", 60.0, "web"),
+            progress.Step("map_sheets", "Drawing the map sheets", 70.0, "maps")]
+
+
+def stage_steps(run: Run, stages: list[str]) -> list[progress.Step]:
+    out = [progress.Step(s, f"{s.capitalize()} stage and its checks", 2.0) for s in stages if s != "eap"]
+    if "eap" in stages:
+        out += [progress.Step("eap", "The text of the EAP", 2.0)] + (map_steps(run) if "maps" not in run.cache else [])
+        out.append(progress.Step("eap_document", "The EAP document", 10.0, "maps"))
+    return out
+
+
+def run_stages(run: Run, stages: list[str], stop_at_closed_gate: bool = False, narrative: Optional[dict[str, str]] = None, say: Any = None,
+               watch: Any = None) -> list[GateReport]:
+    """The stages one after the other. say, watch: see progress.Progress."""
+    out: list[GateReport] = []
+    run.say = p = progress.Progress(stage_steps(run, stages), say or (lambda s: None), watch=watch)
+    if isinstance(say, progress.Bar):
+        say.follow(p)
+    try:
+        for s in stages:
+            p.start(s)
+            rep = stage_eap(run, narrative) if s == "eap" else STAGE_FUNCS[s](run)
+            out.append(rep)
+            run.save()
+            if stop_at_closed_gate and not rep.is_open(run.signoffs):
+                break
+        p.end()
+    finally:
+        run.say = None
     return out

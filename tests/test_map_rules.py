@@ -120,38 +120,77 @@ def test_a_maryland_map_keeps_the_dam_intact_limit_for_the_gis_only(example):
     assert (example / "out" / "maps" / "gis" / "sdf_no_breach_limit.shp").exists()
 
 
-def test_limits_are_cleaned_conservatively():
-    from shapely.geometry import Polygon, box, shape
+def _flood(*wet, dry=(), buildings=(), streets=(), **kw):
+    """clean_limit on shapes in feet around the river x = 0, y = 0 to -6000."""
+    import shapely
+    from shapely.geometry import LineString, box
 
-    from openeap.eap.mapset import clean_limit
+    from openeap.eap.limits import clean_limit
     from openeap.research.downstream import Frame
 
     fr = Frame(-77.0, 39.0)
+    ll = lambda g: shapely.transform(g, lambda xy: fr.lonlat(xy))  # noqa: E731
+    g = shapely.union_all([box(*w) for w in wet])
+    for h in dry:
+        g = g.difference(box(*h))
+    c = clean_limit(ll(g), fr.lonlat([[0, 0], [0, -6000]]).tolist(), [ll(box(*b)) for b in buildings], [ll(LineString(s)) for s in streets], **kw)
+    return shapely.transform(c.geom, lambda xy: fr.xy(xy)), c
 
-    def ll(geom):  # local feet -> lon/lat
-        import shapely
 
-        return shapely.transform(geom, lambda xy: fr.lonlat(xy))
+VALLEY = (-300, -6000, 300, 0)
 
-    valley = box(-300, -6000, 300, 0)
-    hole = box(-20, -3020, 20, -2980)  # a 40 x 40 ft dry island
-    wet = Polygon(valley.exterior, [hole.exterior])
-    gap_side = box(310, -4000, 900, -3000)  # 10 ft dry gap beside the valley
-    pond = box(3000, -2000, 3300, -1700)  # a separate pond far from the river
-    from shapely.ops import unary_union
 
-    g = unary_union([ll(wet), ll(gap_side), ll(pond)])
-    line = fr.lonlat([[0, 0], [0, -6000]]).tolist()
-    out, notes = clean_limit(g, line)
-    loc = shape(out.__geo_interface__)
-    import shapely
+def test_limits_are_cleaned_conservatively():
+    from shapely.geometry import box
 
-    loc = shapely.transform(loc, lambda xy: fr.xy(xy))
-    assert loc.geom_type == "Polygon" and not loc.interiors  # one piece, island filled
-    # nothing wet is lost and the gap is closed (1 ft allows for the lon/lat round trip)
-    assert loc.covers(box(-299, -5999, 299, -1)) and loc.covers(box(302, -3900, 308, -3100))
-    assert not loc.intersects(box(3050, -1950, 3250, -1750))  # the pond is gone
-    assert any("ponds" in n for n in notes) and any("islands" in n for n in notes)
+    out, c = _flood(VALLEY, (310, -4000, 900, -3000), (3000, -2000, 3300, -1700), dry=[(-20, -3020, 20, -2980)])
+    assert out.geom_type == "Polygon" and not out.interiors  # one piece, the 40 ft island filled, the pond far off gone
+    # nothing wet is lost and the 10 ft gap is closed
+    assert out.covers(box(-295, -5995, 295, -5)) and out.covers(box(302, -3900, 308, -3100))
+    assert any("ponds" in n for n in c.notes) and any("island" in n for n in c.notes) and any("gaps" in n for n in c.notes)
+    assert {x["what"] for x in c.changes} >= {"pond off the flow path", "dry island filled", "dry gap closed"}
+    assert sum(x["acres"] for x in c.changes) == pytest.approx((out.area - (600 * 6000 - 1600 + 590 * 1000 + 300 * 300)) / 43560, abs=0.05)
+
+
+def test_the_clean_line_keeps_every_building_the_model_reaches_and_takes_in_no_other():
+    from shapely.geometry import box
+
+    ditch, patch, pond = (290, -1010, 700, -1000), (500, -5000, 560, -4960), (3000, -2000, 3040, -1960)  # 10 ft wide; 0.06 ac; 0.04 ac
+    gap = (310, -4000, 900, -3000)  # wet, behind 10 ft of dry ground
+    out, c = _flood(VALLEY, ditch, patch, pond, gap)
+    assert not out.intersects(box(330, -1010, 700, -1000)) and not out.intersects(box(*patch)) and not out.intersects(box(*pond))
+    assert len(c.notes) == 3
+    creek, puddle = (-50, -6000, 50, 0), (80, -3000, 160, -2920)  # 0.15 ac, 30 ft from the flood
+    out, c = _flood(creek, puddle)
+    assert not out.intersects(box(*puddle)) and "patches" in c.notes[0]
+    assert _flood(creek, puddle, buildings=[(150, -2930, 190, -2900)])[0].intersects(box(*puddle))
+    homes = [(690, -1020, 720, -990), (555, -4970, 590, -4940), (3035, -1990, 3060, -1970), (302, -3500, 308, -3490)]
+    out, c = _flood(VALLEY, ditch, patch, pond, gap, buildings=homes)
+    assert [out.intersects(box(*h)) for h in homes] == [True, True, True, False]  # the last one stands dry in the gap
+    assert out.intersects(box(302, -3900, 308, -3600)) is False or not out.interiors  # and no ring is drawn around it
+    street = [(400, -1100), (400, -900)]
+    assert _flood(VALLEY, ditch, streets=[street])[0].intersects(box(395, -1008, 405, -1002))
+
+
+def test_a_home_is_not_ringed_by_closing_a_gap():
+    from shapely.geometry import box
+
+    # two arms of the flood leave a 10 ft way out for the home between them: it is not surrounded, before or after
+    arms = [VALLEY, (300, -2000, 900, -1900), (300, -1600, 900, -1500), (800, -1900, 900, -1755), (800, -1745, 900, -1600)]
+    home = (500, -1760, 540, -1740)
+    out, _ = _flood(*arms, buildings=[home])
+    assert not out.interiors and not out.intersects(box(*home))
+    out, _ = _flood(*arms)  # nobody there: filled
+    assert out.covers(box(400, -1800, 700, -1700)) and not out.interiors
+
+
+def test_a_large_island_can_stay_dry():
+    from shapely.geometry import box
+
+    hill = (-200, -4000, 200, -3000)  # 9 ac
+    assert _flood(VALLEY, dry=[hill])[0].covers(box(*hill))
+    out, c = _flood(VALLEY, dry=[hill, (-20, -1020, 20, -980)], island_ac=1.0)
+    assert not out.intersects(box(-190, -3990, 190, -3010)) and out.covers(box(-20, -1020, 20, -980)) and "1 dry island " in c.notes[0]
 
 
 def test_arrival_labels_round_to_five_minutes():
@@ -170,3 +209,17 @@ def test_location_types_get_the_right_symbol_and_dry_places_read_not_reached():
     assert map_kind("public facility") == map_kind("residential") == map_kind(None) == "facility"
     assert _times({"max_depth_ft": 0.0, "arrival_hr": 0.75, "peak_hr": 1.25}) == ["not reached", "not reached"]
     assert _times({"max_depth_ft": 1.4, "arrival_hr": 0.17, "peak_hr": 0.42}) == ["0:10", "0:25"]
+
+
+def test_backwater_the_river_feeds_stays_on_the_map():
+    import shapely
+    from shapely.geometry import box
+
+    from openeap.research.downstream import Frame
+
+    fr = Frame(-77.0, 39.0)
+    ll = lambda g: shapely.transform(g, lambda xy: fr.lonlat(xy))  # noqa: E731
+    behind, pond = box(600, -4000, 900, -3000), box(3000, -2000, 3300, -1700)
+    out, c = _flood(VALLEY, behind.bounds, pond.bounds, fed=[ll(box(*VALLEY)), ll(behind)])
+    assert out.covers(behind.buffer(-5)) and not out.intersects(pond.buffer(-5))
+    assert any("the river does not feed (2.1 ac)" in n for n in c.notes)

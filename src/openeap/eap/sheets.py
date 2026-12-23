@@ -232,6 +232,85 @@ def _spread(sheets: list[Sheet], fr: Frame, pts: np.ndarray, lab: np.ndarray, ho
         o.number = k
 
 
+def _absorb(sheets: list[Sheet], fr: Frame, pts: np.ndarray, lab: np.ndarray, hom: np.ndarray, st: Settings) -> None:
+    """Leave out a sheet whose own part of the flood, such as the tip of a side valley, fits on another one when that one
+    moves over a little. For a sheet with next to nothing of its own, the other one may also zoom out by one step."""
+
+    def within(f, q=pts):
+        return (q[:, 0] >= f[0]) & (q[:, 0] <= f[2]) & (q[:, 1] >= f[1]) & (q[:, 1] <= f[3])
+
+    def taken_over(i: int) -> bool:
+        gone, rest_of = sheets[i], np.delete(np.arange(len(sheets)), i)
+        near = sorted(rest_of, key=lambda j: np.hypot(f[j][0] + f[j][2] - f[i][0] - f[i][2], f[j][1] + f[j][3] - f[i][1] - f[i][3]))
+        for step in ((False, True) if own[i] < 0.15 * np.median(own) else (False,)):
+            for j in near[:3]:
+                o = sheets[j]
+                if step and ("project.yaml" in o.why or _step_out(o.scale) == o.scale):
+                    continue
+                sc = _step_out(o.scale) if step else o.scale
+                half, pad = np.array(o.ground_ft) / 2 * sc / o.scale, st.overlap_in * sc
+                mid = np.array([(f[j][0] + f[j][2]) / 2, (f[j][1] + f[j][3]) / 2])
+                need = pts[(on[i] | on[j]) & ~np.delete(on, [i, j], axis=0).any(axis=0)]
+                if len(need):
+                    lo, hi = need.max(axis=0) + pad - half, need.min(axis=0) - pad + half
+                    if (lo > hi).any():
+                        continue
+                    mid = np.clip(mid, lo, hi)
+                g = (*(mid - half), *(mid + half))
+                rest = [f[k] for k in rest_of if k != j]
+                if max((_share(g, r) for r in rest), default=0.0) > max(max((_share(f[j], r) for r in rest), default=0.0), 0.3):
+                    continue
+                if any(len(q) and within(g, q).sum() > max(within(f[j], q).sum(), most)
+                       for q, most in ((lab, st.label_limit), (hom, st.home_limit))):
+                    continue
+                lon, lat = fr.lonlat([mid])[0]
+                o.center, o.scale, o.moved = (float(lon), float(lat)), sc, True
+                sheets.remove(gone)
+                return True
+        return False
+
+    while len(sheets) > 1:
+        f = [_frame_box(o, fr) for o in sheets]
+        on = np.array([within(b) for b in f])
+        own = np.array([(on[i] & (on.sum(axis=0) == 1)).sum() for i in range(len(f))])
+        if not any(taken_over(int(i)) for i in np.argsort(own) if "project.yaml" not in sheets[i].why):
+            break
+    for k, o in enumerate(sheets, 1):
+        o.number = k
+
+
+def _tighten(sheets: list[Sheet], fr: Frame, pts: np.ndarray, st: Settings) -> None:
+    """Zoom in the sheets that are mostly empty: what no other sheet shows, with the strip for the match lines, fits at a finer scale."""
+    for o in sorted(sheets, key=lambda q: -q.scale):
+        if "project.yaml" in o.why:
+            continue
+        f, others = _frame_box(o, fr), [x for x in sheets if x is not o]
+        rest = [_frame_box(x, fr) for x in others]
+        on = lambda b: (pts[:, 0] >= b[0]) & (pts[:, 0] <= b[2]) & (pts[:, 1] >= b[1]) & (pts[:, 1] <= b[3])  # noqa: E731
+        need = pts[on(f) & ~np.any([on(r) for r in rest], axis=0)] if rest else pts[on(f)]
+        if not len(need):
+            continue
+        lo, hi = need.min(axis=0), need.max(axis=0)
+        next_to = [r for x, r in zip(others, rest) if abs(x.number - o.number) == 1 and _share(f, r) > 0]
+        most = max([0.2, *(_share(f, r) for r in rest)])
+        fit = [(sc, orient) for sc in SCALES if 200 <= sc < o.scale for orient in ("portrait", "landscape")
+               if (hi - lo + 2 * st.overlap_in * sc <= np.array(frame_in(orient)[2:]) * sc).all()]
+        for sc, orient in fit:
+            half, pad = np.array(frame_in(orient)[2:]) * sc / 2, st.overlap_in * sc
+            best = None
+            for u in sorted(np.ndindex(5, 5), key=lambda q: abs(q[0] - 2) + abs(q[1] - 2)):  # from the middle to as far off it as the strip allows
+                mid = (lo + hi) / 2 + (np.array(u) / 2 - 1) * (half - pad - (hi - lo) / 2)
+                g = (*(mid - half), *(mid + half))
+                v = max((_share(g, r) for r in rest), default=0.0)
+                if v <= most and all(_share(g, r) > 0 for r in next_to) and (best is None or v < best[0] - 0.02):
+                    best = v, mid
+            if best is not None:
+                lon, lat = fr.lonlat([best[1]])[0]
+                o.scale, o.orient, o.center, o.moved = sc, orient, (float(lon), float(lat)), True
+                o.why = "zoomed in on the flood that only this sheet shows"
+                break
+
+
 def _access_sheets(hom: np.ndarray, rm: np.ndarray, sheets: list[Sheet], fr: Frame, st: Settings) -> list[Sheet]:
     """Sheets for the homes that lose their road but stand outside every sheet of the flood, neighbourhood by
     neighbourhood. A home or two on their own stay on the index and in the table."""
@@ -535,6 +614,8 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         if not bad:
             break
         banned += bad
+    _absorb(sheets, fr, P, lab, hom, st)
+    _tighten(sheets, fr, P, st)
     for o in sheets:  # the river miles of a page that moved
         x0, y0, x1, y1 = _frame_box(o, fr)
         r = P[: len(rs)]
@@ -605,6 +686,10 @@ class Layers:
     impacts: Optional[Impacts] = None  # impacted and cut-off properties, outlined and numbered
     dams: list[dict] = field(default_factory=list)  # other sizeable dams: name, lon, lat, fails, status
     cascade_line: str = ""  # which cascade failures the flood includes
+    sections: list[dict] = field(default_factory=list)  # results at river miles (eap/sections.py)
+    section_names: dict[str, str] = field(default_factory=dict)  # breach limit id -> its short name in the section labels
+    limit_changes: dict[str, list[dict]] = field(default_factory=dict)  # limit id -> what the clean-up added and left out (eap/limits.py)
+    model_end: float = 0.0  # the river mile where the HEC-RAS model ends while the river goes on; 0: not known
 
 
 LINESTYLE = {"solid": "-", "dashed": (0, (7, 3.5)), "dotted": (0, (1.2, 2.2)), "dashdot": (0, (7, 2.5, 1.5, 2.5))}
@@ -612,7 +697,7 @@ STYLE = {
     "flood": dict(fc="#1e88e5", ec="#0d47a1", alpha=0.42, lw=1.2),
     "flood_screening": dict(fc="#ffb300", ec="#e65100", alpha=0.28, lw=1.4, ls="--"),
     "line": dict(color="#4fc3f7", lw=1.0),
-    "parcel": dict(fc="none", ec="#fff176", lw=0.4, alpha=0.8),
+    "parcel": dict(fc="none", ec="#e0e0e0", lw=0.4, alpha=0.8),
 }
 ROAD_STYLE = {"closed": dict(color="#ff6d00", lw=2.0), "cut": dict(color=STATUS_COLOR["access"], lw=1.8, ls=(0, (4, 2)))}
 DAM_COLOR = {True: "#ff9100", False: "#e0e0e0"}  # another dam that fails too, or not
@@ -783,8 +868,23 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                     bbox=dict(boxstyle="round,pad=0.15", fc="#212121", ec="none", alpha=0.8))
     else:
         for o, seg, river_at in matches:
-            _match_line(ax, sheet, o, seg, river_at, placed)
+            _match_line(ax, sheet, (f"MATCH LINE: SEE SHEET {o.number}", f"SEE SHEET {o.number}"), seg, river_at, placed)
             match_lines.append(seg)
+        end = _model_end(sheet, layers, fr, lxy, sta, s0)
+        if end is not None:
+            rm = f"{layers.model_end:.1f}"
+            _match_line(ax, sheet, (f"HEC-RAS MODEL ENDS HERE, RIVER MILE {rm}: THE FLOOD GOES ON", f"MODEL ENDS, RIVER MILE {rm}", "MODEL ENDS"), *end, placed, "#212121")
+            match_lines.append(end[0])
+    if sheet.kind == "detail" and not sheet.access and layers.sections and layers.printed:
+        from shapely.ops import unary_union
+
+        from . import sections as XS
+
+        wide = unary_union([g for sid in layers.printed if sid in layers.section_names for g in _geoms(layers.floods.get(sid))])
+        pts = fr.xy([(q["longitude"], q["latitude"]) for q in layers.locations if map_kind(q.get("kind")) != "buildings"]
+                    or [(1e3, 1e3)])
+        if not wide.is_empty and XS.draw(ax, sheet, fr, layers.sections, layers.section_names, lxy, sta, s0, wide, placed, pts, [h.bounds for h in homes], match_lines):
+            shown.add("section")
     # labeled places, placed greedily so labels do not overlap
     listed: list[str] = []
     char_w, line_h = 0.075, 0.13  # inches at 7 pt, approximate
@@ -803,7 +903,8 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             shown.add(kind)
         if sheet.kind == "index":  # the index shows where things are; the detail sheets name them
             continue
-        txt = loc["name"] if kind != "buildings" else f"{loc.get('count') or ''} bldgs, RM {loc.get('river_mile', 0):g}"
+        n_ = loc.get("count")
+        txt = loc["name"] if kind != "buildings" else f"{n_ or ''} {'building' if n_ == 1 else 'buildings'}, RM {loc.get('river_mile', 0):g}".strip()
         for sid in layers.printed:  # breach-wave arrival (h:mm from the start of the breach) and depth
             r = (loc.get("results") or {}).get(sid)
             if r and sid != "sdf_no_breach":
@@ -868,6 +969,12 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         ax.annotate("\n".join(lines), (ox, oy), xytext=(dx * 0.12 * 72, dy * 0.12 * 72), textcoords="offset points",
                     fontsize=7.5, weight="bold", ha="left" if dx > 0 else "right", va="bottom" if dy > 0 else "top",
                     color="black", zorder=8, bbox=dict(boxstyle="round,pad=0.2", fc=c, ec="black", lw=0.6))
+    if tags:
+        status = {r["no"]: r["status"] for r in layers.impacts.properties}
+        tags.sort(key=lambda t: status.get(t[0]) != "impacted")  # the impacted ones choose their place first
+        tags, grouped = _label_neighborhoods(ax, tags, status, sheet, placed)
+        if grouped:
+            shown.add("neighborhoods")
     untagged = _tag_properties(ax, tags, sheet, placed)
     # the dam
     dx_, dy_ = fr.xy([meta["dam_lonlat"]])[0]
@@ -982,6 +1089,50 @@ def _bounds_box(row: dict, fr: Frame):
     return box(ax, ay, bx, by)
 
 
+GROUP_MIN = 15  # dry, cut-off properties this many together, and closer than GROUP_IN on paper, get one label instead of a number each
+GROUP_IN = 0.4
+
+
+def _label_neighborhoods(ax, tags: list[tuple], status: dict, sheet: Sheet, placed: list) -> tuple[list[tuple], int]:
+    """One label for each crowded neighborhood that stays dry but loses its road access: its numbers would cover the map. Returns the tags
+    that still get a number, and how many properties the labels stand for."""
+    import shapely
+    from shapely.geometry import box
+
+    u = sheet.scale
+    gw, gh = sheet.ground_ft
+    dry = [t for t in tags if status.get(t[0]) == "access"]
+    if len(dry) < GROUP_MIN:
+        return tags, 0
+    outlines = shapely.STRtree([box(*t[1]) for t in tags])
+    near = shapely.union_all([box(*t[1]).buffer(0.15 * u, join_style="mitre") for t in dry])
+    grouped: set = set()
+    for part in shapely.get_parts(near):
+        nos = {t[0] for t in dry if part.contains(box(*t[1]).centroid)}
+        if len(nos) < GROUP_MIN or part.area / len(nos) > (GROUP_IN * u) ** 2:
+            continue
+        words = f"{len(nos)} properties: dry, road access cut off"
+        w, h = (len(words) * 0.069 + 0.1) * u, 0.17 * u
+        x0, y0, x1, y1 = part.bounds
+        c, best = part.representative_point(), None
+        for x in np.arange(max(x0 - w, -gw / 2 + 0.05 * u), min(x1, gw / 2 - 0.05 * u - w) + 1, 0.15 * u):
+            for y in np.arange(max(y0 - h, -gh / 2 + 0.05 * u), min(y1, gh / 2 - 0.05 * u - h) + 1, 0.1 * u):
+                r = (x, y, x + w, y + h)
+                if any(not (r[2] < p[0] or r[0] > p[2] or r[3] < p[1] or r[1] > p[3]) for p in placed) or not part.intersects(box(*r)):
+                    continue
+                cost = len(outlines.query(box(*r), predicate="intersects")) + 0.5 * np.hypot(x + w / 2 - c.x, y + h / 2 - c.y) / u
+                if best is None or cost < best[0]:
+                    best = (cost, r)
+        if best is None:
+            continue
+        r = best[1]
+        placed.append(r)
+        grouped |= nos
+        ax.text((r[0] + r[2]) / 2, (r[1] + r[3]) / 2, words, fontsize=7, weight="bold", ha="center", va="center", color="black", zorder=7,
+                bbox=dict(boxstyle="round,pad=0.2", fc=STATUS_COLOR["access"], ec="black", lw=0.5, alpha=0.9))
+    return [t for t in tags if t[0] not in grouped], len(grouped)
+
+
 def _tag_properties(ax, tags: list[tuple], sheet: Sheet, placed: list) -> int:
     """Each property's number beside its outline, where there is room; returns how many had none."""
     from shapely.geometry import box
@@ -1071,7 +1222,43 @@ def _match_geom(sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta: np.
     return seg, (px, py)
 
 
-def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: list) -> None:
+def limits_end(line: list, floods: list, dam: tuple[float, float], least_ft: float = 1000.0) -> float:
+    """The river mile where the limits end while the river goes on for `least_ft` or more: the end of the model. 0 when they do not."""
+    import shapely
+
+    if len(line) < 2 or not floods:
+        return 0.0
+    fr = Frame(*dam)
+    xy = fr.xy(line)
+    sta = _stations(xy)
+    s = np.arange(0.0, sta[-1], 25.0)
+    wide = shapely.transform(shapely.union_all([g for f in floods for g in _geoms(f)]), fr.xy)
+    inside = np.flatnonzero(shapely.contains_xy(wide, np.interp(s, sta, xy[:, 0]), np.interp(s, sta, xy[:, 1])))
+    if not len(inside) or sta[-1] - s[inside[-1]] < least_ft:
+        return 0.0
+    return max(float(s[inside[-1]]) - float(project_to_line(fr.xy([dam]), xy, sta)[0][0]), 0.0) / 5280.0
+
+
+def _model_end(sheet: Sheet, layers: Layers, fr: Frame, lxy: np.ndarray, sta: np.ndarray, s0: float):
+    """(line across the flood, the river's point on it) where the HEC-RAS model ends, if this sheet shows it: the limits stop there, the flood does not."""
+    import shapely
+    from shapely.geometry import LineString
+
+    from . import sections as XS
+
+    s = s0 + 5280.0 * layers.model_end
+    if not layers.model_end or sheet.access or s > sta[-1]:
+        return None
+    x, y = float(np.interp(s, sta, lxy[:, 0])), float(np.interp(s, sta, lxy[:, 1]))
+    gw, gh = sheet.ground_ft
+    if abs(x) > gw / 2 or abs(y) > gh / 2:
+        return None
+    wide = shapely.union_all([XS._local(g, fr) for sid in layers.printed for g in _geoms(layers.floods.get(sid))])
+    seg = next((q for q in (XS.across(s - back, lxy, sta, wide) for back in (0.0, 100.0, 250.0, 500.0)) if q is not None), None)
+    return None if seg is None else (LineString(seg), (x, y))
+
+
+def _match_line(ax, sheet: Sheet, tags: tuple[str, ...], seg, river_at: tuple, placed: list, color: str = "#f50057") -> None:
     """Draw a match line and its tag ("MATCH LINE: SEE SHEET n") on the line, beside the flood, clear of
     everything already placed; a shorter tag ("SEE SHEET n") where the long one has no room."""
     from shapely.geometry import Point
@@ -1079,7 +1266,7 @@ def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: li
     gw, gh = sheet.ground_ft
     px, py = river_at
     (x0, y0), (x1, y1) = seg.coords[0], seg.coords[-1]
-    ax.plot([x0, x1], [y0, y1], color="#f50057", lw=2.0, ls=(0, (6, 3)), zorder=9)
+    ax.plot([x0, x1], [y0, y1], color=color, lw=2.0, ls=(0, (6, 3)), zorder=9)
     ang = np.degrees(np.arctan2(y1 - y0, x1 - x0))
     if ang > 90:
         ang -= 180
@@ -1096,7 +1283,7 @@ def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: li
     mx, my = (x0 + x1) / 2, (y0 + y1) / 2
     if nx * (0 - mx) + ny * (0 - my) < 0:  # point the normal into the page
         nx, ny = -nx, -ny
-    for lab in (f"MATCH LINE: SEE SHEET {other.number}", f"SEE SHEET {other.number}"):
+    for lab in tags:
         half, hh = (len(lab) * 0.072 + 0.12) * u / 2, 0.12 * u  # 8 pt bold, with its box
         # the tag is turned along the line, so keep clear of its turned outline, plus a small margin
         ex, ey = ca * half + sa * hh + 0.05 * u, sa * half + ca * hh + 0.05 * u
@@ -1108,7 +1295,7 @@ def _match_line(ax, sheet: Sheet, other: Sheet, seg, river_at: tuple, placed: li
                                   for q in placed):
                 placed.append(rect)
                 ax.text(lx, ly, lab, ha="center", va="center", rotation=ang, rotation_mode="anchor", fontsize=8,
-                        weight="bold", color="#f50057", zorder=9,
+                        weight="bold", color=color, zorder=9,
                         bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.85))
                 return
 
@@ -1134,8 +1321,9 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     n_det = sum(1 for s in sheets if s.kind == "detail")
     left = W * 0.38
     colw = left - 0.25
-    tb.text(0.12, TITLE_H - 0.35, "EMERGENCY ACTION PLAN: INUNDATION MAP", fontsize=10.5 if colw < 3.6 else 11,
-            weight="bold")
+    title = tb.text(0.12, TITLE_H - 0.35, "EMERGENCY ACTION PLAN: INUNDATION MAP", fontsize=11, weight="bold")
+    wide = title.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi
+    title.set_fontsize(11 * min(1.0, colw / wide))
     y = TITLE_H - 0.60
     rows = [(f"{meta['dam']}" + (f" (NID {meta['nid']})" if meta.get("nid") else ""), 10, {}),
             (layers.flood_labels.get(scenario, scenario) if layers.screening else layers.rule_line, 8, {})]
@@ -1175,6 +1363,8 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
     on = (lambda key: True) if shown is None else (lambda key: key in shown)
     if len(layers.line) < 2 or here([LineString(layers.line)]):
         handles.append(Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"))
+    if shown is not None and "section" in shown:
+        handles.append(Line2D([], [], color="black", lw=1.3, label=f"Cross section (elevations: {layers.sections[0]['datum']})"))
     for key, h in (("dam", Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam")),
                    ("dam:fails", Line2D([], [], marker="^", color=DAM_COLOR[True], mec="black", ls="none", ms=8,
                                         label="Dam that fails too")),
@@ -1208,7 +1398,7 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
             if shown is not None and f"road:{kind}" in shown:
                 handles.append(Line2D([], [], **ROAD_STYLE[kind], label=lab))
     if layers.parcels:
-        handles.append(Patch(fc="none", ec="#c0a000", label="Tax parcel"))
+        handles.append(Patch(fc="none", ec="#9e9e9e", label="Tax parcel"))
     rx = W * 0.70
     notes: list[str] = []
     if listed:
@@ -1219,9 +1409,12 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
             notes = _wrap(" ".join(notes[:most])[:-30] + " ... (all in the location table)", rx - 0.15 - left - 0.2, 6)[:most]
     if any(k.startswith("property:") for k in shown or ()) and sheet.kind == "detail":
         note = "Numbers beside the outlines: impacted property table in the EAP."
+        groups = "neighborhoods" in shown
+        if groups:
+            note += " A neighborhood under one label: numbers on the interactive map."
         if untagged:
             note += f" {untagged} had no room here (see the interactive map)."
-        if untagged or not listed:
+        if untagged or groups or not listed:
             notes += _wrap(note, rx - 0.15 - left - 0.2, 6)
     if notes:
         tb.text(left + 0.1, 0.05, "\n".join(notes), fontsize=6, va="bottom")
@@ -1259,14 +1452,16 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
 
 
 def write_pdf(path: Path, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict,
-              imagery: Optional[Callable] = None, img_dir: Optional[Path] = None, stem: str = "") -> list[Path]:
-    """All sheets for one scenario into one PDF; JPEG copies (for the Word document) when img_dir is given."""
+              imagery: Optional[Callable] = None, img_dir: Optional[Path] = None, stem: str = "",
+              drawn: Callable[[int], None] = lambda n: None) -> list[Path]:
+    """All sheets for one scenario into one PDF; JPEG copies (for the Word document) when img_dir is given. drawn: called with the number of
+    sheets that are ready."""
     path.parent.mkdir(parents=True, exist_ok=True)
     imgs = []
     # pages are written uncompressed and compressed in jpeg_images: undoing matplotlib's lossless image compression
     # takes several seconds a page
     with plt.rc_context({"pdf.compression": 0}), PdfPages(path) as pdf:
-        for sh in sheets:
+        for n, sh in enumerate(sheets, 1):
             fig = draw_sheet(sh, sheets, layers, scenario, meta, imagery)
             pdf.savefig(fig, dpi=DPI)
             if img_dir is not None:
@@ -1275,6 +1470,7 @@ def write_pdf(path: Path, sheets: list[Sheet], layers: Layers, scenario: str, me
                 fig.savefig(p, dpi=110, pil_kwargs={"quality": 85, "optimize": True})
                 imgs.append(p)
             plt.close(fig)
+            drawn(n)
     jpeg_images(path)
     return imgs
 

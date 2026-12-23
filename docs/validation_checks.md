@@ -57,6 +57,7 @@ Facts live in `research/facts.json`. Each has a source, a link, a retrieval date
 | `hydrology.pmp_caveat_*` | WARN | HMR-51 read in or at the edge of a stippled region (Sec 1.4.2, terrain effects not evaluated), beyond the last isohyet, or for a basin under 10 sq mi |
 | `hydrology.pmp_vs_hmr51` | WARN | An entered PMP differs from HMR-51 at the dam by more than 10% |
 | `hydrology.uh_volume` | WARN | Discretized unit hydrograph more than 2% off 1 inch |
+| `hydrology.hms` | PASS / WARN | HEC-HMS results against OpenEAP's own SCS and level-pool calculation: WARN if the peak outflow differs by more than 10% or the pool by more than 1 ft, if HEC-HMS has not run, or if an input changed after the run |
 | `hydrology.runoff_le_rain` | FAIL | Runoff greater than rainfall |
 | `hydrology.mass_balance` | FAIL | Routing volume error over 1% |
 | `hydrology.attenuation` | FAIL | Routed outflow peak above inflow peak (unstable routing) |
@@ -86,11 +87,15 @@ Per scenario (`sunny_day`, `sdf`) and per method (Froehlich 2008, Froehlich 1995
 
 Range checks on methods that were not selected are reported as INFO.
 
-## Hydraulics (imported HEC-RAS results)
+## Hydraulics (HEC-RAS results, from OpenEAP's runs or your own)
 
 | Check | Status | What it catches |
 |---|---|---|
-| `hydraulics.results` | FAIL | No results imported |
+| `hydraulics.results` | FAIL | HEC-RAS has not run, or an input changed after the run |
+| `hydraulics.stale` | WARN | The results are older than a change in the inputs |
+| `hydraulics.volume_error` | PASS / WARN | HEC-RAS's own volume error over 1% in a run |
+| `hydraulics.ws_error` | PASS / WARN | Largest water surface error at a time step over 0.5 ft |
+| `hydraulics.run_notes` | INFO | What OpenEAP adjusted: a wider mesh, a lower breach trigger |
 | `hydraulics.synthetic` | WARN | Results flagged as synthetic |
 | `hydraulics.scenario.*` | FAIL / WARN | Missing sunny-day or SDF breach run (FAIL) or no-breach run (WARN) |
 | `hydraulics.*.arrival_order` | FAIL | Arrival time decreasing downstream |
@@ -100,6 +105,8 @@ Range checks on methods that were not selected are reported as INFO.
 | `hydraulics.*.inundation_map` | FAIL | No inundation boundary |
 | `hydraulics.structures_covered` | WARN | Downstream locations without results |
 | `hydraulics.incremental_consequence` | WARN | 2 ft or more incremental depth at a structure for a Low hazard dam |
+| `hydraulics.bank_openings` | PASS / WARN | OpenEAP's own runs: the flow through the opening of each road and railroad bank against what an opening of its size can pass at critical flow, with the levels HEC-RAS gives above and below it. WARN over 1.2 times that, with how much higher the water above the bank would have to stand. A 2D mesh with cells wider than the opening can send much more through |
+| `hydraulics.model_end` | PASS / WARN | WARN if, at the downstream end of the model, the breach still raises the design flood by more than 2 ft or the sunny-day flood still raises the river by 1 ft: model more of the river (`reach_mi` in project.yaml) |
 | `hydraulics.fema_validation` | FAIL / WARN | 100-yr no-breach run vs FEMA effective 1% WSEL at lettered cross sections: WARN over 1 ft, FAIL over 3 ft; WARN if FEMA data exist but no 100-yr run was imported |
 | `hydraulics.model_review` | SIGNOFF | PE confirms the RAS model was reviewed |
 | `hydraulics.cascade` | PASS / WARN | Whether the imported runs include the cascade failures the engineer decided on (`cascade_dams` in `model.yaml`) |
@@ -118,7 +125,8 @@ Range checks on methods that were not selected are reported as INFO.
 | `eap.access_roads` | WARN | No road network was fetched, so cut-off homes are not identified |
 | `eap.parcels` | WARN / INFO | No tax parcels, so properties are grouped by address only: the state's service did not answer (asked again at each map build), or there is none and no county file was given |
 | `eap.access_check` | WARN | Dry buildings on long driveways whose nearest road is flooded or cut off, dry buildings whose way out only touches the drawn edge of the flood, and those whose only dry way out crosses a small gap in the road data: check them on the imagery and record it in `mapping.access_checks` |
-| `eap.impact_coverage` | WARN | The HEC-RAS limit runs outside the area where buildings were fetched |
+| `eap.impact_coverage` | WARN | The HEC-RAS limit runs outside the area where buildings were fetched, and fetching them again did not work |
+| `eap.bridge_decks` | INFO | Footprints in the building data left out because they are the deck of a bridge, with their coordinates |
 | `eap.impacts_vs_hazard_class` | WARN | The breach reaches homes below a dam classified Low hazard |
 | `eap.cascade_contact.<NID ID>` | WARN | A dam mapped as failing too is not named in the notification contacts |
 | `eap.upstream.*` | FAIL | Any upstream gate still closed |
