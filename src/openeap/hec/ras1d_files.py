@@ -27,7 +27,7 @@ def _section(x: Section, sc: Scene1D, when: str) -> list[str]:
         out += [f"#XS Ineff= {len(x.ineffective)} ,-1 ", *table([v for q in x.ineffective for v in q], 9), "Permanent Ineff=",
                 "".join("F".rjust(8) for _ in x.ineffective)]
     return out + [f"Bank Sta={x.banks[0]:g},{x.banks[1]:g}", "XS Rating Curve= 0 ,0", f"XS HTab Starting El and Incr={x.low + 0.1:.2f},{step:.2f}, {count} ",
-                  f"Exp/Cntr={sc.expansion:g},{sc.contraction:g}", ""]
+                  "Exp/Cntr=0.3,0.1", ""]
 
 
 def geometry(sc: Scene1D, version: str) -> str:

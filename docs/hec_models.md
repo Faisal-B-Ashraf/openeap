@@ -34,14 +34,30 @@ openeap models project.yaml --list hms                 # every HEC-HMS variable,
 openeap models project.yaml --set hms:curve_number=80  # change one (by name or by its number in the list)
 openeap models project.yaml --reset hms:curve_number   # back to the suggestion
 openeap models project.yaml --run hms
+openeap models project.yaml --set ras:method=1d        # your answer to "1D or 2D?" (1d or 2d)
 openeap models project.yaml --list ras
 openeap models project.yaml --run ras                  # or --run all
 ```
 
 - With the Claude agent (`openeap agent`): it shows you each list before it runs a program, and cannot run one whose list you have not seen.
 
+OpenEAP asks one question before the HEC-RAS list: do you want a 1D or a 2D model? It suggests one and says why, but it does not run HEC-RAS until
+you have answered.
+
 What you change is saved in `project.yaml`, and the calculation record keeps both your value and the suggestion. When an input
 changes after a run, the gate report says that the results are out of date.
+
+## 1D or 2D?
+
+| | 1D | 2D |
+|---|---|---|
+| What it is | Cross sections along the river; one water level per section | A mesh of cells over the valley; water goes wherever the ground lets it |
+| Time to run | Minutes | Up to an hour or more |
+| Good for | Valleys with two clear sides, long rivers, a first look, many what-ifs | Flat ground, towns, side valleys, places where the flood splits; the maps of the EAP |
+| Weak where | The flood leaves the valley, spreads over a plain or runs up a side valley | Very long rivers, where the cells get too large |
+
+Both use the same HEC-HMS flows, lidar, Manning's n, breach and runs, and both fill the same maps, depths and arrival times. Each keeps its own HEC-RAS
+project (`out/hec/ras/model` and `model_1d`), so you can run one, change your answer, and run the other. The maps use the last one you ran.
 
 ## What is on the lists
 
@@ -50,12 +66,16 @@ or III), PMP depth, where the heaviest rain falls, areal reduction; drainage are
 abstraction, impervious area, transform method, lag, peak rate factor, base flow; starting pool, normal pool, crest,
 weir coefficients, every outlet, storage curve; curve number and lag of each side stream; time step, length and start of the run.
 
-**HEC-RAS** (64 variables, plus one for each kind of land cover in the valley): map projection, datum, terrain; river length, room
+**HEC-RAS, 2D** (65 variables, plus one for each kind of land cover in the valley): map projection, datum, terrain; river length, room
 beside the flood, cell size, cell and face filters; Manning's n of the stream channel and of each kind of land cover, width of the channel; crest width and weir coefficient; breach formula, width, side slopes, time to form, overtopping
 or piping, trigger pool for each failure; inflow, side streams, downstream slope, culverts; equations, computation
 interval, Courant limits, output interval, start and length of each run, tolerances, iterations, turbulence, cores.
 
-## What OpenEAP builds in HEC-RAS
+**HEC-RAS, 1D** (57 variables, plus the land cover): the same ground, dam, breach and flows; distance between cross sections, how far they go past the flood
+and up the valley sides, step of their property tables; extra roughness right below the dam and how far it reaches; least flow in the river; solution method,
+computation interval, mixed flow and its two numbers, theta, tolerance, iterations.
+
+## What OpenEAP builds in HEC-RAS: 2D
 
 A storage area for the reservoir, the dam as a connection with its crest, spillway and breach, and one 2D flow area for the
 valley on USGS 3DEP lidar in NAVD88 feet. The side streams enter where each one meets the valley. The runs:
@@ -85,7 +105,30 @@ own pool peaks lower than HEC-HMS's. When the pool and the water below the
 dam stand almost level after the peak, HEC-RAS's flow through the breach jumps between steps; the hydrograph at the dam then follows the
 falling pool. All of this is noted in the gate report.
 
+## What OpenEAP builds in HEC-RAS: 1D
+
+A storage area for the reservoir at the head of one river, the dam as an inline structure with its crest, spillway and breach, and lidar cross sections down
+the valley. OpenEAP
+
+- puts the sections at most 0.15 of the depth over the bed slope apart (Samuels' rule) and never over 500 ft, closer together at the dam, square to the valley,
+  and turns them until none crosses another;
+- runs them up both valley sides until they are well above the flood. If the water still reaches the end of one, it makes them longer and runs again;
+- gives each its stream channel between the banks and the land cover's Manning's n beside it, doubled right below the dam and back to normal over half a mile
+  ([HEC's guidance](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.3/performing-a-dam-break-study-with-hec-ras/mannings-roughness-coefficients) is
+  to double it; the distance is OpenEAP's choice);
+- marks low ground behind a ridge as storage that carries no flow until the water passes the ridge (ineffective flow area);
+- keeps at least 1% of the breach's peak in the river, because a 1D model gets unstable in a nearly dry one
+  ([HEC's rule of thumb](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/6.2/performing-a-dam-break-study-with-hec-ras/initial-conditions-and-low-flow));
+- turns on mixed flow, so that the water may run fast below the breach and in steep places
+  ([HEC on steep streams](https://www.hec.usace.army.mil/confluence/rasdocs/ras1dtechref/latest/performing-a-dam-break-study-with-hec-ras/modeling-steep-streams)).
+
+If HEC-RAS is not stable, OpenEAP tries a shorter interval, then the other solution method, and notes what it used. It does not change a value you set.
+The flood limit is drawn on the lidar from the water levels at the sections, evenly between one and the next. Low ground that the water cannot reach from
+the river stays dry.
+
 ## What it does not do yet
+
+- In 1D, road and railroad banks hold no water back: no section stands on one, and bridges and culverts are not in the model. Choose 2D where a high bank matters.
 
 - Other dams that fail too (cascade) are not in these runs. The hydraulics gate says so; add them in HEC-RAS and bring the results.
 - Buildings are part of the "developed" land cover classes, not separate blocks. Manning's n of one land cover class does not change with depth.

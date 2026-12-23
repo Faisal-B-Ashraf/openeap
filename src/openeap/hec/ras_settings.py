@@ -313,8 +313,6 @@ def _sections(s: Sheet, run, reach) -> float:
     s.add("xs_rise", "Height of the ends above the flood", 0.3, "The sections go up both valley sides to this much of the flood's depth above it (at least 5 ft). If the water "
           "still reaches an end, OpenEAP makes them longer and runs again.", units="of the depth", low=0.05, high=5)
     _toe(s, d, "first cross section")
-    s.add("contraction", "Contraction coefficient", 0.1, "HEC-RAS default for gradual changes of width.", low=0, high=1, advanced=True)
-    s.add("expansion", "Expansion coefficient", 0.3, "HEC-RAS default for gradual changes of width.", low=0, high=1, advanced=True)
     s.add("htab_ft", "Step of the sections' property tables", 0.5, "HEC-RAS looks up area and conveyance by level; it keeps 100 levels per section, so a tall one gets a larger step.",
           units="ft", low=0.05, high=5, advanced=True)
     _roughness(s, reach)

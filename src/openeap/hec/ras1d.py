@@ -75,8 +75,6 @@ class Scene1D:
     outlet_slope: float
     pilot_cfs: float
     inflows: list[Inflow] = field(default_factory=list)  # name: the river station of the section they enter at
-    contraction: float = 0.1
-    expansion: float = 0.3
     htab_ft: float = 0.5
     cell_ft: float = 300.0  # the spacing of the sections
 
@@ -391,8 +389,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, mo
     width = min(float(v["dam_width_ft"]), out[0].s + 10.0 - dist - 2.0)
     line_ = np.array([up[0].at, up[1].at] + [q.at for q in out])
     sc = Scene1D(d.name, line_, up + out, f"{round(end) + 1}", S2._pool(ax, way.known, L), ev, dam_line, prof, width, C, dist, out[-1].line,
-                 float(v["outlet_slope"]), float(v["pilot_cfs"]), inflows, float(v["contraction"]), float(v["expansion"]), float(v["htab_ft"]),
-                 float(v["xs_spacing_ft"]))
+                 float(v["outlet_slope"]), float(v["pilot_cfs"]), inflows, float(v["htab_ft"]), float(v["xs_spacing_ft"]))
     say(f"1D model: {len(out)} cross sections over {end / FT_PER_MI:.1f} miles, on average {np.mean([x.sta[-1] for x in out]):,.0f} ft long")
     return S2.Built(sc, gr, epsg, off, shift + from_left, shift, shift + L, low, river[:np.searchsorted(val.sta, end) + 1], ax, notes, cover)
 
