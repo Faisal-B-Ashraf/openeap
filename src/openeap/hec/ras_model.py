@@ -122,7 +122,8 @@ def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
     common = {"interval": _interval(float(v["step_s"])), "mapping_interval": _minutes(int(v["mapping_min"])), "equation": int(v["equation"]),
               "courant": (float(v["courant_max"]), float(v["courant_min"])) if v["adjust_step"] else None, "theta": float(v["theta"]),
               "ws_tol": float(v["ws_tol_ft"]), "volume_tol": float(v["volume_tol_ft"]), "max_iterations": int(v["max_iterations"]),
-              "eddy_viscosity": float(v["eddy"]) or None, "cores": int(v["cores"])}
+              "eddy_viscosity": float(v["eddy"]) or None, "cores": int(v["cores"]), "submergence_exponent": float(v["submergence_exponent"]),
+              "link_iterations": int(v["link_iterations"]), "link_flow_tol_pct": float(v["link_flow_tol_pct"])}
     storm, dry = {}, {}
     for i in b.scene.inflows:
         q, base = np.zeros(int(np.ceil(n_sdf * 60 / dt)) + 1), 0.0

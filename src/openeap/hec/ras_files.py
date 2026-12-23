@@ -94,6 +94,9 @@ class Plan:
     volume_tol: float = 0.01
     max_iterations: int = 20
     eddy_viscosity: Optional[float] = None
+    submergence_exponent: float = 1.0
+    link_iterations: int = 0  # repeats of a step until the breach flow and the water on both sides of it agree
+    link_flow_tol_pct: float = 2.0
     warmup_hr: float = 0.0
     cores: int = 0
 
@@ -226,10 +229,12 @@ def plan(pl: Plan, number: int, version: str) -> str:
             "Run HTab= 1 ", "Run UNet= 1 ", "Run Sediment= 0 ", "Run PostProcess= 1 ", "Run WQNet= 0 ", "Run RASMapper= 0 ", "UNET Theta= 1 ",
             "UNET Theta Warmup= 1 ", "UNET ZTol= 0.02 ", "UNET ZSATol= 0.02 ", "UNET QTol=", "UNET MxIter= 20 ", "UNET Max Iter WO Improvement= 0 ",
             "UNET MaxInSteps= 20 ", "UNET DtIC= 0 ", "UNET DtMin= 0 ", "UNET MaxCRTS= 20 ", "UNET WFStab= 2 ", "UNET SFStab= 1 ",
-            "UNET WFX= 1 ", "UNET SFX= 1 ", "UNET DSS MLevel= 4 ", "UNET Pardiso=0", "UNET DZMax Abort= 100 ", "UNET Use Existing IB Tables=-1 ",
+            f"UNET WFX= {pl.submergence_exponent:g} ", "UNET SFX= 1 ", "UNET DSS MLevel= 4 ", "UNET Pardiso=0", "UNET DZMax Abort= 100 ", "UNET Use Existing IB Tables=-1 ",
             "UNET Froude Reduction=False", "UNET Froude Limit= 1 ", "UNET Froude Power= 10 ", "UNET Time Slicing=0,0, 5 ",
             "UNET Junction Losses=0", "UNET D1 Cores= 0 ", "UNET D2 Coriolis=0", f"UNET D2 Cores= {pl.cores} ", *d2,
-            f"UNET D2 Name={_name(AREA)}", *d2, "UNET D1D2 MaxIter= 0 ", "UNET D1D2 ZTol=0.01", "UNET D1D2 QTol=0.1", "UNET D1D2 MinQTol=1",
+            f"UNET D2 Name={_name(AREA)}", *d2, f"UNET D1D2 MaxIter= {pl.link_iterations} ",
+            *(["UNET D1D2 ZTol=0.05", f"UNET D1D2 QTol={pl.link_flow_tol_pct:g}", "UNET D1D2 MinQTol=100"] if pl.link_iterations else
+              ["UNET D1D2 ZTol=0.01", "UNET D1D2 QTol=0.1", "UNET D1D2 MinQTol=1"]),
             "DSS File=dss", "Write IC File= 0 ", "Write IC File at Fixed DateTime=0", "IC Time=,,", "Write IC File Reoccurance=",
             "Write IC File at Sim End=0", "Echo Input=False", "Echo Parameters=False", "Echo Output=False", "Write Detailed= 0 ",
             "HDF Write Warmup=0", "HDF Write Time Slices=0", "HDF Flush=0", "HDF Face Node Velocities=0", "HDF Compression= 1 ",

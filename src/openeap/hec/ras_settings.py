@@ -207,6 +207,12 @@ def ras(run) -> Sheet:
     s.add("ws_tol_ft", "Water surface tolerance", 0.01, "HEC-RAS default.", units="ft", low=0.0001, high=0.5, advanced=True)
     s.add("volume_tol_ft", "Volume tolerance", 0.01, "HEC-RAS default.", units="ft", low=0.0001, high=0.5, advanced=True)
     s.add("max_iterations", "Most iterations per step", 20, "HEC-RAS default.", low=1, high=40, advanced=True)
+    s.add("link_iterations", "Most iterations between reservoir and valley", 0, "HEC-RAS default. Try 5 if the flow through the breach jumps or the volume error is over "
+          "1%; the run then takes about twice as long.", low=0, high=20, advanced=True)
+    s.add("link_flow_tol_pct", "Flow tolerance of those iterations", 2.0, "Used only with the iterations above. A tight tolerance repeats nearly every step.", units="%",
+          low=0.01, high=10, advanced=True)
+    s.add("submergence_exponent", "Weir flow submergence exponent", 1.0, "HEC-RAS default. Up to 3 steadies a dam or breach that is deep under water on both sides.",
+          low=1, high=3, advanced=True)
     s.add("eddy", "Turbulence (eddy viscosity coefficient)", 0.0, "0 leaves turbulence out, the HEC-RAS default; it matters little for the depth.",
           low=0, high=10, advanced=True)
     s.add("cores", "Processor cores", 0, "0 uses all of them.", low=0, high=64, advanced=True)

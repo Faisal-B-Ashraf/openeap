@@ -50,7 +50,7 @@ or III), PMP depth, where the heaviest rain falls, areal reduction; drainage are
 abstraction, impervious area, transform method, lag, peak rate factor, base flow; starting pool, normal pool, crest,
 weir coefficients, every outlet, storage curve; curve number and lag of each side stream; time step, length and start of the run.
 
-**HEC-RAS** (60 variables, plus one for each kind of land cover in the valley): map projection, datum, terrain; river length, room
+**HEC-RAS** (64 variables, plus one for each kind of land cover in the valley): map projection, datum, terrain; river length, room
 beside the flood, cell size, cell and face filters; Manning's n of the stream channel and of each kind of land cover, width of the channel; crest width and weir coefficient; breach formula, width, side slopes, time to form, overtopping
 or piping, trigger pool for each failure; inflow, side streams, downstream slope, culverts; equations, computation
 interval, Courant limits, output interval, start and length of each run, tolerances, iterations, turbulence, cores.
