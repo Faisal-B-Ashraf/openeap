@@ -158,6 +158,8 @@ def ras(run) -> Sheet:
               units="ft, project datum")
     s.input("dam.streambed_elev_ft", "Bottom of the breach", "The streambed at the dam. HEC-RAS cannot breach below the ground next to "
             "the dam, so where the lidar shows water there, the model stops at that level.", units="ft, project datum")
+    s.add("breach_floor", "Clear the ground where the breach pours out", True, "Cuts the first cells below the dam down to the bottom of the breach, as wide as the "
+          "breach at its top. Cells left on the hillside there hold water above the pool, and the flow through the breach then jumps back and forth.", kind="yesno")
     s.add("piping_coef", "Piping flow coefficient", 0.5, "HEC-RAS default is 0.5 to 0.6 for a rough hole.", low=0.2, high=1.0, advanced=True)
     s.add("progression", "How the breach grows", "linear", "A steady growth, the HEC-RAS default.", kind="choice",
           choices={"linear": "Linear", "sine": "Sine wave (slow, fast, slow)"})

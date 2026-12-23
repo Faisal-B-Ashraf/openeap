@@ -76,7 +76,8 @@ see it, and edit it, in HEC-RAS. If the land cover server is down, OpenEAP takes
 uses the land cover at the nearest of about 400 points it looked up before, or else one value beside the stream. The notes say which.
 
 The spillway goes where the ground below the dam is low enough to take its flow, clear of the breach where there is room
-(HEC-RAS refuses a dam whose top is lower than the ground it pours onto). If the sunny-day flood has not passed the end of the valley when
+(HEC-RAS refuses a dam whose top is lower than the ground it pours onto). The first cells below the breach are cut down to its bottom:
+on a hillside they would hold water above the pool and make the breach flow jump. If the sunny-day flood has not passed the end of the valley when
 its run ends, OpenEAP runs it again for longer. A first look at the largest flood,
 on a wide mesh of large cells, shows how far the water spreads. The real mesh then covers that ground and the room beside it, no more.
 OpenEAP lowers the breach trigger if HEC-RAS's

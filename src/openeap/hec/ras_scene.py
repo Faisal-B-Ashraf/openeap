@@ -390,6 +390,11 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, lo
                      f"{'less' if dam.capacity < 1 else 'more'} than in HEC-HMS, because of the high ground behind its ends.")
 
     low = _low_ground(gr, mesh, ax, ro, toe, cell)
+    if half and v["breach_floor"]:
+        deep = _breach_floor(gr, ax, ro, toe, 1.25 * cell, half, max(d.streambed_elev_ft + float(off), low + 0.1))
+        if deep > 2.0:
+            notes.append(f"In the first {1.25 * cell:.0f} ft below the dam the terrain is cut down to the bottom of the breach, across its top width of {2 * half:.0f} ft "
+                         f"(at most {deep:.0f} ft deep). The cells there would otherwise sit on the hillside, hold water above the pool and upset the flow through the breach.")
     ev = _storage(run, float(off))
     out_line = _outlet(mesh, river, secs, to, cell, margin)
     inflows = _inflows(rc, gr, mesh, to, cell, float(v["inflow_slope"]), out_line, ax, toe, L)
@@ -617,6 +622,25 @@ def _low_ground(gr: G.Ground, mesh: Polygon, ax: Axis, ro: float, toe: float, ce
     if not len(z):
         raise HecError("The lidar has no ground at the foot of the dam.")
     return float(z.min())
+
+
+def _breach_floor(gr: G.Ground, ax: Axis, ro: float, toe: float, reach: float, half: float, bottom: float) -> float:
+    """Cut the ground just below the dam to the breach's bottom, as wide as the breach at its top, so that every cell the breach pours into has room
+    at the river's level. A small cell on the hillside fills in one step and turns the flow back into the reservoir. Returns the deepest cut."""
+    c = np.array([ax.at + a * ax.down + (ro + b) * ax.left for a in (toe - 2 * gr.step, toe + reach) for b in (-half, half)])
+    r0, r1 = (int((gr.y1 - y) / gr.step) for y in (c[:, 1].max(), c[:, 1].min()))
+    c0, c1 = (int((x - gr.x0) / gr.step) for x in (c[:, 0].min(), c[:, 0].max()))
+    r0, c0 = max(r0, 0), max(c0, 0)
+    win = gr.z[r0:r1 + 1, c0:c1 + 1]
+    if not win.size:
+        return 0.0
+    Y, X = np.mgrid[r0:r0 + win.shape[0], c0:c0 + win.shape[1]]
+    g = np.stack([gr.x0 + (X + 0.5) * gr.step, gr.y1 - (Y + 0.5) * gr.step], axis=-1) - ax.at
+    d = g @ ax.down
+    cut = (np.abs(g @ ax.left - ro) <= half) & (d >= toe - 2 * gr.step) & (d <= toe + reach) & (win > bottom)
+    deep = float((win[cut] - bottom).max()) if cut.any() else 0.0
+    win[cut] = bottom
+    return deep
 
 
 def _storage(run, off: float) -> list[tuple[float, float]]:

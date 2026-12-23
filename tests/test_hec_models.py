@@ -375,6 +375,19 @@ def test_ras_results_reach_the_hydraulics_gate_and_go_stale(dam, fake):
     assert c.status == Status.FAIL and "out of date" in c.message
 
 
+def test_the_breach_pours_onto_low_ground_only():
+    g = valley.ground()
+    ax = ras_scene.Axis(np.array([valley.X0, valley.Y0]), np.array([0.0, 1.0]), np.array([1.0, 0.0]), 0.0, 1.0)
+    before = g.z.copy()
+    deep = ras_scene._breach_floor(g, ax, 0.0, 120.0, 125.0, 150.0, 300.0)
+    at = lambda x, y: float(g.at([[valley.X0 + x, valley.Y0 + y]])[0])  # noqa: E731
+    assert 6 < deep < 8  # the valley side is 7 ft up at the edge of the breach
+    assert at(150, 140) == at(240, -140) == 300.0 and at(150, 0) < 300.0  # the river stays as low as it is
+    changed = g.z != before
+    assert abs(changed.sum() * 100 - 2 * 143 * 145) < 6000  # and nothing else is touched
+    assert at(150, 160) > 307 and at(260, 140) > 305
+
+
 def test_flow_is_the_same_all_the_way_through_a_cut(dam, fake):
     run = dam.hms_run(dam())
     ras_model.run_model(run, lambda s: None, PROG, http=object())
