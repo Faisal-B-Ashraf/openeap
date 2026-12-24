@@ -54,6 +54,7 @@ class BreachEstimate:
     tf_hr: Optional[float]
     reference: str
     notes: str = ""
+    fitted: str = ""  # how the shape was made to fit on the dam
 
     @property
     def bottom_width_ft(self) -> Optional[float]:
@@ -68,6 +69,56 @@ class BreachEstimate:
         d.pop("_hb", None)
         d["bottom_width_ft"] = self.bottom_width_ft
         return d
+
+
+# Dam heights (ft) and volumes behind them (acre-ft) of the failed dams each set of formulas was fitted to
+FITTED_TO = {"froehlich_2008": ((10, 305), (11.3, 535_000)), "froehlich_1995": ((12, 305), (11, 535_000)),
+             "macdonald_1984": ((14, 305), (3, 535_000)), "von_thun_1990": ((12, 305), (22, 535_000))}
+FITTED_TO_REF = "HEC-RAS Hydraulic Reference Manual, Performing a Dam Break Study with HEC-RAS"
+
+
+def beyond_data(x: BreachInputs, method: str) -> str:
+    """'' where the dam lies within the failed dams behind the formula, else what does not."""
+    if method not in FITTED_TO:
+        return ""
+    (h0, h1), (v0, v1) = FITTED_TO[method]
+    out = []
+    if not h0 <= x.hb_ft <= h1:
+        out.append(f"the breach is {x.hb_ft:.0f} ft high, and those dams were {h0} to {h1} ft")
+    if not v0 <= x.vw_acft <= v1:
+        out.append(f"the reservoir holds {x.vw_acft:,.3g} acre-ft at the failure, and theirs held {v0:g} to {v1:,} acre-ft")
+    return "; ".join(out)
+
+
+NARROWEST = 1 / 3  # a breach is at least this share of its average width wide at its bottom
+
+
+def give_a_bottom(e: BreachEstimate) -> bool:
+    """Steeper sides for a breach that would have hardly any bottom: the formulas give an average width and side slopes, and where a small reservoir stands behind a high dam the slopes alone
+    can take up all of that width. The average width stays. While a dam is piping, HEC-RAS lets water through the hole only over the width of the breach's bottom (seen in 6.6): none through
+    a V, until its roof falls in and the whole flood comes at once. Says whether the sides had to change."""
+    steepest = math.floor(100 * (1 - NARROWEST) * e.bavg_ft / e._hb) / 100
+    if e.z <= steepest:
+        return False
+    e.z = steepest
+    return True
+
+
+def fit_on_dam(e: BreachEstimate, crest_length_ft: float) -> BreachEstimate:
+    """A shape that can be: no wider at its top than the dam is long, and with a bottom."""
+    if e.bavg_ft is None or e.z is None or e._hb <= 0:
+        return e
+    hb, was, said = e._hb, e.bavg_ft, []
+    if was + e.z * hb > crest_length_ft:
+        e.bavg_ft = max(crest_length_ft - e.z * hb, crest_length_ft / 2)
+        said.append(f"The formula gives an average width of {was:.0f} ft, {was + e.z * hb:.0f} ft at the top. The dam is {crest_length_ft:.0f} ft long, so the breach is held to that")
+    z, left = e.z, e.bavg_ft - e.z * hb
+    if give_a_bottom(e):
+        said.append(f"Side slopes of {z:g}:1 over {hb:.0f} ft leave an average width of {e.bavg_ft:.0f} ft {'no bottom' if left < 0.5 else f'only {left:.0f} ft at the bottom'}. The breach keeps that average width with "
+                    f"steeper sides: {e.bottom_width_ft:.1f} ft at the bottom, side slopes {e.z:g}:1. HEC-RAS lets water through a piping hole only over its bottom width")
+    if said:
+        e.fitted = ". ".join(said) + "."
+    return e
 
 
 def froehlich_2008(x: BreachInputs) -> BreachEstimate:
@@ -167,8 +218,7 @@ def simulate_breach(
     if est.bavg_ft is None or est.tf_hr is None:
         raise ValueError(f"{est.method} does not give a full breach geometry")
     z = est.z or 0.0
-    hb_final = failure_elev - invert_elev
-    b_final = max(est.bavg_ft - z * min(hb_final, est._hb or hb_final), 0.0)
+    b_final = max(est.bavg_ft - z * (est._hb or failure_elev - invert_elev), 0.0)  # the same bottom width as in HEC-RAS
     tf_s = est.tf_hr * 3600.0
     s = res.elev_storage(failure_elev)
     n = int(t_max_hr * 3600 / dt_s)
@@ -190,7 +240,7 @@ def simulate_breach(
 
 
 def ensemble(x: BreachInputs) -> dict:
-    ests = [f(x) for f in METHODS.values()]
+    ests = [fit_on_dam(f(x), x.crest_length_ft) for f in METHODS.values()]
     widths = [e.bavg_ft for e in ests if e.bavg_ft]
     tfs = [e.tf_hr for e in ests if e.tf_hr]
     return {

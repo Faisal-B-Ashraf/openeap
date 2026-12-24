@@ -45,3 +45,23 @@ def test_ensemble_spreads_positive():
     ens = br.ensemble(br.BreachInputs("overtopping", 50, 50, 10_000, 1000))
     assert ens["width_spread"] >= 1 and ens["tf_spread"] >= 1
     assert set(ens["estimates"]) == {"froehlich_2008", "froehlich_1995", "macdonald_1984", "von_thun_1990"}
+
+
+def test_every_breach_fits_on_its_dam():
+    v = br.ensemble(br.BreachInputs("piping", 23.6, 52.5, 16.5, 400))["objects"]  # a small reservoir behind a high dam: the side slopes alone are wider than the formula's breach
+    e = next(x for x in v if x.method == "froehlich_2008")
+    assert e.bottom_width_ft == pytest.approx(e.bavg_ft / 3, rel=0.05) and 0.2 < e.z < 0.4 and "no bottom" in e.fitted and "side slopes 0.3" in e.fitted
+    assert e.bavg_ft == pytest.approx(br.froehlich_2008(br.BreachInputs("piping", 23.6, 52.5, 16.5, 400)).bavg_ft, rel=0.02)
+    long = br.ensemble(br.BreachInputs("overtopping", 20, 18, 3500, 200))["objects"][0]  # a large lake behind a short, low dam
+    assert long.bavg_ft + long.z * 18 == pytest.approx(200) and long.z == 1.0 and "200 ft long" in long.fitted
+    gorge = br.ensemble(br.BreachInputs("overtopping", 80, 80, 3500, 60))["objects"][0]
+    assert gorge.bavg_ft == 30 and gorge.bottom_width_ft == pytest.approx(10, abs=0.5) and gorge.bavg_ft + gorge.z * 80 < 60
+    some = br.ensemble(br.BreachInputs("piping", 30, 30, 20, 400))["objects"][0]  # a bottom, but a very narrow one
+    assert some.bavg_ft == pytest.approx(br.froehlich_2008(br.BreachInputs("piping", 30, 30, 20, 400)).bavg_ft) and some.bottom_width_ft >= some.bavg_ft / 3 and "only" in some.fitted
+    assert not br.ensemble(br.BreachInputs("overtopping", 50, 50, 10_000, 1000))["objects"][0].fitted
+
+
+def test_dams_beyond_the_formulas_data():
+    assert "4.1 acre-ft" in br.beyond_data(br.BreachInputs("piping", 20, 25, 4.1, 400), "froehlich_2008")
+    assert "8 ft high" in br.beyond_data(br.BreachInputs("piping", 7, 8, 40, 400), "froehlich_2008")
+    assert br.beyond_data(br.BreachInputs("piping", 20, 25, 40, 400), "froehlich_2008") == ""

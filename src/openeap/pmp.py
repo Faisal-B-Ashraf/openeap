@@ -79,7 +79,7 @@ def _area(a: float) -> str:
 
 @lru_cache(maxsize=1)
 def _grid():
-    text = resources.files("openeap.config").joinpath("hmr51_24hr.csv").read_text()
+    text = resources.files("openeap.config").joinpath("hmr51_24hr.csv").read_text(encoding="utf-8")
     rows = [ln for ln in text.splitlines() if ln and not ln.startswith("#")][1:]
     a = np.array([[float(x) for x in ln.split(",")] for ln in rows])
     lons, lats = np.unique(a[:, 0]), np.unique(a[:, 1])

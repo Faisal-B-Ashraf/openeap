@@ -45,7 +45,7 @@ def home() -> Path:
 def paces() -> dict[str, float]:
     """How long this computer takes for each kind of step, over the base time."""
     try:
-        got = json.loads((home() / "pace.json").read_text())
+        got = json.loads((home() / "pace.json").read_text(encoding="utf-8"))
         return {str(k): min(max(float(v), FASTEST), SLOWEST) for k, v in got.items()}
     except (OSError, ValueError, AttributeError, TypeError):
         return {}
@@ -138,6 +138,7 @@ class Progress:
         self.known = paces()
         self.pace = dict(self.known)
         self.began, self.ended, self.ok, self.least, self.text = now(), None, False, 0.0, ""
+        self.part = ""  # added to the keys of the steps, when a model goes through the same ones twice
         self.round: Optional[dict[str, Any]] = None  # the part of the current step that runs now
         self._measured: dict[str, list[float]] = {}
         self._save()
@@ -148,7 +149,7 @@ class Progress:
         self._save()
 
     def _step(self, key: str) -> Optional[Step]:
-        return next((s for s in self.steps if s.key == key), None)
+        return next((s for s in self.steps if s.key == key + self.part), None)
 
     def _est(self, s: Step) -> float:
         return s.base_s * self.pace.get(s.pace, 1.0)
@@ -172,6 +173,17 @@ class Progress:
             self.out(f"[{v['number']}/{v['of']}] {s.label} ({about(self._est(s))}). " + ("Just started, " if v["percent"] < 1 else f"{v['percent']:.0f}% done, ")
                      + (f"{about(v['left_s'])} left." if v["left_s"] >= 50 else "less than a minute left."))
         self._save()
+
+    def again(self, key: str) -> None:
+        """The work goes back to a step that was over, and the ones after it come once more. Only here does the bar go back."""
+        s = self._step(key)
+        if s is None:
+            return
+        self._finish()
+        for x in self.steps[self.steps.index(s) + 1:]:
+            x.state = "next" if x.state == "done" else x.state
+        self.least = 0.0
+        self.start(key)
 
     def size(self, key: str, base_s: float) -> None:
         """A later step turns out larger or smaller than thought."""
@@ -226,7 +238,7 @@ class Progress:
 
     def _save(self) -> None:
         v = look(self.data(), self.now())
-        self.least = v["percent"]  # the bar never goes back
+        self.least = v["percent"]  # the bar does not go back by itself
         if self.watch is not None:
             self.watch(v)
         if self.file is None:

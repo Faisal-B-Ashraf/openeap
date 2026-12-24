@@ -83,7 +83,7 @@ def test_breach_of_another_dam_by_type():
     assert 0.7 * weir < C.breach_peak({**row, "dam_type": "Gravity"}) < weir
     assert "taken as an embankment" in C.geometry(row).notes
     narrow = C.geometry({**row, "dam_type": "Earth", "crest_length_ft": 20.0})
-    assert narrow.bavg_ft == 20.0 and narrow.bottom_width_ft == pytest.approx(0, abs=0.2)
+    assert narrow.bavg_ft == 20.0 and narrow.bottom_width_ft == pytest.approx(20 / 3, abs=0.3)
 
 
 def test_the_question_is_asked_once_per_dam_and_never_decided_for_the_engineer(river):
@@ -145,15 +145,15 @@ def test_web_goes_back_to_a_cascade_answer_and_recomputes_each_change(river, mon
             break
         at.button(key=f"skip-{shown}").click().run()
     at.text_input(key=f"why-{first}").input("no diversion")
-    at.button(key=f"{first}-True").click().run()
+    at.button(key=f"{first}-0").click().run()
     at.button(key=f"back-{second}").click().run()
     assert at.text_input(key=f"why-{first}").value == "no diversion" and not calls
     at.button(key=f"leave-{first}").click().run()
-    at.button(key=f"{second}-False").click().run()
+    at.button(key=f"{second}-1").click().run()
     assert not at.exception and calls == [FLOOD_STEPS]
     for n, yes in enumerate((True, False), 2):  # changed, and changed back to answers it was computed with before
         at.button(key=f"chg-{second}").click().run()
-        at.button(key=f"{second}-{yes}").click().run()
+        at.button(key=f"{second}-{0 if yes else 1}").click().run()
         assert not at.exception and len(calls) == n
     got = Project.load(river / "project.yaml").cascade_dams
     assert got["XX00002"].include is True and got["XX00002"].note == "no diversion" and got["XX00003"].include is False
@@ -355,5 +355,5 @@ def test_the_engineer_can_set_the_breach_of_the_other_dam():
     assert (e.bavg_ft, e.tf_hr, e.z) == (150.0, 0.2, 0.0) and "width and time entered by the engineer" in e.notes
     r = C.overlay(C.screen_downstream(own, 216_931, 45_263, 42_300), None)
     assert r["breach_peak_cfs"] < 0.35 * full["breach_peak_cfs"] and "upper bound" not in C.finding(r)
-    earth = dict(row, dam_type="Earth", breach_width_ft=60.0)  # narrower than the slopes allow: a V
-    assert C.geometry(earth).bottom_width_ft == pytest.approx(0.0, abs=1.0)
+    earth = C.geometry(dict(row, dam_type="Earth", breach_width_ft=60.0))  # narrower than the slopes allow: steeper sides, and a bottom
+    assert earth.bottom_width_ft == pytest.approx(20.0, abs=1.5) and 0.3 < earth.z < 0.4

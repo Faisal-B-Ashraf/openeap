@@ -13,7 +13,7 @@ from ..progress import Step, about, total
 
 HMS_S = 8.0
 OPEN_S = {"look": 58.0, "2d": 15.0, "1d": 85.0}  # HEC-RAS starts, works out its tables and writes its files, whatever the length of the run
-PER_MILLION_S = {"look": 0.75, "sunny_day": 0.22, "sdf_no_breach": 2.9, "sdf": 3.5}  # 2D, per million cells times intervals: dry cells cost little
+PER_MILLION_S = {"look": 0.75, "sunny_look": 0.4, "sunny_day": 0.22, "sunny_own": 1.4, "sdf_no_breach": 2.9, "sdf": 3.5}  # 2D, per million cells times intervals: dry cells cost little
 PER_MILLION_1D_S = 21.0  # cross sections times intervals, wet or dry
 LAY_S = 22.0  # laying out the cross sections
 LIDAR_S = 12.0  # per million grid points downloaded
@@ -26,43 +26,91 @@ def compute_s(method: str, what: str, size: float, hours: float, step_s: float) 
     return OPEN_S["look" if method == "2d" and what == "look" else method] + (PER_MILLION_1D_S if method == "1d" else PER_MILLION_S[what]) * size * hours * 3600 / step_s / 1e6
 
 
-def plan_s(b, pl, look: bool = False) -> float:
-    """The same for a plan as it is written."""
+def plan_s(b, pl, look: str = "") -> float:
+    """The same for a plan as it is written. look: "look" or "sunny_look" for a quick run on large cells."""
     step = 60.0 if pl.interval == "1MIN" else float(pl.interval.removesuffix("SEC"))
     if pl.one:
-        return compute_s("1d", pl.sid, len(b.scene.sections), pl.hours, step) + 5.0 * pl.one.warmup_hr
-    return compute_s("2d", "look" if look else pl.sid, len(b.scene.cells), pl.hours, step)
+        return compute_s("1d", pl.sid, len(b.scene.sections), pl.hours + pl.one.warmup_hr, step)
+    return compute_s("2d", look or ("sunny_own" if pl.geometry == 2 else pl.sid), len(b.of(pl.sid).scene.cells), pl.hours, step)
 
 
 def hms_steps() -> list[Step]:
     return [Step("hms", "HEC-HMS: the storm, the flow into the reservoir and over the dam", HMS_S, "hms")]
 
 
+def _ground(run, v: dict, miles: float, area: float) -> tuple[bool, float]:
+    """(whether the lidar of the valley is here, seconds to get it)"""
+    from .ras_scene import ROOM_FT, folder
+
+    have = any((folder(run) / "ground").glob("lidar_*.tif")) or str(v["terrain_file"]).strip().lower() != "none"
+    points = (area + 2 * ROOM_FT * miles * 5280.0) / float(v["terrain_ft"]) ** 2 / 1e6
+    return have, 35.0 if have else 45.0 + LIDAR_S * points
+
+
+def _sections(at: list[dict], miles: float, v: dict) -> float:
+    """About how many cross sections a 1D model gets. They stand closer where the bed falls steeply."""
+    most, least, n, s = float(v["xs_spacing_ft"]), min(float(v["xs_closest_ft"]), float(v["xs_spacing_ft"])), 0.0, 0.0
+    for a, b in zip(at[:-1], at[1:]):
+        long = min(b["station_ft"], miles * 5280.0) - a["station_ft"]
+        if long > 0 and "ground_ft" in a:
+            slope = max((a["ground_ft"] - b["ground_ft"]) / (b["station_ft"] - a["station_ft"]), 1e-5)
+            n, s = n + long / min(max(0.15 * a["depth_ft"] / slope, least), most), s + long
+    return n + max(miles * 5280.0 - s, 0.0) / most
+
+
+def road_steps(run) -> list[Step]:
+    """What measuring the banks of the roads goes through."""
+    from .ras_scene import Reach
+    from .ras_settings import mesh_sqft, ras
+
+    v = ras(run).values()
+    miles = float(v["length_mi"])
+    have, s = _ground(run, v, miles, mesh_sqft(Reach.of(run), float(v["margin_ft"]), miles))
+    return [Step("ground", "The banks of the roads below the dam, measured in the lidar" + ("" if have else ", which is downloaded first"), 10.0 if have else s, "" if have else "web")]
+
+
 def ras_steps(run, sheet) -> list[Step]:
     """What run_model in ras_model.py goes through, with sizes from the variable list."""
+    from . import roads
     from .ras_model import RUNS, wanted
-    from .ras_settings import mesh_sqft
-    from .ras_scene import LOOK_CELLS, ROOM_FT, Reach, folder, openings
+    from .ras_settings import OWN_MESH, finer_step, mesh_sqft, sunny_mesh
+    from .ras_scene import LOOK_CELLS, NO_FETCH, Reach
 
     v, reach = sheet.values(), Reach.of(run)
     how, miles = str(v["method"]), float(v["length_mi"])
     area = mesh_sqft(reach, float(v["margin_ft"]), miles)
-    have = any((folder(run) / "ground").glob("lidar_*.tif")) or str(v["terrain_file"]).strip().lower() != "none"
-    points = (area + 2 * ROOM_FT * miles * 5280.0) / float(v["terrain_ft"]) ** 2 / 1e6
-    out = [Step("ground", "Ground of the valley: " + ("already downloaded" if have else "lidar download") + ", and the terrain for HEC-RAS", 35.0 if have else 45.0 + LIDAR_S * points,
-                "" if have else "web")]
-    hours = {"sunny_day": float(v["sunny_day_hours"])}
-    size = area / float(v["cell_ft"]) ** 2 if how == "2d" else miles * 5280.0 / float(v["xs_spacing_ft"]) + (1.3 * len(openings(reach)) if v["banks"] == "open" else 0)
+    have, fetch_s = _ground(run, v, miles, area)
+    banks = roads.measured(run, reach, v, NO_FETCH) or []
+    out = [Step("ground", "Ground of the valley: " + ("already downloaded" if have else "lidar download") + ", and the terrain for HEC-RAS", fetch_s, "" if have else "web")]
+    settle = float(v.get("warmup_hr") or 0.0)
+    hours = {"sunny_day": float(v["sunny_day_hours"]) + settle}
+    size = area / float(v["cell_ft"]) ** 2 if how == "2d" else _sections(reach.sections, miles, v) + (1.3 * len(banks) if v["banks"] == "open" else 0)
     step = float(v["step_s"])
-    if how == "2d":
-        small = min(size / 2, LOOK_CELLS)
-        out += [Step("look", "First look with large cells: how far the flood spreads", compute_s("2d", "look", small, float(v["sdf_hours"]), 2 * step), "2d"),
-                Step("mesh", "The mesh over that ground, and the roughness of every cell from the land cover", 55.0, "2d")]
-    else:
-        out += [Step("look", "Quick first looks: how high the flood rises, so that the cross sections are long enough", 2 * (LAY_S + compute_s("1d", "look", size, float(v["sdf_hours"]), 3 * step)), "1d")]
+    cases = roads.cases(v, banks)
     order = sorted(wanted(run), key=lambda k: k != "sunny_day")
-    out += [Step(k, f"HEC-RAS run {i} of {len(order)}: {RUNS[k].lower()}", compute_s(how, k, size, hours.get(k, float(v["sdf_hours"])), step), how) for i, k in enumerate(order, 1)]
-    return out + [Step("results", "Flood limits, depths and arrival times from the results", 15.0 if how == "2d" else 80.0, "read")]
+    finds = how == "2d" and "sunny_day" in order and float(v.get("sunny_day_cell_ft") or 0.0) <= OWN_MESH * float(v["cell_ft"])
+    fine, cells = sunny_mesh(v, area) if finds else (0.0, 0.0)  # the sunny-day flood may get a finer mesh of its own
+
+    def takes(k: str) -> float:
+        t = hours.get(k, float(v["sdf_hours"]) + settle)
+        return compute_s("2d", "sunny_own", cells, t, finer_step(step, fine / float(v["cell_ft"]))) if fine and k == "sunny_day" else compute_s(how, k, size, t, step)
+
+    for n, case in enumerate(cases):
+        part, said = f" {case}" if n else "", f", roads {case}" if case else ""  # Progress.part
+        if n:
+            out.append(Step("ground" + part, f"The terrain with the roads {case}", 35.0))
+        if how == "2d":
+            small = min(size / 2, LOOK_CELLS)
+            out += [Step("look" + part, f"First look with large cells: how far the flood spreads{said}", compute_s("2d", "look", small, float(v["sdf_hours"]), 2 * step), "2d"),
+                    *([Step("sunny_look" + part, f"First look at the sunny-day flood, for a finer mesh of its own{said}", compute_s("2d", "sunny_look", small, hours["sunny_day"], 2 * step), "2d")]
+                      if finds else []),
+                    Step("mesh" + part, "The mesh over that ground, and the roughness of every cell from the land cover", 80.0 if fine else 55.0, "2d")]
+        else:
+            out += [Step("look" + part, f"Quick first looks: how high the flood rises, so that the cross sections are long enough{said}",
+                         2 * (LAY_S + compute_s("1d", "look", size, float(v["sdf_hours"]), 3 * step)), "1d")]
+        out += [Step(k + part, f"HEC-RAS run {i} of {len(order) * len(cases)}: {RUNS[k].lower()}{said}", takes(k), how) for i, k in enumerate(order, 1 + n * len(order))]
+        out.append(Step("results" + part, "Flood limits, depths and arrival times from the results", 15.0 if how == "2d" else 80.0, "read"))
+    return out
 
 
 def steps(run, what: str) -> list[Step]:
@@ -105,4 +153,15 @@ def of_methods(run) -> dict[str, str]:
     return out
 
 
-__all__ = ["ahead", "compute_s", "hms_steps", "of_methods", "plan_s", "ras_steps", "steps"]
+def of_roads(run) -> dict[str, str]:
+    """{"both": "about 40 minutes", ...}: one model, or one of the blocked and one of the open roads."""
+    from .ras_settings import ras
+
+    out = {}
+    for m in ("blocked", "both"):
+        p = _with(run, "ras", {"roads": m})
+        out[m] = total(ras_steps(p, ras(p)))
+    return {**dict.fromkeys(("bridges", "open", "each"), out["blocked"]), **out}
+
+
+__all__ = ["ahead", "compute_s", "hms_steps", "of_methods", "of_roads", "plan_s", "ras_steps", "road_steps", "steps"]

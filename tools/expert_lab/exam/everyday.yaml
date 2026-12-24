@@ -1,0 +1,78 @@
+# The exam's questions as people would type them who do not know the manual's words. The page that answers each has the same words in it as for the exam's own question.
+theta_most_stable: which setting should I pick so the run does not blow up, 0.6 or 1?
+iterations_default: how many tries does the program make in every step before it moves on?
+samuels: how close together do I have to cut my sections across the river?
+xs_too_far: my sections are a mile apart, does that hurt the flood wave?
+tr20: how small does my time step have to be if the flood rises in half an hour?
+step_too_long: what goes wrong if I take a big time step to save time?
+step_too_short: can the time step be too small?
+htab: the water goes higher than the table of my section, is that bad?
+normal_depth_bc: what do I type in for the bottom end of the river?
+slope_guess: I don't know the slope of the water at the end of my model, what can I put in?
+bc_far: how far past the last house should the model go so the end does not matter?
+ineffective: how do I tell the program that water just sits behind the bridge and does not move?
+bridge_xs: how many sections do I put around a bridge?
+weir_bridge_deck: what happens when the flood goes over the top of the bridge?
+submerged_weir: the water below the road is almost as high as above it, does less go over?
+culvert_control: how does it figure out how much goes through a pipe under the road?
+n_meaning: what does it do if I make the ground rougher?
+jarrett: which roughness for a steep mountain creek?
+breach_n_double: should the ground right below the dam be rougher because of all the mud and trees in the water?
+swe_dam: full momentum or the simple one for a dam failure?
+dw_default: which equations does 2D use if I change nothing?
+courant_def: what is that courant thing about?
+cell_shape: how many corners may a mesh cell have?
+breaklines: how do I make the mesh follow a road?
+face_on_crest: water runs through my levee although it is not overtopped, why?
+subgrid: are my cells too big to see a small ditch?
+n_landcover: can I take roughness from a land use map?
+adjust_step: can it change the time step on its own?
+initial_wet: how do I start with water already in the lake and the river?
+rain_grid: can I let it rain on the mesh?
+vol_err_unit: how do I see if the model made up water or lost some?
+breach_modes: in what ways can the dam fail in the program?
+breach_triggers: how do I say when the dam starts to fail?
+piping_coef: how is the flow worked out while there is only a hole in the dam?
+froehlich_mode: is the hole wider when the water goes over the top or when it leaks through?
+breach_time_effect: what if the dam fails faster than I think?
+small_res: does it matter for a small pond how quickly the dam gives way?
+concrete_time: how fast does a concrete arch dam go?
+earth_width: how wide can the hole in an earth dam get?
+regress_concrete: can I use froehlich for a concrete dam?
+progression: does the hole grow evenly or slow at first?
+weir_breach_coef: what coefficient do I use for water going through the hole in the dam?
+res_2d: should the lake be in the mesh or just a bucket?
+unstable_dam_start: it blows up the moment the dam lets go, what now?
+low_flow: it crashes when there is hardly any water in the creek
+drops: my creek has a waterfall and the run dies there
+iter_max: it says maximum iterations over and over
+gate_fast: the run dies when the gate opens
+log_first: it crashed, where do I look?
+culvert_low: it won't take my pipe because of the ground of the cell
+scs_lag: what exactly is the lag I have to type in?
+lag_tc: I only have the time of concentration, what is my lag?
+cn_range: what is the curve number of a parking lot?
+prf_flat: my watershed is a swamp, does the water come more slowly?
+time_interval_uh: how short must the step be in the rain model?
+res_methods: how do I put in my spillway and the top of the dam as they are built?
+dam_break_hms: can the rain model also break the dam?
+storm_freq: what rain numbers does the 100 year storm need?
+areal_reduction: it does not rain equally hard everywhere, can I lower the rain?
+hmr52: how do I make the worst possible storm?
+ia: how much rain is lost before anything runs off?
+impervious: what happens with rain on roofs and pavement?
+clark: what do I need for the clark method?
+mapper_depth: how does it make the depth map?
+arrival: which map tells people how long they have until the water gets there?
+dv: is there a map that shows where the water can knock people over?
+lat_struct: how do I let the river spill over the side into the mesh?
+mapping_interval: how do I get more frames in the animation?
+restart: can I start from where an old run ended?
+warmup: the river needs time to calm down before the flood, how?
+tolerance: can I loosen the tolerance so it runs faster?
+froude: what does it mean when the water is faster than its waves?
+antecedent: it rained the week before, does that change my curve number?
+hydro_flat: the lidar only sees the top of the river, what about the bottom?
+volume_check: how do I check the flood out of the dam is not too big?
+tailwater: the valley below the dam is already full of water, does the dam still empty as fast?
+peak_regress: is there a quick formula to see if my peak is about right?

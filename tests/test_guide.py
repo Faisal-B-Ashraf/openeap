@@ -347,6 +347,8 @@ def test_ollama_provider_request(monkeypatch):
     sent = {}
 
     class R:
+        status_code = 200
+
         def __init__(self, data):
             self.data = data
 
@@ -367,7 +369,7 @@ def test_ollama_provider_request(monkeypatch):
     assert p.model == "qwen3:8b" and p.json("sys", "hi", {"type": "object"}) == {"values": []}
     assert sent["url"] == "http://localhost:11434/api/chat"
     assert sent["body"]["stream"] is False and sent["body"]["format"] == {"type": "object"}
-    assert sent["body"]["options"]["temperature"] == 0
+    assert sent["body"]["options"]["temperature"] == 0 and sent["body"]["think"] is False
 
 
 def test_claude_provider_uses_structured_output():

@@ -24,7 +24,7 @@ class Requirement(BaseModel):
     path: str
     group: str
     label: str
-    kind: Literal["text", "number", "integer", "choice", "multichoice", "table", "list", "textlist", "file", "yesno"]
+    kind: Literal["text", "number", "integer", "choice", "multichoice", "table", "list", "textlist", "file", "yesno", "pick"]  # pick: one button per choice
     units: str = ""
     range: Optional[tuple[float, float]] = None
     choices: Optional[list[str]] = None
@@ -63,11 +63,11 @@ class Catalog(BaseModel):
 
 def load_catalog(path: Optional[str | Path] = None) -> Catalog:
     if path:
-        return Catalog.model_validate(yaml.safe_load(Path(path).read_text()))
+        return Catalog.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
     return _default()
 
 
 @lru_cache(maxsize=1)
 def _default() -> Catalog:
-    text = resources.files("openeap.config").joinpath("requirements.yaml").read_text()
+    text = resources.files("openeap.config").joinpath("requirements.yaml").read_text(encoding="utf-8")
     return Catalog.model_validate(yaml.safe_load(text))

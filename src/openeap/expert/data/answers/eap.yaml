@@ -1,0 +1,99 @@
+# What an emergency action plan needs from the models. See ras.yaml for the form.
+- id: eap_floods
+  ask: Which floods do I have to model for an emergency action plan? | scenarios for the EAP | which failures go on the map
+  say: At least two failures. The sunny-day failure at normal pool, because nobody expects it, and the failure in the design flood, because it reaches farthest. Beside the second run the same flood with the dam intact, so that the map shows what the failure adds. States differ in what goes on the map. OpenEAP reads the rule of the dam's state and hazard class and runs what it asks for.
+  proof: (fair weather|sunny day).{0,900}(hydrologic (dam breach|failure)|normal pool)
+- id: sunny
+  ask: What is a sunny day failure? | fair weather breach | dam fails without a storm
+  say: The dam fails with the lake at its normal level and no storm, for example from water that wears a hole through the soil, an earthquake or a mistake. The flood is smaller than in a storm, but nobody is ready for it. The normal pool is the usual start, and some agencies take the emergency spillway's crest or the top of the dam.
+  proof: fair weather \(sunny day\) breach|sunny day breach
+- id: how_far
+  ask: How far downstream do I have to go? | where can the study end | downstream limit of the model
+  say: Until the failure no longer matters. For the sunny-day failure that is where the water stays within the channel, reaches a large lake or the sea, or meets no more homes. For the design flood it is where the failure raises the water by 2 ft or less, and by 1 ft or less near towns or where nobody could be warned in time. Your state can be stricter. OpenEAP looks at both and tells you when the model ends too early.
+  proof: 2 feet or less
+- id: hazard
+  ask: What do high, significant and low hazard mean? | hazard class of a dam | hazard potential
+  say: They say what a failure would do, not how likely it is. High means that people would probably die. Significant means no deaths expected, but damage to property, roads or the environment. Low means little damage beyond the owner's own land. New York calls them C, B and A. The class decides the design flood and whether a plan is required.
+  proof: hazard potential.{0,400}loss of (human )?life
+- id: dam_size
+  ask: Is my dam small, intermediate or large? | dam size class
+  say: By the Corps of Engineers' table, small is 25 to 40 ft high or 50 to 1,000 acre-feet, intermediate 40 to 100 ft or 1,000 to 50,000 acre-feet, and large is above that. The larger of the two counts. Many states have limits of their own.
+  proof: small.{0,60}25 to 40
+- id: design_flood
+  ask: Which flood must the spillway pass? | spillway design flood | inflow design flood | how big a storm for my dam
+  say: Your state's rule sets it from the hazard class and often the size. High hazard dams mostly need the PMF or half of it, significant hazard dams a share of the PMF or a flood of 100 to 500 years, low hazard dams about the 100-year flood or less. OpenEAP carries the rules of the states it knows, shows which one it used and lets you change it.
+  proof: (high-hazard|high hazard).{0,300}(PMF|probable maximum)
+- id: arrival
+  ask: When does the flood arrive? | arrival time of the flood wave | how much time do people have
+  say: The time from the start of the breach until the water at a place has risen by a set depth, mostly 1 or 2 ft. In a storm you count the rise above the same flood with the dam intact, for the river is high already. OpenEAP takes 1 ft, rounds to 5 minutes, and shows arrival, peak and depth for each home and road. People have less time than that, because someone must first notice the failure and call.
+  proof: arrival time.{0,900}(1 or 2 feet)
+- id: arrival_steps
+  ask: Which arrival times do I write on the map? | time intervals on the inundation map
+  say: Every 5 minutes for the first half hour, then every 10 minutes up to an hour and a half, and after that as it helps. Always at road crossings, homes, schools and other places that have to be warned. Write feet, 100 cfs and 5 minutes, for a map can't be more exact than that.
+  proof: 30 minutes.{0,60}5 minutes
+- id: map_content
+  ask: What has to be on an inundation map? | contents of the flood map for an EAP
+  say: The dam, the edge of each flood, roads and their names, buildings that must be warned, arrival time, peak time and highest water at sections along the river, a north arrow, a scale, the date, the storm and the pool that were assumed, and a line saying that the edges are not exact. OpenEAP draws all of that on aerial photos and checks that nothing is missing.
+  proof: (inundation (map|boundary|polygon)).{0,900}(arrival|elevation|scale|legend)
+- id: accuracy
+  ask: How exact is the flood line on the map? | uncertainty of an inundation map | is my house safe just outside the line
+  say: Not to a few feet. The size and speed of the breach alone can be off by a factor of two, and the ground by half a foot to a foot. Warn homes close to the line as if they were inside. FEMA advises adding the accuracy of the ground data to the water level before you call a house dry.
+  proof: vertical (elevation )?accuracy.{0,900}(outside|located)
+- id: breach_uncertain
+  ask: How sure can I be of the breach size and time? | uncertainty of the breach equations
+  say: Not very. Compared with real failures, equations for the width scatter by about a third of an order of magnitude, which is a factor of two either way, and for the time by about two thirds, a factor of nearly five. So run a fast and a slow breach and see what it changes at the first homes. Farther downstream it changes less.
+  proof: one-third of an order of magnitude
+- id: cascade_rule
+  ask: Do I have to count in the dam upstream or downstream? | dams in series | sequential dam failure
+  say: Yes, when its failure would reach yours, or yours would reach it. FEMA wants an upstream dam's flood carried through the lower lake, and the upper dam to have at least the hazard class of the lower one that it could take along. OpenEAP finds such dams in the national inventory and asks you about each.
+  proof: (upstream dam).{0,400}(downstream dam)
+- id: base_eap
+  ask: Do I need the river's own flow in a dam break? | base flow in the breach study
+  say: For a sunny-day failure hardly. FEMA lets you leave it out when the breach flow is at least twice as large, though HEC-RAS needs a little water in the river to start. In the design flood the streams that join below the dam count, and more so the farther you go.
+  proof: base flow can be ignored
+- id: storm_eap
+  ask: Which storm duration does FEMA want for a dam breach study? | minimum storm duration
+  say: Try several and take the one with the largest flood. Without that, at least 24 hours, shorter only where records justify it, as in dry country, and longer for large watersheds.
+  proof: minimum storm duration of 24 hours
+- id: overtop_depth
+  ask: How deep can water run over an earthen dam before it fails? | overtopping depth at failure
+  say: In 20 failures that were studied, the water stood 0.5 to 2 ft over the crest before the dam gave way. Good grass on an even crest holds longer, bare or uneven soil much shorter. Rather take the start of overtopping or the highest pool as the moment of failure, whichever gives the larger flood below.
+  proof: 0\.5 foot to 2 feet
+- id: tiered
+  ask: Is a simple method enough for my small dam? | simplified dam breach analysis | do I need 2D
+  say: Often, yes. FEMA suggests steps. Begin with a simple method, and go to 1D or 2D where people live below, where the valley is flat or branches, or where the answer lies near a limit. OpenEAP does the full HEC-RAS model for every dam, because it costs you only computer time.
+  proof: tiered
+- id: one_two
+  ask: When is 1D enough and when do I need 2D for a dam break? | 1D or 2D for the inundation map
+  say: 1D is enough in a valley with two clear sides where the water runs one way. 2D is better where the valley is wide or flat, where the flood splits around a town, fills side valleys or turns back, and close below the dam. In doubt take 2D for the map and 1D for quick what-ifs. OpenEAP builds either and asks you which.
+  proof: (one-dimensional|1D).{0,900}(two-dimensional|2D).{0,900}(floodplain|flat|split|wide)
+- id: terrain_need
+  ask: How good must the terrain be? | which lidar do I need for an inundation map
+  say: Use the best lidar there is, mostly 3 ft cells or finer from the USGS, less than ten years old if the valley has changed. Lidar does not see the ground under water, so the channel is too shallow in it. That matters little for a large breach flood and more for a small one. Look at the bridges too, since their decks are often cut out and their openings filled in.
+  proof: (lidar|terrain data|elevation data).{0,600}(accuracy|bathymetr|resolution)
+- id: roads_blocked
+  ask: Do I assume that culverts and bridges are blocked in a dam failure? | blocked culverts downstream | debris at bridges
+  say: The rules differ. Maryland takes culverts up to 36 inches within 1,000 ft below the dam as fully blocked and larger ones as half blocked. New York mostly lets bridges and culverts work as built. Montana closes them in the failure. Blocked makes the water deeper above the road and weaker below, so look at both where homes stand near. OpenEAP starts with blocked, asks you about every road and can run both ways.
+- id: who_warns
+  ask: Who has to be called when the dam is failing? | notification flowchart
+  say: First 911, then everyone in the flood's path that the plan lists, the county's emergency manager, the state's dam safety office and the National Weather Service. The dam's owner or operator makes the first call. The plan shows this as a flowchart with names and numbers. OpenEAP draws it from what you enter and stops when 911 is missing.
+- id: levels
+  ask: What are the emergency levels in an EAP? | level 1 2 3 | potential failure and imminent failure
+  say: FEMA names four. High flow, where water leaves the dam normally but floods land below. Non-failure, something unusual that develops slowly. Potential failure, which could lead to a failure, with time to act. Imminent failure, where the dam is failing or about to. Each has its own calls and actions. OpenEAP fills the tables with the signs to watch for.
+- id: eap_law
+  ask: Does my dam need an emergency action plan? | is an EAP required
+  say: In nearly every state for high hazard dams, in many also for significant hazard dams. The state's dam safety office decides. Federal dams and licensed hydropower dams have rules of their own. The national inventory shows whether a plan is on file for your dam, and OpenEAP reads that entry.
+- id: eap_update
+  ask: How often do I have to update the plan? | exercise the EAP
+  say: Check names and phone numbers every year, test the calls every year, and go through the whole plan about every five years or when the dam or the valley changes, for example after new houses. Many states set the times by rule.
+- id: engineer
+  ask: Can I hand in what OpenEAP makes? | does an engineer have to sign
+  say: Not without a check. It is a draft for the engineer who is responsible, with every source, assumption and open point listed in the gate report. In most states a licensed engineer has to sign the study. OpenEAP marks what it assumed and asks you to sign off each such point.
+- id: loss_life
+  ask: How do I estimate how many people are in danger? | population at risk | loss of life
+  say: Count the people who live, work or drive in the flooded area, at night and by day. That is the population at risk. How many could die depends mostly on the warning time and on depth times velocity. OpenEAP counts the buildings and roads in each flood but gives no number of deaths. The Corps' LifeSim does that.
+  proof: population at risk
+- id: tailings
+  ask: Is a tailings or ash pond different? | failure of a tailings dam
+  say: Yes. What flows out is partly mud, it can stop earlier or run faster than water, and part of it stays behind. How it moves depends on the water content, the grain size and how far it has settled. OpenEAP treats it as water, which mostly gives a flood that reaches too far. Bring in someone who knows the material.
+  proof: tailings

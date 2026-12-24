@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
 
 import yaml
 
@@ -14,7 +13,7 @@ from ..states import code
 
 @lru_cache(maxsize=1)
 def config() -> dict:
-    return yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "map_scenarios.yaml").read_text())
+    return yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "map_scenarios.yaml").read_text(encoding="utf-8"))
 
 
 def scenario(sid: str) -> dict:

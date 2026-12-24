@@ -148,3 +148,65 @@ def test_nid_spillway_width_that_cannot_pass_the_discharge():
     inv.update(spillwayWidth=40)  # a width that can be right stays
     o = project_from_nid(inv)[0]["dam"]["outlets"][0]
     assert o["length_ft"] == 40 and not spillway_follows_pool({**proj["dam"], "outlets": [o], "normal_pool_elev_ft": 18.2})
+    dam = {**proj["dam"], "outlets": [dict(o)], "normal_pool_elev_ft": 34.0}  # but not with its crest 3 ft below the pool: the reservoir would run off
+    assert "to 34 ft" in spillway_follows_pool(dam) and dam["outlets"][0]["length_ft"] > 100 and "3.0 ft below the normal pool" not in o["source"]
+    assert abs(Reservoir(Dam(**dam)).outflow(37.0) - 1707) < 10 and "ft below the normal pool, so it is taken as" in dam["outlets"][0]["source"]
+    dam["normal_pool_elev_ft"] = 33.0
+    assert "to 33 ft" in spillway_follows_pool(dam)  # and it follows from then on
+    for own in ({"length_ft": 60.0}, {"crest_elev_ft": 30.0}, {"source": "record drawings"}):  # the engineer's own numbers stay
+        assert spillway_follows_pool({**dam, "outlets": [{**o, **own}], "normal_pool_elev_ft": 34.0}) == ""
+    assert spillway_follows_pool({**dam, "outlets": [dict(o)], "normal_pool_elev_ft": 36.9}) == ""  # it would be longer than the dam
+
+
+def test_a_dam_with_an_accent_is_written_and_read_alike_on_every_computer(tmp_path, monkeypatch):
+    """The page of OpenEAP works in the alphabet Windows is set to, the runs that it starts in UTF-8."""
+    from openeap import plain
+    from openeap.guide.engine import Draft
+
+    name = "Presa del Río Grande, Kāneʻohe ≥ 25 ft"
+    d = Draft.new(tmp_path / "project.yaml", name, 18.4, -66.9)
+    d.save()
+    assert name.encode("utf-8") in (tmp_path / "project.yaml").read_bytes()
+    assert Draft.load(tmp_path / "project.yaml").data["dam"]["name"] == name
+    old = tmp_path / "older.yaml"  # what version 0.11 wrote on Windows
+    old.write_bytes("name: Río Grande\n".encode("cp1252"))
+    monkeypatch.setattr(plain.locale, "getpreferredencoding", lambda ask=True: "cp1252")
+    assert plain.read_yaml(old) == {"name": "Río Grande"}
+    (tmp_path / "t.csv").write_text("\ufeffname,mile\r\nCañón Rd,2.5\r\n", encoding="utf-8")  # as Excel saves it
+    assert plain.read_rows(tmp_path / "t.csv") == [{"name": "Cañón Rd", "mile": "2.5"}]
+
+
+def test_a_number_of_numpys_own_kind_does_not_stop_a_file():
+    import numpy as np
+
+    from openeap.plain import to_yaml
+
+    x = {"a": np.float64(0.0), "b": [np.int64(3), (np.float32(0.5), None)], "c": {"d": np.arange(3), "e": np.bool_(True)}, "f": "text"}
+    assert yaml.safe_load(to_yaml(x)) == {"a": 0.0, "b": [3, [0.5, None]], "c": {"d": [0, 1, 2], "e": True}, "f": "text"}
+
+
+def test_a_flood_that_grows_where_a_stream_comes_in_needs_no_explaining():
+    from openeap.pipeline import _grows
+
+    rows = [{"river_mile": m, "peak_flow_cfs": q} for m, q in ((0.0, 7900.0), (0.5, 7850.0), (1.0, 20300.0), (1.5, 20250.0), (2.0, 24000.0))]
+    creek = {"name": "Fox Creek", "river_mile": 0.95, "peak_cfs": 12700.0, "mean_flow_cfs": 9.0}
+    most, where, names = _grows(rows, [creek], "peak_cfs", 5.0)
+    assert round(most) == 159 and where == (1.5, 2.0) and names == ["Fox Creek at mile 0.95"]  # nothing comes in at the end
+    assert _grows(rows[:4], [creek], "peak_cfs", 5.0)[1:] == (None, ["Fox Creek at mile 0.95"])
+    assert _grows(rows[:4], [creek], "mean_flow_cfs", 5.0)[1] == (0.5, 1.0)  # on a day without a storm that creek brings 9 cfs
+    assert _grows(rows[:2], [], "peak_cfs", 5.0) == (0.0, None, [])
+
+
+def test_the_folder_of_a_project_does_as_well_as_its_file(tmp_path):
+    from click.testing import CliRunner
+
+    from openeap.project import ProjectFile
+
+    (tmp_path / "project.yaml").write_text("dam: {}\n")
+    ask = ProjectFile(exists=True)
+    assert ask.convert(str(tmp_path), None, None) == ask.convert(str(tmp_path / "project.yaml"), None, None) == str(tmp_path / "project.yaml")
+    from openeap.cli import main
+
+    (tmp_path / "empty").mkdir()
+    r = CliRunner().invoke(main, ["doctor", str(tmp_path / "empty")])
+    assert r.exit_code == 2 and "project.yaml' does not exist" in r.output

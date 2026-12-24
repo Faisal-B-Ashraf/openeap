@@ -232,7 +232,7 @@
         "id": "breach.sunny_day.froehlich_2008.z",
         "stage": "breach",
         "status": "PASS",
-        "message": "froehlich_2008: breach side slope (H:1V) = 0.7 : within the typical range",
+        "message": "Sunny-day (fair weather) piping failure at normal pool / froehlich_2008: breach side slope (H:1V) = 0.7 : within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.7,
         "expected": "0.25 to 1.0"
@@ -244,7 +244,7 @@
         "message": "froehlich_2008: breach formation time = 0.243 hr: within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.2434,
-        "expected": "0.1 to 1.0 hr"
+        "expected": "-inf to 1.0 hr"
       },
       {
         "id": "breach.sunny_day.froehlich_1995.width",
@@ -259,10 +259,19 @@
         "id": "breach.sunny_day.froehlich_1995.z",
         "stage": "breach",
         "status": "PASS",
-        "message": "froehlich_1995: breach side slope (H:1V) = 0.9 : within the typical range",
+        "message": "Sunny-day (fair weather) piping failure at normal pool / froehlich_1995: breach side slope (H:1V) = 0.8 : within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
-        "value": 0.9,
+        "value": 0.8,
         "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sunny_day.froehlich_1995.shape",
+        "stage": "breach",
+        "status": "INFO",
+        "message": "Sunny-day (fair weather) piping failure at normal pool / froehlich_1995: Side slopes of 0.9:1 over 65 ft leave an average width of 79 ft only 20 ft at the bottom. The breach keeps that average width with steeper sides: 26.8 ft at the bottom, side slopes 0.8:1. HEC-RAS lets water through a piping hole only over its bottom width. (alternative method, not selected)",
+        "reference": "Froehlich (1995b); Wahl (1998) Table 2",
+        "value": 78.8,
+        "expected": ""
       },
       {
         "id": "breach.sunny_day.froehlich_1995.tf",
@@ -271,7 +280,7 @@
         "message": "froehlich_1995: breach formation time = 0.223 hr: within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.223,
-        "expected": "0.1 to 1.0 hr"
+        "expected": "-inf to 1.0 hr"
       },
       {
         "id": "breach.sunny_day.macdonald_1984.z",
@@ -289,43 +298,43 @@
         "message": "macdonald_1984: breach formation time = 0.297 hr: within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.2967,
-        "expected": "0.1 to 1.0 hr"
+        "expected": "-inf to 1.0 hr"
       },
       {
         "id": "breach.sunny_day.von_thun_1990.width",
         "stage": "breach",
         "status": "INFO",
-        "message": "Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: average breach width / dam height = 0.752 : below the hard limit 1.0 (alternative method, not selected)",
+        "message": "Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: average breach width / dam height = 0.752 : below the range agencies give (>= 1.0). Keep it with a reason in the sign-off, or change it on the HEC-RAS list. 1 times the height would be 65 ft on average; this is 49 ft. (alternative method, not selected)",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.7517,
         "expected": "2.0 to 4.0"
       },
       {
-        "id": "breach.sunny_day.von_thun_1990.bottom_width",
-        "stage": "breach",
-        "status": "INFO",
-        "message": "von_thun_1990: negative breach bottom width (-16.1 ft); side slope too flat for this width. (alternative method, not selected)",
-        "reference": "",
-        "value": null,
-        "expected": ""
-      },
-      {
         "id": "breach.sunny_day.von_thun_1990.z",
         "stage": "breach",
         "status": "PASS",
-        "message": "von_thun_1990: breach side slope (H:1V) = 1 : within the typical range",
+        "message": "Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: breach side slope (H:1V) = 0.5 : within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
-        "value": 1.0,
+        "value": 0.5,
         "expected": "0.25 to 1.0"
+      },
+      {
+        "id": "breach.sunny_day.von_thun_1990.shape",
+        "stage": "breach",
+        "status": "INFO",
+        "message": "Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: Side slopes of 1:1 over 65 ft leave an average width of 49 ft no bottom. The breach keeps that average width with steeper sides: 16.4 ft at the bottom, side slopes 0.5:1. HEC-RAS lets water through a piping hole only over its bottom width. (alternative method, not selected)",
+        "reference": "Von Thun & Gillette (1990); Wahl (1998) Table 2",
+        "value": 48.9,
+        "expected": ""
       },
       {
         "id": "breach.sunny_day.von_thun_1990.tf",
         "stage": "breach",
         "status": "INFO",
-        "message": "von_thun_1990: breach formation time = 0.0528 hr: below the typical range (>= 0.1) (alternative method, not selected)",
+        "message": "von_thun_1990: breach formation time = 0.0528 hr: below the range agencies give (>= 0.1). Keep it with a reason in the sign-off, or change it (alternative method, not selected)",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.0528,
-        "expected": "0.1 to 1.0 hr"
+        "expected": "-inf to 1.0 hr"
       },
       {
         "id": "breach.sunny_day.width_spread",
@@ -349,16 +358,16 @@
         "id": "breach.sunny_day.peak_vs_regression",
         "stage": "breach",
         "status": "PASS",
-        "message": "Sunny-day (fair weather) piping failure at normal pool: simulated peak (froehlich_2008) / regression median = 1.2 : within the typical range",
+        "message": "Sunny-day (fair weather) piping failure at normal pool: simulated peak (froehlich_2008) / regression median = 0.667 : within the typical range",
         "reference": "OpenEAP default; regression scatter in Wahl (2004) J. Hydraul. Eng. 130(5) is about +/- one order of magnitude",
-        "value": 1.2023,
+        "value": 0.6675,
         "expected": "0.5 to 2.0"
       },
       {
         "id": "breach.sunny_day.selection",
         "stage": "breach",
         "status": "SIGNOFF",
-        "message": "Sunny-day (fair weather) piping failure at normal pool: approve breach parameters from froehlich_2008: average width 80 ft, bottom width 35 ft, side slope 0.7:1, formation time 0.24 hr, screening peak outflow 8,305 cfs.",
+        "message": "Sunny-day (fair weather) piping failure at normal pool: approve breach parameters from froehlich_2008: average width 80 ft, bottom width 35 ft, side slope 0.7:1, formation time 0.24 hr, screening peak outflow 4,611 cfs.",
         "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)",
         "value": "froehlich_2008:80.1:0.243",
         "expected": ""
@@ -376,7 +385,7 @@
         "id": "breach.sdf.froehlich_2008.z",
         "stage": "breach",
         "status": "PASS",
-        "message": "froehlich_2008: breach side slope (H:1V) = 1 : within the typical range",
+        "message": "Hydrologic overtopping failure during the SDF / froehlich_2008: breach side slope (H:1V) = 1 : within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 1.0,
         "expected": "0.25 to 1.0"
@@ -388,7 +397,7 @@
         "message": "froehlich_2008: breach formation time = 0.858 hr: within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.8584,
-        "expected": "0.1 to 1.0 hr"
+        "expected": "-inf to 1.0 hr"
       },
       {
         "id": "breach.sdf.froehlich_1995.width",
@@ -403,7 +412,7 @@
         "id": "breach.sdf.froehlich_1995.z",
         "stage": "breach",
         "status": "INFO",
-        "message": "froehlich_1995: breach side slope (H:1V) = 1.4 : above the typical range (<= 1.0) (alternative method, not selected)",
+        "message": "Hydrologic overtopping failure during the SDF / froehlich_1995: breach side slope (H:1V) = 1.4 : above the typical range (<= 1.0) (alternative method, not selected)",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 1.4,
         "expected": "0.25 to 1.0"
@@ -415,7 +424,7 @@
         "message": "froehlich_1995: breach formation time = 0.848 hr: within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.8482,
-        "expected": "0.1 to 1.0 hr"
+        "expected": "-inf to 1.0 hr"
       },
       {
         "id": "breach.sdf.macdonald_1984.z",
@@ -433,7 +442,7 @@
         "message": "macdonald_1984: breach formation time = 0.986 hr: within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.9863,
-        "expected": "0.1 to 1.0 hr"
+        "expected": "-inf to 1.0 hr"
       },
       {
         "id": "breach.sdf.von_thun_1990.width",
@@ -448,7 +457,7 @@
         "id": "breach.sdf.von_thun_1990.z",
         "stage": "breach",
         "status": "PASS",
-        "message": "von_thun_1990: breach side slope (H:1V) = 1 : within the typical range",
+        "message": "Hydrologic overtopping failure during the SDF / von_thun_1990: breach side slope (H:1V) = 1 : within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 1.0,
         "expected": "0.25 to 1.0"
@@ -460,7 +469,7 @@
         "message": "von_thun_1990: breach formation time = 0.31 hr: within the typical range",
         "reference": "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2",
         "value": 0.3101,
-        "expected": "0.1 to 1.0 hr"
+        "expected": "-inf to 1.0 hr"
       },
       {
         "id": "breach.sdf.width_spread",
@@ -536,7 +545,7 @@
         "status": "PASS",
         "message": "sunny_day: largest downstream increase in peak flow is 0.0%",
         "reference": "",
-        "value": -8.6,
+        "value": 0.0,
         "expected": "<= 5.0%"
       },
       {
@@ -572,7 +581,7 @@
         "status": "PASS",
         "message": "sdf: largest downstream increase in peak flow is 0.0%",
         "reference": "",
-        "value": -4.88,
+        "value": 0.0,
         "expected": "<= 5.0%"
       },
       {
@@ -608,7 +617,7 @@
         "status": "PASS",
         "message": "sdf_no_breach: largest downstream increase in peak flow is 0.0%",
         "reference": "",
-        "value": -1.49,
+        "value": 0.0,
         "expected": "<= 5.0%"
       },
       {

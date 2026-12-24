@@ -15,6 +15,7 @@ from typing import Any, Optional
 import numpy as np
 
 from .. import progress
+from ..hec import large_river
 from . import imagery as IM
 from . import impacts as IP
 from . import limits as LM
@@ -106,7 +107,7 @@ def fetch_buildings_again(run, layers) -> bool:
     keys, had = ("downstream.road_network", "downstream.footprints"), list(ev.facts)
     ev.facts = [f for f in had if f.key not in keys]
     kept = Path(ev.path).parent / RC.SAMPLES_FILE
-    samples = json.loads(kept.read_text()) if kept.exists() else {}
+    samples = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else {}
     try:
         RC.homes_and_access(run.project, ev, S.Http(timeout=30.0), samples=samples)
     except Exception as e:  # noqa: BLE001 - the gate still says what is missing
@@ -315,8 +316,16 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
         lay.section_names = {sid: scen(sid)["label"].removesuffix(" breach") for sid in breaches}
         lay.sections = XS.collect(R, breaches, off)
         lay.model_end = SH.limits_end(line, [floods[sid] for sid in breaches if sid in floods], (d.longitude, d.latitude))
-        if lay.model_end:
+        big = large_river.of(run) if lay.model_end else None
+        if big is not None and big.ends(lay.model_end):
+            lay.end_river = big.name
+            lay.notes.append(f"The limits end at river mile {lay.model_end:.1f}, where the stream runs into {big.name}, which has room for the flood")
+        elif lay.model_end:
             lay.notes.append(f"The limits end at river mile {lay.model_end:.1f} because the HEC-RAS model ends there. The flood goes on down the river")
+        lay.goes_on = SH.open_ends(R.goes_on, printed)
+        if lay.goes_on:
+            miles = sorted({f"{x['river_mile']:.1f}" for x in lay.goes_on}, key=float)
+            lay.notes.append(f"Beside river mile {', '.join(miles[:6])}{' and others' if len(miles) > 6 else ''} the limits end at a dark dashed line because the HEC-RAS model ends there. The flood goes on past it")
     lay.dams = other_dams(run)
     lay.cascade_line = cascade_line(run, screening)
     if lay.cascade_line:
@@ -400,6 +409,10 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
         wide = unary_union([g for sid in layers.printed if sid in layers.section_names for g in SH._geoms(layers.floods[sid])])
         if xs := XS.lines(layers.sections, layers.line, wide, layers.section_names, (dam.longitude, dam.latitude)):
             put("cross_sections", _fc(xs))
+    (ldir / "model_ends.geojson").unlink(missing_ok=True)
+    if layers.goes_on:
+        put("model_ends", _fc([_feature({"type": "LineString", "coordinates": x["line"]}, river_mile=x["river_mile"], depth_ft=x["depth_ft"], failure_adds_ft=x["adds_ft"],
+                                           limit=case_names(x["limits"])) for x in layers.goes_on]))
     put("dam", _fc([_feature({"type": "Point", "coordinates": [dam.longitude, dam.latitude]}, name=dam.name,
                              nid=dam.nid_id)]))
     (ldir / "other_dams.geojson").unlink(missing_ok=True)
@@ -508,7 +521,7 @@ def write_gis(gdir: Path, layers: SH.Layers, project) -> list[Path]:
         out += [gdir / f"{name}{x}" for x in (".shp", ".shx", ".dbf", ".prj")]
     (gdir / "README.txt").write_text(
         f"Inundation limits for {d.name}, one shapefile per scenario, {crs.name} (EPSG:{epsg}), units "
-        f"{crs.axis_info[0].unit_name}. " + (rule.gis.get("note", "") or "") + "\n")
+        f"{crs.axis_info[0].unit_name}. " + (rule.gis.get("note", "") or "") + "\n", encoding="utf-8")
     return out
 
 

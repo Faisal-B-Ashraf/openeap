@@ -39,7 +39,8 @@ decision or a document is genuinely needed.
 4. **Reviewed in the gate, not in setup.** Every automatic or assumed input that matters (datum offset, normal
    pool, curve number, the screening spillway) appears in the gate report as a sign-off or warning
    (`research.auto.*`, `intake.outlet.*`), where the PE reviews it once with everything else.
-5. **Asked.** Only: a conflict between sources (e.g. NID drainage area vs the USGS basin), a value offered by a
+5. **Asked.** Only: a conflict between sources (e.g. NID drainage area vs the USGS basin), [which place is the dam](#which-place-is-the-dam)
+   when the lidar shows it away from the point given, [pool level or storage](#pool-level-and-storage) when both cannot be right, whether [another dam fails too](#cascade-failure-one-yes-or-no-per-dam), a value offered by a
    document or the web research agent (to confirm), and inputs no public service has: notification
    contacts (and the PMP west of the 105th meridian). A required
    one blocks the run until it is in; the page says which stage would stop.
@@ -78,9 +79,41 @@ differs from HMR-51 by more than 10%. Enter the PMP yourself when a state or sit
 west of the 105th meridian (HMR-55A/57/59).
 
 **When the datum offset stays assumed.** The offset is tied through the dry dam crest. If lidar cannot find
-a crest near the NID point (it also searches along the dam axis and the NHDPlus flow line, since NID points
-are often on an abutment or the outlet), the offset is left out, the FEMA profile comparison is skipped, and
+a crest near the dam's point, the offset is left out, the FEMA profile comparison is skipped, and
 the research gate says why. Enter it from record drawings if you have them.
+
+## Which place is the dam
+
+The watershed, the river below the dam, the crest elevation, the breach and the maps all start from the dam's place, and the point in the National Inventory of Dams is
+often not on it: it can stand on an abutment, at the outlet, in the lake or on the next road. So research first looks for the dam in the lidar, within 3,000 ft of the point: a bank of the
+dam's length, level along its top, that falls away on one side and has the lake on the other.
+
+| What the lidar shows | What OpenEAP does |
+|---|---|
+| The dam and its lake, within 150 ft of the point | Nothing to ask |
+| The dam and its lake, farther away | Looks everything up at the crest and asks "Which place is the dam?" |
+| A bank of the dam's length without a lake behind it, farther away | Stays at the point given, and asks the same |
+| Two or three dams on the same stream | Asks which one, the likeliest first |
+| No bank like that | Stays at the point given. The gate report asks for a look at the map |
+
+The question shows all places on an aerial photo with links to a map. Your answer is kept as `dam.place`. When it differs from what research went by, research has to run again, and the page says so.
+
+## Pool level and storage
+
+The sunny-day flood starts from the normal pool. Often no record gives its level, and OpenEAP takes the water surface that the lidar saw. If the reservoir stood low on the day of the flight,
+the breach flood comes out too small, and nothing in the results shows it. So the level is held against the volumes on record:
+
+- a lake cannot be deeper on average than it is at the dam, where it is deepest;
+- it gets wider towards its surface, never narrower. A record that puts 90% of the water into the lowest half of the dam's height says the opposite.
+
+Where both cannot be true (13 of 242 dams tried), setup asks, and offers the level that the volumes give. The dam's papers are the best answer. The same goes for a record with one number
+for the normal and the maximum storage, which 1 dam in 25 has: OpenEAP then works out the volume at the top of the dam from the lake's area, and asks for the real one. Such a record does not
+tell where the pool stands either, so without a level from the lidar the pool is taken to stand at the crest of the spillway.
+
+The pool is held against the spillway too, because an open spillway lets everything above its crest run off, and a model that starts with a higher pool drains it from its first minute. OpenEAP
+works the spillway out from the width and the discharge in the National Inventory of Dams. Where its crest comes out below the pool (1 dam in 20), the width is not the one that passes this
+flow: the crest moves to the pool, and the length follows so that the same flow passes with the water at the top of the dam. Where that length would not fit on the dam, or where the two
+levels are your own, setup asks which one is right. A spillway with gates is not asked about.
 
 ## How downstream locations are found
 
@@ -221,9 +254,9 @@ An AI helper adds two things: it **reads documents** (inspection reports, design
 state letters) and pulls out input values, and it **answers questions** ("where do I find the PMP?")
 and picks values out of what you type. Choose one:
 
-- **A local open-source model through [Ollama](https://ollama.com)**: install Ollama, `ollama pull qwen3`
-  (or any model you prefer), then pick it in the UI or run `openeap setup --ai ollama`. Nothing leaves
-  your computer. Set `OLLAMA_HOST` if it runs elsewhere and `OPENEAP_OLLAMA_MODEL` to choose a model.
+- **A local open-source model through [Ollama](https://ollama.com)**: install Ollama, then `openeap ai --get`
+  downloads the model that fits your computer's memory. Pick it in the UI or run `openeap setup --ai ollama`. Nothing leaves
+  your computer. Set `OLLAMA_HOST` if it runs elsewhere and `OPENEAP_OLLAMA_MODEL` to choose another model.
 - **Claude**: `pip install "openeap[agent]"`, `ant auth login` (or set `ANTHROPIC_API_KEY`), then pick
   Claude or run `openeap setup --ai claude`.
 
@@ -234,6 +267,8 @@ Whichever you use, the helper cannot put a value in your project by itself:
 - you accept each value, and its source (document, page, quote) is recorded.
 
 Small local models miss more values than large ones, but the quote check keeps what they do return honest.
+
+Questions about the HEC models themselves go to [the helper](helper.md), which works without any AI model too.
 
 ## Terminal example
 

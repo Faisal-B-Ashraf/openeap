@@ -1,0 +1,41 @@
+{
+ "meaning": {
+  "weights": {
+   "m_core_ask": 0.159,
+   "m_core_text": 3.596,
+   "m_core_more": 2.668,
+   "m_ask": 0.155,
+   "m_text": 3.6,
+   "m_more": 3.331,
+   "m_part_ask": -0.181,
+   "m_part_text": 2.703,
+   "m_part_more": 2.022,
+   "w_core_ask": -0.532,
+   "w_ask": -0.74,
+   "w_way": 1.136,
+   "w_core_all": 1.159,
+   "w_all": 1.156,
+   "other": -0.431,
+   "trouble": -0.155,
+   "no_trouble": -0.067
+  },
+  "none": 10.032,
+  "sure": 0.712,
+  "near": 0.03
+ },
+ "words": {
+  "weights": {
+   "w_core_ask": -0.269,
+   "w_ask": -0.766,
+   "w_way": 3.677,
+   "w_core_all": 2.682,
+   "w_all": 2.715,
+   "other": -1.117,
+   "trouble": 0.88,
+   "no_trouble": -0.119
+  },
+  "none": 6.356,
+  "sure": 1.0,
+  "near": 0.03
+ }
+}

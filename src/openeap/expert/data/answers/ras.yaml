@@ -1,0 +1,298 @@
+# OpenEAP's own short answers to the questions that come up in a dam-break study with HEC-RAS. Each is checked against HEC's manuals: `proof` is a pattern that has to
+# stand on one page of the library (tools/expert_lab/answers.py finds the page and writes it into pages.json). ask: ways to put the question, the first is the title.
+- id: theta
+  ask: What does theta do, and which value should I use? | Is 0.6 or 1.0 more stable? | implicit weighting factor | my run wiggles, should I change theta
+  say: Theta says how much the new time step counts against the old one when HEC-RAS solves its equations. 1.0 is the most stable and smears the flood wave a little. 0.6 is the most accurate and the least stable. For a dam break begin at 1.0. When the run works, try 0.6 once. If the peak and its arrival hardly change, either is fine; if the run starts to swing, stay at 1.0.
+  proof: 0\.6 to 1\.0.{0,900}(stable|stability)|(stable|stability).{0,900}0\.6 to 1\.0
+- id: iterations
+  ask: How many iterations does HEC-RAS make in each time step? | maximum number of iterations | how many tries does it make before it moves on
+  say: Up to 20 by default. In each time step HEC-RAS solves its equations again and again until the levels change by less than the tolerance. When it needs all 20 at many steps, it has not found the answer there. Then shorten the computation interval or mend that place in the model. More iterations seldom help.
+  proof: (maximum|max).{0,60}iterations.{0,200}\b20\b
+- id: step_1d
+  ask: Which computation interval should I use for a 1D dam break? | How small does my time step have to be? | time step for unsteady flow | computation interval seconds | the flood rises in minutes, which time step
+  say: Take the shortest distance between two cross sections and divide it by the speed of the flood wave, which is about 1.5 times the speed of the water. HEC's other rule is the time in which the flood rises at a place, divided by 20. Take the shorter of the two. Dam-break models mostly end up between 1 and 60 seconds. Then halve it once. If the peak stays the same, the interval was short enough.
+  proof: (Tr\s*/\s*20|divided by 20|dam break).{0,300}(second|minute)
+- id: step_long
+  ask: What happens when the time step is too long? | What goes wrong if I take a big time step to save time? | time step too large
+  say: The flood wave gets smeared, so its peak comes out too low and too early or late, and the run can become unstable, because a sharp wave then crosses more than one cell or section in one step.
+  proof: (time step|computation interval).{0,200}(too (large|long)).{0,300}(diffusion|unstable|instabilit)
+- id: step_short
+  ask: Can the time step be too short? | is a very small computation interval bad | time step too small
+  say: Yes, though it is the rarer trouble. The run takes much longer, and a very short step can make the front of the flood wave steeper than it is until the run breaks up. Go shorter only as far as the result still changes.
+  proof: (time step|computation interval).{0,200}too small.{0,400}
+- id: courant
+  ask: What is the Courant number? | what is that courant thing about | courant condition
+  say: The Courant number is the distance the water moves in one time step, divided by the size of a cell or the distance between two sections. At 1 the water crosses exactly one cell in a step. Aim at about 1. HEC allows up to 3 with the full equations and the Eulerian-Lagrangian method, and up to 5 with the diffusion wave.
+  proof: courant.{0,600}(3\.0|max(imum)?.{0,20}3)
+- id: spacing
+  ask: How far apart should cross sections be? | How close together do I have to cut my sections? | Samuels equation | cross section spacing for a dam break
+  say: Samuels' rule is 0.15 times the depth of the channel divided by its slope. A stream 8 ft deep that falls 0.002 ft per foot allows 600 ft. A dam break needs them closer, above all just below the dam and wherever the valley changes its width, its slope or its roughness. Put one at every road bank, bridge and side valley too.
+  proof: samuels.{0,500}0\.15
+- id: spacing_wide
+  ask: What happens when cross sections are too far apart? | my sections are a mile apart, does that hurt the flood wave
+  say: The computed wave flattens between them although the real one does not, so the peak comes out too low downstream, and the run can become unstable. HEC-RAS can fill in sections by interpolation, but only a real section shows where the valley opens or narrows.
+  proof: cross sections.{0,100}too far apart.{0,600}(diffusion|unstable|instabilit)
+- id: spacing_close
+  ask: Can cross sections be too close together? | sections too close
+  say: Yes. They can make the front of the wave too steep and force a very short computation interval. For a dam break HEC advises not to go below about 50 ft unless the interval is only a few seconds. Two sections that are close together and unlike each other are the usual reason for a flow that swings up and down at one place.
+  proof: closer than about 50 feet
+- id: interpolate
+  ask: May I interpolate cross sections? | should I let HEC-RAS fill in sections between mine
+  say: Yes, to shorten a long gap where the valley stays much the same. Interpolated sections know nothing about the ground between, so cut real ones from the terrain where the valley changes. In a dam break the first miles below the dam deserve real sections.
+  proof: interpolat.{0,200}cross sections
+- id: htab
+  ask: The water goes above the table of my cross section, is that bad? | hydraulic property tables of cross sections | HTAB | table not high enough
+  say: Yes. For every section HEC-RAS works out area and conveyance in a table before the run. When the water rises above its last row, HEC-RAS goes on in a straight line from the last two rows, and that can give wrong flows or an unstable run. Make the tables reach above the highest water of the breach flood, with rows close enough together, and compute the geometry again.
+  proof: (table|htab|property).{0,300}(extrapolat)
+- id: mixed_flow
+  ask: When do I need the mixed flow option? | Local Partial Inertia LPI | supercritical and subcritical flow in one run
+  say: When the water passes from slow to fast flow or back, as at drops, steep stretches and just below a breach. The option takes out more and more of the inertia terms as the Froude number nears 1, which keeps the run stable. It costs a little accuracy where the flow is near critical. The 1D finite volume solver handles such places without it.
+  proof: (local partial inertia|LPI).{0,600}froude
+- id: low_flow
+  ask: My run crashes at low flow before the flood comes | it crashes when there is hardly any water in the creek | base flow for an unsteady run
+  say: With very little water the depth at a riffle changes a great deal from one step to the next, and the solution breaks up. Start with more base flow, about one percent of the peak and never more than ten percent, or give the section a pilot channel, a narrow slot that keeps some depth. Neither changes the breach flood in a way that matters.
+  proof: (low flow|base ?flow).{0,400}(pilot channel|10%|1%|10 percent)
+- id: pilot
+  ask: What is a pilot channel? | narrow slot in a cross section
+  say: A narrow, deep slot that HEC-RAS adds to the bottom of a section so that there is some depth at low flow. It keeps the run stable before the flood arrives. It carries next to nothing, so it does not change the flood.
+  proof: pilot channel
+- id: start_1d
+  ask: How do I set the initial flow and pool of a 1D run? | initial conditions for unsteady flow | starting water level of the reservoir
+  say: Give every reach a starting flow that matches the first value of its inflow, and give every reservoir its starting level. For a sunny-day failure that is the normal pool, for a design flood the pool at the start of the storm. When the starting flow below the dam does not match what the dam lets out, the run begins with a false wave or breaks up at once.
+  proof: initial (conditions|flow).{0,600}(storage area|reservoir)
+- id: warmup
+  ask: What is the warm-up period for? | The river needs time to calm down before the flood, how? | initial condition time | ramp up
+  say: During the warm-up HEC-RAS holds all inflows and levels at their first values and computes until the river has settled. The simulation clock starts after it. Use it whenever the first water levels are a guess. A river with ponds needs longer, and OpenEAP gives it 12 hours when 3 are not enough.
+  proof: (warm ?-?up).{0,400}(constant|boundary condition)
+- id: restart
+  ask: Can I start a run from where an older one ended? | restart file | hot start
+  say: Yes, with a restart file, also called hot start. HEC-RAS writes the levels and flows of one moment, and another run of the same geometry can begin from them. It saves the settling time and is a good way to begin a flood from a full reservoir and a flowing river.
+  proof: (restart|hot ?start) file
+- id: normal_depth
+  ask: What do I enter for a normal depth boundary at the downstream end? | what do I type in for the bottom end of the river | friction slope
+  say: The slope of the energy line, which HEC-RAS puts into Manning's equation to get the level from the flow. Nobody knows it exactly, so take the average slope of the stream bed over the last stretch of the model. A slope that is ten times too steep draws the water down at the end, and one that is far too flat piles it up.
+  proof: normal depth.{0,400}(friction slope|energy slope|slope)
+- id: end_far
+  ask: How far downstream should the model go so that its end does not matter? | how far past the last house should the model go | downstream boundary too close
+  say: Far enough that a wrong level at the end has died out before it reaches the last place you care about. Test it. Double or halve the slope at the end and compare the levels at that place. When they change by more than a tenth of a foot or so, move the end farther down.
+  proof: (downstream boundary|boundary condition).{0,400}(far enough|downstream).{0,300}(effect|affect|impact|influence)
+- id: rating_end
+  ask: Can I use a rating curve at the downstream end? | stage-discharge curve boundary | my rating curve has a jump
+  say: Yes, where one is known, for example at a gage or a dam. HEC-RAS then takes one level for each flow, though a steep flood wave runs at a lower level when it rises than when it falls. Put it well below the last place of interest. A jump in the curve can throw the run out, so make it smooth and long enough for the breach flood.
+  proof: rating curve.{0,500}(downstream|boundary)
+- id: lateral
+  ask: How do I let the river spill over a levee into the floodplain? | lateral structure | river spills over the side into the mesh
+  say: With a lateral structure along the levee or high bank. HEC-RAS computes the overflow with the weir equation from the 1D river into a storage area or a 2D area. Take a low coefficient, in US units 1.5 to 2.6 for a levee or road 3 ft or more above the ground (2.0 is the default), 1.0 to 2.0 for one of 1 to 3 ft, and 0.5 to 1.0 for natural high ground. One that is too high lets out too much at once and makes the run unstable.
+  proof: 1\.5 to 2\.6
+- id: levee
+  ask: What does a levee do in a cross section? | water shows up behind the levee
+  say: In a section, water stays on the river side of a levee until it rises above it, and then fills the land behind it at once at the same level. In reality it takes time to fill. When that land is large, use a lateral structure with a storage area or a 2D area behind it.
+  proof: levee.{0,300}(cross section|overtop)
+- id: ineffective
+  ask: How do I tell HEC-RAS that water only sits there and does not move? | ineffective flow areas | dead water behind a bridge
+  say: Mark it as ineffective flow area. The water there counts as storage but carries no flow. Use it beside the opening of a bridge or a culvert, behind buildings and in side valleys. It ends when the water rises above the level you give, as when it runs over the road, unless you make it permanent.
+  proof: ineffective.{0,400}(convey|velocity|not (be )?(actively )?convey|storage)
+- id: obstruction
+  ask: What is the difference between a blocked obstruction and an ineffective area? | how do I put a building into a cross section
+  say: A blocked obstruction takes the space away. It holds no water, and water rubs along its sides. An ineffective area holds water that does not move. A building or a fill is a blocked obstruction, still water beside a bridge is an ineffective area.
+  proof: blocked obstruction.{0,500}(area|perimeter)
+- id: banks
+  ask: Where do bank stations go? | main channel bank stations
+  say: At the edges of the main channel, where the ground turns from stream bed and banks to floodplain. HEC-RAS uses one roughness and one path between them and others beyond them. A dam-break flood is mostly in the floodplain, so the roughness there matters more than the exact place of the bank stations.
+  proof: bank station
+- id: n_values
+  ask: Which Manning's n should I use for the channel and the floodplain? | roughness values | how rough is a forest or a field
+  say: Clean streams have about 0.03 to 0.045, weedy or stony ones 0.05 to 0.08. Floodplains have about 0.03 to 0.05 with grass or crops, 0.05 to 0.08 with some brush and 0.08 to 0.16 with trees. For the flood below a failed dam HEC gives 0.025 to 0.075 in the channel and 0.05 to 0.15 on the floodplain. Run the flood once with higher and once with lower values and show both.
+  proof: manning.{0,900}(0\.0[25]\d*.{0,60}0\.075|0\.05.{0,60}0\.15)
+- id: n_effect
+  ask: What happens when I make the ground rougher? | does a higher Manning's n raise the water | effect of n on the flood wave
+  say: The water moves more slowly and stands deeper, the peak arrives later and gets a little smaller on its way. With a lower n it is the other way round. For an emergency plan low values give the shortest warning time and high values the highest water, so check both.
+  proof: (manning|roughness|n value).{0,500}(increase|higher|larger).{0,300}(depth|stage|velocit|water surface)
+- id: n_steep
+  ask: Which roughness for a steep mountain creek? | Jarrett equation | Manning's n in steep streams
+  say: More than the tables say. In steep, stony streams the usual values are too low, and the computed flow comes out too fast. HEC points to Jarrett's equation, n = 0.39 S^0.38 R^-0.16 with the slope S and the hydraulic radius R in feet. It was made for slopes above 0.002.
+  proof: jarrett
+- id: n_below_dam
+  ask: Should the ground right below the dam be rougher because of all the mud and trees in the water? | n values below a breached dam
+  say: Yes. The first stretch below a failed dam is very turbulent and full of soil, trees and rubble. HEC suggests to double the usual n directly below the dam and to go back to normal values farther down, where the flood has lost that load. It also keeps the run stable.
+  proof: (doubl|twice|two times).{0,300}(manning|n value)|(manning|n value).{0,300}(doubl|twice)
+- id: bridge_sections
+  ask: How many cross sections do I put around a bridge? | sections for a bridge
+  say: Four. One downstream where the flow has spread out again, one just below the bridge, one just above it, and one upstream where the flow has not yet begun to narrow. HEC-RAS adds two of its own inside the bridge.
+  proof: (four|4) (user.defined )?cross sections.{0,300}
+- id: bridge_low
+  ask: Which method for low flow through a bridge? | energy, momentum, Yarnell or WSPRO
+  say: The energy method always works and is a fair choice for a dam break. Where piers take up much of the opening, also compute the momentum balance or Yarnell and let HEC-RAS take the highest energy answer. In a breach flood most bridges run full or are overtopped, so the high flow method matters more.
+  proof: (low flow).{0,600}(yarnell|momentum)
+- id: bridge_high
+  ask: What happens when the flood goes over the top of the bridge? | pressure and weir flow | high flow method for bridges
+  say: The opening then runs full under pressure, and the rest goes over the deck and the road beside it like over a weir. HEC-RAS computes both together. When the road lies deep under water and hardly holds the flood back, the energy method is the better choice.
+  proof: pressure.{0,200}weir flow.{0,500}
+- id: weir_coef_road
+  ask: Which weir coefficient for a road or a bridge deck? | weir coefficient of an embankment
+  say: About 2.6 for water that flows over a bridge deck and up to about 3.0 or a little more for a high road bank, in US units. Use a lower one when trees, guard rails or parked cars stand on it.
+  proof: weir coefficient.{0,600}(2\.6|2\.5).{0,200}(3\.0|3\.1)|(2\.6).{0,300}(deck|road)
+- id: submergence
+  ask: The water below the road is almost as high as above it, does less go over? | submerged weir | weir submergence
+  say: Yes. Once the water below stands above the crest it holds the flow back, and HEC-RAS lowers the weir coefficient. Down to about three quarters of the depth above the crest there is little effect. When the road is submerged by more than 95 percent, HEC-RAS turns to the energy equation at a bridge.
+  proof: submer.{0,500}(0\.95|95)
+- id: culvert_control
+  ask: How does HEC-RAS work out how much goes through a culvert? | how does it figure out how much goes through a pipe under the road | inlet control and outlet control
+  say: It works out the water level above the culvert twice. Once as if the entrance held the flow back (inlet control), once as if the length, the roughness and the water below did (outlet control). It then takes the higher of the two. In a dam-break flood the culvert is soon full, and most of the water goes over the road.
+  proof: inlet control.{0,900}(higher|highest|larger|greater)
+- id: culvert_shapes
+  ask: Which culvert shapes does HEC-RAS know? | round, box or arch pipe
+  say: Nine. Circular, box, pipe arch, ellipse, arch, semi-circle, low arch, high arch and Conspan arch. For most of them you give span and rise. For a pipe arch HEC-RAS sets the span itself from the rise. OpenEAP offers the same list for each road.
+  proof: (circular).{0,300}(ellip).{0,300}(conspan|con.?span)
+- id: roads_model
+  ask: Do I have to put every road and bridge into a dam-break model? | which bridges and roads matter for a dam break | should I model the bridges below the dam
+  say: Each one that can hold back a good part of the flood. HEC says to model a crossing when nobody knows whether it matters. High fills that cross the whole valley matter most, for they make a second reservoir and can fail as well. Small bridges that go deep under water hardly matter. OpenEAP measures every road bank below the dam and asks you about each one that matters.
+  proof: impact of the structure is unknown
+- id: blocked
+  ask: Should culverts and bridges be open or blocked in a dam-break model? | clogged culvert | do I assume the bridge is plugged by debris
+  say: There is no national rule. Blocked is the usual choice for homes above the road, because the water stands higher there. Open is the safer choice for homes below it, because more water gets there sooner. Maryland asks for small culverts near the dam to be taken as blocked, New York lets bridges and culverts work as designed. OpenEAP begins with blocked, asks you, and can run both.
+  proof: (bridge|culvert).{0,600}(debris|block|clog|plug)
+- id: debris
+  ask: How do I model debris at a bridge? | floating debris on piers | clogging percent
+  say: HEC-RAS can put floating debris on each pier, with a width and a height that block that part of the opening. For a culvert, enter fewer barrels or a smaller span. HEC's advice is to take away span and not height. In OpenEAP you give a percentage for each road.
+  proof: (floating )?(pier )?debris.{0,400}(width|height|block)
+- id: inline
+  ask: How do I put a dam or a weir across a 1D river? | inline structure
+  say: As an inline structure between two cross sections, with its crest as a weir and with gates or outlets in it. The breach is entered there as well. A dam with a real lake is better modeled as a storage area with the dam at its lower end, or with the lake as cross sections or a 2D area.
+  proof: inline structure.{0,500}(weir|gate|dam)
+- id: gate_speed
+  ask: The run dies when a gate opens | gates open too fast
+  say: A gate that opens from nothing to full in one time step sends a wall of water into the next section. Let it open over several minutes, with small steps in its opening, and shorten the computation interval while it moves.
+  proof: gate.{0,300}(open).{0,300}(quick|fast|slow|instabil|unstable|gradual)
+- id: storage_area
+  ask: Can I use a storage area for the reservoir? | level pool | lake as a storage area
+  say: Yes. HEC-RAS then keeps the lake level and works from its table of volume against elevation. That is good for most lakes behind small and medium dams. In a long, narrow reservoir the water has to travel to the breach and its surface slopes, so the outflow is smaller than with a level pool. Then use cross sections or a 2D area for the lake.
+  proof: (level pool).{0,600}(full dynamic|cross sections|slope|long)
+- id: volume_curve
+  ask: What does the elevation-volume curve of the reservoir need? | storage curve | bathymetry of the lake
+  say: It has to begin at the bottom of the lake or below the bottom of the breach, reach above the highest water of the design flood, and hold the volume that the survey or the inventory gives at normal pool. A curve cut off at the water surface of the lidar misses everything under it, and the breach then empties an almost empty lake.
+  proof: (elevation.{0,20}volume|volume.{0,20}elevation).{0,400}
+- id: junction
+  ask: How does HEC-RAS handle a place where two rivers meet? | stream junction
+  say: With a junction. In unsteady flow HEC-RAS takes the same water level for all sections around it, or balances the energy. Put the sections close to the place where the streams meet. A breach flood runs up the side stream as well, so give that reach enough sections and a base flow.
+  proof: junction.{0,400}(energy|water surface|stage)
+- id: contraction
+  ask: Which contraction and expansion coefficients should I use? | loss coefficients between sections
+  say: In steady flow 0.1 and 0.3 for gradual changes, 0.3 and 0.5 at typical bridges. In unsteady flow HEC-RAS leaves them out in the main equations and has its own column for them, because the momentum equation already has those losses in it. Leave that column at zero unless a sharp change of width needs it.
+  proof: gradual transitions?.{0,60}0\.1.{0,40}0\.3
+- id: drops
+  ask: My creek has a waterfall and the run dies there | sudden drop in the bed | critical depth in unsteady flow
+  say: At a sudden drop the water passes through critical depth, and the solution can break up. Put more sections there so that the drop is spread out, turn on mixed flow or use the 1D finite volume solver, or model the drop as an inline weir. HEC also suggests a rating curve at the head of the drop.
+  proof: drop.{0,400}(inline|rating curve|critical depth|cross sections)
+- id: fv_fd
+  ask: Finite difference or finite volume for 1D? | 1D unsteady solver | which 1D solver is more stable
+  say: The older finite difference solver needs help at drops, at very low flow and where a flood runs onto dry ground. The finite volume solver, new since version 6, starts from a dry bed, passes through critical flow and is much more forgiving. OpenEAP uses finite volume for the flood below a failed dam.
+  proof: finite volume.{0,600}(dry|low flow|transcritical|robust|stable)
+- id: unstable
+  ask: My run went unstable, what do I do? | unsteady flow went unstable | it blew up | the model crashes | solution unstable where do I start
+  say: Look in the computation messages for the first place and time with a large error, not the last. Then look at that place. The usual causes are a computation interval that is too long, sections too far apart, a table that is too low, very little water, a drop in the bed or a sudden change of n. Halve the computation interval first, because that costs only time. OpenEAP's troubleshooter names the place and the likely cause.
+  proof: (unstable|instabilit).{0,600}(time step|computation interval|cross section)
+- id: messages
+  ask: It crashed, where do I look? | computation log file | where are the error messages
+  say: In the window with the computation messages, which HEC-RAS also stores with the plan, and in the detailed log when it is turned on. The log lists each time step with the station, the level error and the number of iterations. The first station that fails to settle is where the trouble began.
+  proof: (computation(s|al)? (log|message)|log file).{0,500}(error|iteration)
+- id: iter_max
+  ask: It says maximum iterations over and over | many steps went to the maximum number of iterations
+  say: At those steps HEC-RAS did not get the error below the tolerance and went on with the best answer it had. A few small errors do no harm. Errors of several feet, or the same station over and over, mean that the answer there is wrong. Shorten the computation interval, then look at that station.
+  proof: maximum (number of )?iterations.{0,600}(error|converge)
+- id: volume_error
+  ask: How do I see whether the model made or lost water? | volume accounting error | how large may the volume error be
+  say: At the end of a run HEC-RAS adds up what flowed in, what flowed out and what is still there. The difference is the volume accounting error. HEC names no limit. Its own dam-break examples stay below 0.01 percent. In a good model it is well under 1 percent. OpenEAP names the runs where it is larger, because then water was made or lost somewhere. There is one exception. For a 1D run with the finite volume solver HEC-RAS 6.6 names an error of some percent even when nothing is missing. OpenEAP adds up the solver's own cells there.
+  proof: volume accounting
+- id: oscillation
+  ask: The flow swings up and down although nothing happens there | wiggles in the hydrograph | oscillating water level
+  say: That is the solution and not the river. Look for a computation interval that is too long, two sections close together and unlike each other, a structure whose table has a jump, or a gate that hunts. Halve the interval first. When the swing stays, look at the sections and the structure right there.
+  proof: oscillat.{0,500}(computation interval|time step)
+- id: negative_flow
+  ask: Why is the flow negative? | water flows upstream
+  say: Negative flow means that water moves upstream. Below a failed dam that is real where the flood runs up a side stream, behind a road bank or into a pond. It is an error when it jumps between plus and minus from one step to the next.
+  proof: (negative|reverse).{0,60}flow
+- id: units
+  ask: US units or metric? | my numbers are ten times too large | units system of a project
+  say: HEC-RAS takes every number in the unit system of the project and does not check them. Feet in a metric project run without any message and give a wrong flood. Look at the project's setting, at the terrain (feet or meters, also in height) and at the flows. OpenEAP writes everything in US units and checks the terrain.
+  proof: (unit system|units system|US customary|SI units)
+- id: datum
+  ask: My elevations do not fit together, which datum? | NAVD88 and NGVD29 | the dam is at 352 ft but the lidar says 340
+  say: Lidar is in NAVD88. Old drawings are often in NGVD29 or a local datum of their own, which can be off by a few feet or by hundreds. Everything in one model has to be in one datum. OpenEAP finds the offset by comparing the crest in the records with the crest in the lidar and asks you when they do not agree.
+  proof: (NAVD|NGVD|vertical datum)
+- id: terrain
+  ask: Which terrain do I need, and how fine? | lidar resolution | DEM cell size
+  say: The best lidar there is, mostly with cells of 3 ft or 1 m. HEC-RAS uses the full detail of the terrain inside each large 2D cell, so a fine terrain costs little in run time. Check that road banks are in it, that bridges are cut out of it, and that it is in feet.
+  proof: terrain.{0,500}(resolution|cell size|detail)
+- id: channel_missing
+  ask: The lidar only sees the top of the river, what about the bottom? | hydro-flattened lidar | no channel under the water
+  say: Lidar shows the water surface on the day of the flight, not the bed under it. For a breach flood many times larger than the river that matters little. For small floods it matters a great deal. Put the channel into the terrain from surveyed sections, or cut a channel of the right size for the usual flow. OpenEAP cuts one from the stream's mean flow and says so.
+  proof: (bathymetr|below the water|underwater|channel).{0,400}terrain
+- id: unsteady_why
+  ask: Why do I need unsteady flow for a dam break? | steady or unsteady flow
+  say: Because the flood is a wave. Its peak gets smaller as the valley fills, and the time when it arrives is what the warning rests on. Steady flow has no time and no storage, so it can give neither. It gives levels that are too high far below the dam.
+  proof: (dam (break|breach)).{0,600}unsteady|unsteady.{0,600}dam (break|breach)
+- id: one_or_two
+  ask: 1D or 2D for my dam? | when is 2D better than 1D
+  say: 1D is fast and good where the flood stays in one valley and runs along it. 2D is better where the valley is wide and flat, where the water can take several ways, behind levees, in towns and at places where it spreads out. 2D needs more computer time and good terrain. OpenEAP asks you which one you want and says how long each will take.
+  proof: (1D|one.dimensional).{0,600}(2D|two.dimensional).{0,600}(floodplain|levee|valley|flat)
+- id: how_long
+  ask: How long should the simulation run? | simulation time window for a dam break
+  say: Until the peak has passed the last place that matters. Take the length of the river, divide it by 2 to 4 ft/s for the falling part, and add the time until the breach. When the flow at the end is still rising as the run ends, it was too short. OpenEAP checks that after every run.
+  proof: simulation (time|period|window)
+- id: output_interval
+  ask: How do I get more frames in the animation? | mapping output interval | hydrograph output interval | the peak looks cut off
+  say: The mapping interval says how often HEC-RAS stores the maps, the hydrograph interval how often it stores flow and level at the sections. Take 1 to 5 minutes for a dam break. A long hydrograph interval cuts off a sharp peak in the plots. The stored maximum levels come from every computation step, so the map of the highest water is not touched by it.
+  proof: mapping output interval
+- id: files
+  ask: What are the files p01, g01 and u01? | which files does HEC-RAS write
+  say: The project is the .prj file. The geometry is .g01, the unsteady flow data .u01, and the plan .p01, which joins the two and holds the computation settings. The results are in .p01.hdf. Send the whole folder with the terrain when you hand a model to somebody else.
+  proof: (\.p01|\.g01|\.u01|plan file).{0,400}
+- id: maps_show
+  ask: What can RAS Mapper show? | depth, velocity and arrival time maps | where do I see the results
+  say: Depth, velocity, water surface, arrival time, how long a place stays wet, and depth times velocity as a measure of danger, each for any moment or as the highest value of the run. Depth is the water surface minus the terrain. OpenEAP makes its flood maps from the same results.
+  proof: (depth).{0,400}(velocity).{0,600}(arrival)
+- id: arrival
+  ask: Which map tells people how long they have until the water gets there? | arrival time
+  say: The arrival time map. It shows the hours from a time you choose until the water reaches a depth you choose at each place. For an emergency plan take the start of the breach and a depth of 1 ft or 2 ft, and say which. Give the time of the peak as well.
+  proof: arrival time
+- id: danger
+  ask: Is there a map that shows where the water can knock people over? | depth times velocity | flood hazard
+  say: Yes, depth times velocity. Water 2 ft deep that moves at 3 ft/s gives 6 square feet per second. Shallow fast water and deep slow water are both dangerous, and cars are carried away long before a grown person is. RAS Mapper stores the highest value of the run for each place. Take the limits for people and cars from your state's guide and say which you took.
+  proof: (depth.{0,20}velocity|D ?\*? ?V).{0,300}
+- id: section_ends
+  ask: Cross section end points had to be extended vertically | cross section not wide enough
+  say: The water rose above the last point of a section, and HEC-RAS put up a wall there. The section then has too little room, the water stands too high and the map stops at its end. Make the section reach up to ground above the flood on both sides. When there is no such ground, the flood leaves the valley and 2D is the better way.
+  proof: (extended vertically|vertical(ly)? (extend|extension))
+- id: froude
+  ask: What does the Froude number mean? | what does it mean when the water is faster than its waves | supercritical flow
+  say: The Froude number is the speed of the water divided by the speed of a small wave on it. Below 1 the flow is subcritical, and the water below holds it back. Above 1 it is supercritical, and nothing below can hold it back. Below a breach it is often near 1 or above. Over long natural stretches a value above 1 mostly means that n is too low.
+  proof: froude.{0,400}(supercritical|subcritical)
+- id: steep_long
+  ask: My river is very steep, what do I watch? | modeling steep streams
+  say: On slopes above about 50 ft per mile the flow is near critical, the usual n values are too low, and small errors grow fast. Use higher n values after Jarrett, sections close together, the finite volume solver or mixed flow, and a short computation interval.
+  proof: steep.{0,600}(n value|manning|jarrett|froude)
+- id: side_inflow
+  ask: How do I add a tributary or rain between the dam and the town? | lateral inflow | uniform lateral inflow
+  say: A larger stream enters as a lateral inflow at its section, or as a reach of its own when the flood can run up it. Small runoff along the way is a uniform lateral inflow between two sections. Do not place an inflow right beside a bridge or a dam, because HEC-RAS refuses that. For a design flood the streams below the dam carry the same storm.
+  proof: (uniform )?lateral inflow
+- id: peak_falls
+  ask: Why does the peak get smaller downstream? | attenuation of the flood wave
+  say: Because the valley fills up. Each stretch holds back some water while the flood rises and lets it go later, so the peak gets lower and longer. It falls fast behind a small reservoir, for there is little water behind the peak, and slowly behind a large one. A peak that grows downstream without a tributary is an error.
+  proof: (attenuat|storage).{0,400}(peak|flood wave|hydrograph)
+- id: calibrate
+  ask: How do I calibrate a dam-break model? | how do I know the model is right
+  say: A breach flood has almost never been measured where you are. Calibrate the river to a flood that was, if there is a gage or a high-water mark, and then test how much the answer changes with n, with the size and time of the breach and with the slope at the end. Say in the plan how wide the range is.
+  proof: calibrat.{0,400}
+- id: sensitivity
+  ask: Which inputs change the result most? | sensitivity analysis for a dam break
+  say: At the dam the time the breach takes and its width, above all with a small reservoir. Farther down the volume of the reservoir and the shape and roughness of the valley count, and different breaches give nearly the same peak. So test the breach for homes near the dam and the roughness for those far below it.
+  proof: sensitiv.{0,600}(breach|time|n value|downstream)
+- id: cores
+  ask: How do I make HEC-RAS run faster? | number of cores | the run takes too long
+  say: Larger cells away from the dam and the channel, the longest computation interval that keeps the Courant number near 1, the adjusting time step, and no more of the valley than the flood reaches. More cores help large 2D meshes. A small mesh often runs faster on 2 to 4 cores than on 16. Work on a local disk and not in a synced folder.
+  proof: (cores|processors).{0,500}(faster|speed|computation)
+- id: version
+  ask: Which HEC-RAS version should I use? | is a newer version better | known problems of my version
+  say: The newest one that your state accepts, for each fixes errors of the one before. Say the version in the plan, since numbers can change a little between them. HEC keeps lists of known problems for each version, and OpenEAP tells you which of them touch your model.
+  proof: known issues?

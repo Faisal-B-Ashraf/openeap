@@ -62,12 +62,13 @@ def edit(project: Path, run, program: str, changes: dict) -> list[str]:
     said = []
     for key, raw in changes.items():
         v = find(s, key)
+        name = v.label + (" " if v.label.endswith("?") else ": ")
         if raw is None:
             ST.reset(draft.data, v)
-            said.append(f"{v.label}: back to {v.shown_suggestion or 'the suggestion'}{' ' + v.units if v.units else ''}")
+            said.append(f"{name}back to {v.shown_suggestion or 'the suggestion'}{' ' + v.units if v.units else ''}")
         else:
             x = ST.change(draft.data, v, raw)
-            said.append(f"{v.label}: {ST.show(v, x)}{' ' + v.units if v.units else ''} (suggested {v.shown_suggestion})")
+            said.append(f"{name}{ST.show(v, x)}{' ' + v.units if v.units else ''} (suggested {v.shown_suggestion})")
     draft.save()
     return said
 
@@ -86,7 +87,6 @@ def find(s: ST.Sheet, key: str) -> ST.Var:
 def run_programs(project: Path, what: str, say: Callable[[str], None] = print, outdir: Optional[Path] = None, offline: bool = False, announce: bool = False) -> None:
     """Run HEC-HMS, HEC-RAS or both on the project as it stands. announce: first say what will happen and how long it takes. Raises HecError when one
     cannot run."""
-    from . import hms_model, ras_model
     from .programs import find_hms, find_ras
 
     need = [("hms", find_hms())] if what in ("hms", "all") else []
@@ -98,40 +98,129 @@ def run_programs(project: Path, what: str, say: Callable[[str], None] = print, o
     why = prepare(r)
     if why:
         raise HecError(why)
-    if "ras" in dict(need) and (why := sheet(r, "ras").unanswered()):  # said before HEC-HMS runs, not after
-        raise HecError(why)
+    if "ras" in dict(need):  # said before HEC-HMS runs, not after
+        from .roads import waiting
+
+        s = sheet(r, "ras")
+        if waiting(s) and not s.open:
+            measure_roads(r, say)
+            s = sheet(r, "ras")
+        if s.open:
+            raise HecError(s.unanswered())
     if announce:
         say(ahead_text(r, what))
     with timed(r, what, say) as p:
         for program, prog in need:
+            if program == "ras" and (why := _storm_wrong(r)):
+                raise HecError(why)
+            r = _run_one(project, r, program, prog, p, outdir, offline)
+    r.save()
+    _look_over(r, say)
+
+
+def _run_one(project: Path, r, program: str, prog, say, outdir: Optional[Path], offline: bool):
+    """One program on the project. When HEC-RAS loses the solution, OpenEAP may change how it computes, never what it computes, and try again. Returns the run,
+    which is a new one when something was changed."""
+    from ..expert import doctor
+    from . import hms_model, ras_model
+
+    tried = 0
+    while True:
+        try:
             if program == "hms":
-                hms_model.run_model(r, p, prog)
-                why = prepare(r)  # the breach starts from the pool HEC-HMS found
-                if why:
+                hms_model.run_model(r, say, prog)
+                if why := prepare(r):  # the breach starts from the pool HEC-HMS found
                     raise HecError(why)
             else:
-                ras_model.run_model(r, p, prog)
-    r.save()
+                ras_model.run_model(r, say, prog)
+            return r
+        except PermissionError as e:
+            err = HecError(f"Another program has {Path(e.filename or 'a file of the model').name} open, probably {PROGRAMS[program]} with this model. Close it and run again.",
+                           f"held open: {e.filename}", program)
+        except HecError as e:
+            err = e
+        found = doctor.stopped(r, err, program)
+        x = doctor.by_itself(found, tried)
+        if x is None:
+            raise HecError(doctor.said(found, err), err.words, err.program or program) from None
+        tried += 1
+        say(f"{found[0].says} OpenEAP changes how HEC-RAS computes, not the flood that goes in, and runs it again. {x.label}")
+        doctor.change(project, r, found[0], x.changes, who="OpenEAP", why=x.effect)
+        r = open_run(project, outdir, offline)
+        if why := prepare(r):
+            raise HecError(why)
+
+
+def _storm_wrong(run) -> str:
+    """Why HEC-RAS should not start with this flood, as the troubleshooter sees it."""
+    from ..expert import doctor
+
+    try:
+        return doctor.before_ras(run)
+    except Exception:  # noqa: BLE001 - a check that breaks must not stop the work
+        return ""
+
+
+def _look_over(run, say: Callable[[str], None]) -> None:
+    """The troubleshooter's look at runs that finished. Finishing is not being right."""
+    from ..expert import doctor
+
+    try:
+        found = doctor.look(run)
+        doctor.ran(run)
+    except Exception as e:  # noqa: BLE001 - a check that breaks must not take the results along
+        say(f"The results are there, but the check of them did not work ({type(e).__name__}: {e}). Look them over with care.")
+        return
+    ask = [f for f in found if f.severity != "note" and not f.kept]
+    if ask:
+        say(f"The runs finished. OpenEAP looked them over and has {len(ask)} thing{'s' if len(ask) > 1 else ''} to ask about: " + "; ".join(f.title for f in ask[:4]) + ("; and more" if len(ask) > 4 else ""))
+    else:
+        say("The runs finished, and OpenEAP's checks found nothing wrong with them")
 
 
 def ahead(run, what: str, changes: Optional[dict] = None) -> dict:
-    """What the run will do and how long it takes, to say before it starts: see timing.ahead."""
+    """What the run will do and how long it takes, to say before it starts: see timing.ahead. known: what HEC lists as wrong with the installed version of HEC-RAS
+    that touches this model, known_page: HEC's list."""
     from . import timing
 
-    return timing.ahead(run, what, changes)
+    out = timing.ahead(run, what, changes)
+    if what in ("ras", "all"):
+        from ..expert import versions
+        from .programs import find_ras
+
+        ras, v = find_ras(), sheet(run, "ras").values()
+        out.update(known=versions.before(ras.version, str(v["method"]), v) if ras.usable else [], known_page=versions.page(ras.version), known_for=f"{ras.name} {ras.version}")
+    return out
 
 
 def answer_times(run, v: ST.Var) -> dict[str, str]:
-    """{answer: how long the model then takes} for the question 1D or 2D."""
+    """{answer: how long the model then takes} for the questions it depends on: 1D or 2D, and the roads."""
     from . import timing
 
-    return timing.of_methods(run) if v.key == "method" else {}
+    return timing.of_methods(run) if v.key == "method" else timing.of_roads(run) if v.key == "roads" else {}
+
+
+def measure_roads(run, say: Callable[[str], None] = print, watch: Optional[Callable[[dict], None]] = None) -> list:
+    """Measure the banks of the roads below the dam, so that each one can be asked about. Fetches the lidar of the valley where it is not here yet."""
+    from . import roads, timing
+
+    p, ok = progress.Progress(timing.road_steps(run), say, watch=watch), False
+    if isinstance(say, progress.Bar):
+        say.follow(p)
+    try:
+        p.start("ground")
+        out = roads.measure(run, p)
+        ok = True
+        return out
+    finally:
+        p.end(ok)
 
 
 def ahead_text(run, what: str, changes: Optional[dict] = None) -> str:
     a = ahead(run, what, changes)
     name = " and ".join(PROGRAMS[k] for k in PROGRAMS if what in (k, "all"))
-    return "\n".join([f"Now the modeling: {name}. It takes {a['total']} on this computer.", *(f"  {i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)), a["note"]])
+    known = [f"HEC lists this about {a['known_for']}:", *(f"  - {x}" for x in a["known"]), f"  Its list: {a['known_page']}"] if a.get("known") else []
+    return "\n".join([f"Now the modeling: {name}. It takes {a['total']} on this computer.", *(f"  {i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)), a["note"], *known])
 
 
 @contextmanager
@@ -193,14 +282,14 @@ def state(outdir: Path) -> dict:
     """{what, running, ok, minutes, lines, error, progress} of the last run started from the page. progress: see progress.look, None before it is known."""
     j = _job(outdir)
     try:
-        job = json.loads((j / "job.json").read_text())
+        job = json.loads((j / "job.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"what": None, "running": False, "ok": None, "minutes": 0.0, "lines": [], "error": "", "progress": None}
     lines = [x for x in (j / "log.txt").read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()] if (j / "log.txt").exists() else []
     out = {"what": job["what"], "running": False, "ok": None, "minutes": 0.0, "lines": lines, "error": "", "progress": progress.read(j.parent / PROGRESS)}
     if (j / "done.json").exists():
         try:
-            d = json.loads((j / "done.json").read_text())
+            d = json.loads((j / "done.json").read_text(encoding="utf-8"))
             return {**out, "ok": d["ok"], "error": d.get("error", ""), "minutes": (d["ended"] - job["started"]) / 60}
         except (OSError, ValueError, KeyError):
             pass
@@ -213,7 +302,7 @@ def stop(outdir: Path) -> None:
     """Stop the run started from the page, with the HEC programs under it."""
     j = _job(outdir)
     try:
-        pid = int(json.loads((j / "job.json").read_text())["pid"])
+        pid = int(json.loads((j / "job.json").read_text(encoding="utf-8"))["pid"])
     except (OSError, ValueError, KeyError):
         return
     if not _alive(j, pid):

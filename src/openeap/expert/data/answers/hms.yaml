@@ -1,0 +1,218 @@
+# HEC-HMS: from rain to the flood into the reservoir. See ras.yaml for the form.
+- id: cn
+  ask: What is the curve number? | how much of the rain runs off | what does CN mean
+  say: A number up to 100 that says how much of the rain runs off. Pavement and water have 98 to 100, woods on sandy soil 30 to 45. It comes from the soil group (A to D) and the land cover, averaged over the watershed. OpenEAP works it out from the national soil and land cover maps. For an ordinary storm it changes the flood more than any other value.
+  proof: curve number.{0,900}(soil group|land use|land cover)
+- id: cn_values
+  ask: Which curve number for woods, pasture or houses? | typical curve numbers | CN table for land cover
+  say: For soil group B in good condition, woods 55, pasture 61, houses on quarter-acre lots 75, business areas 92, pavement 98. Group A is lower, C and D are higher (woods 70 and 77, pasture 74 and 80). The full table is TR-55, which HEC-HMS's reference manual repeats. For a watershed take the average by area.
+  proof: (woods|pasture).{0,900}(55|61)
+- id: soil_group
+  ask: What are soil groups A B C and D? | hydrologic soil group
+  say: They say how fast wet soil still takes in water. A is deep sand and takes the most, B is sandy loam, C has a layer or enough clay to slow the water, D is heavy clay or ground with a high water table and takes in almost nothing. A map class such as B/D means D unless the field is drained. The national soil survey gives them for every place.
+  proof: (hydrologic soil group|HSG|soil group).{0,900}(clay|sand)
+- id: cn_wet
+  ask: The ground is soaked already, how do I tell the model? | antecedent moisture | wet soil before the storm | ARC III
+  say: With the curve number method you raise the number. A wet watershed (condition III) with a normal CN of 70 gets about 85, one with 80 gets about 91. With initial and constant loss set the initial loss to 0. Many states want wet ground for the largest design storms, because such a storm mostly follows days of rain.
+  proof: antecedent (moisture|runoff) condition
+- id: ia
+  ask: What is the initial abstraction? | rain that is lost before anything runs off | Ia 0.2S
+  say: The rain that leaves, grass and hollows hold back before any of it runs off. Left empty, HEC-HMS takes 0.2 of S, with S = 1000/CN - 10 in inches. For CN 70 that is 0.86 in. Some newer studies take 0.05 of S, but then the curve number has to be converted too.
+  proof: initial abstraction.{0,600}(0\.2|potential (maximum )?retention)
+- id: impervious
+  ask: Do I enter paved area when I already use a curve number? | percent impervious and CN | counted twice
+  say: Not when the curve number already counts it, as the tables for towns do. HEC-HMS lets all of the rain on the impervious part run off and uses the curve number on the rest, so pavement in both places is counted twice. OpenEAP leaves the field at 0 with curve numbers, because its curve number contains the pavement.
+  proof: (percentage|percent).{0,300}should not be included in computing the composite curve number
+- id: loss_choice
+  ask: Which loss method should I take? | curve number, Green and Ampt or initial and constant
+  say: Without gauges take the curve number, because maps give it. For the largest design storms initial and constant loss is common, since the soil goes on taking in a steady amount, whatever the depth of the storm. Green and Ampt needs the soil's texture. Deficit and constant is for runs over weeks, where the soil dries between storms. OpenEAP offers the first three.
+  proof: (initial and constant).{0,900}(green and ampt|curve number)
+- id: const_loss
+  ask: What constant loss rate should I use? | infiltration rate by soil group | how fast does soil take in water
+  say: About 0.30 to 0.45 in/hr for soil group A, 0.15 to 0.30 for B, 0.05 to 0.15 for C and 0 to 0.05 for D. For a design flood take the low end and an initial loss of 0, which means wet ground. Average the rate over the watershed by area.
+  proof: 0\.30-0\.45
+- id: cn_big
+  ask: Is the curve number good for a huge storm? | curve number for PMP
+  say: With care. The curve number method lets the soil take in less and less as the storm goes on, so at the end of a very deep storm nearly all of the rain runs off. That gives a careful, high flood. It was made from daily rain on small farm watersheds. Compare it once with a constant loss rate. For a PMF the two mostly differ less than the choice of the lag.
+  proof: continuously decreasing towards zero
+- id: transform_choice
+  ask: Which unit hydrograph should I use? | SCS, Clark or Snyder | transform method
+  say: Without gauges take the SCS unit hydrograph, because it needs only the lag. Clark needs the time of concentration and a storage coefficient, and fits well where a region has equations for them. Snyder needs a lag and a peaking coefficient from gauges near by. ModClark is Clark for rain on a grid. OpenEAP begins with SCS and offers the other two.
+  proof: (clark).{0,900}(snyder)
+- id: lag
+  ask: What is the lag time? | how long until the flood peaks after the rain | basin lag
+  say: The time from the middle of the rain that runs off to the peak of the flow. It is about 0.6 of the time of concentration. A short lag gives a high, early peak. HEC-HMS wants it in minutes. OpenEAP works it out from the longest flow path, the slope of the land and the curve number, and I can do it here if you give me the three.
+  proof: lag.{0,100}(centroid|center of mass)
+- id: tc
+  ask: How do I get the time of concentration? | time for water to travel from the farthest point
+  say: It is the time water needs from the farthest point of the watershed to the dam. Add up sheet flow over the first 100 ft or so, shallow flow and flow in the channel, as TR-55 does, or divide the lag by 0.6. For a check, water in small channels runs at about 2 to 6 ft/s in a flood.
+  proof: time of concentration.{0,600}(maximum travel time|travel time|sixty percent)
+- id: prf
+  ask: What is the peak rate factor? | 484 | shape of the SCS unit hydrograph
+  say: It sets how sharp the SCS unit hydrograph is. The standard is 484. Flat, swampy watersheds can be as low as 100, steep ones go up to 600. The peak of the unit hydrograph changes in the same proportion. Change it only with a reason that you can write down.
+  proof: '484'
+- id: clark_r
+  ask: What is Clark's storage coefficient? | R in the Clark method
+  say: It says how much the watershed holds the water back, in hours. In many regions R divided by the sum of the time of concentration and R is nearly the same number for all watersheds, often between 0.3 and 0.8. Without anything better take 0.5, which means R equals the time of concentration. A larger R gives a lower, longer flood.
+  proof: storage coefficient divided by the sum
+- id: snyder
+  ask: What is Snyder's peaking coefficient? | Cp in the Snyder method
+  say: It says how steep the flood rises, mostly 0.4 to 0.8. A high value gives a sharp, high peak. Lag and coefficient belong together and come from gauges in the same region, so do not take one from a book and the other from a neighbor.
+  proof: (peaking coefficient).{0,400}(steepness|0\.4)
+- id: hms_step
+  ask: How small should the time interval in HEC-HMS be? | HMS time step | computation interval for the storm
+  say: So small that five to ten points lie on the rising limb of the unit hydrograph. For the SCS method that means a fifth of the lag or less, and HEC-HMS warns above 0.29 of it. With a lag of 1 hour take 10 minutes or less. The small basins above most dams need 5 minutes or less. A step that is too long cuts the peak.
+  proof: five to ten points
+- id: control
+  ask: What are control specifications? | start and end of the HMS run
+  say: The clock of the run. They hold the first and last date and time and the interval at which HEC-HMS computes and stores. The end must lie well after the storm, so that the pool has reached its highest level and is falling again.
+  proof: control specifications?.{0,300}(time|start|interval)
+- id: run_long
+  ask: The hydrograph is cut off at the end | how long should the HMS run last
+  say: Let it last as long as the storm plus the time the reservoir needs to come down, for a small dam often twice the length of the storm. When the last flow in the table is still high, make the end later. The pool can peak hours after the inflow does. OpenEAP looks for a run that stops too early.
+  proof: (control specifications|time window).{0,900}(end|stop)
+- id: storm_choice
+  ask: Which storm should I put in? | meteorologic model for a dam | design storm type
+  say: For a flood with a given chance take the Frequency Storm with depths from NOAA Atlas 14. For the 24-hour patterns of the NRCS take the Hypothetical Storm. For the probable maximum storm take HMR 52 or a hyetograph from your state's study. For a storm that happened take gauges or radar. OpenEAP asks you and suggests one from the design flood rule of the state.
+  proof: (frequency storm).{0,1200}(hypothetical|HMR ?52)
+- id: scs_types
+  ask: What is a Type II storm? | SCS storm types | Type III distribution
+  say: The NRCS patterns spread the rain of 24 hours in four ways. Types I and IA are for the Pacific coast, Alaska and Hawaii, type III for the Gulf and Atlantic coasts, type II for the rest of the country. In type II almost half of the rain falls within one hour in the middle. Many states now replace them with patterns made from NOAA Atlas 14.
+  proof: Type III storm represents
+- id: freq_storm
+  ask: What is the frequency storm? | storm from Atlas 14 depths | balanced storm
+  say: A storm in which every duration has the same chance, so the most intense 5 minutes sit within the most intense hour, and so on. You enter the depths for each duration from NOAA Atlas 14 at the dam. It is a strict but fair storm for a small watershed. Tell HEC-HMS the storm area only when the watershed is large enough for a reduction.
+  proof: frequency storm.{0,600}(consistent exceedance|balanced|exceedance probability)
+- id: pmp
+  ask: What is the PMP? | probable maximum precipitation | largest rain that can fall
+  say: The deepest rain that meteorology allows for a place, a duration and an area. East of the 105th meridian it comes from HMR 51, in the west from HMR 49, 55A, 57 and 59, and a number of states have newer studies of their own, which come first. The flood it makes is the PMF. OpenEAP reads HMR 51 and tells you when your state has its own study.
+  proof: probable maximum precipitation
+- id: hmr52
+  ask: How do I put the PMP into HEC-HMS? | HMR 52 storm
+  say: With the HMR 52 Storm. It lasts 72 hours and lays the rain over the watershed in ellipses. You enter the table of depths by area and duration from HMR 51, the place of the storm's center, its area, its direction and when the heaviest 6 hours fall. Try some areas and keep the one with the highest pool. For a small watershed the depths for 10 square miles alone will do.
+  proof: HMR 52 storm.{0,900}(72|ellips)
+- id: pmf
+  ask: What is the PMF? | probable maximum flood
+  say: The flood that comes from the probable maximum storm on wet ground. No chance per year goes with it. High hazard dams mostly have to pass all of it or a share of it, often half, without water over the dam. The rule is the state's. OpenEAP knows the rules of the states it supports and shows which one it took.
+  proof: probable maximum flood
+- id: half_pmf
+  ask: How do I model half of the PMF? | 50 percent PMF | fraction of the PMF
+  say: Run the whole PMF and multiply the flow by 0.5, not the rain. Half of the rain gives less than half of the flow, because the losses stay as they are. In HEC-HMS turn on the flow ratios of the basin model and enter 0.5 for the subbasin. OpenEAP does it that way.
+  proof: flow ratios?.{0,300}(fixed ratio|computed flow|increase or decrease)
+- id: storm_length
+  ask: How long should the design storm be? | 6, 24 or 72 hours | critical duration
+  say: As long as it takes to give the highest pool. A small lake on a small stream is filled by a short, hard storm of 6 hours or less, a large lake by the volume of a long one. Run 6, 24 and 72 hours and keep the highest pool. It has to be longer than the time of concentration in any case. Some states set the duration by rule.
+  proof: storm duration.{0,600}(time of concentration|longer|entire watershed)
+- id: arf
+  ask: Do I reduce the rain for a large watershed? | areal reduction factor | depth area reduction
+  say: Up to about 10 square miles no. Rain at a point then holds for the whole watershed. For larger ones the average depth is less than the depth at a point, and the more so the shorter the storm. HEC-HMS can take the reduction from TP-40 or a table of yours. OpenEAP leaves it at 1, which is the safe side, and shows it among the variables.
+  proof: (area|areal).{0,20}reduction.{0,600}
+- id: intensity
+  ask: Where in the storm does the heaviest rain fall? | storm peak position | intensity position
+  say: By default in the middle. A later peak gives a higher flood, because the soil is wet and the lake fuller by then. For a PMF some states set it at two thirds of the storm. OpenEAP lists the position among the variables.
+  proof: (peak intensity|intensity position|center of the storm|percent).{0,400}(storm)
+- id: reservoir_method
+  ask: How do I put my reservoir into HEC-HMS? | outflow curve or outflow structures | reservoir routing method
+  say: Either with an outflow curve, which is one table of level, storage and outflow made outside, or with outflow structures, where you enter spillway, pipes, gates and the top of the dam and HEC-HMS works out the flow. The second is needed for gates, tailwater and a breach. OpenEAP makes the outflow curve from your spillways and dam top and writes the table into the model, so you can check every row.
+  proof: outflow curve method.{0,900}(outflow structures)
+- id: start_pool
+  ask: How full is the lake when the storm begins? | starting water level | initial elevation of the reservoir
+  say: Usually at normal pool, the crest of the main spillway. Some states want it higher, up to the emergency spillway, as if a storm had come just before. If the field stays empty, HEC-HMS can begin with an empty lake, and the first part of the flood vanishes in it. OpenEAP looks for that.
+  proof: (elevation).{0,200}(initial condition)|initial condition.{0,200}(elevation)
+- id: spillway_hms
+  ask: How do I enter my spillway in HEC-HMS? | broad-crested or ogee spillway | spillway coefficient
+  say: As a spillway of the reservoir with its crest level, length and coefficient. For a broad earth or concrete crest the coefficient lies between 2.6 and 3.1 in US units, for a rounded ogee crest between 3.2 and 4.1. The length is the clear width without piers. Compare the largest flow with the one on the dam's drawings.
+  proof: spillway.{0,600}coefficient
+- id: damtop
+  ask: Does HEC-HMS know that water can go over the dam? | dam top | overtopping in HMS
+  say: Only when you say so. Enter one dam top with the level and length of the crest and a coefficient of about 2.6, or carry the outflow curve above the crest. Otherwise the pool rises behind an endless wall, or the run stops where the table ends. OpenEAP carries its table well above the crest.
+  proof: dam tops?.{0,300}(overtop|uncontrolled)
+- id: table_end
+  ask: The pool rises above my storage table | elevation is out of the range of the table | extend the storage curve
+  say: Add rows. The table must reach above the highest pool, a few feet over the top of the dam. Take the areas for the higher rows from lidar, and give the outflow over the dam's crest as well. HEC-HMS does not go on past the last row on its own in a way that you can rely on.
+  proof: (extrapolat|storage-discharge|elevation-storage).{0,600}
+- id: hms_breach
+  ask: Can HEC-HMS model the dam failing? | dam break in HMS | breach in HMS or RAS
+  say: Yes, by overtopping or by piping, and it gives the flow out of the dam. It takes a level lake and knows nothing of the valley below, so there is no flood map and the water below can't hold the breach back. For an emergency plan let HEC-HMS make the inflow and HEC-RAS do the breach. OpenEAP works that way.
+  proof: (overtop|piping) breach
+- id: routing_choice
+  ask: Which routing method for the stream in HEC-HMS? | Muskingum-Cunge or Modified Puls | flood routing in a reach
+  say: Muskingum-Cunge for most streams, because it works from the shape, slope and roughness of the channel. Modified Puls where a bridge or a flat valley backs the water up. Kinematic wave for steep, straight channels. Lag only moves the flood in time and doesn't flatten it. If HEC-RAS covers the stream, let HEC-RAS do it.
+  proof: (muskingum-cunge).{0,900}
+- id: muskingum
+  ask: What are K and X in Muskingum? | Muskingum parameters
+  say: K is the time a flood needs through the reach. X says how much it flattens, from 0, the most, to 0.5, not at all. Many natural streams have X near 0.2. Both come from floods measured at both ends of the reach.
+  proof: value of 0\.0 results in maximum attenuation
+- id: subreaches
+  ask: How many subreaches does a routing reach need? | number of steps in Modified Puls
+  say: Reach length divided by the distance the flood covers in one time step. With 1 the flood is flattened most, and with many hardly at all. For Modified Puls the number matters a lot, so work it out and don't guess.
+  proof: number of subreaches
+- id: split
+  ask: How many subbasins should I draw? | divide the watershed | one basin or several
+  say: One is enough when the land is much the same everywhere and all of it drains to the lake through one stream. Divide where another dam holds water back, where a large stream joins, where half is town and half is woods, or where a stream gauge stands. More pieces need more numbers and do not make the answer better by themselves.
+  proof: subbasins?.{0,600}(delineat|divid|homogeneous|gage)
+- id: baseflow
+  ask: Do I need base flow? | river flow before the storm in HMS
+  say: For a design flood into a small lake hardly. It is a small share of the peak, so OpenEAP starts with 0. For a storm that you compare with a gauge you need it. The recession method suits a single flood, constant monthly values suit long runs, and the linear reservoir method keeps track of the water that soaked in.
+  proof: baseflow.{0,600}(recession)
+- id: hms_calibrate
+  ask: How do I calibrate HEC-HMS? | make the model match a measured flood | calibration order
+  say: Take a measured flood, enter its rain and flow, and first match the volume with the losses, then the time of the peak with the lag, and last the height of the peak with the shape of the unit hydrograph. Then test the values on another flood without touching them. The largest floods on record are the best guide for a design flood.
+  proof: calibrat.{0,600}(volume|peak|observed)
+- id: nse
+  ask: How good is my calibration? | Nash-Sutcliffe | percent bias
+  say: HEC-HMS shows Nash-Sutcliffe, percent bias and others and colors them. Above 0.65 and a bias within 15 percent count as very good, 0.4 or less and 30 percent or more as poor. A good number can still hide a peak that is too low, so look at the two curves as well.
+  proof: 0\.65.{0,60}NSE|0\.65<
+- id: optimize
+  ask: Can HEC-HMS find the best values on its own? | optimization trial
+  say: Yes, with an optimization trial. You give it a measured flow, the values it may change with their limits, and what it shall make small, such as the error of the peak. Let it change two or three values at most, and throw out results that make no sense in the field, even when they fit.
+  proof: optimization trials?.{0,600}(objective|observed)
+- id: hms_check
+  ask: Is my inflow peak reasonable? | check the peak flow from HMS | design flood too high or too low
+  say: Divide it by the drainage area. On a small stream a 100-year flood is often a few hundred cfs per square mile, and a PMF in the east a few thousand. Compare with the state's regression equations and with the largest floods on record near by. OpenEAP makes these comparisons after each storm run and asks when something is off.
+- id: hms_low
+  ask: My runoff is far too small | almost no flow from a big storm | HMS peak too low
+  say: Look at these, in this order. The unit of the area, the depth of the storm in inches, the storm lying inside the run's time window, a curve number or loss rate from the wrong soil, the lag typed in hours where HEC-HMS wants minutes, and a ratio other than 1. OpenEAP checks all six after a run.
+- id: hms_high
+  ask: My inflow is far too large | HMS peak too high
+  say: Mostly the lag is too short (hours typed as minutes or a wrong flow length), the area too large, pavement counted twice, or rain in millimeters taken as inches. Compare the volume of runoff with the volume of rain. The first can't be larger. OpenEAP looks at both.
+- id: hms_warnings
+  ask: Where do I read what HEC-HMS complains about? | HMS message log | warnings and errors
+  say: In the message log at the bottom of the window and in the .log file of the run. NOTE is information, WARNING means look at it, ERROR stops the run. Each message has a number, which helps when you search for it. OpenEAP reads the log and explains the lines that matter.
+  proof: (note|warning|error).{0,300}(log|message)
+- id: dss
+  ask: What is a DSS file? | open HEC-DSS results
+  say: HEC's own store for tables over time, with a name in six parts for each. HEC-HMS writes flows, levels and rain into it, HEC-RAS can read them there, and the free program HEC-DSSVue shows and exports them. OpenEAP writes the flow into the HEC-RAS files as a table, so a moved DSS file can't break the model.
+  proof: HEC-DSS|data storage system
+- id: hms_to_ras
+  ask: How does the flood from HEC-HMS get into HEC-RAS? | link HMS and RAS
+  say: As a flow hydrograph into the reservoir. You can point HEC-RAS to the record in the DSS file or paste the flows as a table. Use the inflow to the lake and not its outflow, because HEC-RAS lets the water out through the spillway and the breach itself. Both programs need the same clock. OpenEAP does all this.
+  proof: (DSS|flow hydrograph).{0,900}(HEC-RAS|HEC-HMS)
+- id: hms_units
+  ask: Can I mix metric and US units in HEC-HMS? | unit system of the basin model
+  say: Each basin model and each meteorologic model has a unit system of its own, and HEC-HMS converts between them. What it can't see is a number typed in the wrong unit. When you change the unit system of a basin model, it converts all of its numbers.
+  proof: unit system.{0,300}(converted|basin model)
+- id: missing
+  ask: HEC-HMS stops because of missing data | gap in the rain or flow record
+  say: A record has a hole in it, or the run begins before the record or ends after it. First compare the dates. Then fill the gap, or let the basin model replace missing flow with zero, which it notes in the log. For rain, choose a method that takes the next gauge when one is silent.
+  proof: missing (flow|inflow|precipitation)? ?data
+- id: gauges
+  ask: How do I spread rain from several gauges over the watershed? | Thiessen or inverse distance | gage weights
+  say: With gage weights, for example from Thiessen polygons, where each gauge counts for the area nearest to it. Or with inverse distance, which lets the next gauge step in when one has no data. Radar on a grid is best where it has been corrected with gauges. For a design storm you need none of this.
+  proof: (thiessen|inverse distance)
+- id: snow
+  ask: Do I need snowmelt? | rain on snow | snow in the design flood
+  say: Only where the largest floods come in spring, or where the state asks for rain on snow. HEC-HMS melts snow with the temperature index method. It needs air temperature, the snow's water content and melt rates. For most small dams in the east the summer storm is worse.
+  proof: temperature index
+- id: uncertainty
+  ask: How sure is the flood from HEC-HMS? | uncertainty analysis
+  say: Not very. For a watershed without gauges the peak can be off by a third or more either way. HEC-HMS can run hundreds of storms with values drawn from ranges that you set and shows the spread. The quick way is three runs, with the lag 25 percent shorter and longer and the curve number 5 higher and lower.
+  proof: uncertainty analys.{0,300}
+- id: hms_or_ras
+  ask: What does HEC-HMS do and what does HEC-RAS do? | difference between HMS and RAS
+  say: HEC-HMS turns rain into flow and tells how high the lake rises. HEC-RAS moves water along the valley and tells how deep, how fast and when it arrives. For a sunny-day failure you need only HEC-RAS, for the design flood both. OpenEAP runs one after the other.
+  proof: (HEC-HMS|hydrologic model).{0,900}(HEC-RAS|hydraulic)
+- id: hms_version
+  ask: Can I open my HMS project in another version? | HMS version upgrade
+  say: Newer versions open older projects and convert them, and they can't be opened in the old version afterwards. Keep a copy first. After converting compare the peak and the volume with the old results, for defaults change now and then. OpenEAP writes files for the version that it finds on your computer.
+  proof: (upgrade|convert).{0,300}(version|project)

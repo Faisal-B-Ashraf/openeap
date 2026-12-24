@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from .. import net
+from ..plain import read_text, write_text
 
 URL = "https://hdsc.nws.noaa.gov/cgi-bin/hdsc/new/fe_text_mean.csv"
 
@@ -84,9 +85,9 @@ def parse_csv(text: str) -> DDF:
 
 def fetch(lat: float, lon: float, cache_path: Optional[Path] = None) -> DDF:
     if cache_path and Path(cache_path).exists():
-        return parse_csv(Path(cache_path).read_text())
+        return parse_csv(read_text(cache_path))
     r = net.get(URL, params={"lat": lat, "lon": lon, "data": "depth", "units": "english", "series": "pds"}, timeout=60)
     if cache_path:
         Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
-        Path(cache_path).write_text(r.text)
+        write_text(cache_path, r.text)
     return parse_csv(r.text)

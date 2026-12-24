@@ -30,9 +30,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Optional
 
-import yaml
-
 from ..intake import spillway_follows_pool
+from ..plain import read_yaml, to_yaml, write_text
 from .catalog import Catalog, Requirement, load_catalog
 
 _MISSING = object()
@@ -94,7 +93,7 @@ class Draft:
     # -- creation -------------------------------------------------------------
     @classmethod
     def load(cls, path: str | Path) -> "Draft":
-        return cls(yaml.safe_load(Path(path).read_text()) or {}, path)
+        return cls(read_yaml(path) or {}, path)
 
     @classmethod
     def new(cls, path: str | Path, name: str, latitude: Optional[float] = None, longitude: Optional[float] = None) -> "Draft":
@@ -161,7 +160,7 @@ class Draft:
     def save(self, path: Optional[str | Path] = None) -> Path:
         p = Path(path or self.path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(yaml.safe_dump(self.data, sort_keys=False, allow_unicode=True))
+        write_text(p, to_yaml(self.data, allow_unicode=True))
         self.path = p
         return p
 
@@ -332,6 +331,14 @@ def assess_item(req: Requirement, draft: Draft, ev=None) -> ItemState:
         if src.startswith("default:"):
             return ItemState(req, "assumed", value, src, need,
                              f"OpenEAP filled this in ({src[8:].strip()}). Replace it if you have better data.", sugg)
+        if req.path in ("dam.normal_pool_elev_ft", "dam.max_storage_acft") and not draft.sources.get(req.path + "#reviewed"):
+            from .. import volumes  # two numbers on the dam's record that cannot both be true
+
+            q = next((q for q in volumes.look(_DamView(draft)) if q.path == req.path), None)
+            if q is not None:
+                other = [s for s in sugg if _agrees(req, s.value, value)]
+                return ItemState(req, "conflict", value, src, need, f"{q.says} The other numbers give {_fmt(q.value)}. Which one is right?",
+                                 [Suggestion(req.path, q.value, f"OpenEAP, {q.basis}", origin="computed"), *other])
         off = [s for s in sugg if not _agrees(req, s.value, value)]
         if off and req.kind == "list":  # the engineer's own list stands; research's list stays in the evidence log
             off = []
@@ -579,11 +586,15 @@ def _fallback(req: Requirement, draft: Draft) -> tuple[Any, str]:
 
 
 def assess(draft: Draft, catalog: Optional[Catalog] = None) -> list[ItemState]:
+    from . import place
+
     cat = catalog or load_catalog()
     ev = draft.evidence()
     out = []
     for r in cat.items:
         out.append(assess_item(r, draft, ev))
+        if r.path == "dam.longitude":
+            out += place.question(draft, ev)
         if r.path == "downstream_dams_reviewed":
             out += cascade_questions(draft, ev)
     return out
@@ -616,6 +627,7 @@ def cascade_questions(draft: Draft, ev) -> list[ItemState]:
         req = Requirement(
             path=f"cascade_dams.{r['key']}.include", group="Downstream", kind="yesno", need="recommended",
             label=f"Cascade failure: does {who} fail too?", used_by=["research", "breach", "hydraulics", "eap"],
+            choices=["Yes, it fails too", "No, it holds"],
             why=(f"{C.sentence(r)}. When a dam failure would take another dam with it, the "
                  "inundation maps include both failures (FERC Engineering Guidelines Ch. 6, Section 6-3.2.2 H; FEMA P-946, "
                  "Section 4.5)." if not up else
@@ -637,6 +649,23 @@ def cascade_questions(draft: Draft, ev) -> list[ItemState]:
         else:
             out.append(ItemState(req, "assumed", None, src, req.need, f"Taken to hold. {why}"))
     return out
+
+
+def answer_pick(draft: Draft, req: Requirement, pick: int, note: Optional[str] = None) -> None:
+    """Record the answer to a question with buttons: the number of the button, from 0."""
+    from . import place
+
+    if req.path == place.PATH:
+        place.answer(draft, pick, note)
+    else:
+        answer_cascade(draft, req, pick == 0, note)
+
+
+def note_of(draft: Draft, req: Requirement) -> str:
+    """The reason given with an earlier answer."""
+    from . import place
+
+    return place.note(draft) if req.path == place.PATH else cascade_note(draft, req)
 
 
 def answer_cascade(draft: Draft, req: Requirement, include: bool, note: Optional[str] = None) -> None:
@@ -762,6 +791,10 @@ fmt = _fmt
 def coerce(req: Requirement, raw: Any) -> Any:
     """Turn a typed answer into the stored value, or raise ValueError with a plain reason."""
     k = req.kind
+    if k == "pick":
+        if raw not in (req.choices or []):
+            raise ValueError("Choose one of: " + ", ".join(req.choices or []) + ".")
+        return raw
     if k == "yesno":
         t = str(raw).strip().lower()
         if t in ("yes", "y", "true"):
@@ -805,6 +838,9 @@ def set_value(draft: Draft, req: Requirement, raw: Any, source: str = "user: ent
     v = coerce(req, raw)
     if req.path.startswith("cascade_dams."):
         answer_cascade(draft, req, v)
+        return v
+    if req.kind == "pick":
+        answer_pick(draft, req, req.choices.index(v))
         return v
     draft.record(req.path, v, source)
     _mark_reviewed(draft, req, "set by the engineer")

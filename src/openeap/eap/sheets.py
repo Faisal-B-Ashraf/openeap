@@ -690,6 +690,8 @@ class Layers:
     section_names: dict[str, str] = field(default_factory=dict)  # breach limit id -> its short name in the section labels
     limit_changes: dict[str, list[dict]] = field(default_factory=dict)  # limit id -> what the clean-up added and left out (eap/limits.py)
     model_end: float = 0.0  # the river mile where the HEC-RAS model ends while the river goes on; 0: not known
+    end_river: str = ""  # the large river it ends at, with room for the flood
+    goes_on: list[dict] = field(default_factory=list)  # where a printed limit is no shore, because the model ends beside the river too (open_ends)
 
 
 LINESTYLE = {"solid": "-", "dashed": (0, (7, 3.5)), "dotted": (0, (1.2, 2.2)), "dashdot": (0, (7, 2.5, 1.5, 2.5))}
@@ -700,6 +702,7 @@ STYLE = {
     "parcel": dict(fc="none", ec="#e0e0e0", lw=0.4, alpha=0.8),
 }
 ROAD_STYLE = {"closed": dict(color="#ff6d00", lw=2.0), "cut": dict(color=STATUS_COLOR["access"], lw=1.8, ls=(0, (4, 2)))}
+OPEN_END = dict(color="#212121", lw=2.0, ls=(0, (6, 3)))  # the model ends there, the flood goes on
 DAM_COLOR = {True: "#ff9100", False: "#e0e0e0"}  # another dam that fails too, or not
 MARK = {"road crossing": ("s", "#fdd835"), "railroad crossing": ("P", "#fdd835"), "buildings": ("o", "#ff7043")}
 
@@ -750,7 +753,7 @@ def _limit_lines(g, fr: Frame) -> list[np.ndarray]:
 def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str, meta: dict,
                imagery: Optional[Callable] = None) -> plt.Figure:
     """One map sheet. meta: dam, nid, scenario label, prepared, credits; imagery(bbox, w, h) -> (img, credit)."""
-    from shapely.geometry import box, shape
+    from shapely.geometry import box
 
     pw, ph = PAGE[sheet.orient]
     fig = plt.figure(figsize=(pw, ph))
@@ -873,8 +876,11 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         end = _model_end(sheet, layers, fr, lxy, sta, s0)
         if end is not None:
             rm = f"{layers.model_end:.1f}"
-            _match_line(ax, sheet, (f"HEC-RAS MODEL ENDS HERE, RIVER MILE {rm}: THE FLOOD GOES ON", f"MODEL ENDS, RIVER MILE {rm}", "MODEL ENDS"), *end, placed, "#212121")
+            goes = f"HEC-RAS MODEL ENDS AT {layers.end_river.upper()}, RIVER MILE {rm}" if layers.end_river else f"HEC-RAS MODEL ENDS HERE, RIVER MILE {rm}: THE FLOOD GOES ON"
+            _match_line(ax, sheet, (goes, f"MODEL ENDS, RIVER MILE {rm}", "MODEL ENDS"), *end, placed, OPEN_END["color"])
             match_lines.append(end[0])
+        if _open_ends(ax, sheet, layers, fr, placed):
+            shown.add("goes_on")
     if sheet.kind == "detail" and not sheet.access and layers.sections and layers.printed:
         from shapely.ops import unary_union
 
@@ -1258,6 +1264,63 @@ def _model_end(sheet: Sheet, layers: Layers, fr: Frame, lxy: np.ndarray, sta: np
     return None if seg is None else (LineString(seg), (x, y))
 
 
+def open_ends(goes_on: dict[str, list[dict]], printed: list[str]) -> list[dict]:
+    """The stretches of the printed limits where the model ends and the flood goes on, one for each place: line (lon/lat), river_mile, depth_ft and what the dam's failure adds (adds_ft,
+    all of the depth in a fair-weather flood)."""
+    from shapely.geometry import shape
+
+    out: list[dict] = []
+    for sid, f in sorted(((sid, f) for sid in printed for f in goes_on.get(sid, [])), key=lambda x: -x[1]["properties"]["length_ft"]):
+        q, g = f["properties"], shape(f["geometry"])
+        adds = 0.0 if sid.endswith("no_breach") else q["depth_ft"] if q.get("rise_ft") is None else q["rise_ft"]
+        same = next((x for x in out if g.interpolate(0.5, normalized=True).distance(shape({"type": "LineString", "coordinates": x["line"]})) < 1e-3), None)  # within 300 ft or so
+        if same is None:
+            out.append({"line": f["geometry"]["coordinates"], "river_mile": q["river_mile"], "length_ft": q["length_ft"], "depth_ft": q["depth_ft"], "adds_ft": adds, "limits": [sid]})
+        else:
+            same.update(depth_ft=max(same["depth_ft"], q["depth_ft"]), adds_ft=max(same["adds_ft"], adds), limits=same["limits"] + [sid] * (sid not in same["limits"]))
+    return out
+
+
+def _open_ends(ax, sheet: Sheet, layers: Layers, fr: Frame, placed: list) -> bool:
+    """Dash the limit where the model ends and the flood goes on, with a tag past it. Whether there is one on this sheet."""
+    import shapely
+    from shapely.geometry import LineString, Point, box
+
+    gw, gh = sheet.ground_ft
+    page, u, any_, tagged = box(-gw / 2, -gh / 2, gw / 2, gh / 2), sheet.scale, False, []
+    for x in layers.goes_on if not sheet.access else []:
+        whole = LineString(fr.xy(x["line"]))
+        for g in shapely.get_parts(whole.intersection(page)):
+            if g.length < 0.1 * u:
+                continue
+            any_ = True
+            ax.plot(*np.asarray(g.coords).T, **OPEN_END, zorder=9)
+            if g.length < 0.4 * u or any(g.distance(q) < 1.5 * u for q in tagged):
+                continue
+            if whole.project(Point(g.coords[0])) > whole.project(Point(g.coords[-1])):
+                g = g.reverse()
+            for lab in ("THE MODEL ENDS HERE, THE FLOOD GOES ON", "THE FLOOD GOES ON"):
+                half, hh = (len(lab) * 0.063 + 0.1) * u / 2, 0.1 * u  # 7 pt bold, with its box
+                for t in (0.5, 0.35, 0.65, 0.2, 0.8):
+                    a, b = (np.asarray(g.interpolate(np.clip(t * g.length + e, 0.0, g.length)).coords[0]) for e in (-half, half))
+                    way = (b - a) / max(float(np.hypot(*(b - a))), 1e-9)
+                    out = np.array([way[1], -way[0]])  # past the flood, which lies to the left of its outline
+                    c = np.asarray(g.interpolate(t, normalized=True).coords[0]) + (hh + 0.06 * u) * out
+                    ex, ey = abs(way[0]) * half + abs(way[1]) * hh + 0.04 * u, abs(way[1]) * half + abs(way[0]) * hh + 0.04 * u
+                    r = (c[0] - ex, c[1] - ey, c[0] + ex, c[1] + ey)
+                    if r[0] > -gw / 2 and r[2] < gw / 2 and r[1] > -gh / 2 and r[3] < gh / 2 and not any(not (r[2] < q[0] or r[0] > q[2] or r[3] < q[1] or r[1] > q[3]) for q in placed):
+                        break
+                else:
+                    continue
+                placed.append(r)
+                tagged.append(g)
+                turn = float(np.degrees(np.arctan2(way[1], way[0])))
+                ax.text(*c, lab, ha="center", va="center", rotation=(turn + 90) % 180 - 90, rotation_mode="anchor", fontsize=7, weight="bold", color=OPEN_END["color"], zorder=9,
+                        bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.85))
+                break
+    return any_
+
+
 def _match_line(ax, sheet: Sheet, tags: tuple[str, ...], seg, river_at: tuple, placed: list, color: str = "#f50057") -> None:
     """Draw a match line and its tag ("MATCH LINE: SEE SHEET n") on the line, beside the flood, clear of
     everything already placed; a shorter tag ("SEE SHEET n") where the long one has no room."""
@@ -1365,6 +1428,8 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
         handles.append(Line2D([], [], **STYLE["line"], label="Flow path (NHDPlus)"))
     if shown is not None and "section" in shown:
         handles.append(Line2D([], [], color="black", lw=1.3, label=f"Cross section (elevations: {layers.sections[0]['datum']})"))
+    if shown is not None and "goes_on" in shown:
+        handles.append(Line2D([], [], **OPEN_END, label="Model ends, the flood goes on"))
     for key, h in (("dam", Line2D([], [], marker="^", color="#d50000", ls="none", ms=9, label="Dam")),
                    ("dam:fails", Line2D([], [], marker="^", color=DAM_COLOR[True], mec="black", ls="none", ms=8,
                                         label="Dam that fails too")),

@@ -105,7 +105,7 @@ def read(path: str | Path, bbox: Optional[tuple] = None, max_features: int = 200
     elif suf == ".gpkg":
         geoms, props, crs = _geopackage(path)
     elif suf in (".geojson", ".json"):
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         feats = data["features"] if data.get("type") == "FeatureCollection" else [data]
         geoms = [shape(f["geometry"]) for f in feats if f.get("geometry")]
         props = [f.get("properties") or {} for f in feats if f.get("geometry")]

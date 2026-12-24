@@ -24,6 +24,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from .. import progress
+from . import place
 from . import settings as ST
 from .programs import Program, find_hms, version_key
 
@@ -35,7 +36,12 @@ MONTHS = "January February March April May June July August September October No
 
 
 class HecError(RuntimeError):
-    """A HEC program could not run or did not finish; the message says why, in words for the engineer."""
+    """A HEC program could not run or did not finish; the message says why, in words for the engineer. words: all that the program itself said."""
+
+    def __init__(self, message: str, words: str = "", program: str = ""):
+        super().__init__(message)
+        self.words, self.program = words, program
+        self.flood, self.results = "", ""  # which run it was, and the file HEC-RAS was writing
 
 
 @dataclass
@@ -50,7 +56,7 @@ class HmsResults:
 
 
 def folder(run) -> Path:
-    return run.outdir / "hec" / "hms"
+    return place.plain(run.outdir / "hec" / "hms")
 
 
 NAME_MAX = 28  # HEC-HMS cuts longer element names, and then its results cannot be found by name
@@ -252,7 +258,7 @@ def write_project(plan_: dict, out: Path, version: str = "4.13") -> Path:
                         "names": ["STORAGE", "FLOW"]}],
             "runs": [{"name": RUN, "dss": "Design_flood.dss", "out": "results.json", "columns": cols}]}
     (out / "openeap_spec.json").write_text(json.dumps(spec))
-    body = (Path(__file__).with_name("hms_script.py")).read_text()
+    body = (Path(__file__).with_name("hms_script.py")).read_text(encoding="utf-8")
     # the path as an escaped literal, so any folder name works in Jython
     (out / "openeap_script.py").write_text(f"SPEC_FILE = u{json.dumps(str((out / 'openeap_spec.json').resolve()))}\n{body}")
     return out / f"{NAME}.hms"
@@ -337,7 +343,7 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
     rep = _json(out / "script_report.json") or {}
     (out / "openeap_inputs.json").write_text(json.dumps({"fingerprint": fingerprint(pl), "version": prog.version, "plan": pl}, indent=1))
     if rep.get("runs", {}).get(RUN) != "ok" or not (out / "results.json").exists():
-        raise HecError("HEC-HMS did not compute the model. " + _why(out, rep, r.stdout or ""))
+        raise HecError("HEC-HMS did not compute the model. " + _why(out, rep, r.stdout or ""), words(out), "hms")
     res = load(out)
     say(f"HEC-HMS: peak inflow {res.inflow.max():,.0f} cfs, peak outflow {res.outflow.max():,.0f} cfs, peak pool {res.elev.max():.2f} ft")
     return res
@@ -345,17 +351,28 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
 
 def _json(p: Path) -> Optional[dict]:
     try:
-        return json.loads(p.read_text())
+        return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
 
+def _logs(out: Path) -> str:
+    return "".join((out / f).read_text(errors="replace") + "\n" for f in ("Design_flood.log", f"{NAME}.log") if (out / f).exists())
+
+
+def words(out: Path) -> str:
+    """Everything HEC-HMS said about its last run: its logs, and what it told OpenEAP's script."""
+    rep = _json(out / "script_report.json") or {}
+    said = [str(rep["error"])] if rep.get("error") else []
+    said += [str(v) for v in rep.get("runs", {}).values() if v != "ok"]
+    console = out / "hec_hms_console.txt"
+    lines = [ln.strip() for ln in console.read_text(encoding="utf-8", errors="replace").splitlines() if re.match(r"\s*(ERROR|WARNING) \d", ln)] if console.exists() else []
+    return "\n".join(dict.fromkeys(ln for ln in (_logs(out) + "\n".join(lines + said)).splitlines() if ln.strip()))
+
+
 def _why(out: Path, rep: dict, console: str) -> str:
     """The error lines HEC-HMS wrote, else the end of what it printed."""
-    text = ""
-    for f in ("Design_flood.log", f"{NAME}.log"):
-        if (out / f).exists():
-            text += (out / f).read_text(errors="replace") + "\n"
+    text = _logs(out)
     lines = list(dict.fromkeys(ln.strip() for ln in (text + console).splitlines() if ln.strip().startswith("ERROR")))
     if lines:
         return "It says: " + " ".join(lines[:4])

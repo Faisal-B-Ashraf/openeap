@@ -150,3 +150,53 @@ def test_the_end_of_the_model_is_marked_and_checked(needwood, monkeypatch):
     assert check(10.0, 9.0, None).status == Status.PASS
     far = check(14.1, 9.0, 4.0)
     assert far.status == Status.WARN and "5.1 ft" in far.message and "sunny-day" in far.message and "reach_mi" in far.message
+
+    from openeap.hec.large_river import LargeRiver
+
+    def at_river(brings):
+        rep = GateReport(stage="hydraulics")
+        one = lambda wse, q, arr=None: [{"river_mile": 0.0, "peak_wse_ft": 50.0, "peak_flow_cfs": q}, {"river_mile": 2.7, "peak_wse_ft": wse, "peak_flow_cfs": q, "arrival_hr": arr}]  # noqa: E731
+        runs = {"sdf": one(14.0, 20000.0 + brings, 3.0), "sdf_no_breach": one(9.0, 20000.0), "sunny_day": one(5.0, 4000.0, 4.0)}
+        _model_end(rep, NS(meta={"run_by": "OpenEAP"}, scenarios=runs), 2.0, 15.0, LargeRiver("the Savannah River", 2.51, 2.7, 7127.0, 9265.0, 10400.0))
+        return rep.checks[0]
+
+    good, bad = at_river(11000.0), at_river(60000.0)
+    assert good.status == Status.PASS and "the Savannah River (7,127 sq mi)" in good.message and "11,000 cfs" in good.message
+    assert bad.status == Status.WARN and "Length of river modeled" in bad.message and "60,000 cfs, more than the Savannah River is sure to hold" in bad.message
+
+
+def test_where_a_limit_is_no_shore_the_map_and_the_checks_say_that_the_flood_goes_on(needwood, monkeypatch):
+    """A 1D model follows a flood up a side valley for 5,000 ft. At a dam in Ohio the map ended it there in a clean curve, as if that were the shore."""
+    import json
+
+    from openeap.eap import sheets as SH
+    from openeap.gates import GateReport, Status
+    from openeap.hec import ras
+    from openeap.pipeline import _goes_on
+
+    R = needwood.cache["ras"]
+    g = SH._geoms(R.inundation["sdf"])[0]
+    ring = np.array(max(getattr(g, "geoms", [g]), key=lambda x: x.area).exterior.coords)
+    k = len(ring) // 3
+    line = [[float(x), float(y)] for x, y in ring[k:k + 40]]
+    cut = lambda sid, rise, long: {"type": "Feature", "properties": {"scenario": sid, "depth_ft": 9.0, "rise_ft": rise, "length_ft": long, "river_mile": 1.2},  # noqa: E731
+                                   "geometry": {"type": "LineString", "coordinates": line}}
+    monkeypatch.setattr(R, "goes_on", {"sdf": [cut("sdf", 0.4, 900)], "sdf_no_breach": [cut("sdf_no_breach", None, 950)]})
+    legends, block = [], SH._title_block
+    monkeypatch.setattr(SH, "_title_block", lambda *a: legends.append(a[8]) or block(*a))
+    ms = mapset.build_maps(needwood)
+    assert any("Beside river mile 1.2 the limits end at a dark dashed line" in n for n in ms["notes"])
+    assert any("goes_on" in x for x in legends)  # in the legend of the sheet that shows it
+    f, = json.loads(ms["layers"]["model_ends"].read_text())["features"]
+    assert f["properties"]["failure_adds_ft"] == 0.4 and f["properties"]["depth_ft"] == 9.0
+
+    def check(**goes_on):
+        rep = GateReport(stage="hydraulics")
+        _goes_on(rep, ras.RasResults({"method": "1d"}, scenarios={s: [] for s in ("sunny_day", "sdf", "sdf_no_breach")}, goes_on=goes_on), 2.0)
+        return rep.checks
+
+    assert check() == [] and check(sdf_no_breach=[cut("sdf_no_breach", None, 950)]) == []
+    small, = check(sdf=[cut("sdf", 0.4, 900)])
+    assert small.status == Status.PASS and "0.4 ft, near river mile 1.2" in small.message
+    large, = check(sdf=[cut("sdf", 0.4, 900)], sunny_day=[cut("sunny_day", None, 900)])  # all of a fair-weather flood comes from the failure
+    assert large.status == Status.WARN and "At 1 place " in large.message and "9.0 ft" in large.message and "2D model follows it all the way" in large.message

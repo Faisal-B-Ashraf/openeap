@@ -76,6 +76,28 @@ def test_a_step_can_run_again_be_skipped_or_change_size():
     assert PG.of(print).start("x") is None and PG.of(p) is p
 
 
+def test_when_the_work_goes_back_the_time_left_counts_the_runs_that_come_once_more(own_home):
+    """A flood reached the edge of its mesh, and OpenEAP made the mesh wider and ran all floods again: "99% done, about 2 minutes left" stood there for a quarter of an hour."""
+    c = Clock()
+    p = PG.Progress([PG.Step("mesh", "The mesh", 100), PG.Step("a", "Run 1", 300), PG.Step("b", "Run 2", 300), PG.Step("maps", "Maps", 50)], now=c)
+    for key, s in (("mesh", 100), ("a", 300), ("b", 300)):
+        p.start(key)
+        c.t += s
+    v = PG.look(p.data(), c.t)
+    assert v["percent"] > 85 and v["left_s"] < 90
+    p.again("mesh")
+    v = PG.look(p.data(), c.t)
+    assert v["left_s"] == pytest.approx(750, abs=1) and v["percent"] == pytest.approx(700 / 1450 * 100, abs=1) and v["number"] == 1
+    c.t += 100
+    p.start("b")  # what the first run has shown still holds
+    c.t += 300
+    p.start("maps")
+    v = PG.look(p.data(), c.t)
+    assert v["left_s"] == pytest.approx(50, abs=1) and v["percent"] > 90
+    p.again("nothing of the kind")
+    assert PG.look(p.data(), c.t)["number"] == v["number"]
+
+
 def test_hec_ras_tells_how_far_it_is(tmp_path):
     import h5py
     import numpy as np
@@ -135,7 +157,7 @@ def test_every_step_of_a_hec_ras_run_is_announced_and_happens(dam, fake, method)
     said = []
     with session.timed(run, "ras", said.append) as p:
         ras_model.run_model(run, p, PROG, http=object())
-    assert [s.state for s in p.steps] == ["done"] * len(p.steps) and len(p.steps) == (7 if method == "2d" else 6)
+    assert [s.state for s in p.steps] == ["done"] * len(p.steps) and len(p.steps) == (8 if method == "2d" else 6)
     v = PG.read(run.outdir / "hec" / session.PROGRESS)
     assert v["percent"] == 100 and v["left_s"] == 0
     # the sizes are those of the model as it was built
@@ -201,6 +223,6 @@ def test_the_app_shows_the_steps_before_and_the_bar_during_a_run(dam, tmp_path, 
         at.run()
         assert not at.exception, at.exception
         text = "\n".join(m.value for m in at.markdown)
-        assert "**HEC-RAS is running**, step 2 of 7: First look with large cells" in text and "✅ Ground of the valley" in text and "What happens when" not in text
+        assert "**HEC-RAS is running**, step 2 of 8: First look with large cells" in text and "✅ Ground of the valley" in text and "What happens when" not in text
     finally:
         sleeper.kill()

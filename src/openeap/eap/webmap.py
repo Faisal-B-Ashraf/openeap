@@ -40,10 +40,11 @@ const over = {};
 const style = {...DATA.limit_styles,
                flood_screening: {color: '#e65100', fillColor: '#ffb300', fillOpacity: 0.25, weight: 1.5, dashArray: '6 4'},
                roads_closed: {color: '#ff6d00', weight: 4}, roads_cut_off: {color: '#00e676', weight: 4, dashArray: '8 5'},
-               flow_path: {color: '#4fc3f7', weight: 2}, cross_sections: {color: '#000', weight: 3}, parcels: {color: '#fff176', weight: 0.6, fill: false},
+               flow_path: {color: '#4fc3f7', weight: 2}, cross_sections: {color: '#000', weight: 3}, model_ends: {color: '#212121', weight: 4, dashArray: '8 5'}, parcels: {color: '#fff176', weight: 0.6, fill: false},
                sheets: {color: '#f50057', weight: 1.5, fill: false, dashArray: '4 4'}};
 const names = {...DATA.limit_names,
                flood_screening: 'Screening corridor (not an inundation map)', flow_path: 'Flow path (NHDPlus)', cross_sections: 'Cross sections (click for times and depths)',
+               model_ends: 'The model ends here, the flood goes on',
                properties: DATA.screening ? 'Properties in the corridor (numbered; green: may lose access)'
                                           : 'Impacted (magenta) and cut-off (green) properties',
                structures: 'Buildings impacted (red) or cut off (dark green)',
@@ -98,7 +99,7 @@ def write(path: Path, layers: dict[str, Path], dam, screening: bool) -> Path:
     from .scenarios import scenario
 
     floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
-    order = ["parcels", "flood_screening", *floods, "flow_path", "cross_sections", "roads_closed", "roads_cut_off",
+    order = ["parcels", "flood_screening", *floods, "flow_path", "cross_sections", "model_ends", "roads_closed", "roads_cut_off",
              "buildings", "properties", "structures", "access_check", "locations", "sheets", "other_dams", "dam"]
     dash = {"solid": None, "dashed": "8 5", "dotted": "2 4", "dashdot": "8 4 2 4"}
     sty, nam = {}, {}
@@ -109,7 +110,7 @@ def write(path: Path, layers: dict[str, Path], dam, screening: bool) -> Path:
         nam[k] = f"{sc['label']} limit"
     data = {"title": f"{dam.name} EAP map", "dam": [dam.longitude, dam.latitude], "screening": screening, "tiles": TILES,
             "limit_styles": sty, "limit_names": nam,
-            "layers": {k: json.loads(layers[k].read_text()) for k in order if k in layers}}
+            "layers": {k: json.loads(layers[k].read_text(encoding="utf-8")) for k in order if k in layers}}
     blob = json.dumps(data).replace("</", "<\\/")
     page = (PAGE.replace("__TITLE__", html.escape(data["title"])).replace("__LEAFLET__", LEAFLET)
             .replace("__DATA__", blob))

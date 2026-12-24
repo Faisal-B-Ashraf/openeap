@@ -14,6 +14,7 @@ from click.testing import CliRunner
 from openeap import net
 from openeap.cli import main
 from openeap.gates import Status
+from openeap.hec import ground
 from openeap.pipeline import Run, stage_research
 import openeap.project as P
 from openeap.project import Project
@@ -48,6 +49,35 @@ def sampler(points):
     return [dem_ft(x, y) for x, y in points]
 
 
+def dem_tif(x0, y0, x1, y1, w, h, epsg, dem=dem_ft) -> bytes:
+    """The valley over a box on a map projection, as the USGS service sends it."""
+    from pyproj import Transformer
+    from rasterio.io import MemoryFile
+    from rasterio.transform import from_bounds
+
+    dx, dy = (x1 - x0) / w, (y1 - y0) / h
+    X, Y = np.meshgrid(x0 + dx * (np.arange(w) + 0.5), y1 - dy * (np.arange(h) + 0.5))
+    z = np.array([dem(*q) for q in zip(*Transformer.from_crs(epsg, 4326, always_xy=True).transform(X.ravel(), Y.ravel()))]).reshape(h, w) * 0.3048
+    with MemoryFile() as m:
+        with m.open(driver="GTiff", height=h, width=w, count=1, dtype="float32", crs=f"EPSG:{epsg}", transform=from_bounds(x0, y0, x1, y1, w, h)) as f:
+            f.write(z.astype("float32"), 1)
+        return m.read()
+
+
+def test_a_hole_in_the_elevation_data_is_no_pool():
+    """At a dam in Pennsylvania the national data has zeros in the middle of the reservoir, and the normal pool came out 1,867 ft below the streambed."""
+    def holed(points):
+        out = []
+        for x, y in points:
+            up = (y - LAT) * 111320 / 0.3048
+            out.append(0.0 if 260 < up < 480 else 0.4 * dem_ft(x, y) if 220 < up <= 260 else dem_ft(x, y))
+        return out
+
+    ca = analyze_crest(holed, LON, LAT, (0.0, -1.0), crest_length_ft=400)
+    assert ca.resolved and ca.crest_elev_ft == pytest.approx(350, abs=0.5) and ca.toe_elev_ft == pytest.approx(300, abs=1.5)
+    assert ca.water_surface_ft is None or ca.water_surface_ft == pytest.approx(330, abs=0.2)
+
+
 def test_crest_analysis_on_synthetic_dam():
     ca = analyze_crest(sampler, LON, LAT, (0.0, -1.0), crest_length_ft=400)
     assert ca.resolved, ca.problems
@@ -73,8 +103,9 @@ def test_crest_analysis_rejects_a_hillside_and_flags_tailwater():
 
 
 class FakeHttp(S.Http):
-    def __init__(self):
+    def __init__(self, dem=dem_ft):
         super().__init__()
+        self.dem = dem
         self.flow = [[LON, LAT + 0.001], [LON, LAT - 0.005], [LON, LAT - 0.02], [LON, LAT - 0.04]]
 
     def get_json(self, url, params=None):
@@ -92,7 +123,7 @@ class FakeHttp(S.Http):
                 {"properties": {"name": "Test Dam", "identifier": "1"}, "geometry": {"type": "Point", "coordinates": [LON, LAT]}},
                 {"properties": {"name": "Lower Dam", "identifier": "2", "uri": "u"}, "geometry": {"type": "Point", "coordinates": [LON, LAT - 0.03]}}]}
         if "/navigation/UM/flowlines" in url:
-            return {"features": [{"geometry": {"type": "LineString", "coordinates": [[LON, LAT + 0.03], [LON, LAT + 0.001]]}}]}
+            return {"features": [{"properties": {"nhdplus_comid": 122}, "geometry": {"type": "LineString", "coordinates": [[LON, LAT + 0.03], [LON, LAT + 0.001]]}}]}
         if "/navigation/UM/ref_dams" in url:
             return {"features": [{"properties": {"name": "Upper Dam", "identifier": "3"}, "geometry": {"type": "Point", "coordinates": [LON, LAT + 0.05]}}]}
         if "/nwissite" in url:
@@ -163,11 +194,11 @@ class FakeHttp(S.Http):
 
     def tiger(self, url):
         """Census TIGERweb: a local road and a driveway crossing the creek, and a railroad."""
-        def line(name, mtfcc, lat):
+        def line(name, mtfcc, lat, half=0.01):
             return {"attributes": {"NAME": name, "MTFCC": mtfcc},
-                    "geometry": {"paths": [[[LON - 0.01, lat], [LON + 0.01, lat]]]}}
+                    "geometry": {"paths": [[[LON - half, lat], [LON + half, lat]]]}}
         layer = int(url.split("/MapServer/")[1].split("/")[0])
-        return {6: [line("State Hwy 9", "S1200", LAT - 0.01)],  # the same road under its route name
+        return {6: [line("State Hwy 9", "S1200", LAT - 0.01, 0.002)],  # a piece of the same road under its route name
                 8: [line("Mill Rd", "S1400", LAT - 0.01), line("", "S1740", LAT - 0.015),
                     line("Dam Rd", "S1400", LAT - 0.0012)],  # along the toe of the dam
                 9: [line("Test Railway", "R1011", LAT - 0.03), line("", "R1011", LAT - 0.03)]}.get(layer, [])
@@ -195,7 +226,15 @@ class FakeHttp(S.Http):
             assert data["geometryType"] == "esriGeometryPolyline"
             return {"features": self.tiger(url)}
         pts = json.loads(data["geometry"])["points"]
-        return {"samples": [{"locationId": i, "value": dem_ft(x, y) * 0.3048} for i, (x, y) in enumerate(pts)]}
+        return {"samples": [{"locationId": i, "value": self.dem(x, y) * 0.3048} for i, (x, y) in enumerate(pts)]}
+
+    def get_bytes(self, url, params=None):
+        """USGS 3DEP: the valley as a picture, in meters."""
+        assert url == ground.URL, url
+        self.seen.append(url)
+        x0, y0, x1, y1 = (float(v) for v in params["bbox"].split(","))
+        w, h = (int(v) for v in params["size"].split(","))
+        return dem_tif(x0, y0, x1, y1, w, h, params["bboxSR"], self.dem)
 
     def get_text(self, url, params=None):
         """MRLC WCS text grid: deciduous forest (41) everywhere, 0.001 degree pixels; NOAA PFDS Atlas 14 table."""
@@ -294,7 +333,7 @@ def test_collect_records_cited_facts(researched):
     assert ev.first("hydrology.watershed_slope_pct") > 0
     assert ev.first("hydrology.curve_number") == 77.0  # forest on a B/D soil (dual group as D): TR-55 woods, good, D
     assert ev.first("watershed.land_cover_pct") == {"Deciduous forest": 100.0} and ev.first("watershed.soil_group_pct") == {"D": 100.0}
-    assert ev.first("dam.lidar_crest_check") == "resolved at the NID point" and ev.collector >= 5
+    assert ev.first("dam.lidar_crest_check") == "resolved on the crest that the lidar shows" and ev.collector >= 10
     side = {t["name"]: t for t in ev.first("downstream.side_streams")}
     assert list(side) == ["Mill Brook", "Unnamed tributary", "Middle Creek", "Big River"]  # downstream order; the inlet above the dam is left out
     mill = side["Mill Brook"]
@@ -360,6 +399,8 @@ def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     mill = locs["State Hwy 9 / Mill Rd crossing"] if "State Hwy 9 / Mill Rd crossing" in locs else locs["Mill Rd / State Hwy 9 crossing"]
     assert mill["kind"] == "road crossing" and mill["river_mile"] == pytest.approx(0.69, abs=0.03)
     assert "NBI bridge B1" in mill["note"] and "built 1931" in mill["note"]
+    course = next(x for x in ev.first("downstream.road_crossings") if "Mill Rd" in x["name"])["line"]  # of the longer piece, for finding its bank in the lidar
+    assert [(x - LON) * M_LON / 0.3048 for x, _ in (course[0], course[-1])] == pytest.approx([-2000.0, 2000.0], abs=30) and "line" not in mill
     assert locs["CREEK LN bridge"]["kind"] == "road crossing"  # NBI bridge where TIGER has no crossing
     assert locs["Test Railway rail crossing"]["kind"] == "railroad crossing"
     assert not any("I-99" in n for n in locs)  # a bridge over a road, not the creek
@@ -769,6 +810,28 @@ def test_a_steep_reach_keeps_its_first_sections():
     fl = DS.screening_flood(steep, [[LON, LAT], [LON, LAT - 0.04]], LON, LAT, 50_000.0, reach_mi=2.0, volume_acft=3000)
     assert fl["sections_dropped"] == [] and fl["sections"][0]["river_mile"] == pytest.approx(0.2, abs=0.01)
     assert not any(x["channel_searched_wider"] for x in fl["sections"])
+
+
+def test_the_flood_ends_where_the_mapped_stream_runs_into_a_hill():
+    """White County, Tennessee: a creek sinks into a cave 3.7 miles below a dam. The stream map goes on through a mountain, and the flood was led over the top of it."""
+    from openeap.research import downstream as DS
+
+    line = [[LON, LAT], [LON, LAT - 0.06]]
+
+    def dem(at, more):  # so much ground on the valley at so many feet below the dam
+        return lambda points: [dem_ft(x, y) + float(np.interp(-local_ft(x, y)[1], at, more)) for x, y in points]
+
+    fl = DS.screening_flood(dem([8000, 8600, 11000, 13000], [0, 200, 240, -60]), line, LON, LAT, 50_000.0, reach_mi=4.0, volume_acft=3000)
+    hill, last = fl["hill"], fl["sections"][-1]
+    assert last["river_mile"] == hill["river_mile"] == pytest.approx(8000 / 5280, abs=0.06) and last["station_ft"] < 8300
+    assert (hill["floor_ft"], hill["top_ft"]) == (pytest.approx(312, abs=2), pytest.approx(560, abs=6)) and hill["top"]["station_ft"] == pytest.approx(11000, abs=300)
+    assert hill["lake_ft"] == pytest.approx(348, abs=3)  # 3,000 acre-ft between the first section and the hill, in a valley 300 ft wide with sides of 1 in 4
+    assert all(x["wse_ft"] >= hill["lake_ft"] for x in fl["sections"]) and min(lat for _, lat in fl["outline"]) > LAT - 0.0305
+    for at, more in (([4000, 4001, 4080, 4081], [0, 40, 40, 0]),  # a road's fill
+                     ([4000, 4001, 4700, 4701], [0, 30, 30, 0]),  # a long covered stretch
+                     ([4000, 4500, 6000, 6500], [0, -60, -60, 0]),  # a quarry
+                     ([3000, 13000], [0, 90])):  # lidar that tilts, 9 ft in 1,000
+        assert "hill" not in DS.screening_flood(dem(at, more), line, LON, LAT, 50_000.0, reach_mi=4.0, volume_acft=3000), at
 
 
 def test_bridges_are_matched_to_the_mainstem_by_name():

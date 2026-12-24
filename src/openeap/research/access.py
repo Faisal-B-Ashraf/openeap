@@ -151,7 +151,7 @@ def ras_limits(project) -> list:
         Path(project.root) / "out" / "hec" / "ras" / "results" if getattr(project, "root", None) else None)
     out = []
     for p in sorted(rdir.glob("inundation_*.geojson")) if rdir and rdir.exists() else []:
-        d = json.loads(p.read_text())
+        d = json.loads(p.read_text(encoding="utf-8"))
         out += [shape(f["geometry"]) for f in d.get("features", [d]) if f.get("geometry")]
     return out
 
@@ -203,13 +203,13 @@ def load(ev) -> Optional[dict[str, Any]]:
     here = Path(ev.path).parent
     if not b or not (here / b["file"]).exists():
         return None
-    fc = json.loads((here / b["file"]).read_text())
+    fc = json.loads((here / b["file"]).read_text(encoding="utf-8"))
     out = {"footprints": [{"geometry": f["geometry"], **f["properties"]} for f in fc["features"]], "zone": b.get("zone"),
            "roads": [], "area": None, "high": []}
     if a and (here / a["file"]).exists():
-        fc = json.loads((here / a["file"]).read_text())
+        fc = json.loads((here / a["file"]).read_text(encoding="utf-8"))
         out["roads"] = [{"coords": f["geometry"]["coordinates"], **f["properties"]} for f in fc["features"]]
         out["area"] = a.get("area")
         if a.get("high") and (here / a["high"]).exists():
-            out["high"] = [f["geometry"]["coordinates"] for f in json.loads((here / a["high"]).read_text())["features"]]
+            out["high"] = [f["geometry"]["coordinates"] for f in json.loads((here / a["high"]).read_text(encoding="utf-8"))["features"]]
     return out

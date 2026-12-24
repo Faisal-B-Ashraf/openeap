@@ -1,0 +1,116 @@
+# How people describe the troubles in ../problems.yaml when they see one: more ways to find the note that explains it. problem: ways of asking, parted by |
+n_low: The water runs too fast in my model | the flood arrives earlier than it can
+n_high: The water is too slow and too deep | the flood takes far too long to get there
+cells_coarse: The flood map looks blocky and rough | not enough cells across the river
+mesh_narrow: The flood hits the edge of the mesh | water stands against the border of the 2D area
+sections_narrow: The water is higher than the ends of my cross section | vertical walls at the ends of the section | section too short for the flood
+sections_sparse: Not enough cross sections | the peak drops too fast from one section to the next
+lengths_wrong: The river in my model is longer than the real one | reach lengths don't add up
+wide_plain_1d: The flood dies out on the plain in 1D | most of the peak is gone where the valley opens
+terrain_metres: The ground is about three times too low | terrain in meters and model in feet
+terrain_holes: There are deep holes in the terrain | spikes in the lidar
+bank_leaks: Water gets through the road bank | the railroad does not hold the water back
+road_holds: The road stops the whole flood | water piles up behind the highway | the map stops at the road
+diffusion: Is it bad that I ran the dam break with diffusion wave?
+run_short: The hydrograph is cut off at the end of the run | the flood has not reached the end when the run stops
+output_coarse: The peak in the results is lower than the one in the log | the hydrograph has corners instead of a curve
+not_converged: Some cells use all iterations | maximum iterations at the same cell again and again
+volume_error: Water comes out of nowhere | the volume accounting error is large | more water leaves the model than came in
+volume_account: HEC-RAS says volume error of several percent in 1D and a shorter time step does not help | finite volume run with a volume accounting error although all looks fine
+oscillation: The hydrograph is a zigzag | the flow jumps up and down between time steps | saw teeth in the results
+flow_jump_1d: One cross section has a much higher flow than its neighbors | the flow grows on its way down the valley
+road_table_step: The water level above the bridge jumps | the flow through the road drops to almost nothing for no reason
+fast_flow_1d: The Froude number is above 1 | supercritical flow in my results
+steep_1d: The stream drops very steeply right below the dam | there is a waterfall below my dam | can I use 1D on a steep mountain stream | 1D keeps going unstable where the valley is steep
+no_outlet: The valley fills up like a bathtub | water cannot leave the model
+outlet_steep: The water drops at the very end of the model | too shallow at the downstream end
+outlet_flat: The water backs up from the end of the model | deep water at the downstream end for no reason
+river_too_short: The flood is still dangerous where the model ends | do I have to extend the model downstream?
+pilot_high: The river is in flood before the dam fails | too much flow in the river at the start
+start_jump: There is a wave at the start before the dam even fails | strange peak in the first minutes of the run
+breach_narrow: The breach is smaller than the dam is high | breach peak much lower than expected
+breach_negative: The bottom width of my breach is negative | average width minus side slopes gives less than zero | small reservoir behind a high dam
+breach_no_bottom: No water comes through the breach for the first minutes | V-shaped breach with a bottom width of zero | the piping hole lets nothing out until it collapses
+breach_wide: The breach is wider than the valley
+breach_slow: The dam takes many hours to fail in my model
+breach_fast: The dam is gone within a few minutes | the breach forms almost at once
+breach_shallow: The breach does not go down to the stream | some of the lake stays behind the breach
+breach_in_ground: The breach is lower than the ground beside the dam | breach at the wrong place along the dam | almost no water comes out of the breach in 2D
+breach_never: The dam did not fail in the model | nothing happens at the dam | both runs give the same flood
+breach_early: The dam fails before the storm has filled the lake
+pool_low: The lake is half empty at the start
+pool_high: The sunny day failure starts with a lake that is too full
+storage_units: The lake holds far too much or too little water | storage in cubic feet instead of acre-feet
+storage_lidar: The storage table begins at the water surface | the lake seems to have no water below normal pool
+storage_datum: The storage table uses other elevations than the dam
+datum_shift: The dam floats above the ground | all dam elevations are off by the same amount | NGVD 29 and NAVD 88 mixed
+ground_high: The inventory says the dam is higher than what the lidar shows | structural height or height above the ground | the breach can't go down to the streambed in 2D
+crest_low: Water runs over the dam although the storm is small
+spillway_missing: All of the storm goes over the top of the dam | I forgot the spillway
+inflow_routed: The flood into the lake looks already flattened | outflow used as inflow
+inflow_units: The inflow is 35 times too large or too small | cfs and cubic meters mixed
+inflow_other: The flood in HEC-RAS is not the one from HEC-HMS | the reservoir gets another storm than the design storm
+inflow_interval: The flood into the lake lasts for days although the storm was short | the inflow has the right peak and the wrong volume
+side_missing: The streams that join below the dam have no water
+peak_out_of_range: Is my breach peak too high? | my breach peak looks too low | the peak does not fit the size of the dam
+wave_speed: The flood wave travels faster than the water | arrival times look wrong
+breach_uneven: The breach opens in jumps | the breach stops growing for a while
+flow_flips: The flow at the dam goes up and down every step | the hydrograph at the dam looks like a saw | the flow at the dam does not match the falling lake
+flow_backwards: Negative flow at the dam | water flows back into the lake
+breach_no_effect: The failure makes no difference | the flood is smaller with the dam failing
+double_count: I typed 200 for the count to double and nothing changed | the interval doubles much too early
+courant_pair: The time step goes up and down all the time | maximum and minimum Courant too close
+ras_unusual: Nothing is wrong by the checks but the HEC-RAS run looks strange
+hms_run_short: The storm run ends while the lake is still rising
+hms_step_rough: The inflow curve has corners
+hms_no_losses: Runoff is the same as the rain
+hms_little_runoff: Hardly any runoff although it rains hard
+hms_little_rain: The storm in HEC-HMS has almost no rain
+hms_table_end: The lake rises above the last row of the table
+hms_start_low: The lake starts empty in HEC-HMS
+hms_peak_odd: The peak inflow does not fit the size of the watershed
+hms_base_flow: The river is in flood before the storm begins | base flow far too large in HEC-HMS
+hms_more_than_rain: More runoff than rain
+hms_water_lost: Water disappears in the reservoir | inflow and outflow volume do not match
+hms_out_above_in: The outflow is higher than the inflow
+hms_area_odd: The drainage area in the model is wrong | acres entered as square miles
+hms_lag_odd: The flood comes much too fast or too slow in HEC-HMS | lag time in hours instead of minutes
+hms_no_transform: The runoff follows the rain without any delay | I did not choose a transform method
+hms_prf_odd: Which peak rate factor does flat land need? | 484 on a flat watershed
+hms_storm_depth: Did I use the right design storm? | 100-year rain instead of the PMP | rain in millimeters
+hms_storm_flat: The rain is the same in every hour | the storm has no peak
+hms_storm_cut: The storm stops too early | the rain table ends before 24 hours
+hms_ratio_off: I forgot to set the flow ratio | half PMF used twice
+hms_losses_high: Too little runoff from my watershed | curve number too low
+hms_losses_low: Nearly all of the rain runs off | curve number too high | everything is paved in the model
+hms_start_high: The lake is already full to the top when the storm starts
+hms_storage_units: The storage table is in cubic feet | HEC-HMS wants acre-feet
+hms_storage_datum: The elevations in the storage table are not the dam's | storage table on NGVD 29
+hms_storage_off: The storage curve does not agree with the inventory
+hms_outflow_off: The spillway lets out too much or too little in HEC-HMS | outflow table in cubic meters
+hms_spillway_missing: The lake has no spillway in HEC-HMS | nothing flows out until the water goes over the dam
+hms_spillway_level: The spillway starts to run at the wrong level
+hms_top_level: Water goes over the dam too early or too late in HEC-HMS
+hms_unusual: Nothing is wrong by the checks but the storm model looks strange
+ras_unstable: The run crashes | HEC-RAS blew up | the solution went unstable | model unstable error in the middle of the flood
+ras_too_long: HEC-RAS never finishes | the run takes for ever
+ras_stuck: HEC-RAS hangs | the progress bar does not move any more
+ras_no_results: HEC-RAS closed and there are no results
+ras_terms: HEC-RAS opens a window with its terms and waits
+ras_held: A file is locked by another program | cannot write the results file
+ras_path_long: The path of my project is too long
+ras_folder_letters: HEC-RAS does not like the name of my folder | accents in the folder name
+ras_decimal: My numbers have a comma instead of a point | HEC-RAS reads all of my numbers ten times too large
+ras_terrain_none: There is no terrain in my geometry | no ground elevations
+ras_terrain_short: The terrain is smaller than the mesh
+ras_mesh_refused: HEC-RAS says that the mesh has errors | red cells in the mesh
+ras_no_boundary: A boundary condition is missing
+ras_flow_short: My inflow hydrograph is shorter than the run
+ras_dates: The end date lies before the start date
+ras_dam_low: The dam is lower than the ground beside it
+ras_file_gone: HEC-RAS cannot find a file
+ras_geometry_broken: HEC-RAS does not open my geometry | I edited the geometry file by hand | half of my cross sections are gone
+hms_no_rain: One of my subbasins gets no rain
+hms_file_gone: A file of my HMS project is missing
+hms_no_results: HEC-HMS finished but there are no results
+hms_loop: HEC-HMS stops and says nothing

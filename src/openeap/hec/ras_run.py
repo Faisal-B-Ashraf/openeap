@@ -18,14 +18,18 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..progress import Progress, spent
+from . import dialogs
 from .hms_model import HecError
 from .programs import Program
 
 TERRAIN_TIMEOUT_S = 1800
 LOOK_EVERY_S = 5.0
 OPENING_S = 30.0  # its windows appear in this time
-SHOW_MINIMIZED = 7  # SW_SHOWMINNOACTIVE
+STILL_S = 1800.0  # no step forward in this time: it is stuck, not slow
+SHOW_MINIMIZED, SHOW = 7, 9  # SW_SHOWMINNOACTIVE, SW_RESTORE
 MESSAGE_BOX = "#32770"
+WINDOWS = ".windows.txt"  # what its message windows said, beside the plan
+MAX_PATH = 250  # characters; Windows' limit is 259, and HEC-RAS makes files with longer names than those that are there
 TIMES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series/Time"
 QUIET = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
 
@@ -74,8 +78,71 @@ def wmic_script(says: dict) -> str:
     return "\r\n".join(rows + ["exit /b 0", ""])
 
 
+def _decimal_sign() -> str:
+    """The decimal sign in Windows' regional settings. HEC-RAS reads its own files with it: with a comma, 914.4 ft becomes 9,144 ft without a warning."""
+    if sys.platform != "win32":
+        return "."
+    import ctypes
+
+    b = ctypes.create_unicode_buffer(8)
+    ctypes.windll.kernel32.GetLocaleInfoW(0x0400, 0x000E, b, 8)  # LOCALE_USER_DEFAULT, LOCALE_SDECIMAL
+    return b.value or "."
+
+
+def _numbers_read_right() -> None:
+    if (d := _decimal_sign()) != ".":
+        raise HecError(f"This computer's region settings use “{d}” as the decimal sign. HEC-RAS then misreads every number (914.4 becomes 9144) and says nothing. In Windows' Settings, "
+                       "Time & language, Region, Additional settings, set the decimal symbol to a point and the digit grouping symbol to a comma, and run it again.", f"decimal sign: {d}", "ras")
+
+
+def higher_by(tif: Path, made: Path, points: int = 400) -> float:
+    """How far the terrain that HEC-RAS made stands above the ground it was made from, ft. HEC lists it as a known problem of version 6.4 that a new terrain can come out 1.0 too high."""
+    import numpy as np
+    import rasterio
+
+    with rasterio.open(tif) as a, rasterio.open(made) as b:
+        rng = np.random.default_rng(1)
+        at = [a.xy(int(r), int(c)) for r, c in zip(rng.integers(0, a.height, points), rng.integers(0, a.width, points))]
+        have, got = (np.array([v[0] for v in f.sample(at, masked=True)], dtype=object) for f in (a, b))
+        up = [float(y) - float(x) for x, y in zip(have, got) if x is not np.ma.masked and y is not np.ma.masked and np.isfinite(float(x)) and np.isfinite(float(y)) and abs(float(y)) < 1e5]
+    return float(np.median(up)) if len(up) >= 20 else 0.0
+
+
 def make_terrain(prog: Program, tif: Path, prj: Path, out: Path, say: Callable[[str], None] = lambda s: None) -> Path:
-    """The RAS Mapper terrain (Terrain.hdf) from ground elevations in feet."""
+    """The RAS Mapper terrain (Terrain.hdf) from ground elevations in feet, at the height of that ground."""
+    _create_terrain(prog, tif, prj, out, say)
+    made = out.with_name(f"{out.stem}.{tif.stem}.tif")
+    if not made.exists() or abs(up := higher_by(tif, made)) < 0.05:
+        return out
+    say(f"HEC-RAS {prog.version} made the terrain {up:+.2f} ft off the ground it was given. Making it again with that taken off")
+    lower = _shifted(tif, -up)
+    try:
+        _create_terrain(prog, lower, prj, out, lambda s: None)
+        left = higher_by(tif, out.with_name(f"{out.stem}.{lower.stem}.tif"))
+    finally:
+        lower.unlink(missing_ok=True)
+    if abs(left) >= 0.05:
+        raise HecError(f"HEC-RAS {prog.version} makes its terrain {left:+.2f} ft off the ground it is given, so every depth would be wrong. HEC lists this as a known problem of version 6.4. "
+                       f"Install a newer version from {prog.url}", f"terrain off by {left:+.3f} ft", "ras")
+    return out
+
+
+def _shifted(tif: Path, by: float) -> Path:
+    """The same ground, `by` feet higher, beside it."""
+    import numpy as np
+    import rasterio
+
+    out = tif.with_name(tif.stem + "_moved.tif")
+    with rasterio.open(tif) as f:
+        z, kind = f.read(1), f.profile
+        gone = np.isnan(z) if f.nodata is None or np.isnan(f.nodata) else z == f.nodata
+    with rasterio.open(out, "w", **kind) as f:
+        f.write(np.where(gone, z, z + by).astype(kind["dtype"]), 1)
+    return out
+
+
+def _create_terrain(prog: Program, tif: Path, prj: Path, out: Path, say: Callable[[str], None]) -> Path:
+    _numbers_read_right()
     exe = prog.folder / "RasProcess.exe"
     if not exe.exists():
         raise HecError(f"RasProcess.exe is missing from {prog.folder}. Install HEC-RAS again from {prog.url}")
@@ -123,9 +190,14 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     plan = prj.with_suffix(f".p{number:02d}")
     hdf = plan.with_name(plan.name + ".hdf")
     msgs = plan.with_name(plan.name + ".computeMsgs.txt")
-    for old in (hdf, msgs, prj.with_suffix(f".bco{number:02d}"), plan.with_name(plan.name + ".tmp.hdf"), plan.with_name(plan.name + ".data_errors.txt")):
-        if old.exists():
-            old.unlink()
+    _numbers_read_right()
+    _fits(prj.parent)
+    _line_ends(prj)
+    for old in (hdf, msgs, prj.with_suffix(f".bco{number:02d}"), *(plan.with_name(plan.name + x) for x in (".tmp.hdf", ".data_errors.txt", WINDOWS))):
+        try:
+            old.unlink(missing_ok=True)
+        except PermissionError:
+            raise HecError(f"Another program has {old.name} open, probably HEC-RAS or RAS Mapper with this model. Close it and run again.", f"held open: {old}", "ras") from None
     env = _env(prog.folder)
     stand_in = _wmic(prj.parent / "wmic")
     if stand_in:
@@ -133,31 +205,110 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     t0 = time.time()
     p = subprocess.Popen(_order(prog.folder / "Ras.exe", prj.resolve(), plan.resolve()), cwd=str(prj.parent), env=env)
     told, shown = t0, say if isinstance(say, Progress) else None
-    hours, looked, done = plan_hours(plan), t0, None
+    tells = "HDF Flush=1" in plan.read_text(errors="replace")  # else its results come in lumps, and nothing new does not mean that it is stuck
+    hours, looked, done, moved, asked = plan_hours(plan), t0, None, t0, _Windows(p.pid, plan.with_name(plan.name + WINDOWS))
     while p.poll() is None:
         now = time.time()
         time.sleep(0.2 if now - t0 < OPENING_S else 1.0)
+        if asked.terms(say):  # the user is reading
+            t0 += time.time() - now
+            continue
         _minimize(p.pid)
+        if stop := asked.stopped():
+            _stop(p)
+            raise HecError(f"HEC-RAS stopped and shows a message: {' '.join(stop.split())[:600]}", words(prj, number), "ras")
         if now - t0 > timeout_s:
             _stop(p)
-            raise HecError(f"HEC-RAS did not finish the plan in {timeout_s / 60:.0f} minutes and was stopped. Larger cells or a longer "
-                           f"computation interval make it faster. {messages(prj, number)}")
+            late = f"HEC-RAS did not finish the plan in {timeout_s / 60:.0f} minutes and was stopped."
+            raise HecError(f"{late} Larger cells or a longer computation interval make it faster. {messages(prj, number)}", f"{late}\n{words(prj, number)}", "ras")
+        if now - looked > LOOK_EVERY_S and (done or 0.0) < 0.95:  # not at the end, when HEC-RAS renames the file
+            looked, before, done = now, done, how_far(plan.with_name(plan.name + ".tmp.hdf"), hours)
+            moved = now if done != before or done is not None and done >= 0.95 else moved
+        if tells and now - moved > STILL_S:
+            _stop(p)
+            where = "at the very start" if done is None else f"at {100 * done:.0f}% of the run"
+            raise HecError(f"HEC-RAS has stood still {where} for {STILL_S / 60:.0f} minutes and was stopped. {messages(prj, number)}", f"stands still: {where}\n{words(prj, number)}", "ras")
         if shown is not None:
-            if now - looked > LOOK_EVERY_S and (done or 0.0) < 0.95:  # not at the end, when HEC-RAS renames the file
-                looked, done = now, how_far(plan.with_name(plan.name + ".tmp.hdf"), hours)
             shown.at(done)
         elif now - told > 60:
             told = now
             say(f"HEC-RAS is still computing, {spent(now - t0)} so far")
     why = verdict(hdf)
+    if why and asked.ever and not hdf.exists():
+        raise HecError("HEC-RAS did not run, because its terms of use were not accepted. Open HEC-RAS once from the Start menu, read them and answer there, then run this again.",
+                       "terms of use not accepted", "ras")
     if why:
-        raise HecError(f"HEC-RAS did not finish the plan: {why} {messages(prj, number)}")
+        raise HecError(f"HEC-RAS did not finish the plan: {why} {messages(prj, number)}", words(prj, number), "ras")
     return hdf
+
+
+def _line_ends(prj: Path) -> None:
+    """HEC-RAS reads its text files only with Windows' line ends; with others it hangs without a word. Some editors and Git change them; this puts them back."""
+    for f in prj.parent.glob(prj.stem + ".*"):
+        if re.fullmatch(r"\.(prj|rasmap|[pgufq]\d\d)", f.suffix) and b"\n" in (was := f.read_bytes()) and (now := re.sub(rb"\r*\n", b"\r\n", was)) != was:
+            f.write_bytes(now)
+
+
+def _fits(folder: Path) -> None:
+    """Parts of HEC-RAS cannot open a file whose whole path is longer than Windows' old limit, and then say something misleading, such as that the
+    terrain does not cover the model."""
+    longest = max((str(f.resolve()) for f in folder.rglob("*")), key=len, default="")
+    if len(longest) > MAX_PATH:
+        raise HecError(f"The model's folder has too long a path for HEC-RAS: {len(longest)} characters for {Path(longest).name}, {MAX_PATH} at most. Move the project to a "
+                       "shorter place, such as C:\\Dams\\Name, and run it again.", f"path too long: {len(longest)}", "ras")
+
+
+class _Windows:
+    """The message windows of the HEC-RAS that was started here. Nobody sees them, so OpenEAP reads them; those that keep HEC-RAS waiting end the run."""
+
+    EVERY_S, STAYS_S = 2.0, 3.0
+
+    def __init__(self, pid: int, notes: Path):
+        self.pid, self.notes, self.looked, self.open, self.said, self.asks, self.ever = pid, notes, 0.0, {}, set(), False, False
+
+    def _look(self) -> list[dict]:
+        now = time.time()
+        if now - self.looked < self.EVERY_S:
+            return []
+        self.looked = now
+        found = dialogs.boxes(self.pid)
+        for b in found:
+            if b["kind"] != dialogs.TERMS and (w := dialogs.words(b)) not in self.said:
+                self.said.add(w)
+                with self.notes.open("a", encoding="utf-8") as f:
+                    f.write(w + "\n\n")
+        self.asks = any(b["kind"] == dialogs.TERMS for b in found)
+        stops = {dialogs.words(b) for b in found if b["kind"] in dialogs.STOPS}
+        self.open = {w: self.open.get(w, now) for w in stops}
+        return found
+
+    def terms(self, say: Callable[[str], None]) -> bool:
+        """HEC-RAS asks for its terms of use, which only the user can accept. It does so once, the first time it is ever started."""
+        before = self.asks
+        self._look()
+        if self.asks and not before:
+            self.ever = True
+            _show(self.pid)
+            say("HEC-RAS asks you to accept its terms of use, because it was never opened on this computer. Read them in its window and answer there. OpenEAP waits")
+        return self.asks
+
+    def stopped(self) -> str:
+        """The words of a window that has kept HEC-RAS waiting for a while."""
+        return next((w for w, since in self.open.items() if time.time() - since > self.STAYS_S), "")
+
+
+def _show(pid: int) -> None:
+    _windows(pid, lambda user, window, kind: user.ShowWindowAsync(window, SHOW) if user.IsIconic(window) else None)
 
 
 def _minimize(pid: int) -> None:
     """Put the windows of the HEC-RAS that was started here on the taskbar. It opens them in front, where they would catch what the user types into
     another program. A message box stays, because someone has to answer it."""
+    _windows(pid, lambda user, window, kind: user.ShowWindowAsync(window, SHOW_MINIMIZED) if kind != MESSAGE_BOX and not user.IsIconic(window) else None)
+
+
+def _windows(pid: int, do: Callable) -> None:
+    """do(user32, window, its class) for every visible window of the process."""
     import ctypes
     from ctypes import wintypes
 
@@ -167,10 +318,9 @@ def _minimize(pid: int) -> None:
     def each(window, _):
         owner, name = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
         user.GetWindowThreadProcessId(window, ctypes.byref(owner))
-        if owner.value == pid and user.IsWindowVisible(window) and not user.IsIconic(window):
+        if owner.value == pid and user.IsWindowVisible(window):
             user.GetClassNameW(window, name, 64)
-            if name.value != MESSAGE_BOX:
-                user.ShowWindowAsync(window, SHOW_MINIMIZED)
+            do(user, window, name.value)
         return True
 
     user.EnumWindows(kind(each), 0)
@@ -226,6 +376,18 @@ def verdict(hdf: Path) -> str:
         return f"the result file cannot be read ({e})."
 
 
+def words(prj: Path, number: int) -> str:
+    """Everything HEC-RAS said about the last run of a plan: its message windows, what it found wrong with the data, its computation messages and log."""
+    plan = prj.with_suffix(f".p{number:02d}")
+    said = [f.read_text(encoding=e, errors="replace") for x, e in ((WINDOWS, "utf-8"), (".data_errors.txt", "cp1252"), (".computeMsgs.txt", "cp1252"), (".comp_msgs.txt", "cp1252"))
+            if (f := plan.with_name(plan.name + x)).exists()]
+    hdf = plan.with_name(plan.name + ".hdf")
+    said.append(_hdf_messages(hdf))
+    if why := verdict(hdf):
+        said.append(why)
+    return "\n".join(x.replace("\r\n", "\n") for x in said if x.strip())
+
+
 def messages(prj: Path, number: int) -> str:
     """The error lines of the run, from HEC-RAS's message files."""
     text = ""
@@ -235,10 +397,12 @@ def messages(prj: Path, number: int) -> str:
     for f in (prj.with_suffix(f".p{number:02d}.computeMsgs.txt"), prj.with_suffix(f".bco{number:02d}"), prj.with_suffix(f".p{number:02d}.comp_msgs.txt")):
         if f.exists():
             text += f.read_text(errors="replace") + "\n"
-    if not text:
-        text = _hdf_messages(prj.with_suffix(f".p{number:02d}.hdf"))
+    text += _hdf_messages(prj.with_suffix(f".p{number:02d}.hdf")).replace("\r\n", "\n")  # why it refused a road or bridge in the 2D area stands only here
     table = re.compile(r"(percent|volume|wsel|flow|accounting|minimum|maximum)\s+error|error\s+(percent|in|\()|\berror\b[\s\d.%-]*$", re.I)  # the headings of its error tables
+    text = re.sub(r"(ERROR with Connection\(s\)|An error occurred while reading 2D bridge)\s+(\S[^\n]*)\s+(\S[^\n]*)", lambda m: " ".join(x.strip() for x in m.groups()), text)
+    text = re.sub(r"(For the SA Connection)\s+(\S[^\n]*?)\s*\n\s*(between[^\n]*)\n([^\n]*error with the model data[^\n]*\n(?:[^\n]*\S[^\n]*\n){1,4})", lambda m: " ".join(" ".join(m.groups()).split()) + "\n", text)
     bad = [ln.strip() for ln in text.splitlines() if re.search(r"error|unstable|abort|fail|not found|invalid", ln, re.I) and not table.search(ln.strip())]
+    bad = [x for x in bad if not re.match(r"HDF5-DIAG|HDF_ERROR|#\d+:|major:|minor:", x)] or bad  # what the file library says after it, about a geometry that was never written
     return "It says: " + " | ".join(dict.fromkeys(bad))[:600] if bad else (f"Last lines: {_last(text)}" if text.strip() else "")
 
 

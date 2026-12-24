@@ -8,6 +8,7 @@ from datetime import datetime
 
 import numpy as np
 
+from . import road_files
 from .ras1d import MAX_HTAB, REACH, RIVER, Scene1D, Section
 from .ras_files import POOL, Plan, _name, fit, pairs, ras_interval, table
 
@@ -22,16 +23,19 @@ def _section(x: Section, sc: Scene1D, when: str) -> list[str]:
     bed = float(x.z[(x.sta >= x.banks[0]) & (x.sta <= x.banks[1])].min())  # HEC-RAS wants the table to start in the channel, also with lower ground beside it
     step = max(sc.htab_ft, (float(max(x.z[0], x.z[-1], bed + 10.0)) - bed) / (MAX_HTAB - 2))
     count = int(min(np.ceil((float(x.z.max()) - bed) / step) + 2, MAX_HTAB))
-    sta, z, still = x.sta, x.z, list(x.ineffective)
+    sta, z, still, lasts = x.sta, x.z, list(x.ineffective), ["T" if x.lasts else "F"] * len(x.ineffective)
     if x.side is not None:  # past the end: a wall, the side valleys' ground from low to high, a wall the flood never passes, or the strip would carry flow
         wall, far = max(float(z[-1]), x.side[-1, 1]) + 60.0, float(sta[-1]) + 1.0 + float(x.side[-1, 0])
         still.append((float(sta[-1]), round(far + 1.0, 1), wall))
+        lasts.append("T")
         sta, z = np.r_[sta, sta[-1] + 0.5, sta[-1] + 1.0 + x.side[:, 0], far + 1.0], np.r_[z, z[-1], x.side[:, 1], wall]
     out = [_head(1, x.rs, x.lengths), f"XS GIS Cut Line={len(x.line)}", *pairs(x.line, 2, 16), f"Node Last Edited Time={when}",
            f"#Sta/Elev= {len(sta)} ", *pairs(zip(sta, z), 5, 8), f"#Mann= {len(x.n)} ,-1 , 0 ", *table([v for a, n in x.n for v in (a, n, 0)], 9)]
     if still:
-        # permanent: the water above that height flows, the area below it never does, because switching it on at once upsets the run
-        out += [f"#XS Ineff= {len(still)} ,-1 ", *table([v for q in still for v in q], 9), "Permanent Ineff=", "".join("T".rjust(8) for _ in still)]
+        # Permanent ones (T) carry flow only with the water above that level, but their whole width rubs at once, and with one hydraulic radius for the overbank (still.py) the flood got slower
+        # there while it rose: 1.7 ft too high at the lower end of a valley in Pennsylvania. The others (F) carry flow with all of their depth above it, which switches on at once. Beside a road
+        # the pond stands at about that level for hours, and in Illinois the flow above a blocked road jumped to twice the flood again and again. There friction hardly matters, so they are permanent.
+        out += [f"#XS Ineff= {len(still)} ,-1 ", *table([v for q in still for v in q], 9), "Permanent Ineff=", "".join(f.rjust(8) for f in lasts)]
     return out + [f"Bank Sta={x.banks[0]:g},{x.banks[1]:g}", "XS Rating Curve= 0 ,0", f"XS HTab Starting El and Incr={bed + 0.1:.2f},{step:.2f}, {count} ",
                   *([f"Exp/Cntr(USF)={x.loss[0]:g},{x.loss[1]:g}"] if x.loss else []), "Exp/Cntr=0.3,0.1", ""]
 
@@ -52,8 +56,11 @@ def geometry(sc: Scene1D, version: str) -> str:
     out += [_head(5, sc.dam_rs), "Node Name=Dam", f"Node Last Edited Time={when}", f"IW Pilot Flow={sc.pilot_cfs:g}", f"#Inline Weir SE= {len(sc.dam_profile)} ",
             *pairs(sc.dam_profile, 5, 8), "IW Dist,WD,Coef,Skew,MaxSub,Min_El,Is_Ogee,SpillHt,DesHd",
             f"{sc.dam_dist_ft:g},{sc.dam_width_ft:g},{sc.dam_coef:g},0,0.95,, 0 ,,,,,", ""]
+    after = {id(k.up): k for k in sc.nodes}
     for x in sc.sections[2:]:
         out += _section(x, sc, when)
+        if id(x) in after:
+            out += road_files.node(after[id(x)])
     out += [f"Storage Area={_name(POOL)},{qx:.4f},{qy:.4f}", f"Storage Area Surface Line= {len(Q)} ", *(fit(x, 16) + fit(y, 16) + " " * 16 for x, y in Q),
             "Storage Area Type= 1 ", "Storage Area Area=", "Storage Area Min Elev=", f"Storage Area Vol Elev= {len(sc.elev_volume)} ", *pairs(sc.elev_volume, 5, 8),
             "Storage Area Is2D=0", "Storage Area Point Generation Data=,,,", "Storage Area 2D Points= 0 ", "Storage Area 2D PointsPerimeterTime=",
@@ -86,6 +93,9 @@ def flow(sc: Scene1D, pl: Plan, version: str) -> str:
         if rs in pl.side_inflows:
             dt, h = pl.side_inflows[rs]
             out += [_location(rs), f"Interval={ras_interval(dt)}", f"Lateral Inflow Hydrograph= {len(h)} ", *table(h), *DSS]
+    for k in sc.nodes:
+        if k.way.parts.get("kind") == "gate":
+            out += road_files.gate_flow(_location(k.rs), k.way, pl.hours)
     out += [_location(down[-1]), f"Friction Slope={sc.outlet_slope:g},0"]
     dt, h = pl.pool_inflow
     out += [_location(area=POOL), f"Interval={ras_interval(dt)}", f"Lateral Inflow Hydrograph= {len(h)} ", *table(np.asarray(h, float)), *DSS]

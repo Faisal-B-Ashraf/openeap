@@ -1,0 +1,1365 @@
+# What HEC-RAS and HEC-HMS say when they refuse a model or stop, and what it means.
+#
+# The words are the programs' own (HEC-RAS 6.6, HEC-HMS 4.13), collected by breaking sound models of real dams on purpose:
+# tools/expert_lab/loud.py and loud_hms.py. The other fields are those of problems.yaml, and
+#
+# says     match: a pattern for the program's words
+#          tells: the same in plain words; the names in the pattern fill it in
+#          else: true when it only counts if none of the patterns above it matched
+#          severity: note | check | stops; left out, the program's own ERROR or WARNING decides, and anything else stops it
+# after    problems that bring this message along; when one of them is found too, this one is only a consequence
+
+# ================================================================== HEC-RAS refuses the data
+
+ras_flow_short:
+  title: A flow ends before the simulation does
+  of: ras
+  loud: true
+  says:
+    - match: 'Boundary at (?P<where>[^\n]+?)\s*\n\s*Time series data ends before the end of the simulation'
+      tells: The flow that goes in at {where} ends before the simulation does, so HEC-RAS does not start.
+  means: Nothing was computed. HEC-RAS does not guess what a river does after its hydrograph ends.
+  causes:
+    - The simulation was made longer than the flood that HEC-HMS computed.
+    - HEC-HMS was run again over a shorter time.
+  look: "In the Unsteady Flow Data window, Plot Data shows where the hydrograph ends; compare it with the Simulation Time Window of the plan."
+  fix:
+    - Have HEC-HMS compute at least as many hours as HEC-RAS needs, and bring its new flows over.
+    - Or end the HEC-RAS simulation earlier, if the flood is past its peak everywhere by then.
+  keys: {ras: [sdf_hours, sdf_start_hr, sunny_day_hours], hms: [duration_hr]}
+  refs: ["Simulation Time Window", "2D Flow Area and Storage Area External Boundary Conditions"]
+
+ras_points_unordered:
+  title: Two points of a cross section or of a road's deck stand at the same place
+  of: ras
+  loud: true
+  says:
+    - match: 'sent the station/elevation points out of order\.\s+at river station\s+(?P<rs>\S+)\s+in reach (?P<reach>[^\n|]+?)\s*(?:[\n|]\s*(?P<at>[\d.]+)|$)'
+      tells: At river station {rs} in reach {reach} two points of the ground or of the road's deck stand at the same station ({at}), or in the wrong order, so HEC-RAS cannot make its tables.
+  means: Nothing was computed. HEC-RAS then says that the geometry is missing or incomplete and shows HDF errors. They only follow from this one.
+  causes:
+    - The line of the road's deck meets the ground exactly in one of its own points. HEC-RAS puts a point of its own there, and then there are two.
+    - Two points of the cross section have the same station.
+  look: "In the Geometric Data editor open the bridge or the cross section at that river station and look at its points near the station that the message names."
+  fix:
+    - Raise the road's deck by 0.1 ft where it runs into the ground, so that the two lines do not meet in a point.
+    - Take out the double point of the cross section (Cross Section Points Filter, or by hand).
+  keys: {ras: [roads]}
+  refs: ["Modeling Bridge and Culvert Crossings", "Cross Section Geometry"]
+
+ras_bridge_shut:
+  title: A bridge without an opening
+  of: ras
+  loud: true
+  says:
+    - match: 'RS:\s*(?P<rs>[^\s,]+)\s*,?\s*(?:BR)?[^\n|]*[\n|]\s*Bridge does not contain an opening'
+      tells: The bridge at river station {rs} has no opening. Under its deck there is only ground.
+  means: Nothing was computed. HEC-RAS wants to see some way through under every bridge.
+  causes:
+    - The bottom of the deck lies under the ground of the cross section there. The ground of the lidar can be a pond, or the opening stands beside the stream.
+    - The road is meant to be blocked, and the deck was drawn down to the ground.
+  look: "In the Bridge Culvert Data editor: the picture shows deck and ground. There has to be a gap between them."
+  fix:
+    - Raise the bottom of the deck over the ground at the stream, or move the opening to where the stream is.
+    - For a road that is meant to be blocked, leave a small opening for the stream's own flow.
+  keys: {ras: [roads, opening_ft]}
+  refs: ["Modeling Bridge and Culvert Crossings"]
+
+ras_output_uneven:
+  title: The hydrograph output interval is no whole number of computation steps
+  of: ras
+  loud: true
+  says:
+    - match: 'Hydrograph Output Interval needs to be an even interval of the computation time step'
+      tells: HEC-RAS writes the hydrographs only after a whole number of computation steps, and the two intervals do not fit together, so it does not start.
+  means: Nothing was computed.
+  causes:
+    - The computation interval was changed, to 8 or 12 seconds for example, and the hydrograph output interval stayed as it was.
+  look: "In the Unsteady Flow Analysis window compare Computation Interval with Hydrograph Output Interval: the second divided by the first has to be a whole number."
+  fix:
+    - Use a computation interval that fits several times into the output interval, 5, 6 or 10 seconds with 1 minute for example.
+  keys: {ras: [step_s, hydrograph_s]}
+  refs: ["Performing the Computations"]
+
+ras_output_not_stored:
+  title: HEC-RAS cannot store hydrographs at this interval
+  of: ras
+  loud: true
+  says:
+    - match: 'ztsStore\s+Warning:\s+Invalid time interval'
+      tells: HEC-RAS computed the run and stopped when it wanted to store the hydrographs, because HEC-DSS, the file it keeps them in, has no such interval.
+  means: The run counts as failed, and its results are not complete.
+  causes:
+    - The hydrograph output interval is 8, 12, 24, 36 or 40 seconds. HEC-RAS takes it and stops only at the end of the run.
+  look: "In the Unsteady Flow Analysis window: Hydrograph Output Interval."
+  fix:
+    - Choose 1, 2, 3, 4, 5, 6, 10, 15, 20 or 30 seconds, or whole minutes that divide an hour. The computation interval has to fit into it a whole number of times.
+  keys: {ras: [hydrograph_s, step_s]}
+  refs: ["Performing the Computations"]
+
+ras_output_fine:
+  title: Results are asked for more often than the model computes
+  of: ras
+  loud: true
+  says:
+    - match: 'The (?P<which>hydrograph output|Mapping Output|Detailed Profile Output) interval is less than the computation time step'
+      tells: The {which} interval is shorter than one computation step, so HEC-RAS does not start.
+  means: Nothing was computed.
+  causes:
+    - The computation step was raised above the output interval, or the output interval lowered below the step.
+  look: "In the Unsteady Flow Analysis window compare Computation Interval with Hydrograph, Mapping and Detailed Output Interval."
+  fix:
+    - Lower the computation step. A dam breach needs a short one anyway, typically 1 to 60 seconds.
+    - Or write the results less often, but at least 20 times while the breach forms.
+  keys: {ras: [step_s, mapping_min]}
+  refs: ["Unsteady Flow Computation Settings", "Selecting an Appropriate Grid Size and Time Step"]
+
+ras_pool_low:
+  title: The starting pool lies below the bottom of the storage curve
+  of: ras
+  loud: true
+  says:
+    - match: 'Storage Area:\s*"?(?P<name>[^"\n]+?)"?\s+has an initial elevation of (?P<pool>[-\d.,]+)\s*\((?P<unit>\w+)\)\.?\s*The minimum elevation specified in the geometry is (?P<low>[-\d.,]+)'
+      tells: The reservoir would start at {pool} {unit}, but its storage curve only begins at {low} {unit}.
+  means: Nothing was computed. When the two are many feet apart they are usually in two different datums, and then every other level taken from the same source is off by the same amount.
+  causes:
+    - The pool is in the dam's own datum (local, NGVD 29) and the storage curve in that of the map (NAVD 88), or the other way round.
+    - A water depth was typed where an elevation belongs.
+    - The starting pool has a digit wrong.
+  look: "Compare the normal pool in the dam's papers with the lake's level in the lidar. The storage curve is in the geometry's Storage Area Editor, the starting pool in the flow file under Initial Conditions."
+  fix:
+    - Bring the pool and the storage curve into the same datum.
+    - Or carry the storage curve down to the streambed, if the reservoir really starts that low.
+  keys: {ras: [datum_offset_ft, storage_curve], hms: [hydrology.starting_pool, dam.normal_pool_elev_ft]}
+  after: [ras_decimal]
+  refs: ["Initial Conditions", "Storage Areas"]
+
+ras_curve_falls:
+  title: The storage curve does not rise
+  of: ras
+  loud: true
+  says:
+    - match: 'Storage Area:\s*(?P<name>[^\n]+?)\s*\n[\s-]*Volume Elevation relationship does not have increasing volume'
+      tells: At some level the storage curve of {name} holds no more than at the level below it, so HEC-RAS does not start.
+  means: Nothing was computed. A reservoir always holds more when it is higher.
+  causes: ["A typing mistake in the table.", "Two tables joined that do not fit, such as one from the lake's survey and one from lidar.", "Volumes rounded so far that two rows are the same."]
+  look: "The table and its plot are in the Storage Area Editor, under Elevation versus Volume Curve."
+  fix: ["Correct the row where the volume stays or drops."]
+  keys: {ras: [storage_curve], hms: [storage_curve]}
+  refs: ["Storage Areas"]
+
+ras_curve_empty:
+  title: The storage curve has no table
+  of: ras
+  loud: true
+  says:
+    - match: 'Storage Area:\s*(?P<name>[^\n]+?)\s*\n[\s-]*Volume Elevation relationship requires at least two points'
+      tells: The storage curve of {name} has fewer than two rows.
+  means: Nothing was computed.
+  causes: ["The table was not filled in or not saved."]
+  look: "Storage Area Editor, Elevation versus Volume Curve."
+  fix: ["Give the reservoir its table of levels and volumes, from the streambed to above the crest."]
+  keys: {ras: [storage_curve]}
+  refs: ["Storage Areas"]
+
+ras_no_boundary:
+  title: An open end of the model has no boundary condition
+  of: ras
+  loud: true
+  says:
+    - match: "2D Flow Area: '(?P<area>[^']+)' at BCLine: '(?P<where>[^']+)' needs (?P<what>[^\\n.]+)"
+      tells: "The line “{where}” at the edge of the 2D area has no boundary condition."
+    - match: 'River:\s*(?P<river>\S[^\n]*?)\s+Reach:\s*(?P<reach>\S[^\n]*?)\s+needs an? (?P<where>upstream|downstream) boundary condition'
+      tells: The {where} end of the river has no boundary condition.
+  means: Nothing was computed. HEC-RAS must know what comes in and what goes out at every open end.
+  causes:
+    - The plan uses another flow file than the one made for this geometry, or the flow file is missing.
+    - A line or river station was renamed after the flow file was made.
+  look: "Unsteady Flow Data window, Boundary Conditions tab: every line needs a type. The downstream end of a dam-break model usually gets Normal Depth."
+  fix: ["Have OpenEAP write the model again, which makes the geometry and the flow file from the same list.", "Or give that end a boundary condition: normal depth with the slope of the valley there at the outlet, a flow hydrograph where water comes in."]
+  after: [ras_file_gone, ras_geometry_broken]
+  refs: ["External Boundary Conditions", "2D Flow Area and Storage Area External Boundary Conditions"]
+
+ras_file_gone:
+  title: HEC-RAS cannot find a file of the model
+  of: ras
+  loud: true
+  says:
+    - match: 'Unable to locate file:?\s*"?(?P<file>[^"\n]+)"?'
+      tells: "HEC-RAS cannot find {file}. It opened a message window and would have waited for a click for ever."
+  means: The model is not complete, so whatever it computes is not this model.
+  causes:
+    - The folder was moved, renamed or cleaned up while HEC-RAS worked.
+    - A cloud folder such as OneDrive or Dropbox keeps the file online only.
+    - A virus scanner put the file away.
+  look: "Open the model's folder in the Explorer and look for the file and for the little cloud beside its name."
+  fix: ["Have OpenEAP write the model again.", "Keep the project in a folder on this computer that no cloud service or cleaner works on while HEC-RAS runs."]
+  refs: ["Working with Projects"]
+
+ras_pipe_low:
+  title: The breach starts below its own final bottom
+  of: ras
+  loud: true
+  says:
+    - match: 'Breach Data at [^\n]*?"?(?P<where>[^"\n:]+)"?\s*\n\s*Initial piping elevation is lower than the final breach elevation'
+      tells: The hole in the dam begins lower than the bottom the breach ends up with.
+  means: Nothing was computed. A piping breach begins as a hole somewhere in the dam and grows up and down from it, so it cannot start under its final bottom.
+  causes: ["The final bottom of the breach was raised, or typed in another datum than the start of the hole."]
+  look: "Inline structure or SA/2D connection, Breach (plan data): Final Bottom Elevation and Initial Piping Elevation."
+  fix: ["Start the hole at or above the final bottom. OpenEAP starts it there when both are left on its own values."]
+  keys: {ras: [breach_floor, breach.bottom_elev_ft, sunny_day_mode]}
+  refs: ["Standard Breach Data (Left Pane)"]
+
+ras_breach_off_dam:
+  title: The breach reaches past the end of the dam
+  of: ras
+  loud: true
+  says:
+    - match: 'Bottom of breach is beyond the (?P<side>left|right) side of the weir'
+      tells: The bottom of the breach reaches past the {side} end of the dam.
+  means: Nothing was computed. A breach cannot be wider than the dam.
+  causes:
+    - The breach is too wide for this dam, for example because a regression equation was used for a short dam.
+    - The breach's center lies near one end of the dam.
+    - The crest length is wrong, for example meters taken for feet.
+  look: "Inline structure or SA/2D connection, Breach (plan data): Center Station and Final Bottom Width against the stations of the dam's crest."
+  fix:
+    - Check the crest length first. If it is right, make the breach no wider than the valley floor at the dam.
+    - Or move the center of the breach to the deepest part of the dam.
+  keys: {ras: [sdf_bottom_width_ft, sunny_day_bottom_width_ft], hms: [dam.crest_length_ft]}
+  refs: ["Standard Breach Data (Left Pane)", "Estimating Breach Parameters"]
+
+ras_mesh_refused:
+  title: HEC-RAS does not accept the mesh
+  of: ras
+  kinds: [2d]
+  loud: true
+  says:
+    - match: '(?P<n>\d+) cell\(s\) with more than 8 sides'
+      tells: "{n} cell(s) of the mesh have more than 8 sides, the most HEC-RAS can handle."
+    - match: '(?P<n>\d+) near-duplicate point\(s\) detected'
+      tells: "{n} cell center(s) lie almost on top of another one."
+    - match: '(?P<n>\d+) point\(s\) detected outside the perimeter'
+      tells: "{n} cell center(s) lie outside the 2D area."
+    - match: "Mesh '(?P<area>[^']+)' was not created successfully"
+      tells: "HEC-RAS could not make the mesh of {area}: it has too few cell centers or none."
+    - match: 'Error generating Mesh'
+      tells: HEC-RAS could not make the mesh.
+  means: Nothing was computed.
+  causes:
+    - Large cells meet small ones too suddenly along the stream or a road bank.
+    - Cell centers were moved, added or copied by hand.
+  look: "RAS Mapper, edit the geometry: cells that HEC-RAS does not accept are marked with a red dot."
+  fix:
+    - Have OpenEAP build the mesh again with a slightly different cell size, which moves every center.
+    - Or add or move a cell center at the red dots in RAS Mapper.
+  keys: {ras: [cell_ft, toe_ft, channel_ft, margin_ft]}
+  refs: ["Development of the 2D Computational Mesh", "Troubleshooting a 2D Model"]
+
+ras_terrain_short:
+  title: The terrain does not cover the whole model
+  of: ras
+  loud: true
+  says:
+    - match: "terrain associated with this geometry does not completely cover the 2D Flow Area '(?P<area>[^']+)'"
+      tells: "The ground elevations end before the edge of the 2D area does."
+  means: Nothing was computed. Every cell and every face needs ground under it.
+  causes:
+    - The model was made longer or wider after the ground elevations were downloaded.
+    - The elevation download broke off or has empty tiles, often over the sea, large lakes or beyond the border.
+    - The terrain is in another map projection than the model.
+  look: "RAS Mapper: switch on the terrain and the 2D area. The faces named in the message lie where the colors end."
+  fix: ["Have OpenEAP download the ground for the present length and width again.", "Or make the 2D area smaller there."]
+  keys: {ras: [terrain_file, margin_ft, length_mi, epsg]}
+  refs: ["Terrain Layer", "Creating Hydraulic Property Tables for 2D Flow Areas"]
+
+ras_terrain_none:
+  title: The geometry has no terrain
+  of: ras
+  loud: true
+  says:
+    - match: 'No terrain is associated with this geometry'
+      tells: HEC-RAS finds no ground elevations for this geometry, so it cannot make the tables of the cells.
+  means: Nothing was computed.
+  causes: ["The terrain file was moved or deleted.", "The geometry was never tied to a terrain in RAS Mapper."]
+  look: "RAS Mapper, right-click Geometries, Manage Geometry Associations: the Terrain column must not be empty."
+  fix: ["Have OpenEAP build the terrain and the model again.", "Or pick the terrain under Manage Geometry Associations and compute the property tables."]
+  keys: {ras: [terrain_file]}
+  refs: ["Creating Hydraulic Property Tables for 2D Flow Areas", "Terrain Layer"]
+
+ras_dam_low:
+  title: The dam or its breach lies below the ground of the cells beside it
+  of: ras
+  kinds: [2d]
+  loud: true
+  says:
+    - match: 'ERROR with Connection\(s\)\s*\n\s*The SA 2D Connection at\s+(?P<where>[^\n]+?)\s*\n\s*has a weir elevation lower than the cells they are connected to'
+      tells: The crest of {where} is lower than the ground in the cells it stands against, which HEC-RAS does not allow.
+  means: Nothing was computed. Usually the dam's elevations and the lidar are in two different datums, or the crest line does not lie on the dam.
+  causes:
+    - The dam's crest is in the dam's own datum and the ground in NAVD 88.
+    - The dam's line lies beside the dam, up on the valley side.
+    - The crest was typed as a height above the streambed.
+    - The dam's line is longer than the edge of the 2D area below it. HEC-RAS ties what is left of the line to the nearest place on that edge, which can be a cell up on the hillside.
+  look: "SA/2D connection editor: the plot shows the crest and the ground of the cells together. Look at both ends of the line first."
+  fix: ["Bring the dam's elevations into the datum of the ground.", "Or put the dam's line where the dam is.", "Or raise the ends of the crest above the ground of the cells there. No water goes over the hillside anyway."]
+  keys: {ras: [datum_offset_ft], hms: [dam.crest_elev_ft]}
+  refs: ["Hydraulic Structures Inside of 2D Flow Areas", "SA/2D Connections"]
+
+ras_opening_low:
+  title: A gate, a culvert or a rating curve begins lower than the ground of its cell
+  of: ras
+  kinds: [2d]
+  loud: true
+  says:
+    - match: 'The SA 2D Connection at\s+(?P<where>[^\n|]+?)\s*[\n|]\s*has a (?P<what>\w+) lower than the cell it is connected to(?:[^\n|]*[\n|]\s*\w+\s+(?P<name>[^\n|]+?)\s+\w+ elev\s+(?P<level>-?[\d.]+)\s*[\n|]\s*cell\s+\d+\s+cell elev\s+(?P<ground>-?[\d.]+))'
+      tells: "At {where} the {what} {name} begins at {level} ft, and the lowest ground of the cell beside it is at {ground} ft. HEC-RAS does not allow that."
+    - match: 'The SA 2D Connection at\s+(?P<where>[^\n|]+?)\s*[\n|]\s*has a (?P<what>\w+) lower than the cell it is connected to'
+      tells: "At {where} a {what} begins lower than the ground of the cell beside it. HEC-RAS does not allow that."
+      else: true
+    - match: 'The SA 2D Connection at\s+(?P<where>[^\n|]+?)\s*[\n|]\s*has a rating curve with a starting flow elevation lower than the cell\s*[\n|]?\s*it is connected to[^\n|]*[\n|]\s*cell\s+\d+\s+cell elev\s+(?P<ground>-?[\d.]+)'
+      tells: "The rating curve of {where} begins lower than the lowest ground of the cell beside it, which is at {ground} ft. HEC-RAS does not allow that."
+    - match: 'The SA 2D Connection at\s+(?P<where>[^\n|]+?)\s*[\n|]\s*has a rating curve with a starting flow elevation lower than the cell'
+      tells: "The rating curve of {where} begins lower than the lowest ground of the cell beside it. HEC-RAS does not allow that."
+      else: true
+  means: Nothing was computed. The cell's lowest ground is the lowest point of the terrain anywhere in the cell, so a cell that lies partly on the bank or on the road's fill can stand higher than the stream.
+  causes:
+    - The lidar shows the water of the stream or the road's fill at that place, and not the bed that the opening is on.
+    - The opening stands beside the stream, or its row of gates or pipes reaches into the cells on the bank.
+    - The opening's elevations and the ground are in two different datums.
+  look: "SA/2D connection editor: the plot shows the openings and the ground of the cells together. HEC-RAS names the cell in its message."
+  fix:
+    - Raise the opening, or the first elevation of the rating curve, to the lowest ground of the cell.
+    - Or cut the ground of that cell down to the opening with a terrain modification in RAS Mapper. OpenEAP does that by itself for the roads you describe to it.
+  keys: {ras: [roads, datum_offset_ft]}
+  refs: ["Hydraulic Structures Inside of 2D Flow Areas", "SA/2D Connections"]
+
+ras_structure_station:
+  title: An outlet rating curve has no place along its structure
+  of: ras
+  kinds: [2d]
+  loud: true
+  says:
+    - match: 'SA/2D Connection:\s*(?P<where>[^\n|]+?)\s*[\n|][\s-]*The structures? station is not specified'
+      tells: "HEC-RAS does not know where along “{where}” its outlet rating curve stands."
+    - match: 'The structures? station is not specified'
+      tells: HEC-RAS does not know where along its line an outlet rating curve stands.
+      else: true
+  means: Nothing was computed. The curve's water has to leave one row of cells and enter another, so HEC-RAS needs the place along the connection's line, a station, and the width there.
+  causes: ["The outlet rating curve of a connection inside the 2D area was entered without its station, or the station was lost when the file was edited or written by a program."]
+  look: "SA/2D connection editor, outlet rating curve: station and width."
+  fix:
+    - Enter the station along the connection's line where the stream crosses it, and the width of the opening that the curve stands for.
+    - Or have OpenEAP write the model again. It puts the curve where the stream crosses the road.
+  keys: {ras: [roads]}
+  refs: ["Hydraulic Structures Inside of 2D Flow Areas", "SA/2D Connections"]
+
+ras_outlet_line:
+  title: The outlet line does not lie at the edge of the 2D area
+  of: ras
+  kinds: [2d]
+  loud: true
+  says:
+    - match: "READ_UN_Q2D_BC[\\s\\S]*?2D:\\s*(?P<area>\\S+)\\s+BCLine:\\s*(?P<where>[^\\n]+)"
+      tells: "HEC-RAS finds no edge of the 2D area under the line “{where}”."
+    - match: 'Check that all of the boundary conditions appear correct'
+      tells: One of the lines at the edge of the 2D area does not touch that edge.
+  means: Nothing was computed.
+  causes: ["The line was drawn inside the area or far outside of it.", "The 2D area was changed after the line was drawn."]
+  look: "RAS Mapper, Boundary Condition Lines: each must run just outside the 2D area, along the faces the water crosses."
+  fix: ["Have OpenEAP write the geometry again.", "Or redraw the line just outside the 2D area."]
+  after: [ras_no_boundary]
+  refs: ["External Boundary Conditions", "Boundary Conditions"]
+
+ras_loose_connection:
+  title: The dam is not joined to the reservoir or the valley
+  of: ras
+  loud: true
+  says:
+    - match: 'SA/2D Connection:\s*(?P<where>[^\n]+?)\s*\n\s*The "(?P<end>[^"]+)" part of the connection refers to a storage area that is not in geometry data'
+      tells: "One side of {where} is joined to a storage area or 2D area that does not exist."
+  means: Nothing was computed.
+  causes: ["The storage area or 2D area was renamed or deleted after the dam was drawn."]
+  look: "SA/2D connection editor: the fields From and To must name an existing storage area or 2D area."
+  fix: ["Have OpenEAP write the geometry again.", "Or set From to the reservoir and To to the 2D area."]
+  refs: ["SA/2D Connections"]
+
+ras_turbulence:
+  title: The chosen equations need the newer turbulence option
+  of: ras
+  kinds: [2d]
+  loud: true
+  says:
+    - match: "'SWE-EM' solver and has the non-conservative turbulence formulation"
+      tells: The SWE-EM equations only work with the conservative form of the turbulence option, and the older form is chosen.
+  means: Nothing was computed.
+  causes: ["The equation set was changed to SWE-EM and the turbulence option was left as it was."]
+  look: "Unsteady Flow Analysis, Options, Calculation Options and Tolerances, 2D Flow Options: Turbulence Model."
+  fix: ["Choose the conservative turbulence formulation.", "Or go back to the SWE-ELM equations, which a dam breach on a natural valley does well with."]
+  keys: {ras: [equation, eddy]}
+  refs: ["2D Computation Options and Tolerances"]
+
+ras_lines_overlap:
+  title: Two boundary lines use the same edge of the 2D area
+  of: ras
+  kinds: [2d]
+  loud: true
+  says:
+    - match: "has external boundary conditions 'BCLine: (?P<a>[^']+)' and 'BCLine: (?P<b>[^']+)' that use the same face"
+      tells: "The lines “{a}” and “{b}” both use the same face at the edge of the 2D area."
+  means: Nothing was computed.
+  causes: ["Two streams join the model at nearly the same place, or beside the outlet.", "A line was copied."]
+  look: "RAS Mapper, Boundary Condition Lines: switch on the cells' faces and zoom in on the two lines."
+  fix: ["Shorten or move one of the lines so that at least one cell lies between them.", "Or join the two flows into one."]
+  keys: {ras: [side_inflows]}
+  refs: ["External Boundary Conditions"]
+
+ras_dates:
+  title: The simulation ends before it starts
+  of: ras
+  loud: true
+  says:
+    - match: 'Simulation starting date/time \((?P<a>[^)]*)\) must be before ending time \((?P<b>[^)]*)\)'
+      tells: The simulation would start at {a} and end at {b}.
+  means: "Nothing was computed. HEC-RAS shows this in a window and waits for a click for ever."
+  causes: ["The dates were changed by hand and one of them was forgotten.", "The hours of the flood are zero or negative."]
+  look: "Unsteady Flow Analysis window, Simulation Time Window."
+  fix: ["Give the simulation a length of more than zero hours."]
+  keys: {ras: [sdf_hours, sunny_day_hours, sdf_start_hr]}
+  refs: ["Simulation Time Window"]
+
+# ------------------------------------------------------------------ cross sections (1D)
+
+ras_section_stations:
+  title: The points of a cross section run backwards
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'RS:\s*(?P<rs>\S+)\s*\n[\s-]*Station data is not in increasing order[^\n]*?At point\(s\):\s*(?P<at>[^\n]+)'
+      tells: "The points of cross section {rs} do not go steadily from left to right ({at})."
+  means: Nothing was computed.
+  causes: ["Points were added by hand or joined from two sources, such as a survey of the channel and lidar beside it."]
+  look: "Geometric Data, Cross Section editor: the Station column must never get smaller."
+  fix: ["Sort the points by station, or take the odd ones out."]
+  refs: ["Cross Section Data"]
+
+ras_section_banks:
+  title: A bank station does not stand on a point of the section
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'RS:\s*(?P<rs>\S+)[^\n]*\n(?:\s*-[^\n]*\n)*?[\s-]*(?P<side>Left|Right) bank station not in station elevation data'
+      tells: "The {side} bank station of cross section {rs} does not stand on one of its points."
+  means: Nothing was computed. HEC-RAS changes Manning's n at the bank stations, and they have to be points of the ground.
+  causes: ["Points were thinned out or changed after the banks were set."]
+  look: "Cross Section editor: Main Channel Bank Stations against the Station column."
+  fix: ["Add a ground point at the bank station, or move the bank to the nearest point."]
+  after: [ras_section_points]
+  refs: ["Cross Section Data"]
+
+ras_section_points:
+  title: A cross section has more points than HEC-RAS takes
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'RS:\s*(?P<rs>\S+)[^\n]*\n(?:\s*-[^\n]*\n)*?[\s-]*The maximum number of station-elevation points[^\n]*? is (?P<n>\d+) points'
+      tells: "Cross section {rs} has more than {n} points."
+  means: Nothing was computed.
+  causes: ["The section was cut from fine lidar without thinning."]
+  look: "Geometric Data, Tools, Cross Section Points Filter."
+  fix: ["Thin the points out. A few hundred keep the shape within inches."]
+  refs: ["Cross Section Points Filter"]
+
+ras_section_no_n:
+  title: A cross section has no Manning's n
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: "RS:\\s*(?P<rs>\\S+)[^\\n]*\\n(?:\\s*-[^\\n]*\\n)*?[\\s-]*No Manning's n data"
+      tells: "Cross section {rs} has no Manning's n, or a zero."
+  means: Nothing was computed.
+  causes: ["The section was added without roughness, or a value of zero was typed."]
+  look: "Geometric Data, Tables, Manning's n or k values."
+  fix: ["Give the section the values of its neighbors, or of the land cover there."]
+  keys: {ras: [n_by, manning_n, channel_n]}
+  refs: ["Manning’s Roughness Coefficients"]
+
+ras_section_n_starts_late:
+  title: Manning's n of a cross section begins after its first station
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: "RS:\\s*(?P<rs>[^\\s,|]+)[^\\n|]*[\\n|](?:\\s*-[^\\n|]*[\\n|])*?[\\s-]*A horizontal Manning's n value needs to be specified on first station"
+      tells: "Cross section {rs} has no Manning's n for its first station."
+  means: Nothing was computed. Where n changes along a cross section, its table has to begin at the first station on the left.
+  causes:
+    - The stream runs along the foot of the hill, so the table begins with the channel's n at the left bank and nothing stands before it.
+    - Points were added or taken off at the left end of the section, and the table still begins at the old station.
+  look: "In the Cross Section Data editor, Options, Horizontal Variation in n Values: the first row has to have a value."
+  fix: ["Give the first station the n of the ground to the left of the stream."]
+  keys: {ras: [n_by, manning_n, channel_n]}
+  refs: ["Manning’s Roughness Coefficients"]
+
+ras_section_length:
+  title: A cross section has no distance to the next one
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'RS:\s*(?P<rs>\S+)[^\n]*\n(?:\s*-[^\n]*\n)*?[\s-]*Main channel length is less than or equal to zero'
+      tells: "Cross section {rs} is zero feet away from the next one."
+    - match: 'RS:\s*(?P<rs>\S+)[^\n]*\n(?:\s*-[^\n]*\n)*?[\s-]*(?P<side>Left|Right) overbank length is less than or equal to zero'
+      tells: "The {side} overbank of cross section {rs} is zero feet long."
+      else: true
+  means: Nothing was computed.
+  causes: ["Two sections at the same place.", "The reach lengths were not worked out after a section was added."]
+  look: "Geometric Data, Tables, Reach Lengths."
+  fix: ["Give the distance to the next section along the channel and both overbanks."]
+  refs: ["Reach Lengths"]
+
+ras_section_twice:
+  title: Two cross sections have the same river station
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'RS:\s*(?P<rs>\S+)\s*\n[\s-]*is a duplicate RS'
+      tells: "River station {rs} exists twice."
+  means: Nothing was computed.
+  causes: ["A section was copied, or two stand so close together that their rounded stations are equal."]
+  look: "Geometric Data: the list of river stations."
+  fix: ["Rename or remove one of them."]
+  refs: ["Cross Section Data"]
+
+ras_no_start_flow:
+  title: The river has no flow to start with
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'ERROR with Initial Flow for Reach\s*\n[^\n]*\n\s*(?P<reach>[^\n]+?)\s+because the upstream end'
+      tells: "HEC-RAS does not know how much water runs in “{reach}” before the flood, because the reach begins at a reservoir."
+    - match: 'ERROR with Initial Flow for Reach|cannot figure out an Initial Flow condition'
+      tells: HEC-RAS does not know how much water runs in the river before the flood.
+      else: true
+  means: Nothing was computed. A 1D model needs a little water in every section before the dam's flood comes.
+  causes: ["The initial flow of the reach was left empty."]
+  look: "Unsteady Flow Data, Initial Conditions tab: Initial Flow at the first river station."
+  fix: ["Enter about 1% of the breach peak, never more than 10% of it."]
+  keys: {ras: [pilot_cfs]}
+  refs: ["Initial Conditions"]
+
+ras_inflow_no_slope:
+  title: The flood that comes in at the upper end needs a slope
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'Boundary at (?P<where>[^\n]+?)\s*\n?[^\n]*?Upstream flow hydrographs require an energy slope when computing with the finite volume'
+      tells: "The finite volume solver wants to know the slope of the energy line for the flow that goes in at {where}, and none is entered."
+    - match: 'Upstream flow hydrographs require an energy slope'
+      tells: The finite volume solver wants to know the slope of the energy line where the flow goes in, and none is entered.
+      else: true
+  means: Nothing was computed. The finite difference solver does not ask for this slope, so a model that ran before stops when only the solver is changed.
+  causes: ["The 1D solver was changed from finite difference to finite volume, and the flow hydrograph has no slope yet."]
+  look: "Unsteady Flow Data: the window of the flow hydrograph at the upper end of the river has a field for it. The solver itself is chosen in the plan under Options, Computation Options and Tolerances."
+  fix: ["Enter about the slope of the river's bed over the first mile. HEC-RAS spreads the flow over the first cross section with it. In an example of HEC's a slope 35 times too flat put the water there 5 ft too high, and at the next section, 100 ft further down, it no longer mattered.", "Or go back to the finite difference solver."]
+  keys: {ras: [solver, method]}
+  refs: ["Upstream Boundary Conditions", "External Boundary Conditions"]
+
+ras_outlet_no_slope:
+  title: The downstream end has no slope
+  of: ras
+  loud: true
+  says:
+    - match: 'SLOPE CONVEYANCE STARTING METHOD HAS BEEN[\s\S]*?THE SLOPE HAS NOT BEEN DEFINED'
+      tells: "The downstream end is set to Normal Depth, but its slope is empty or zero."
+  means: Nothing was computed.
+  causes: ["The slope was left empty or typed as zero.", "The river is so flat there that the slope rounded to zero."]
+  look: "Unsteady Flow Data: the downstream boundary, Normal Depth, Friction Slope."
+  fix: ["Enter the slope of the valley over the last mile of the model. In flat country use a small number such as 0.0002, not zero."]
+  keys: {ras: [outlet_slope]}
+  refs: ["External Boundary Conditions", "Downstream Boundary Conditions"]
+
+ras_steady_run:
+  title: This plan is a steady flow run, a flood that never changes
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'Finished Steady Flow Simulation'
+      severity: note
+      tells: "HEC-RAS finished it. A steady flow run gives the water levels for one flow that lasts for ever. If the project has an unsteady flow plan too, look over the result of that one."
+  means: The water levels are worth reading for that flow. But a dam's failure is a flood that comes and goes. It shrinks on its way down the valley and needs time to arrive, and an emergency action plan needs both. A steady flow run shows neither.
+  causes: ["A plan for flood insurance maps or for the design of a bridge.", "The result of another plan of the same project was picked."]
+  look: "Main window: the line Plan names the plan. Run > Steady Flow Analysis and Run > Unsteady Flow Analysis each list their own plans."
+  fix: ["Pick the result of the project's unsteady flow plan, if it has one.", "Otherwise make one: Edit > Unsteady Flow Data with the dam's breach flood as the inflow, then Run > Unsteady Flow Analysis."]
+  keys: {ras: [method]}
+  refs: ["Steady vs. Unsteady Flow Modeling", "Performing a 1D Unsteady Flow Analysis", "Performing a Steady Flow Analysis"]
+
+ras_bridge_option:
+  title: The plan still asks for a way of computing bridges that HEC-RAS no longer has
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'option to convert energy method bridges to cross sections with lids at runtime has been discontinued'
+      tells: "HEC-RAS no longer turns bridges into cross sections with lids while it computes. It makes tables of water levels and flows for them instead, says so in a window and waits until somebody clicks OK."
+  means: Nothing is computed until OK is clicked. Then the flood is computed with the bridges in tables. Levels right above a bridge can differ a little from what the older version gave.
+  causes: ["The plan was made with an older version of HEC-RAS, and that option was on."]
+  look: "The window itself. In the plan file (.p01, .p02 and so on) the line is UNET Convert EG Bridges= 1."
+  fix: ["Click OK. Then save the plan once in this version, so that the window does not come again.", "Compare the levels at the bridges with the older run before you use them."]
+  keys: {}
+  refs: ["Geometric Preprocessor", "Hydraulic Computations through the Bridge"]
+
+ras_base_plan:
+  title: HEC-RAS wants the results of another plan first
+  of: ras
+  kinds: [1d, 2d]
+  loud: true
+  says:
+    - match: 'base plan results file is not available'
+      tells: "This plan narrows the valley to find a floodway, and HEC-RAS compares it with a plan without that. The other plan has no results yet. HEC-RAS says so in a window and waits until somebody clicks OK."
+  means: "A floodway is something for flood insurance maps. An emergency action plan needs the flood in the whole valley, so the plan without encroachments is the one to use for it."
+  causes: ["The plan with encroachments was run before the plan it is compared with.", "The results of the other plan were deleted or moved."]
+  look: "Run > Unsteady Flow Analysis > Options > Unsteady Encroachments: the plan named there as the base."
+  fix: ["Click OK, run the base plan, then run this one again.", "For an emergency action plan, use the result of the base plan."]
+  keys: {}
+  refs: ["1D Unsteady Flow Floodway Encroachment Analysis", "2D Unsteady Flow Floodway Encroachment Analysis"]
+
+ras_tables_reset:
+  title: HEC-RAS replaced the property tables of some cross sections
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: "The following XS's had hTab starting values below the XS invert"
+      tells: "Some cross sections had tables that began below their channel. HEC-RAS gave them its own, with coarser steps."
+      severity: note
+  means: "Small differences in the water level at these sections, usually inches."
+  causes: ["The section's lowest ground lies outside its bank stations."]
+  look: "Geometric Data, HTab Parameters: Starting El and Increment."
+  fix: ["Start each table a little above the lowest point between the bank stations."]
+  keys: {ras: [htab_ft]}
+  refs: ["Geometric Preprocessor"]
+
+ras_road_levels:
+  title: The table of a bridge or culvert stops below its own stream
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'For the (?P<what>\w+) at\s+(?P<where>[^\n]*?)\s+(?P<rs>[\d.*]+)\s*\n\s*for the HTab Param, the head water maximum elevation is\s*\n?\s*lower than'
+      tells: "The {what} at river station {rs} has a table of flows that ends lower than the ground of the cross section above it."
+  means: "HEC-RAS works out beforehand how much a bridge or culvert passes at each water level, up to the highest level it is told. That level is too low here, so nothing was computed."
+  causes: ["The head water maximum elevation was typed in another datum or in meters.", "It was left from an earlier version of the road or of the cross sections.",
+           "The cross section above the road ends in a lower valley next to this one."]
+  look: "Geometric Data, Bridge and Culvert editor, HTab Param.: Head water maximum elevation."
+  fix: ["Set it higher than any water you expect above the road, for example 10 ft over the road's top."]
+  refs: ["Geometric Preprocessor"]
+
+ras_inflow_at_road:
+  title: A side stream comes in right beside a bridge, culvert or dam
+  of: ras
+  kinds: [1d]
+  loud: true
+  says:
+    - match: 'RS:\s*(?P<rs>[\d.*]+)\s+to\s+(?P<to>[\d.*]+)\s*\n?\s*[|:]?\s*Lateral inflows? cannot be within one cross section of an internal boundary'
+      tells: The inflow between river stations {rs} and {to} lies next to a structure across the river.
+  means: Nothing was computed. HEC-RAS solves the flow through a structure from the cross section above it to the one below it, and no other water may come in there.
+  causes: ["The side stream's inflow is attached to the cross section right above or right below the structure."]
+  look: "Unsteady Flow Data, Boundary Conditions: the lateral inflows. An inflow comes in between the river station it is attached to and the next one down."
+  fix: ["Have OpenEAP write the model again. It keeps side streams a cross section away from every road, on the stream's own side of it.", "Or attach the inflow one cross section further from the structure, on the same side of the road."]
+  refs: ["Boundary Conditions"]
+
+ras_weir_length:
+  title: A road's profile and its line are not equally long
+  of: ras
+  loud: true
+  says:
+    - match: 'SA/2D Connection:\s*(?P<name>[^\n]+)\n\s*Weir profile length is:\s*(?P<profile>[\d.]+)\s+and the GIS centerline length is:\s*(?P<line>[\d.]+)'
+      tells: At {name} the profile over the road is {profile} long, and the line on the map {line}.
+    - match: 'For the SA Connection\s+(?P<name>[^\n]+?)\s*\n\s*between\s+(?P<a>[^\n]+?)\s+and\s+(?P<b>[^\n]+?)\s*\n\s*there is an error with the model data\.?\s*\n\s*There are too many 2D face \(or 1D XS\) intersections'
+      tells: "At {name}, between {a} and {b}, the profile ends a hair before the line on the map does, and a corner of the mesh lies just past that end."
+    - match: 'There are too many 2D face \(or 1D XS\) intersections'
+      tells: The profile of a dam or road ends a hair before its line on the map does, and a corner of the mesh lies just past that end.
+      else: true
+  means: "Nothing was computed. HEC-RAS lays the weir profile along the connection's line, so the two must agree within 1 foot, or within 0.5% where that is less. Where a corner of the mesh lies just past the end of the line, a profile that is 0.001 ft too short is already refused; one that is a little too long is not. The lines about HDF5 and the missing geometry that follow only come from that."
+  causes: ["The profile was cut or typed shorter than the line.", "The last station was rounded down.", "The line was moved or simplified after the profile was made."]
+  look: "Geometric Data, SA/2D Connection, Weir/Embankment: the last station of the table against the length of the line in RAS Mapper."
+  fix: ["Have OpenEAP write the model again. It takes the profile right to the end of the line.", "Or change the last station of the weir profile to the length HEC-RAS names, or to the line's length rounded up to the next 0.1 ft."]
+  refs: ["Storage Area and 2D Flow Area Connections"]
+
+ras_weir_points:
+  title: The profile of a dam or road has the same point twice
+  of: ras
+  loud: true
+  says:
+    - match: '(?:SA/2D Connection|Inline Structure|Lateral Structure)\s*:\s*(?P<name>[^\n|]+?)\s*[\n|][\s-]*Weir data contains duplicate points[^\n|]*?At point\(s\)\s*:\s*(?P<at>[\d, ]*\d)'
+      tells: "In the profile of {name} a point repeats the one before it: same station, same elevation. HEC-RAS counts it as number {at} in the table."
+    - match: 'Weir data contains duplicate points'
+      tells: A point in the profile of a dam or road repeats the one before it.
+      else: true
+  means: Nothing was computed. The table under Weir/Embankment may have two points at one station, for the side of a spillway or a gap, but they need different elevations.
+  causes: ["A spillway or gap was filled in or taken out, and the two points of its side now have the same elevation.", "Two spillways of the same height stand side by side.", "The dam's crest was set to the height of its spillway.", "A row was pasted twice."]
+  look: "SA/2D connection or inline structure, Weir/Embankment: the points with the numbers that HEC-RAS names."
+  fix: ["Take out the repeated points. The shape of the dam stays the same.", "If a spillway should be there, give its bottom its own elevation again.", "Or have OpenEAP write the model again. It leaves such points out."]
+  keys: {hms: [dam.crest_elev_ft, dam.outlets.0.crest_elev_ft]}
+  refs: ["Storage Area and 2D Flow Area Connections"]
+
+ras_connection_line:
+  title: HEC-RAS cannot lay a road, dam or levee along the sides of the 2D cells
+  of: ras
+  kinds: [2d]
+  loud: true
+  says:
+    - match: 'The SA/?\s?2D Connection at\s+(?P<where>[^\n]+?)\s*\n\s*has an error with the connection\.?(?:\s*\n\s*Check that the "From:" is set correctly)?'
+      tells: "HEC-RAS cannot connect the two sides of {where}."
+  means: "Nothing was computed. HEC-RAS lays a connection along the sides of the mesh cells, from corner to corner. Where it finds no clean way, for example because the line ends in the middle of a cell's side, the way runs on along other cells, up to the edge of the mesh. The advice about \"From\" is only one of the possible causes."
+  causes: ["The line of the connection ends in the middle of a cell's side, not at a corner.", "The line lies too close to the edge of the 2D area or to another connection.",
+           "The cells under the line are larger than the line is long.", "\"From\" or \"To\" names the wrong storage area or 2D flow area."]
+  look: "RAS Mapper, Geometry, SA/2D Connections: zoom to the two ends of the line with the mesh switched on."
+  fix: ["Have OpenEAP write the model again. It ends every connection on the corners of the cells.", "Or move the ends of the line onto corners of the mesh, two cells or more away from its edge and from other connections.",
+        "Or draw a breakline along the road first, so that the cells follow it, and make the cells there smaller."]
+  keys: {ras: [cell_ft, roads]}
+  refs: ["Hydraulic Structures Inside of 2D Flow Areas", "Storage Area and 2D Flow Area Connections"]
+
+ras_bridge_2d:
+  title: HEC-RAS cannot read a bridge in the 2D area
+  of: ras
+  kinds: [2d]
+  loud: true
+  says:
+    - match: 'An error occurred while reading 2D bridge\s*\n\s*(?P<where>[^\n]+?)\s*\n'
+      tells: "HEC-RAS cannot make sense of the bridge at {where}."
+  means: "Nothing was computed. The message covers two very different faults: a bridge without an opening (its deck reaches down to the ground or below it), and a line that does not end on the corners of the cells. The lines about HDF5 and a missing geometry that follow are only consequences."
+  causes: ["The bottom of the deck lies at or below the ground, so the bridge has no height. Often the height was measured at the wrong place, or in another datum.",
+           "The line of the bridge ends in the middle of a cell's side.", "The ground of the bridge's four sections is wider or narrower than its deck."]
+  look: "Geometric Data, SA/2D Connection, Bridge: compare the low chord of the deck with the lowest ground under it. Then zoom to both ends of the line in RAS Mapper with the mesh switched on."
+  fix: ["Give the bridge its real clear height: from the streambed to the bottom of the deck.", "Have OpenEAP write the model again. It ends every bridge on the corners of the cells."]
+  keys: {ras: [cell_ft, roads]}
+  refs: ["Bridges in 2D Flow Areas", "Modeling Bridges Inside 2D Flow Areas"]
+
+# ================================================================== HEC-RAS stops on the way
+
+ras_results_gone:
+  title: The flood was computed to the end, but its results got lost
+  of: ras
+  loud: true
+  says:
+    - match: 'Finished Unsteady Flow Simulation\s+Reading Unsteady Data for Post Process[. ]*\s+Simulation went unstable at:\s*\(Simulation ended in warmup period\)'
+      tells: "HEC-RAS finished the flood. Then it looked for the results and found none in its result file."
+  means: Nothing ran away, although HEC-RAS writes "went unstable". It writes that whenever there are no results to read. The levels and flows of this run are gone and have to be computed again.
+  causes:
+    - Two HEC-RAS windows, or OpenEAP and a HEC-RAS window, computed in the same project at the same time. The second one replaces the files of the first.
+    - A program that copies or scans files, such as OneDrive, could do the same by holding the result file. OpenEAP has not seen that itself.
+  look: "Above that line stands Finished Unsteady Flow Simulation, and the largest errors are small. A run that really ran away says Unsteady Flow Simulation Terminated."
+  fix: ["Close every other HEC-RAS window and compute the plan again.", "To compute two plans at the same time, give each one its own copy of the project folder."]
+  keys: {}
+  refs: ["Finding and Fixing Model Stability Problems", "Performing a 1D Unsteady Flow Analysis"]
+
+ras_unstable:
+  title: The solution ran away and HEC-RAS stopped
+  of: ras
+  loud: true
+  says:
+    - match: 'Simulation went unstable at:\s*(?P<when>[^\s(][^\n]*)'
+      tells: "The computed water levels ran away at {when} and HEC-RAS stopped."
+    - match: 'Simulation went unstable at:\s*\(Simulation ended in warmup period\)'
+      tells: "The computed water levels ran away while HEC-RAS let the model settle, before the flood began."
+    - match: '2D Solution went unstable\s*\n\s*In 2D area\s+(?P<where>[^\n]+)'
+      tells: "The computed water levels ran away in the 2D area {where} and HEC-RAS stopped."
+    - match: 'Minimum error exceeds allowable tolerance at\s+(?P<when>\S+\s+[\d:]+)\s*\n(?P<river>[^\t\n]+)\t(?P<reach>[^\t\n]+)\t\s*(?P<rs>[\d.*]+)'
+      tells: "It could not balance the flow at river station {rs}."
+    - match: 'Extrapolated above Cross Section Table at:[\s\S]*?R\.S\.\s*(?P<rs>[\d.*]+)'
+      tells: "The water climbed above the property table of river station {rs}."
+    - match: '(?:Unsteady Went Unstable|Solution (?:went|is|has gone) unstable|Solution Solver Failed)'
+      tells: The computed water levels ran away and HEC-RAS stopped.
+      else: true
+  means: What was computed until then is not usable, not even the part before the end, because the errors grow for a while before HEC-RAS notices.
+  causes:
+    - The computation step is too long for how fast the breach opens and the water moves.
+    - The breach opens in one step (a formation time of nearly zero).
+    - Two cross sections much closer together than the others, or a sudden change in width or bed between two of them.
+    - Too little water in the channel before the flood arrives, or a very steep reach (1D).
+    - Very small or badly shaped cells beside large ones, or an outlet slope that lets the water fall away (2D).
+  look: "The computation messages list the cell or river station with the largest error before the end. The trouble starts there, or just beside it. Look at that place in RAS Mapper."
+  fix:
+    - Shorten the computation step to half, and again, until two runs in a row give the same flood.
+    - Give the breach at least the shortest formation time HEC lists for this kind of dam.
+    - In 1D use the finite volume solver, more water in the channel at the start, and no two sections close together that differ much.
+    - Look at the ground and the mesh at the place HEC-RAS names.
+  keys: {ras: [step_s, courant_max, solver, pilot_cfs, sdf_formation_hr, sunny_day_formation_hr, theta, max_iterations]}
+  after: [ras_results_gone]
+  refs: ["Finding and Fixing Model Stability Problems", "Model Accuracy, Stability, and Sensitivity"]
+
+ras_too_long:
+  title: HEC-RAS did not finish in the time allowed
+  of: ras
+  loud: true
+  says:
+    - match: 'did not finish the plan in (?P<min>\d+) minutes and was stopped'
+      tells: OpenEAP stopped HEC-RAS after {min} minutes.
+  means: There are no results.
+  causes:
+    - The model has too many cells or too short a step for this computer.
+    - HEC-RAS cut its step again and again because the solution was about to run away.
+    - HEC-RAS showed a window and waited for a click.
+    - The computer went to sleep.
+  look: "The computation messages show the last time step HEC-RAS was working on."
+  fix: ["Use larger cells away from the river, or a shorter reach.", "Use the 1D model for a first look."]
+  after: ["*"]
+  keys: {ras: [cell_ft, channel_ft, length_mi, step_s, cores, method]}
+  refs: ["Selecting an Appropriate Grid Size and Time Step"]
+
+ras_stuck:
+  title: HEC-RAS stood still
+  of: ras
+  loud: true
+  says:
+    - match: 'stands still: (?P<where>[^\n]+)'
+      tells: HEC-RAS kept the computer busy but got no further {where}.
+  means: There are no results.
+  causes:
+    - The breach goes deeper than the ground beside the dam. In a 1D model the solver then goes round in circles without a word.
+    - The step was cut again and again until time hardly moved, because the solution was about to run away.
+    - The mesh or a cross section at the dam holds a hole or a spike.
+  look: "Compare the bottom of the breach with the lowest ground just below the dam."
+  fix: ["Raise the bottom of the breach to the lowest ground beside the dam.", "Switch off the adaptive step and use a fixed short one: HEC-RAS then says where it goes wrong."]
+  after: ["*"]
+  keys: {ras: [breach.bottom_elev_ft, adjust_step, step_s]}
+  refs: ["Finding and Fixing Model Stability Problems"]
+
+ras_geometry_broken:
+  title: HEC-RAS cannot read the geometry file
+  of: ras
+  loud: true
+  says:
+    - match: 'Error in Loading Geometry Data'
+      tells: HEC-RAS came upon something in the geometry file (.g01) that it cannot read. It says so in a window and waits for a click for ever.
+  means: HEC-RAS reads the file only up to the broken place. After a click on OK it goes on with what it has read, so the rest of the model is missing.
+  causes:
+    - The file was edited by hand, or written by a program that does not keep to HEC-RAS's columns of 8 characters.
+    - A letter or a decimal comma in a number.
+    - The file was cut off by a full disk or a cloud folder such as OneDrive.
+  look: "Open the geometry in HEC-RAS: the cross sections, storage areas or connections after the broken place are missing in the Geometric Data window."
+  fix: ["Have OpenEAP write the model again.", "Or take the last good copy of the .g01 file."]
+  refs: ["Working with Projects"]
+
+ras_folder_letters:
+  title: HEC-RAS cannot write in this folder
+  of: ras
+  loud: true
+  says:
+    - match: 'Error writing geometry file \(hdf version\):?\s*(?P<file>[^\n]*)'
+      tells: HEC-RAS could not write {file}.
+  means: The geometry was not made, so there are no results.
+  causes:
+    - The path has a letter outside plain English in it, such as é, ü or ñ. A part of HEC-RAS cannot open such files.
+    - The folder may not be written to, or the disk is full.
+    - Another program has the file open.
+  look: "Read the path of the file, letter by letter, and check the free space on the disk."
+  fix: ["Move the project to a folder with a plain name, such as C:\\Dams\\Name.", "Close HEC-RAS and RAS Mapper and run it again."]
+  after: [ras_geometry_broken]
+  refs: ["Working with Projects"]
+
+ras_no_results:
+  title: HEC-RAS ended without results and without a reason
+  of: ras
+  loud: true
+  says:
+    - match: 'it wrote no results\.\s*$'
+      tells: HEC-RAS closed without writing results and without a message.
+  means: Nothing was computed.
+  causes:
+    - The disk is full, or the folder may not be written to.
+    - Another HEC-RAS has the same project open and holds its files.
+    - A virus scanner or a cloud folder held a file while HEC-RAS wanted to write it.
+    - HEC-RAS was closed by hand or crashed.
+  look: "Open the model in HEC-RAS and press Compute: what it says then is the reason."
+  fix: ["Close every other HEC-RAS window and run it again.", "Check the free space on the disk.", "Move the project out of OneDrive or Dropbox and run it again."]
+  after: ["*"]
+  refs: ["Finding and Fixing Model Stability Problems"]
+
+# ================================================================== HEC-HMS refuses the data
+
+hms_cn_invalid:
+  title: The curve number is missing or impossible
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 4174[01]:\s+(?:Invalid|No) curve number (?:is set )?for subbasin "(?P<name>[^"]+)"'
+      tells: "The curve number of “{name}” is missing or not a number HEC-HMS can use."
+  means: Nothing was computed.
+  causes: ["A curve number typed as a fraction (0.72 for 72) or above 100.", "The field was left empty."]
+  look: "HEC-HMS, the subbasin's Loss tab: Curve Number. Natural land lies between about 30 and 95."
+  fix: ["Give a curve number between 30 and 98. OpenEAP works it out from the land cover and the soils when it is left alone."]
+  keys: {hms: [hydrology.curve_number]}
+  refs: ["Selecting a Loss Method", "SCS Curve Number Loss Model"]
+
+hms_abstraction_invalid:
+  title: The initial loss is impossible
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 41742:\s+Invalid initial loss for subbasin "(?P<name>[^"]+)"'
+      tells: "The initial loss of “{name}” is not one HEC-HMS can use."
+  means: Nothing was computed.
+  causes: ["The initial loss is larger than everything the ground can take up for this curve number.", "It was typed in millimeters."]
+  look: "HEC-HMS, the subbasin's Loss tab: Initial Abstraction, in inches. Left empty, HEC-HMS uses 0.2 times the ground's storage."
+  fix: ["Leave the initial loss to its standard share of 0.2, or give a share between 0.05 and 0.2."]
+  keys: {hms: [hydrology.initial_abstraction_ratio]}
+  after: [hms_cn_invalid]
+  refs: ["Selecting a Loss Method", "SCS Curve Number Loss Model"]
+
+hms_abstraction_tiny:
+  title: The initial loss is far smaller than usual
+  of: hms
+  loud: true
+  says:
+    - match: 'WARNING 41743:\s+Initial abstraction ratio for subbasin "(?P<name>[^"]+)" is (?P<ratio>[\d.]+)'
+      tells: "The initial loss of “{name}” is only {ratio} of what its ground can store; 0.05 to 0.2 is usual."
+  means: A little too much runoff. If it shows up for every subbasin at once, the basin is probably set to metric units while its numbers are in inches.
+  causes: ["The unit system of the basin model does not fit its numbers.", "The initial loss was typed in feet or as a share."]
+  look: "HEC-HMS, the basin model's properties: Unit System."
+  fix: ["Set the unit system to US customary for numbers in inches, feet and square miles."]
+  keys: {hms: [hydrology.initial_abstraction_ratio]}
+  refs: ["Basin Model Properties", "SCS Curve Number Loss Model"]
+
+hms_area_invalid:
+  title: The drainage area is missing or zero
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 4228[12]:\s+(?:Invalid|No) area (?:is set )?for subbasin "(?P<name>[^"]+)"'
+      tells: "The area of “{name}” is missing, zero or negative."
+  means: Nothing was computed.
+  causes: ["The field was left empty.", "A dam entirely below another one has almost no area of its own."]
+  look: "HEC-HMS, the subbasin's first tab: Area, in square miles."
+  fix: ["Give the area in square miles. OpenEAP takes it from the drainage boundary."]
+  keys: {hms: [dam.drainage_area_sqmi]}
+  refs: ["Finalizing the Hydrologic Network", "HEC-HMS Example for Typical NRCS Applications"]
+
+hms_lag_invalid:
+  title: The lag time is missing or impossible
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 4178[01]:\s+(?:Invalid|No) lag (?:is set )?for subbasin "(?P<name>[^"]+)"'
+      tells: "The lag time of “{name}” is missing, zero or negative."
+  means: Nothing was computed.
+  causes: ["The field was left empty or set to zero."]
+  look: "HEC-HMS, the subbasin's Transform tab: Lag Time, in minutes, not hours."
+  fix: ["Give the lag in minutes: about 0.6 times the time of concentration."]
+  keys: {hms: [hydrology.lag_hr]}
+  refs: ["SCS Unit Hydrograph Model", "Selecting a Transform Method"]
+
+hms_step_long:
+  title: The time step of HEC-HMS is too long for this watershed
+  of: hms
+  loud: true
+  says:
+    - match: 'WARNING 41784:\s+Simulation time interval is greater than 0\.29 \* lag for subbasin "(?P<name>[^"]+)"'
+      tells: "One time step is longer than 0.29 times the lag of “{name}”."
+  means: HEC-HMS runs, but it steps over the top of the unit hydrograph, so the peak comes out too low or at the wrong time.
+  causes: ["The time interval is too long for a small, quick watershed.", "The lag was typed in hours where HEC-HMS wants minutes."]
+  look: "HEC-HMS, Control Specifications: Time Interval, against the Lag Time in the subbasin's Transform tab."
+  fix: ["If the lag is right, choose a time interval below 0.29 times the smallest lag.", "If the lag is much shorter than an hour or two for a watershed of several square miles, check its units first."]
+  keys: {hms: [hydrology.timestep_min, hydrology.lag_hr]}
+  refs: ["SCS Unit Hydrograph Model", "Selecting a Transform Method"]
+
+hms_impervious_invalid:
+  title: The impervious share is above 100 percent
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 40900:\s+Invalid impervious area for subbasin "(?P<name>[^"]+)"'
+      tells: "The impervious share of “{name}” is not between 0 and 100 percent."
+  means: Nothing was computed.
+  causes: ["An area in acres typed where a percentage belongs."]
+  look: "HEC-HMS, the subbasin's Loss tab: Impervious, in percent."
+  fix: ["Give a percentage. If the curve number already includes the pavement and roofs, use 0."]
+  keys: {hms: [hydrology.impervious_pct]}
+  refs: ["Selecting a Loss Method"]
+
+hms_table_top:
+  title: The reservoir rises above the top of its table
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 41346:\s+Computed storage in reservoir "(?P<name>[^"]+)" exceeded maximum value in storage table at (?P<when>[^.\n]+)'
+      tells: "At {when} the water in “{name}” rose above the last row of its storage table, and HEC-HMS stopped."
+    - match: 'ERROR 41345:\s+Specified condition for reservoir "(?P<name>[^"]+)" is above maximum table value'
+      tells: "“{name}” would start above the last row of its storage table."
+  means: "There is no flood to work with. Either the table is too short, or far too much water arrives. The second is the dangerous one: making the table longer would hide it."
+  causes:
+    - The table ends at the crest, and the design flood runs over the dam.
+    - The outflow column has no spillway, or one with a slipped decimal point.
+    - "Too much water: rain in millimeters taken for inches, an area in acres taken for square miles, a flow ratio typed as a percentage."
+    - The starting pool is in another datum than the table.
+  look: "First compare the inflow's peak with what a watershed of this size can give at most: about 1,000 to 3,000 cfs per square mile for the largest storms. Then look at the table under Paired Data."
+  fix:
+    - Check the rain, the area, the flow ratio and the spillway before anything else.
+    - If they are right, carry the table on above the crest, with the flow over the whole dam in the outflow column.
+  keys: {hms: [hydrology.flow_ratio, hydrology.pmp_24hr_in, dam.drainage_area_sqmi, dam.crest_length_ft, dam.outlets.0.length_ft, dam.outlets.0.crest_elev_ft, storage_curve, hydrology.starting_pool]}
+  refs: ["Outflow Curve Routing", "Outflow Curve Routing Method", "Paired Data"]
+
+hms_table_bottom:
+  title: The reservoir starts below the bottom of its table
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 41341:\s+Specified condition for reservoir "(?P<name>[^"]+)" is below minimum table value'
+      tells: "“{name}” would start below the first row of its storage table."
+  means: Nothing was computed. When the two are many feet apart they are usually in two different datums.
+  causes: ["The starting pool and the storage table are in different datums.", "A water depth was typed where an elevation belongs."]
+  look: "HEC-HMS, the reservoir's tab: Initial Elevation, against the Elevation-Storage table under Paired Data."
+  fix: ["Bring the pool and the table into the same datum.", "Or carry the table down to the streambed."]
+  keys: {hms: [hydrology.starting_pool, dam.normal_pool_elev_ft, storage_curve]}
+  refs: ["Outflow Curve Routing", "Reservoir Pool Initialization and Reset"]
+
+hms_table_falls:
+  title: The reservoir's table does not rise from row to row
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 41553:\s+Values in elevation-storage or storage-discharge table are not ascending for reservoir "(?P<name>[^"]+)"'
+      tells: "In the table of “{name}” the storage or the outflow drops from one row to the next."
+  means: Nothing was computed. A higher reservoir always holds more and lets out at least as much.
+  causes: ["A typing mistake.", "Two sources joined that do not fit, such as a survey of the lake and lidar above it."]
+  look: "HEC-HMS, Paired Data: the plot of the Elevation-Storage and the Storage-Discharge function."
+  fix: ["Correct the row where the values drop."]
+  keys: {hms: [storage_curve]}
+  refs: ["Paired Data", "Outflow Curve Routing"]
+
+hms_table_gone:
+  title: The reservoir's table is missing or too short
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 41(?:603|593|587|585|552):\s+(?P<what>[^\n]*?reservoir "(?P<name>[^"]+)"[^\n]*)'
+      tells: "HEC-HMS cannot load the storage table of “{name}”, or it has fewer than two rows."
+    - match: 'WARNING 41(?:563|565|597):\s+(?P<what>[^\n]*?reservoir "(?P<name>[^"]+)"[^\n]*)'
+      tells: "A table of “{name}” is not named or cannot be loaded."
+  means: Nothing was computed.
+  causes: ["The table is not in the project's DSS file, for example because that file was open in another program or was moved.", "The table was renamed.", "It has a single row."]
+  look: "HEC-HMS, Paired Data: open the Elevation-Storage and the Storage-Discharge function of the reservoir."
+  fix: ["Have OpenEAP write the HEC-HMS project again.", "Close HEC-DSSVue and every other program that has the project's .dss file open, and run it again."]
+  keys: {hms: [storage_curve, table_step_ft]}
+  refs: ["Paired Data", "Outflow Curve Routing"]
+
+hms_no_start:
+  title: The reservoir has no starting level
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 41540:\s+No initial condition method selected for reservoir "(?P<name>[^"]+)"'
+      tells: "“{name}” has no starting level."
+  means: Nothing was computed.
+  causes: ["The field was left empty."]
+  look: "HEC-HMS, the reservoir's tab: Initial Condition."
+  fix: ["Start the reservoir at its normal pool, or at the level your state asks for before a design storm."]
+  keys: {hms: [hydrology.starting_pool]}
+  refs: ["Outflow Curve Routing", "Reservoir Pool Initialization and Reset"]
+
+hms_name_twice:
+  title: Two parts of the watershed have the same name
+  of: hms
+  loud: true
+  says:
+    - match: 'WARNING 40031:\s+Element name "(?P<name>[^"]+)" is already in use'
+      tells: "Two elements are called “{name}”. HEC-HMS renames one of them, and then its rain is no longer found."
+  means: One subbasin gets no rain, or the run stops.
+  causes: ["Two streams have the same name in the national stream map."]
+  look: "HEC-HMS, the basin map: a new name such as Subbasin-1 that nobody typed."
+  fix: ["Give each element its own name."]
+  refs: ["Hydrologic Elements"]
+
+hms_name_long:
+  title: A name is too long for HEC-HMS
+  of: hms
+  loud: true
+  says:
+    - match: 'WARNING 40030:\s+Element name "(?P<name>[^"]+)" exceeds the maximum limit of (?P<n>\d+) characters; it will be truncated to "(?P<cut>[^"]*)"'
+      tells: "HEC-HMS cut the name “{name}” to “{cut}”, {n} characters at most."
+  means: Whoever looks for the result under the full name finds nothing.
+  causes: ["Long names of dams and streams."]
+  look: "HEC-HMS, the basin model's tree."
+  fix: ["Use a name of at most 28 characters."]
+  refs: ["Hydrologic Elements"]
+
+hms_no_rain:
+  title: A subbasin has no rain
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 20651:\s+No hyetograph gage is set for subbasin "(?P<name>[^"]+)"'
+      tells: "“{name}” has no rain gage."
+    - match: 'ERROR 20601:\s+Could not create precipitation subbasin "(?P<name>[^"]+)"'
+      tells: "The rain gage of “{name}” does not exist."
+    - match: 'ERROR 20660:\s+Errors in gage data for subbasin "(?P<name>[^"]+)"'
+      tells: "HEC-HMS cannot read the rain of “{name}”."
+    - match: 'WARNING 10351:\s+Could not connect precipitation gage "(?P<name>[^"]+)"'
+      tells: "HEC-HMS cannot find the rain gage “{name}”."
+    - match: 'WARNING 1061[35]:\s+[^\n]*?gage "(?P<name>[^"]+)"'
+      tells: "HEC-HMS finds no data for the rain gage “{name}”."
+  means: Nothing was computed.
+  causes: ["The rain is not in the project's DSS file, or under another name.", "The DSS file was moved, renamed or held by another program.", "The subbasin was added after the storm was set up."]
+  look: "HEC-HMS, Time-Series Data, Precipitation Gages: open the gage and look at its table and graph."
+  fix: ["Have OpenEAP write the HEC-HMS project again.", "Close HEC-DSSVue and every other program that has the project's .dss file open, and run it again."]
+  keys: {hms: [hydrology.storm_method]}
+  after: [hms_name_twice]
+  refs: ["Time-Series Data", "Meteorologic Models"]
+
+hms_rain_gaps:
+  title: The rain has gaps that HEC-HMS filled with zero
+  of: hms
+  loud: true
+  says:
+    - match: 'WARNING 20657:\s+Hyetograph gage "(?P<gage>[^"]+)" for subbasin "(?P<name>[^"]+)" contains (?P<n>\d+) missing or negative precipitation values that were set to zero'
+      tells: "{n} values of the rain on “{name}” are missing, and HEC-HMS took them as no rain."
+  means: Harmless when they come after the storm. In the middle of the storm the flood comes out too small.
+  causes: ["The simulation is longer than the storm.", "The simulation starts on another date than the rain.", "A gage record with gaps."]
+  look: "HEC-HMS, Time-Series Data: the graph of the gage, against the dates of the Control Specifications."
+  fix: ["Compare the total rain in the results with the depth you wanted. If they agree, nothing is lost.", "Otherwise fill the gaps or move the dates."]
+  keys: {hms: [duration_hr, start_date]}
+  refs: ["Time-Series Data", "Meteorologic Models"]
+
+hms_link:
+  title: Water flows to a place that does not exist
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 40033:\s+Cannot create flow link\.\s+Downstream element "(?P<to>[^"]+)" does not exist'
+      tells: "An element drains to “{to}”, which is not in the basin model."
+    - match: 'ERROR 11059:\s+Invalid link from element "(?P<name>[^"]+)" to element "(?P<to>[^"]+)"'
+      tells: "“{name}” drains to “{to}”, which is not in the basin model."
+  means: Nothing was computed, or the watershed's flood never reaches the reservoir.
+  causes: ["The reservoir was renamed or deleted and the subbasin still points to the old name."]
+  look: "HEC-HMS, the subbasin's tab: Downstream."
+  fix: ["Point the watershed to the reservoir."]
+  refs: ["Flow Network", "Creating a New Basin Model"]
+
+hms_loop:
+  title: The run stopped without a reason
+  of: hms
+  loud: true
+  says:
+    - match: 'Aborted run "(?P<name>[^"]+)"'
+      tells: HEC-HMS gave up without naming a mistake.
+  means: Nothing was computed.
+  causes: ["The elements drain in a circle, for example the reservoir back into its own watershed. HEC-HMS then stops without a word.", "A file of the project cannot be written."]
+  look: "HEC-HMS, the basin map: follow the arrows from the watershed. They must end at the reservoir. The message “contains n outlets” must name the reservoir."
+  fix: ["Set the reservoir's Downstream to None.", "Close other programs that have the project open and run it again."]
+  after: ["*"]
+  refs: ["Flow Network"]
+
+hms_met_basin:
+  title: The storm is not set up for this watershed
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 15256:\s+Meteorologic model "(?P<name>[^"]+)" is not set up to work with basin model "(?P<basin>[^"]+)"'
+      tells: "The storm “{name}” does not include the basin model “{basin}”."
+  means: Nothing was computed.
+  causes: ["The basin model was renamed or copied after the storm was set up."]
+  look: "HEC-HMS, the meteorologic model's Basins tab: Include Subbasins must say Yes."
+  fix: ["Switch the basin model on in the storm's Basins tab."]
+  refs: ["Meteorologic Models"]
+
+hms_window:
+  title: The simulation's dates and time interval do not fit
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 15257:\s+Simulation end time (?P<b>.+?) is not an even number of intervals after the start time (?P<a>.+?) given the interval of (?P<dt>\d+ minutes?)'
+      tells: "From {a} to {b} is not a whole number of steps of {dt}."
+  means: Nothing was computed.
+  causes: ["The end lies before the start.", "The time interval is not one HEC-HMS knows (1, 2, 3, 4, 5, 6, 10, 12, 15, 20 or 30 minutes, 1 hour and longer), or is empty."]
+  look: "HEC-HMS, Control Specifications."
+  fix: ["Give an end after the start and a standard time interval."]
+  keys: {hms: [duration_hr, start_date, hydrology.timestep_min]}
+  refs: ["Creating a New Control Specifications"]
+
+hms_file_gone:
+  title: A file of the HEC-HMS project is missing
+  of: hms
+  loud: true
+  says:
+    - match: 'WARNING 1019[123]:\s+Could not find any data for (?P<what>basin model|meteorologic model|control specifications) "(?P<name>[^"]+)"'
+      tells: "The file of the {what} “{name}” is not in the project's folder."
+    - match: 'ERROR 1230[345]:\s+No (?P<what>basin model|meteorologic model|control specifications) specified for run "(?P<name>[^"]+)"'
+      tells: "The run “{name}” has lost its {what}."
+  means: Nothing was computed. HEC-HMS also deletes the run from the project, so putting the file back is not enough.
+  causes: ["The folder was moved or cleaned up.", "A cloud folder such as OneDrive keeps the file online only."]
+  look: "The project's folder: .basin, .met and .control files."
+  fix: ["Have OpenEAP write the HEC-HMS project again."]
+  refs: ["Projects", "Directories and Files"]
+
+hms_unknown_word:
+  title: HEC-HMS does not know a setting in the project
+  of: hms
+  loud: true
+  says:
+    - match: 'WARNING 12050:\s+Unrecognized parameter in (?P<what>[^\n"]+) "(?P<name>[^"]+)"'
+      tells: "HEC-HMS skipped a setting it does not know in the {what} “{name}”."
+  means: HEC-HMS runs on without it. If it was the loss or the lag, the flood is wrong and nothing else says so.
+  causes: ["The project was written for another version of HEC-HMS.", "The files were edited by hand."]
+  look: "Open the project in HEC-HMS and go through the subbasin's Loss and Transform tabs."
+  fix: ["Have OpenEAP write the project again for the version on this computer."]
+  refs: ["Projects"]
+
+hms_no_results:
+  title: HEC-HMS finished but wrote no flood for the reservoir
+  of: hms
+  loud: true
+  says:
+    - match: 'HEC-HMS wrote no results at //(?P<name>[^/]*)/(?P<what>[^/]*)/'
+      tells: "The results hold no {what} for “{name}”."
+    - match: 'Unable to recognize record //(?P<name>.*?)/(?P<what>FLOW[A-Z-]*|ELEVATION|STORAGE)'
+      tells: "The results of “{name}” cannot be read, because of the signs in its name."
+  means: There is no flood to hand on to HEC-RAS.
+  causes: ["Nothing drains into the reservoir: the watershed's Downstream is empty.", "The reservoir has no routing method.", "The name holds a / or :, or is longer than 28 characters."]
+  look: "HEC-HMS, Results: the reservoir's summary table, and the arrows in the basin map."
+  fix: ["Point the watershed to the reservoir and give the reservoir its tables.", "Use plain names of at most 28 characters."]
+  after: [hms_name_long, hms_link]
+  refs: ["Flow Network", "Hydrologic Elements"]
+
+hms_internal:
+  title: HEC-HMS broke down
+  of: hms
+  loud: true
+  says:
+    - match: 'ERROR 10000:\s+Unknown exception or error'
+      tells: HEC-HMS had an error inside the program.
+  means: Nothing was computed.
+  causes: ["Something in the project does not exist that HEC-HMS takes for granted, such as the run's name.", "Another program holds the project's files.", "Too little memory."]
+  look: "The project's .log file: the lines just above this message."
+  fix: ["Have OpenEAP write the project again and run it with every other HEC program closed."]
+  after: ["*"]
+  refs: ["Projects"]
+
+# ================================================================== the computer, not the model
+
+ras_held:
+  title: Another program holds the model's files
+  of: ras
+  loud: true
+  says:
+    - match: 'held open: (?P<file>[^\n]+)'
+      tells: "{file} is open in another program, so HEC-RAS cannot write its results."
+  means: Nothing was computed.
+  causes: ["HEC-RAS or RAS Mapper has this model open.", "A cloud folder such as OneDrive or Dropbox is copying the file.", "A virus scanner or a viewer such as HDFView holds it."]
+  look: "Look for an open HEC-RAS or RAS Mapper window, also on the taskbar."
+  fix: ["Close it and run again.", "If no such window is open, pause the cloud service for the time of the run, or move the project out of its folder."]
+  refs: ["Working with Projects"]
+
+hms_held:
+  title: Another program holds the files of the HEC-HMS project
+  of: hms
+  loud: true
+  says:
+    - match: 'held open: (?P<file>[^\n]+)'
+      tells: "{file} is open in another program."
+  means: Nothing was computed.
+  causes: ["HEC-HMS or HEC-DSSVue has this project open.", "A cloud folder such as OneDrive or Dropbox is copying the file."]
+  look: "Look for an open HEC-HMS or HEC-DSSVue window, also on the taskbar."
+  fix: ["Close it and run again."]
+  refs: ["Projects"]
+
+ras_path_long:
+  title: The folder's path is too long for HEC-RAS
+  of: ras
+  loud: true
+  says:
+    - match: 'path too long: (?P<n>\d+)'
+      tells: "The longest path in the model has {n} characters. Windows allows older programs 259, and HEC-RAS is one of them."
+  means: "Nothing was computed. HEC-RAS itself gives a misleading reason: it says the terrain does not cover the model, because it could not open the terrain."
+  causes: ["The project lies many folders deep, or in a synchronized folder with a long name."]
+  look: "The address line of the Explorer."
+  fix: ["Move the project to a short path, such as C:\\Dams\\Name."]
+  refs: ["Working with Projects"]
+
+ras_decimal:
+  title: Windows' region settings make HEC-RAS misread every number
+  of: ras
+  loud: true
+  says:
+    - match: 'decimal sign: (?P<sign>\S)'
+      tells: "Windows is set to “{sign}” as the decimal sign. HEC-RAS then reads 914.4 as 9144."
+    - match: 'initial elevation of [\d.]*\d,\d{1,2}\(\w+\)'
+      tells: "HEC-RAS writes its numbers with a comma as the decimal sign, so it misreads the points in its own files: 914.4 becomes 9144."
+  means: "HEC-RAS does not warn. It either refuses the model for a strange reason or computes a wrong one."
+  causes: ["Windows is set to a region that writes 1,5 for one and a half."]
+  look: "Windows Settings, Time & language, Region, Additional settings: Decimal symbol."
+  fix: ["Set the decimal symbol to a point and the digit grouping symbol to a comma, and run it again."]
+  refs: ["Working with Projects"]
+
+ras_solver_died:
+  title: The part of HEC-RAS that computes ended in the middle of the flood
+  of: ras
+  loud: true
+  says:
+    - match: 'Performing Unsteady Flow Simulation(?![\s\S]*(?:Finished Unsteady|Error starting|unstable|encountered an error))[\s\S]*the result file holds no unsteady results'
+      tells: "HEC-RAS had begun to compute the flood, and its solver ended without a word."
+  means: There are no results.
+  causes:
+    - Not enough memory for this many cells or outputs.
+    - A virus scanner stopped the solver, or it was closed in the Task Manager.
+    - The solver crashed on something in the model.
+  look: "The last lines of the computation messages show the time it had reached. Windows' Event Viewer, Windows Logs, Application, shows whether RasUnsteady64.exe crashed."
+  fix: ["Run it again with other programs closed.", "If it stops at the same time again, look at the model at that time and place, and shorten the step.", "Write the mapping results less often or use larger cells away from the river."]
+  keys: {ras: [mapping_min, cell_ft, step_s]}
+  after: ["*"]
+  refs: ["Finding and Fixing Model Stability Problems", "Optimize Your Computer for Fast Computations"]
+
+ras_line_ends:
+  title: The model's text files have Unix line ends
+  of: ras
+  loud: true
+  says:
+    - match: 'unix line ends: (?P<file>[^\n]+)'
+      tells: "{file} was saved with Unix line ends. HEC-RAS cannot read that; it waits for ever without a message, or computes another plan."
+  means: Nothing was computed, or not this plan.
+  causes: ["The file was edited in a program that changes the line ends.", "The project is kept in Git, which changes them on its own."]
+  look: "Open the file in Notepad: the bottom line must say Windows (CRLF)."
+  fix: ["Have OpenEAP write the model again.", "In Git, add the line “*.g?? *.u?? *.p?? *.prj -text” to .gitattributes."]
+  refs: ["Working with Projects"]
+
+ras_terms:
+  title: HEC-RAS's terms of use were not accepted
+  of: ras
+  loud: true
+  says:
+    - match: 'terms of use not accepted'
+      tells: "HEC-RAS asked for its terms of use and was closed without a yes."
+  means: "Nothing was computed. HEC-RAS asks this once, the first time it is opened on a computer."
+  causes: ["HEC-RAS was installed but never opened."]
+  look: "Open HEC-RAS from the Start menu."
+  fix: ["Open HEC-RAS once, read its terms, accept them if you agree, close it, and run OpenEAP again."]
+  refs: ["Working with Projects"]
+
+# ================================================================== not known
+
+ras_unknown:
+  title: HEC-RAS stopped with a message OpenEAP does not know yet
+  of: ras
+  loud: true
+  means: There are no results. OpenEAP is not sure what this is and says so.
+  look: "Open the model in HEC-RAS, press Compute and read the message window from the top: the first complaint is the cause, the others follow from it."
+  fix: ["Read the pages of HEC's manual named below.", "Undo the last change to the model and run it again."]
+  refs: ["Finding and Fixing Model Stability Problems"]
+
+hms_unknown:
+  title: HEC-HMS stopped with a message OpenEAP does not know yet
+  of: hms
+  loud: true
+  means: There are no results. OpenEAP is not sure what this is and says so.
+  look: "Open the project in HEC-HMS, compute the run and read the messages at the bottom right: the first ERROR is the cause."
+  fix: ["Read the pages of HEC's manual named below.", "Undo the last change to the model and run it again."]
+  refs: ["Simulation Runs"]

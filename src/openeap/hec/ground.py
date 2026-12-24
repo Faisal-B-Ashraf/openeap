@@ -12,6 +12,8 @@ URL = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/Imag
 TILE_PX = 2000
 NODATA = -9999.0
 FT = 0.3048
+SOURCE_FT = 34.0  # the national elevation data has a value every third of an arc second
+SHORE_FT = 30.0  # around a hole in the data the ground is higher than this. Around the sea it is not
 
 
 class Ground:
@@ -29,6 +31,16 @@ class Ground:
         out = np.full(len(p), np.nan)
         out[ok] = self.z[r[ok], c[ok]]
         return out
+
+    def between(self, xy) -> np.ndarray:
+        """Elevation at points, straight between the four grid values around each; NaN outside and beside places without lidar."""
+        p = np.asarray(xy, float).reshape(-1, 2)
+        c, r = (p[:, 0] - self.x0) / self.step - 0.5, (self.y1 - p[:, 1]) / self.step - 0.5
+        ok = (r >= 0) & (c >= 0) & (r <= self.z.shape[0] - 1) & (c <= self.z.shape[1] - 1)
+        i, j = (np.clip(np.floor(np.where(ok, x, 0.0)).astype(int), 0, n - 2) for x, n in ((r, self.z.shape[0]), (c, self.z.shape[1])))
+        v, u = r - i, c - j
+        z = self.z
+        return np.where(ok, (z[i, j] * (1 - u) + z[i, j + 1] * u) * (1 - v) + (z[i + 1, j] * (1 - u) + z[i + 1, j + 1] * u) * v, np.nan)
 
     @property
     def transform(self):
@@ -55,6 +67,33 @@ class Ground:
             if f.nodata is not None:
                 z[z == np.float32(f.nodata)] = np.nan
             return cls(z, f.transform.c, f.transform.f, f.transform.a, int(f.crs.to_epsg() or 0))
+
+
+def mend(z: np.ndarray, step: float, say: Callable[[str], None] = lambda s: None) -> np.ndarray:
+    """The national elevation data has holes of its own, filled with zeros, and their rim is blended with the ground around them. One of 350 dams looked at has such a hole, half of its reservoir
+    in Pennsylvania at 1,900 ft. They are filled from the ground around them. The sea stays, because its shore is low."""
+    from rasterio.fill import fillnodata
+    from scipy import ndimage
+
+    zero = np.abs(z) < 0.01
+    if not zero.any():
+        return z
+    cell = max(SOURCE_FT / step, 1.0)  # how many pixels one value of the national data covers
+    near, far, reach, beside = (int(np.ceil(k * cell)) for k in (11, 12, 1, 4))
+    kinds, _ = ndimage.label(zero, np.ones((3, 3)))
+    hole = np.zeros(z.shape, bool)
+    for i, spot in enumerate(ndimage.find_objects(kinds), 1):
+        win = tuple(slice(max(q.start - far - 1, 0), q.stop + far + 1) for q in spot)
+        off = ndimage.distance_transform_edt(kinds[win] != i)
+        rim, close = (q[~np.isnan(q)] for q in (z[win][(off > near) & (off <= far)], z[win][(off > beside - 1) & (off <= beside)]))
+        if len(rim) and len(close) and rim.min() > SHORE_FT and np.median(close) > 0.6 * rim.min():  # a wall all around, not a slope
+            bad = (off <= near) & (z[win] < rim.min() - 10.0)
+            hole[win] |= ndimage.distance_transform_edt(~bad) <= reach
+    if not hole.any():
+        return z
+    say(f"The national elevation data has a hole of {hole.sum() * step**2 / 43560:.1f} acres here. It is filled from the ground around it")
+    filled = fillnodata(z.copy(), mask=(~np.isnan(z) & ~hole).astype("uint8"), max_search_distance=float(max(z.shape)))
+    return np.where(hole, filled, z).astype(z.dtype)
 
 
 def fetch(area, epsg: int, step: float, http, say: Callable[[str], None] = lambda s: None, workers: int = 4) -> Ground:
@@ -84,7 +123,7 @@ def fetch(area, epsg: int, step: float, http, say: Callable[[str], None] = lambd
         list(pool.map(one, tiles))
     if np.isnan(z).all():
         raise ValueError("USGS 3DEP returned no ground elevations here")
-    return Ground(z, float(x0), float(y1), step, epsg)
+    return Ground(mend(z, step, say), float(x0), float(y1), step, epsg)
 
 
 def from_file(path: Path, area, epsg: int, step: float) -> Ground:

@@ -1,5 +1,5 @@
 {
-  "created": "2026-12-23T14:33:17+00:00",
+  "created": "2026-12-24T09:23:43+00:00",
   "values": {
     "dam.name": {
       "value": "Lake Needwood Dam",
@@ -295,7 +295,7 @@
     "breach.sunny_day.hw_ft": {
       "value": 11.54,
       "units": "ft",
-      "method": "failure pool - streambed",
+      "method": "failure pool - bottom of the breach",
       "reference": ""
     },
     "breach.sunny_day.vw_acft": {
@@ -318,6 +318,7 @@
         "tf_hr": 0.243,
         "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)",
         "notes": "",
+        "fitted": "",
         "bottom_width_ft": 34.627
       },
       "units": "",
@@ -325,7 +326,7 @@
       "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)"
     },
     "breach.sunny_day.froehlich_2008.sim_peak_cfs": {
-      "value": 8305,
+      "value": 4611,
       "units": "cfs",
       "method": "DAMBRK breach weir + level pool",
       "reference": "Fread (1988)"
@@ -340,18 +341,19 @@
       "value": {
         "method": "froehlich_1995",
         "bavg_ft": 78.808,
-        "z": 0.9,
+        "z": 0.8,
         "tf_hr": 0.223,
         "reference": "Froehlich (1995b); Wahl (1998) Table 2",
         "notes": "",
-        "bottom_width_ft": 20.308
+        "fitted": "Side slopes of 0.9:1 over 65 ft leave an average width of 79 ft only 20 ft at the bottom. The breach keeps that average width with steeper sides: 26.8 ft at the bottom, side slopes 0.8:1. HEC-RAS lets water through a piping hole only over its bottom width.",
+        "bottom_width_ft": 26.808
       },
       "units": "",
       "method": "froehlich_1995",
       "reference": "Froehlich (1995b); Wahl (1998) Table 2"
     },
     "breach.sunny_day.froehlich_1995.sim_peak_cfs": {
-      "value": 8196,
+      "value": 3890,
       "units": "cfs",
       "method": "DAMBRK breach weir + level pool",
       "reference": "Fread (1988)"
@@ -370,6 +372,7 @@
         "tf_hr": 0.297,
         "reference": "MacDonald & Langridge-Monopolis (1984), J. Hydraul. Eng. 110(5)",
         "notes": "eroded volume 2,239 m3; width needs embankment geometry, failure time only",
+        "fitted": "",
         "bottom_width_ft": null
       },
       "units": "",
@@ -380,18 +383,19 @@
       "value": {
         "method": "von_thun_1990",
         "bavg_ft": 48.858,
-        "z": 1.0,
+        "z": 0.5,
         "tf_hr": 0.053,
         "reference": "Von Thun & Gillette (1990); Wahl (1998) Table 2",
         "notes": "easily erodible, Cb = 6.1 m",
-        "bottom_width_ft": -16.142
+        "fitted": "Side slopes of 1:1 over 65 ft leave an average width of 49 ft no bottom. The breach keeps that average width with steeper sides: 16.4 ft at the bottom, side slopes 0.5:1. HEC-RAS lets water through a piping hole only over its bottom width.",
+        "bottom_width_ft": 16.358
       },
       "units": "",
       "method": "von_thun_1990",
       "reference": "Von Thun & Gillette (1990); Wahl (1998) Table 2"
     },
     "breach.sunny_day.von_thun_1990.sim_peak_cfs": {
-      "value": 5537,
+      "value": 2519,
       "units": "cfs",
       "method": "DAMBRK breach weir + level pool",
       "reference": "Fread (1988)"
@@ -430,7 +434,8 @@
       "value": {
         "bottom_width_ft": 34.6,
         "z": 0.7,
-        "tf_hr": 0.24
+        "tf_hr": 0.24,
+        "fitted": ""
       },
       "units": "",
       "method": "froehlich_2008",
@@ -467,7 +472,7 @@
       "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)"
     },
     "breach.sunny_day.peak_outflow_cfs": {
-      "value": 8305,
+      "value": 4611,
       "units": "cfs",
       "method": "froehlich_2008 geometry, DAMBRK weir",
       "reference": "Fread (1988)"
@@ -499,7 +504,7 @@
     "breach.sdf.hw_ft": {
       "value": 67.82,
       "units": "ft",
-      "method": "failure pool - streambed",
+      "method": "failure pool - bottom of the breach",
       "reference": ""
     },
     "breach.sdf.vw_acft": {
@@ -522,6 +527,7 @@
         "tf_hr": 0.858,
         "reference": "Froehlich (2008), J. Hydraul. Eng. 134(12)",
         "notes": "",
+        "fitted": "",
         "bottom_width_ft": 176.325
       },
       "units": "",
@@ -548,6 +554,7 @@
         "tf_hr": 0.848,
         "reference": "Froehlich (1995b); Wahl (1998) Table 2",
         "notes": "",
+        "fitted": "",
         "bottom_width_ft": 156.163
       },
       "units": "",
@@ -574,6 +581,7 @@
         "tf_hr": 0.986,
         "reference": "MacDonald & Langridge-Monopolis (1984), J. Hydraul. Eng. 110(5)",
         "notes": "eroded volume 60,736 m3; width needs embankment geometry, failure time only",
+        "fitted": "",
         "bottom_width_ft": null
       },
       "units": "",
@@ -588,6 +596,7 @@
         "tf_hr": 0.31,
         "reference": "Von Thun & Gillette (1990); Wahl (1998) Table 2",
         "notes": "easily erodible, Cb = 42.7 m",
+        "fitted": "",
         "bottom_width_ft": 244.65
       },
       "units": "",
@@ -634,7 +643,8 @@
       "value": {
         "bottom_width_ft": 176.3,
         "z": 1.0,
-        "tf_hr": 0.86
+        "tf_hr": 0.86,
+        "fitted": ""
       },
       "units": "",
       "method": "froehlich_2008",
@@ -689,7 +699,7 @@
       "reference": "engineer-supplied results"
     },
     "ras.sunny_day.peak_at_dam_cfs": {
-      "value": 8305,
+      "value": 4611,
       "units": "cfs",
       "method": "HEC-RAS",
       "reference": ""
@@ -739,7 +749,7 @@
     "ras.structure.Road crossing A.sunny_day": {
       "value": {
         "river_mile": 1.0,
-        "max_depth_ft": 1.35,
+        "max_depth_ft": 0.11,
         "arrival_hr": 0.167,
         "peak_hr": 0.457
       },
@@ -750,7 +760,7 @@
     "ras.structure.Residential area B.sunny_day": {
       "value": {
         "river_mile": 2.2,
-        "max_depth_ft": 0.86,
+        "max_depth_ft": 0.0,
         "arrival_hr": 0.367,
         "peak_hr": 0.717
       },
@@ -761,7 +771,7 @@
     "ras.structure.Road crossing C.sunny_day": {
       "value": {
         "river_mile": 3.4,
-        "max_depth_ft": 0.41,
+        "max_depth_ft": 0.0,
         "arrival_hr": 0.567,
         "peak_hr": 0.977
       },

@@ -42,7 +42,7 @@ TILE_DEG = 0.25  # one WCS request per tile; a 0.1 degree box is ~0.4 MB of text
 
 @lru_cache(maxsize=1)
 def cn_table() -> dict:
-    return yaml.safe_load(resources.files("openeap.config").joinpath("curve_numbers.yaml").read_text())
+    return yaml.safe_load(resources.files("openeap.config").joinpath("curve_numbers.yaml").read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------- NLCD

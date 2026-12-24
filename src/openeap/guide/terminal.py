@@ -139,8 +139,9 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
         if before:
             onward.append(("b", f"Back to: {before.req.label}"))
         onward.append(("q", "Save and quit"))
-        if req.kind == "yesno":
-            menu = [("y", "Yes, it fails too"), ("n", "No, it holds"), *onward]
+        if req.kind in ("yesno", "pick"):
+            keys = ("y", "n") if req.kind == "yesno" else [str(i) for i in range(1, len(req.choices) + 1)]
+            menu = [*zip(keys, req.choices), *onward]
             for k, t in menu:
                 click.echo(f"   {k}) {t}")
             choice = prompt_fn("  Choose", type=click.Choice([k for k, _ in menu]), show_choices=False)
@@ -155,12 +156,13 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
                 if q.ask:
                     skipped.append(req.path)
             else:
-                had = E.cascade_note(draft, req)
-                E.answer_cascade(draft, req, choice == "y",
-                                 prompt_fn("  Why (goes in the report)", default=had, show_default=bool(had)))
+                had = E.note_of(draft, req)
+                E.answer_pick(draft, req, list(keys).index(choice),
+                              prompt_fn("  Why (goes in the report)", default=had, show_default=bool(had)))
                 draft.save()
             trail.passed(req.path)
             focus = None
+            _refresh_place(draft)
             _refresh_flood(draft, skipped)
             continue
         menu = []
@@ -245,12 +247,26 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
     return draft
 
 
+def _refresh_place(draft: E.Draft) -> None:
+    """Look everything up again when another place was chosen for the dam than the one the research went by."""
+    from . import place
+    from .lookup import run_research
+
+    if not place.stale(draft):
+        return
+    click.echo("Looking everything up again at the place you chose for the dam:")
+    try:
+        run_research(draft, printer=click.echo)
+    except Exception as e:
+        click.secho(f"  Not looked up again ({e}). Look up official sources again when you are online.", fg="yellow")
+
+
 def _refresh_flood(draft: E.Draft, skipped: list[str]) -> None:
     """Compute the flood corridor again once the cascade questions are answered, if an answer changes it."""
     from ..research.collect import FLOOD_STEPS
     from .lookup import run_research
 
-    if any(s.ask and s.req.kind == "yesno" and s.req.path not in skipped for s in E.assess(draft)) or not E.flood_is_stale(draft):
+    if any(s.ask and s.req.kind in ("yesno", "pick") and s.req.path not in skipped for s in E.assess(draft)) or not E.flood_is_stale(draft):
         return
     click.echo("Computing the flood corridor again with your cascade decisions:")
     try:

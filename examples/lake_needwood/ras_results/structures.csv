@@ -1,7 +1,7 @@
 structure,scenario,river_mile,max_depth_ft,arrival_hr,peak_hr
-Road crossing A,sunny_day,1.0,1.35,0.167,0.457
-Residential area B,sunny_day,2.2,0.86,0.367,0.717
-Road crossing C,sunny_day,3.4,0.41,0.567,0.977
+Road crossing A,sunny_day,1.0,0.11,0.167,0.457
+Residential area B,sunny_day,2.2,0.0,0.367,0.717
+Road crossing C,sunny_day,3.4,0.0,0.567,0.977
 Park facility D,sunny_day,4.6,0.0,0.767,1.237
 Road crossing A,sdf,1.0,17.84,0.111,1.004
 Residential area B,sdf,2.2,16.69,0.244,1.178

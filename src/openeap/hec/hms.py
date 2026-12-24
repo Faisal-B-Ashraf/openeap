@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..plain import write_text
+
 
 def write_setup(run, outdir: Path) -> list[Path]:
     outdir = Path(outdir)
@@ -28,12 +30,12 @@ def write_setup(run, outdir: Path) -> list[Path]:
         "| Element | Field | Value |",
         "|---|---|---|",
         f"| Subbasin | Area | {d.drainage_area_sqmi} sq mi |",
-        f"| Subbasin | Loss Method | SCS Curve Number |",
+        "| Subbasin | Loss Method | SCS Curve Number |",
         f"| Subbasin | Curve Number | {h.curve_number:g} |",
         f"| Subbasin | Initial Abstraction | {0.2 * (1000 / h.curve_number - 10):.2f} in (0.2 S) |",
-        f"| Subbasin | Transform Method | SCS Unit Hydrograph, Standard (PRF 484) |",
+        "| Subbasin | Transform Method | SCS Unit Hydrograph, Standard (PRF 484) |",
         f"| Subbasin | Lag Time | {rec.get('sdf.lag_hr', 0) * 60:.1f} min |",
-        f"| Reservoir | Method | Outflow Structures, or Outflow Curve: Elevation-Storage-Discharge (table below) |",
+        "| Reservoir | Method | Outflow Structures, or Outflow Curve: Elevation-Storage-Discharge (table below) |",
         f"| Reservoir | Initial Condition | Elevation {rec.get('sdf.start_pool_elev_ft')} ft |",
         f"| Reservoir | Dam Top | Elevation {d.crest:g} ft, length {d.crest_length_ft:g} ft, coefficient 2.6 |",
         "",
@@ -58,14 +60,14 @@ def write_setup(run, outdir: Path) -> list[Path]:
         "Differences larger than about 10% in peak outflow usually mean a different lag, storage curve, or outlet rating.",
     ]
     p = outdir / "hms_setup.md"
-    p.write_text("\n".join(md))
+    write_text(p, "\n".join(md))
     files.append(p)
 
     storm = run.cache.get("sdf_storm_increments")
     if storm is not None:
         p = outdir / "hms_hyetograph.csv"
         dt = h.timestep_min
-        with open(p, "w", newline="") as f:
+        with open(p, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["time_min", "incremental_precip_in"])
             for i, v in enumerate(storm, start=1):
@@ -73,7 +75,7 @@ def write_setup(run, outdir: Path) -> list[Path]:
         files.append(p)
 
     p = outdir / "hms_elev_storage_discharge.csv"
-    with open(p, "w", newline="") as f:
+    with open(p, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["elevation_ft", "storage_acft", "discharge_cfs"])
         for e in np.linspace(d.normal_pool_elev_ft or d.streambed_elev_ft, d.crest + 8.0, 40):

@@ -7,12 +7,14 @@ import sys
 from pathlib import Path
 
 import click
-import yaml
 
 from . import DISCLAIMER, __version__
+from .expert import talk as _talk
+from .expert import terminal as _expert
 from .pipeline import STAGES, Run, run_stages
+from .plain import read_yaml, to_yaml, write_text
 from .progress import Bar
-from .project import Project
+from .project import Project, ProjectFile
 
 ICON = {"PASS": "✓", "WARN": "!", "FAIL": "✗", "SIGNOFF": "✎", "INFO": "·"}
 COLOR = {"PASS": "green", "WARN": "yellow", "FAIL": "red", "SIGNOFF": "cyan", "INFO": "white"}
@@ -48,6 +50,10 @@ def _make_run(project, outdir, offline, limits=None):
 @click.version_option(__version__)
 def main():
     """OpenEAP: validation-first drafting of dam Emergency Action Plans (FEMA P-64)."""
+
+
+for _c in (_expert.doctor_command, _expert.check_run, _expert.explain_command, _talk.ask_command, _talk.ai_command):
+    main.add_command(_c)
 
 
 @main.command()
@@ -94,7 +100,7 @@ def setup(project, nid_id, name, lat, lon, ai, model, research):
 
 
 @main.command()
-@click.argument("project", type=click.Path(exists=True))
+@click.argument("project", type=ProjectFile(exists=True))
 @click.option("-o", "--outdir", type=click.Path())
 @click.option("--offline", is_flag=True, help="never call public web services")
 @click.option("--limits", type=click.Path(exists=True), help="custom gate_limits.yaml")
@@ -164,7 +170,7 @@ def _ask(v, run) -> str:
 
 
 @main.command()
-@click.argument("project", type=click.Path(exists=True))
+@click.argument("project", type=ProjectFile(exists=True))
 @click.option("-o", "--outdir", type=click.Path())
 @click.option("--offline", is_flag=True, help="never call public web services")
 @click.option("--list", "show", type=click.Choice(["hms", "ras"]), help="only show the variable list of one program")
@@ -178,8 +184,11 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
     With no options it goes through both programs: the list first, your changes, then the run."""
     import time
 
+    from . import road_terminal
+    from .expert.terminal import slips
     from .hec import session as HS
     from .hec.hms_model import HecError
+    from .hec.roads import waiting
 
     out = Path(outdir or Path(Project.load(project).root) / "out")
 
@@ -196,6 +205,8 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
                 raise click.ClickException("Write a change as hms:name=value or ras:name=value")
             k, _, val = item[1].partition("=")
             click.echo("\n".join(HS.edit(Path(project), fresh(), item[0], {k: val if item[2] == "set" else None})))
+        for program in dict.fromkeys(x.split(":", 1)[0] for x in sets):
+            slips(Path(project), fresh(), program, ask_user=False)
         if show:
             _print_sheet(HS.sheet(fresh(), show))
         if what:
@@ -210,8 +221,16 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
         for program in HS.PROGRAMS:
             while True:
                 s = HS.sheet(fresh(), program)
-                if s.open:  # the rest of the list depends on the answer
-                    click.secho("\n".join(HS.edit(Path(project), fresh(), program, {v.key: _ask(v, s.run) for v in s.open})), fg="cyan")
+                first = [v for v in s.open if not road_terminal.is_road(v)][:1]  # the rest of the list depends on the answer
+                if first:
+                    click.secho("\n".join(HS.edit(Path(project), fresh(), program, {v.key: _ask(v, s.run) for v in first})), fg="cyan")
+                    continue
+                if waiting(s):
+                    with Bar(sys.stdout) as bar:
+                        HS.measure_roads(s.run, bar)
+                    continue
+                if s.open:
+                    road_terminal.ask(Path(project), fresh)
                     continue
                 _print_sheet(s, advanced=False)
                 more = sum(v.advanced for v in s.vars)
@@ -224,6 +243,7 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
                     if not eq:
                         raise ValueError("write it as number=value")
                     click.secho("\n".join(HS.edit(Path(project), fresh(), program, {k.strip(): val.strip() or None})), fg="cyan")
+                    slips(Path(project), fresh(), program)
                 except ValueError as e:
                     click.secho(str(e), fg="red")
             if not ready:
@@ -244,7 +264,7 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
 
 
 @main.command()
-@click.argument("project", type=click.Path(exists=True))
+@click.argument("project", type=ProjectFile(exists=True))
 @click.option("-o", "--outdir", type=click.Path())
 @click.option("--offline", is_flag=True)
 @click.option("--engineer", prompt="Engineer name (as it will appear in the sign-off log)")
@@ -277,7 +297,7 @@ def review(project, outdir, offline, engineer):
 
 
 @main.command()
-@click.argument("project", type=click.Path(exists=True))
+@click.argument("project", type=ProjectFile(exists=True))
 @click.argument("check_id")
 @click.option("--engineer", required=True)
 @click.option("--reject", is_flag=True)
@@ -294,7 +314,7 @@ def signoff(project, check_id, engineer, reject, note, value):
 
 
 @main.command()
-@click.argument("project", type=click.Path(exists=True))
+@click.argument("project", type=ProjectFile(exists=True))
 @click.option("-o", "--outdir", type=click.Path())
 @click.option("--offline", is_flag=True)
 @click.option("--model", default="claude-opus-5-5", show_default=True)
@@ -319,7 +339,7 @@ def agent(project, outdir, offline, model, effort, skip_research):
 
 
 @main.command()
-@click.argument("project", type=click.Path(exists=True))
+@click.argument("project", type=ProjectFile(exists=True))
 @click.option("--agent", "use_agent", is_flag=True, help="also let Claude search the web (needs openeap[agent] and an API key)")
 @click.option("--model", default="claude-opus-5-5", show_default=True)
 @click.option("--effort", default="high", type=click.Choice(["low", "medium", "high", "xhigh", "max"]), show_default=True)
@@ -346,7 +366,7 @@ def research(project, use_agent, model, effort):
 
 
 @main.command("apply-research")
-@click.argument("project", type=click.Path(exists=True))
+@click.argument("project", type=ProjectFile(exists=True))
 def apply_research(project):
     """Apply proposed project updates that an engineer approved in the research gate."""
     import shutil
@@ -356,7 +376,7 @@ def apply_research(project):
 
     r = _make_run(project, None, offline=True)
     ev = r.evidence()
-    data = yaml.safe_load(Path(project).read_text())
+    data = read_yaml(project)
     applied = []
     for pr in ev.proposals:
         v = pr.value if not isinstance(pr.value, list) else ";".join(map(str, pr.value))
@@ -369,7 +389,7 @@ def apply_research(project):
     moved = spillway_follows_pool(data.get("dam") or {})
     applied += [moved] if moved else []
     shutil.copy(project, str(project) + ".bak")
-    Path(project).write_text(yaml.safe_dump(data, sort_keys=False))
+    write_text(project, to_yaml(data, allow_unicode=True))
     click.echo(f"Applied (backup at {project}.bak):")
     for a in applied:
         click.echo(f"  {a}")

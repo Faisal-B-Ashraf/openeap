@@ -113,7 +113,8 @@ def geometry(row: dict) -> br.BreachEstimate:
     e = _estimate(row)
     w, t = row.get("breach_width_ft"), row.get("breach_time_hr")
     if w:
-        e.bavg_ft, e.z = float(w), min(e.z, round(float(w) / float(row["height_ft"]), 2))
+        e.bavg_ft, e._hb = float(w), float(row["height_ft"])
+        br.give_a_bottom(e)
     if t:
         e.tf_hr = float(t)
     if w or t:
@@ -133,9 +134,8 @@ def _estimate(row: dict) -> br.BreachEstimate:
         if crest and e.bavg_ft > crest:
             e.bavg_ft = crest
             why.append("width held to the crest length")
-        if e.bavg_ft < h * e.z:  # a V-shaped breach: no flatter than the width allows
-            e.z = round(e.bavg_ft / h, 2)
-            why.append("side slopes steepened so that the bottom width is not negative")
+        if br.give_a_bottom(e):
+            why.append(f"side slopes steepened to {e.z:g}:1, so that the breach has a bottom")
         e.notes = "; ".join(why)
         return e
     w = crest or 5 * h

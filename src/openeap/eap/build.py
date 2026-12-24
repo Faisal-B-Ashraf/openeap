@@ -22,6 +22,8 @@ from typing import Any
 
 from .. import DISCLAIMER, __version__, progress
 from ..gates import GateReport, Status
+from ..hec import road_report
+from ..plain import write_text
 from . import flowchart
 from .provenance import PHONE_RE, untraced_numbers
 
@@ -170,12 +172,11 @@ def default_sections(run) -> dict[str, list[Block]]:
         except Exception as e:  # noqa: BLE001 - the gate reports it
             ms = {"problems": [f"map sheets failed: {type(e).__name__}: {e}"], "sheets": [], "is_screening": True}
         run.cache["maps"] = ms
+    from ..expert import doctor
     from .scenarios import rule_for, scenario as scen
-    from .sheets import hmm
 
     rule = rule_for(p)
     det = [s for s in ms.get("sheets", []) if s.kind == "detail"]
-    printed = ms.get("printed") or []
     blocks = [("p", f"The limits this EAP maps are set by {rule.name} for a {rule.class_name} dam: "
                     + "; ".join(scen(x)["label"] for x in rule.required) + f" ({rule.source}; "
                     + " ".join(rule.ref.split()).rstrip(". ") + ")." + (f" {rule.merge}" if rule.merge else "")),
@@ -229,6 +230,7 @@ def default_sections(run) -> dict[str, list[Block]]:
             so = run.signoffs.get(c.id)
             gate_rows.append([c.id, c.status.value, c.message[:160],
                               f"{so['decision']} by {so['engineer']} {so['at'][:10]}" if so else ""])
+    done = doctor.blocks(run)
     out["appendices"] = [
         ("h3", "Appendix A: Hydrologic and breach analysis summary"),
         ("table", ["Item", "Value"], hyd),
@@ -236,6 +238,7 @@ def default_sections(run) -> dict[str, list[Block]]:
         *([("table", ["Cascade failure", "Where", "Method", "Storage (ac-ft)", "Avg width (ft)", "tf (hr)", "Peak (cfs)"],
             [[c["name"], _where(c), c["method"], _fmt(c["storage_acft"]), _fmt(c["bavg_ft"]), _fmt(c["tf_hr"], 2),
               _fmt(c["peak_cfs"])] for c in g("cascade.dams")])] if g("cascade.dams") else []),
+        *road_report.blocks(R.roads if R else []),
         ("p", "Full inputs, intermediate values and references are in calc_record.json."),
         ("h3", "Appendix B: Validation gate report and engineer sign-offs"),
         ("table", ["Check", "Status", "Finding", "Sign-off"], gate_rows),
@@ -250,6 +253,7 @@ def default_sections(run) -> dict[str, list[Block]]:
          or [["Not recorded", "Run `openeap setup` to record the source of each input."]]),
         ("h3", "Appendix F: Contact log"),
         ("table", ["Date/time", "Person contacted", "Organization", "Message", "Called by"], [["", "", "", "", ""]] * 6),
+        *([("h3", "Appendix G: Changes made after a model run"), *done] if done else []),
     ]
     return out
 
@@ -502,7 +506,7 @@ def write_markdown(run, sections: dict[str, list[Block]], path: Path) -> Path:
             elif b[0] == "table":
                 L += ["| " + " | ".join(map(str, b[1])) + " |", "|" + "---|" * len(b[1])]
                 L += ["| " + " | ".join(str(c).replace("|", "/") for c in r) + " |" for r in b[2]] + [""]
-    path.write_text("\n".join(L))
+    write_text(path, "\n".join(L))
     return path
 
 

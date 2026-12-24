@@ -1,0 +1,165 @@
+# 2D flow areas: mesh, time step, equations, structures, maps. See ras.yaml for the form.
+- id: cell_size
+  ask: How large should 2D cells be? | mesh size for a dam break | how fine must the mesh be | which cell size
+  say: Small enough that the water surface can bend where it does in reality. Along the channel take cells that give about 5 to 7 of them across it, or let their faces follow the banks. On an even floodplain 100 to 300 ft can do. OpenEAP begins with a size that fits the valley and the dam. Run once with half the size. If depths and arrival times stay the same, the mesh is fine enough.
+  proof: (5 to 7|five to seven).{0,200}cells
+- id: subgrid
+  ask: Are my cells too big to see a small ditch? | subgrid bathymetry | does a large cell lose the detail of the terrain
+  say: Not quite. Before the run HEC-RAS works out from the fine terrain how much water each cell holds at each level and how much each face lets through. So a 100 ft cell knows about a ditch in it. But a cell has only one water level, and water that enters it wets the lowest ground first, wherever that lies in the cell. High ground inside a cell does not stop the water, only a face does.
+  proof: (sub-?grid).{0,900}(detail|terrain)
+- id: breaklines
+  ask: How do I make the mesh follow a road? | breaklines | cell faces along a levee
+  say: Draw a breakline along the crest and enforce it. HEC-RAS then puts cell faces on that line, and the water has to rise to the crest before it gets across. Use them for road and railroad banks, levees, ridges and the banks of the channel. OpenEAP draws them on every bank it measures below the dam.
+  proof: breaklines?.{0,600}(aligned|align|faces)
+- id: leak
+  ask: Water runs through my levee although it is not overtopped, why? | leaking cells | water gets behind the road too early
+  say: Because no cell face lies on the crest there. Inside a cell the water has one level, so a cell that reaches across the bank is wet on both sides at once. Put a breakline on the crest, enforce it, and look at the map again at an early time, with the mesh drawn on it.
+  proof: (leak|flow cannot go across).{0,500}(face|breakline|cell)
+- id: refinement
+  ask: How do I get smaller cells in one place only? | refinement region
+  say: Draw a refinement region around it with its own cell size. It suits the area below the dam, a bridge, a town. Let the size change step by step to the coarse mesh. HEC-RAS does that along breaklines by itself.
+  proof: refinement region
+- id: step_2d
+  ask: Which time step should I use in 2D? | time step for 2D cells | computation interval 2D dam break
+  say: Cell size divided by the speed of the water, so that it crosses about one cell in a step (Courant number 1). For 60 ft cells and 18 ft/s that is 3.3 s, so 3 s. Below a breach the water moves at 15 to 40 ft/s, which is much faster than in a usual flood. The adjusting time step takes care of the fast part of the flood and goes to longer steps afterwards.
+  proof: courant.{0,900}(time step)
+- id: courant_limits
+  ask: Which Courant number is allowed in 2D? | largest courant number for diffusion wave and full equations
+  say: With the full equations and the Eulerian-Lagrangian method (SWE-ELM) aim at 1 or less, 3 at most. With the Eulerian method (SWE-EM) it has to stay at 1 or less. With the diffusion wave aim at 2 or less, 5 at most. The higher values only hold where flow and level change slowly, which a dam break does not.
+  proof: (C.{0,8}≤|less than|max).{0,60}5\.0|max.{0,30}(C|courant).{0,20}(3|5)
+- id: adjust
+  ask: Can HEC-RAS change the time step on its own? | variable time step | adjusting time step | divide the time step
+  say: Yes. By the Courant number, where HEC-RAS halves the step when the number gets above your upper limit and doubles it when it has been below the lower limit for some steps. Or by a table of dates with divisors. For a dam break take the first. OpenEAP lets it double only after many steps, because the breach stands still for a step each time it doubles. Never ask for more than 100 steps, for HEC-RAS 6.6 then waits only one.
+  proof: (variable time step|adjust).{0,600}(courant).{0,600}(double|half|halve|divisor)
+- id: equations
+  ask: Full momentum or diffusion wave for a dam failure? | shallow water equations or diffusion wave | which 2D equation set
+  say: The full equations (shallow water, SWE) for a dam break. Only they carry the push of moving water, which matters where a flood rises fast, runs around a bend, through a narrow place or up against a bank. The diffusion wave leaves that out. It is quicker and good for slow river floods and for a first look. Run both once, and where they differ much, believe the full equations.
+  proof: (dam break|dam breach|rapidly rising|highly dynamic).{0,600}(full|SWE|shallow water|momentum)
+- id: default_eq
+  ask: Which equations does 2D use if I change nothing? | default 2D solver
+  say: The diffusion wave. For a dam break change it to the full equations (SWE-ELM) in the 2D options of the plan. OpenEAP does that by itself and lists it among the variables.
+  proof: diffusion wave.{0,300}default|default.{0,300}diffusion wave
+- id: elm_em
+  ask: SWE-ELM or SWE-EM? | Eulerian-Lagrangian or Eulerian method | original or conservative solver
+  say: ELM is the usual choice. It is stable, takes longer steps and suits nearly every dam break. EM keeps momentum better and is made for sharp changes such as flow at a pier or a hydraulic jump, but it needs a Courant number below 1 and so a much longer run. OpenEAP takes ELM.
+  proof: (eulerian-lagrangian|SWE-ELM).{0,900}(eulerian method|SWE-EM|momentum)
+- id: turbulence
+  ask: Do I need the turbulence option? | eddy viscosity | mixing coefficient
+  say: Seldom for a flood map. It describes how fast and slow water mix beside each other, which matters at sharp bends, behind bridge abutments and for a look at velocities. Without it HEC-RAS leaves mixing out. High values slow the flow down like a larger n, so do not use it to calm an unstable run.
+  proof: (turbulence|eddy viscosity).{0,600}(mixing|momentum)
+- id: n_cover
+  ask: Can I take roughness from a land use map? | Manning's n from land cover in 2D | NLCD roughness
+  say: Yes. RAS Mapper reads a land cover map, such as the national NLCD, gives every class its n and lays it over the mesh. Check the class of open water and of the stream bed. Along the channel use a region of its own with the channel's n. OpenEAP does this with the national map and lists the values it takes.
+  proof: land ?cover.{0,600}(manning|n value)
+- id: n_faces
+  ask: One roughness per cell face or varying? | composite n on faces
+  say: By default HEC-RAS takes one n for each cell face, the one in its middle. With "spatially varied n on faces" it uses every land cover class along the face. Turn that on when the cells are larger than the patches of land cover, as with a narrow channel in large cells.
+  proof: spatially var.{0,40}(manning|face)
+- id: buildings
+  ask: How do I model houses and buildings in 2D? | buildings in the flood plain
+  say: Mostly by a high n where they stand. HEC suggests 0.25 to 0.5 where a face covers both a building and open ground. Raising the terrain at each house works with very small cells only. For an emergency map the depth at the house matters and not the flow around it, so the high n of built-up land in the land cover map will do.
+  proof: 0\.25-0\.5
+- id: start_2d
+  ask: How do I start with water already in the lake and the river? | initial conditions for a 2D area | dry start
+  say: You can give the whole area one water level, start from a restart file, set levels at points and let HEC-RAS fill in between, or let a ramp-up time run the river's flow through a dry area before the clock starts. For a sunny-day failure the normal pool is given to the reservoir, and the river gets its mean flow during the ramp-up.
+  proof: (initial conditions?).{0,600}(restart|interpolat|ramp|single water surface)
+- id: ramp
+  ask: What does the initial conditions ramp up time do in 2D? | ramp up fraction
+  say: HEC-RAS runs the first values of all inflows through the 2D area for that time before the simulation starts, so that the river has water in it. The ramp-up fraction says in how much of that time the inflows grow from nothing to their first value. Take as long as water needs to run through the area.
+  proof: ramp.{0,20}up.{0,400}(fraction|time)
+- id: bc_lines
+  ask: Where do I put the boundary lines of a 2D area? | boundary condition line | 2D downstream boundary
+  say: On the edge of the area, outside of it, and long enough to cover all of the flood where it leaves. Water cannot leave through an edge without a line, so it piles up there. Look at the last map. If the flood touches an edge that has no line, make the area larger or the line longer.
+  proof: boundary condition line
+- id: normal_2d
+  ask: How does normal depth work at the edge of a 2D area? | friction slope for a 2D boundary
+  say: You give one slope, and HEC-RAS works out a level for the flow with Manning's equation on the terrain under the line. "Computed per boundary condition line" gives one level for the whole line, "per cell face" lets each cell have its own, which is better for a line over uneven ground. Put it well below the last house.
+  proof: normal depth.{0,600}(2D|boundary condition line|cell|face)
+- id: flow_line
+  ask: What is the energy slope at a 2D inflow for? | EG slope for distributing flow along the boundary line
+  say: It does not change how much flows in, only how it is spread along the line. HEC-RAS computes a normal depth for the terrain under the line and gives more flow to the deeper cells. Take the slope of the stream there.
+  proof: (energy|EG) slope.{0,500}distribut
+- id: connection
+  ask: How do I put a dam or a road into a 2D area? | SA/2D connection | what connects a storage area to a 2D area
+  say: With an SA/2D area connection. Draw it along the crest of the dam or the road, with cell faces on it, and give it the crest as a weir profile. It can hold gates, culverts, a bridge and the breach. It joins two 2D areas, a storage area and a 2D area, or two parts of the same area.
+  proof: (SA/2D|SA.2D).{0,300}(connection)
+- id: weir_2d
+  ask: Weir equation or 2D equation for water that runs over a dam or road? | overflow computation method
+  say: The weir equation where the water falls freely over the crest, as at a dam or a high road. The normal 2D equation where the bank is low and soon deep under water. At a dam with a breach OpenEAP uses the weir equation.
+  proof: (weir equation).{0,600}(2D equation|normal 2D|highly submerged|free fall|falls)
+- id: weir_coef_2d
+  ask: Which weir coefficient do I enter in a 2D connection? | coefficient for a dam crest
+  say: For the crest of a dam or a high road 2.6 to 3.1 in US units, for a concrete spillway with a rounded ogee crest 3.2 to 4.1, for a sharp crest 3.1 to 3.3. Take less for a bank that stands only a few feet above the ground. The coefficient of the open breach is a separate number.
+  proof: weir coefficient.{0,600}(2\.6|3\.0|3\.1)
+- id: culvert_2d
+  ask: How do I model a culvert under a road in a 2D area? | culvert in a 2D connection
+  say: Draw an SA/2D connection along the road and add the culvert to it, with its shape, size, length, inverts and barrels, and the lines that show where it begins and ends. Its inverts must not lie below the lowest ground of the cells at its two ends. In a breach flood most of the water goes over the road, so the culvert matters mainly for the start and the end of the flood.
+  proof: culvert.{0,600}(SA/2D|2D (flow )?area|cell)
+- id: culvert_ground
+  ask: It won't take my culvert because of the ground of the cell | culvert invert below the cell minimum elevation
+  say: The bottom of the culvert lies lower than the lowest ground of the cell it ends in, so part of it is buried. Raise the invert to the ground, or lower the ground at its ends in the terrain. Left as it is, HEC-RAS refuses the data or the culvert makes the run swing.
+  proof: culvert.{0,400}(below|lower than).{0,200}(cell|ground|minimum)
+- id: bridge_2d
+  ask: How do I put a bridge into a 2D area? | 2D bridge | bridge inside a mesh
+  say: Draw an SA/2D connection along the center of the deck, choose bridge as its type and give deck, piers, abutments and the four sections, as in 1D. HEC-RAS makes a family of rating curves from them and applies them as a force on the faces under the bridge. The mesh needs a row of faces along the deck, and the water must be able to spread over all of the opening.
+  proof: (bridge).{0,900}(rating curves|family of).{0,600}
+- id: reservoir_2d
+  ask: Should the lake be in the mesh or just a storage area? | reservoir as a 2D area or level pool
+  say: A storage area is simpler, and good where the lake empties much more slowly than water travels through it, as at most small dams. Put the lake into the mesh when it is long or narrow or when the terrain under the water is known. Then its surface can slope towards the breach, and the peak comes out lower and truer. Lidar shows no ground under the water, so without a survey the storage curve is the better source.
+  proof: (reservoir).{0,900}(storage area|2D (flow )?area).{0,600}
+- id: dirty_mesh
+  ask: What does a red cell in the mesh mean? | mesh errors | cell with more than 8 sides
+  say: HEC-RAS cannot use that cell. It has more than 8 sides, two centers, or none. Add or move a cell center near it, or change the spacing along the breakline there. Usually a few extra points beside a sharp bend mend it.
+  proof: (8|eight) (sides|faces)
+- id: volume_2d
+  ask: Is my 2D volume error too large? | percent error in the 2D log
+  say: HEC's own 2D dam-break examples stay below 0.01 percent. A few tenths of a percent change nothing you would see on the map. Above 1 percent look for cells that go through all their iterations, a breach that lies below the ground around it, or a long time step. A small percentage can still hide a cell that is feet off, so look at the largest water level error too.
+  proof: volume accounting
+- id: tolerance
+  ask: Can I loosen the tolerance so it runs faster? | water surface tolerance
+  say: Better not. At 0.01 ft each step ends when the levels are right to about an eighth of an inch. A looser tolerance saves a few iterations and lets errors add up to water made or lost. Larger cells or a longer time step save much more.
+  proof: tolerance.{0,300}0\.01
+- id: tables_2d
+  ask: What are the filter tolerances of the 2D tables? | face area elevation filter
+  say: They thin out the tables of cells and faces that HEC-RAS makes from the terrain, 0.01 ft for volumes and for face profiles and 0.02, that is 2 percent, for the conveyance of a face. The defaults are right for a dam break.
+  proof: filter tol
+- id: iter_1d2d
+  ask: What are 1D/2D iterations? | iterations between storage area and 2D area
+  say: At the place where a storage area or a 1D reach meets a 2D area, HEC-RAS can repeat the step until both sides agree on the flow. It is off by default, and most connections do not need it. At a breach out of a small reservoir it can halve the volume error, and it can double the run time.
+  proof: 1D/2D iterations
+- id: rain_2d
+  ask: Can I let it rain on the mesh? | rain on grid | precipitation on a 2D area
+  say: Yes, as one rainfall over the whole area or as a grid that changes in space, with losses from a soil and land cover layer if you want. For a dam-break map the breach flood is so much larger that rain on the valley is seldom worth it. The storm belongs into HEC-HMS for the inflow and for the side streams.
+  proof: (precipitation|rain).{0,300}(2D|grid|cells)
+- id: map_edge
+  ask: The flood ends in a straight line on the map | water stops at the edge of the mesh
+  say: The water has reached the edge of the 2D area, where it meets a wall. The true flood goes farther, and the level inside is too high. Make the area wider there and run again. OpenEAP looks for this after every run.
+  proof: (perimeter|boundary).{0,600}(2D flow area|flood|water)
+- id: map_patches
+  ask: Why are there dry spots and lonely wet patches on the flood map? | islands in the inundation map
+  say: Dry spots are higher ground, or a building or a tree that the lidar left standing. Lonely wet patches are low ground where the level of a cell lies above the terrain although no water gets there, mostly at the edge of the flood with sloping water surfaces drawn. For a public map fill the small dry spots and take the lonely patches out, and say so. OpenEAP does that.
+  proof: (render|sloping|horizontal).{0,600}(water surface|depth)
+- id: render
+  ask: Sloping or horizontal water surface on the map? | render mode in RAS Mapper
+  say: Horizontal draws each cell with its one computed level, which is exactly what HEC-RAS computed and shows steps in steep places. Sloping connects the levels of neighboring cells and looks smoother, but can wet ground that stayed dry. Look at both before you decide where the flood line runs.
+  proof: (sloping|horizontal).{0,400}(render|water surface)
+- id: flow_through
+  ask: How do I see how much water goes through a place in 2D? | flow across a line | profile line
+  say: Draw a profile line or a reference line across the valley in RAS Mapper and plot the flow through it. Draw it before the run as a reference line and HEC-RAS stores its hydrograph at every output step. OpenEAP does that at each river mile it reports.
+  proof: (reference line|profile line).{0,400}flow
+- id: hdf
+  ask: How do I read the results with my own program? | HDF results file
+  say: The results are in the file that ends in .p01.hdf, which any HDF5 reader opens, for example h5py in Python. 2D results stand under Results, Unsteady, Output, Output Blocks, Base Output, and the highest values of every cell under Summary Output. OpenEAP reads the same file.
+  proof: HDF5?.{0,400}(output|results)
+- id: mud
+  ask: The flood carries mud and debris, does HEC-RAS know that? | mudflow after a dam failure | tailings dam
+  say: HEC-RAS can compute mud and debris flows as a non-Newtonian fluid, in 1D and 2D. It needs the share of solids by volume and the strength of the mix. For a water dam the usual study leaves it out and takes a higher n just below the dam. For a tailings dam it matters, and you should bring in someone who knows the material.
+  proof: (non-?newtonian|mud and debris)
+- id: extent
+  ask: How wide should I draw the 2D area? | size of the 2D flow area
+  say: Up to ground that the flood cannot reach, on both sides and in every side valley that it can run up, and down to a place well below the last house. Larger costs run time, smaller makes a wall. OpenEAP makes a quick first run on a coarse mesh to see how far the water gets and then draws the area with room to spare.
+  proof: 2D flow area.{0,600}(boundary|perimeter|polygon)
+- id: terrain_change
+  ask: How do I cut a bridge deck or a culvert opening out of the terrain? | terrain modification | burn a channel into the terrain
+  say: RAS Mapper can change a terrain without touching the file. Add a terrain modification, draw a channel or a line, and give it width, depth and side slopes. Use it for a deck that the lidar left as a dam across the river, for a missing channel, or for a levee. OpenEAP writes such changes into its own copy of the terrain and lists them.
+  proof: terrain modification

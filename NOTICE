@@ -1,0 +1,23 @@
+OpenEAP
+Copyright 2026 Faisal Ashraf
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes work of others:
+
+1. src/openeap/expert/data/meaning.npz
+   The weights and the vocabulary of the sentence encoder all-MiniLM-L6-v2 by the sentence-transformers project
+   (https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2), Apache License, Version 2.0 (the text is in LICENSE).
+   Changed: trained further on HEC's manuals and on questions about OpenEAP's answers (docs/training_record.md), words that no
+   text of OpenEAP's subject needs taken out, numbers rounded to 8 bits. The same file holds the vectors of OpenEAP's own texts.
+
+2. src/openeap/expert/data/hec_library.jsonl.gz
+   Texts from the user's manuals, reference manuals, guides, tutorials and release notes of HEC-RAS and HEC-HMS by the U.S. Army
+   Corps of Engineers, Institute for Water Resources, Hydrologic Engineering Center (HEC), Davis, California. HEC writes in them:
+   "developed with U.S. Federal Government resources and is therefore in the public domain. It may be used, copied, distributed, or
+   redistributed freely. However, it is requested that HEC be given appropriate acknowledgment in any subsequent use of this work."
+   And from FEMA P-946, Federal Guidelines for Inundation Mapping of Flood Risks Associated with Dam Incidents and Failures
+   (Federal Emergency Management Agency, July 2013), a work of the U.S. Government.
+   Each piece carries the name of its manual and the address of its page. The texts are cut into pieces and shortened; the pages
+   themselves govern. OpenEAP is not a product of HEC, USACE or FEMA, and they do not endorse it.
+
+HEC-RAS and HEC-HMS are not part of OpenEAP. You install them yourself, under HEC's own terms.

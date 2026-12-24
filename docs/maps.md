@@ -45,6 +45,10 @@ a required limit has no results. On the sheets:
 - **Impacted and cut-off properties**, each with a coloured, numbered outline (next section).
 - **The end of the model**: a dark dashed line across the flood where the HEC-RAS model ends. The limits stop there, the flood
   does not; the gate `hydraulics.model_end` says whether the breach still matters at that point.
+- **Where a limit is no shore**: the same dashed line along the limit, with *The model ends here, the flood goes on*, wherever the
+  model ends beside the river although lower ground lies past it. A 1D model follows a flood up a side valley for 5,000 ft; a 2D mesh or the terrain
+  can end too soon. The gate `hydraulics.flood_goes_on` says how much of the water there comes from the dam's failure. The lines are in
+  `out/maps/layers/model_ends.geojson`.
 - **Notes**: limits and times are approximate, road crossings within the limits are assumed impassable, and
   structures are to be field verified.
 - **GIS deliverable**: each limit as a shapefile in `out/maps/gis/`, in the projection the regulator asks

@@ -14,6 +14,14 @@ def test_range_check_bands():
     assert range_check(r, "e", 6, lim, "x").status == Status.FAIL
 
 
+def test_outside_an_agencys_guide_asks_for_a_reason_and_does_not_block_for_good():
+    lim = {"guide_below": 1, "warn_below": 2, "warn_above": 4, "guide_above": 5, "guide": "FERC's range"}
+    r = GateReport("t")
+    out = [range_check(r, str(v), v, lim, "x") for v in (0.5, 1.5, 3, 6)]
+    assert [c.status for c in out] == [Status.WARN, Status.WARN, Status.PASS, Status.WARN]
+    assert "below FERC's range (>= 1)" in out[0].message and "reason" in out[0].message and "reason" not in out[1].message and "above FERC's range" in out[3].message
+
+
 def test_gate_opens_only_with_signoffs(tmp_path):
     log = SignoffLog(tmp_path / "s.yaml")
     r = GateReport("t")

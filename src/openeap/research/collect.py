@@ -15,14 +15,16 @@ from typing import Callable, Optional
 from urllib.parse import urlencode
 
 from ..data import nid as nid_api
+from ..plain import read_text
 from . import landcover as LC
+from . import place as PL
 from . import sources as S
 from . import tributaries as TR
 from .evidence import EvidenceLog
 from .terrain import analyze_crest, flow_direction
 
 # bump when the collected facts change meaning or new steps are added; the guided setup refreshes older logs
-COLLECTOR_VERSION = 9
+COLLECTOR_VERSION = 10
 SAMPLES_FILE = "lidar_samples.json"
 
 # every fact the lidar step writes, including keys from earlier versions (removed on refresh)
@@ -86,6 +88,20 @@ def crest_candidates(flowline: list[tuple[float, float]], lon: float, lat: float
     return out[:limit]
 
 
+PLACE_STEP = "The dam's place (USGS 3DEP lidar)"
+
+def _on_the_line(z, seen: dict, length_ft: float):
+    """The crest where the lidar search found it: five profiles square to it along its inner half, and of those that show a crest the one with the middle elevation."""
+    from .terrain import _offset
+
+    flow = PL.down(seen)
+    spots = [_offset(*seen["middle"], -flow[1] * a * length_ft, flow[0] * a * length_ft) for a in (0.0, -0.125, 0.125, -0.25, 0.25)]
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        got = list(pool.map(lambda q: analyze_crest(z, *q, flow, length_ft, step_ft=12.5, near_ft=75.0), spots))
+    good = sorted((c for c in got if c.resolved), key=lambda c: c.crest_elev_ft)
+    return good[(len(good) - 1) // 2] if good else got[0]
+
+
 # the steps that a cascade decision changes: the flow path (needed by the rest), then the flood corridor and what is in
 # it. The side streams stay as they are.
 FLOOD_STEPS = ("USGS NLDI flow path", "Sizeable dams up- and downstream (NID)",
@@ -93,8 +109,10 @@ FLOOD_STEPS = ("USGS NLDI flow path", "Sizeable dams up- and downstream (NID)",
 
 
 def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: Optional[float] = None,
-            printer: Callable[[str], None] = print, only: Optional[tuple[str, ...]] = None) -> EvidenceLog:
-    """Run every step, or the named ones (the other facts in the log stay as they are)."""
+            printer: Callable[[str], None] = print, only: Optional[tuple[str, ...]] = None, move: bool = False) -> EvidenceLog:
+    """Run every step, or the named ones (the other facts in the log stay as they are).
+    move: where the lidar clearly shows the dam away from the project's point, look everything up at the lidar's place.
+    Without it that place is only kept as a fact."""
     http = http or S.Http()
     reach_mi = reach_mi or project.reach_mi
     d = project.dam
@@ -104,7 +122,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
     samples: dict[str, float] = {}
     if only is not None and kept is not None and kept.exists():
         try:
-            samples = json.loads(kept.read_text())
+            samples = json.loads(kept.read_text(encoding="utf-8"))
         except ValueError:
             pass
     if only == FLOOD_STEPS and ev.first("downstream.mainstem_names") is None:  # a log from before that fact was kept
@@ -146,9 +164,33 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
 
     step("NID inventory", nid)
 
-    # ---- NLDI: reach, flow path, dams, gages, basin -------------------------
+    # ---- the dam itself in the lidar: the inventory's point can lie on the hillside beside it, or further off -------
     state: dict = {}
 
+    def place():
+        nonlocal lon, lat
+        if not (getattr(d, "height_ft", None) and getattr(d, "crest_length_ft", None)):
+            raise ValueError("needs the dam's height and crest length")
+        got = PL.look(http, lon, lat, float(d.crest_length_ft), float(d.height_ft), getattr(d, "state", None))
+        if got is None:
+            raise ValueError("the lidar shows nothing like a dam of this size on the stream near this point")
+        was = PL.known(ev)
+        if was and was.get("used") == "lidar" and PL.far_ft(was["middle"], (lon, lat)) <= PL.SAME_FT:
+            got.update(point=was["point"], off_ft=was["off_ft"], used="lidar")  # moved there earlier: keep where it came from
+        else:
+            far = got["sure"] and got["off_ft"] > PL.OFF_FT
+            got["used"] = "lidar" if move and far and getattr(d, "place", None) != "given" else "given"
+        if got["used"] == "lidar":
+            lon, lat = got["middle"]
+        ev.add(key=PL.FACT, value=got, units="lon, lat; ft NAVD88", source="USGS 3DEP lidar (bare earth)", url=PL.URL, origin="derived",
+               method="the level line of the crest's length across the stream, within 3,000 ft along it, where the ground falls "
+                      "away right below and water or lower ground lies above",
+               note=f"{got['off_ft']:,} ft from the point given for the dam"
+                    + ("" if got["sure"] else "; a bank of the dam's length, but no lake above it" if got["clear"] else "; not clear enough to go by"))
+
+    step(PLACE_STEP, place)
+
+    # ---- NLDI: reach, flow path, dams, gages, basin -------------------------
     def reach():
         c = S.nldi_comid(http, lon, lat)
         state["comid"] = c["comid"]
@@ -279,11 +321,15 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
         if not line:
             raise ValueError("needs the NLDI flow path for flow direction")
         z = S.dep_sampler(http)
-        flow = flow_direction(line, lon, lat)
-        ca = analyze_crest(z, lon, lat, flow, d.crest_length_ft)
-        where = "at the NID point"
+        seen = PL.line_at(ev, lon, lat)
+        if seen:
+            ca, where = _on_the_line(z, seen, float(d.crest_length_ft)), "on the crest that the lidar shows"
+            flow = PL.down(seen)
+        else:
+            flow, where = flow_direction(line, lon, lat), "at the NID point"
+            ca = analyze_crest(z, lon, lat, flow, d.crest_length_ft)
         first_problems = list(ca.problems)
-        if not ca.resolved:
+        if not ca.resolved and not seen:
             places = crest_candidates(line, lon, lat, flow)
             with ThreadPoolExecutor(max_workers=5) as pool:  # five places at a time; the first that resolves is taken
                 for k in range(0, len(places), 5):
@@ -308,7 +354,8 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
                    url=url, origin="derived", method="flat lidar return upstream of the dam (the pool on the lidar date)")
         if not ca.resolved:
             return
-        meth = "screening: highest point of the valley profile within 250 ft of the point where the dam was found"
+        meth = ("screening: highest point of a profile square to the crest, the middle one of five along it" if seen else
+                "screening: highest point of the valley profile within 250 ft of the point where the dam was found")
         ev.add(key="dam.crest_elev_navd88_ft", value=round(ca.crest_elev_ft, 1), units="ft NAVD88", source=src, url=url,
                origin="derived", method=meth, note=f"at {ca.crest_lat:.5f}, {ca.crest_lon:.5f}, {where}")
         toe = "the tailwater WATER SURFACE (flat returns; the streambed is below it)" if ca.toe_is_water else \
@@ -473,7 +520,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
             def ddf():  # the hydrology stage's Atlas 14 table: the project's file, else NOAA PFDS
                 path = project.path(project.hydrology.atlas14_csv)
                 if path and path.exists():
-                    return atlas14.parse_csv(path.read_text())
+                    return atlas14.parse_csv(read_text(path))
                 return atlas14.parse_csv(http.get_text(atlas14.URL, {"lat": d.latitude, "lon": d.longitude, "data": "depth",
                                                                      "units": "english", "series": "pds"}))
 
@@ -539,13 +586,14 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
                note=(f"peak {secs[0]['q_cfs']:,} cfs at RM {secs[0]['river_mile']:g}, {secs[-1]['q_cfs']:,} cfs at RM "
                      f"{secs[-1]['river_mile']:g}; water {min(x['depth_ft'] for x in secs):.0f} to "
                      f"{max(x['depth_ft'] for x in secs):.0f} ft deep"
+                     + (f"; at RM {flood['hill']['river_mile']:g} the mapped stream runs into a hill, and the valley above it fills to {flood['hill']['lake_ft']:,.0f} ft" if flood.get("hill") else "")
                      + (f"; at {open_} sections the water reaches the end of the {2 * DS.HALF_WIDTH_FT:,.0f} ft section"
                         if open_ else "")))
         cor = DS.Corridor(flood, line, lon, lat)
         found: list[dict] = []
         errors = []
         try:
-            xs = DS.crossings(http, line, lon, lat, reach_mi)
+            xs = DS.crossings(http, line, lon, lat, min(reach_mi, flood["hill"]["river_mile"]) if flood.get("hill") else reach_mi)
             try:
                 xs = sorted(xs + DS.bridges(http, cor, flood, xs, [d.river] + list(state.get("mainstem_names") or [])),
                             key=lambda c: c["river_mile"])
@@ -557,7 +605,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
                    method="public roads and railroads that cross the NHDPlus flow path below the dam, with the NBI "
                           "bridge at each crossing",
                    note=f"{len(xs)} crossings")
-            found += xs
+            found += [{k: v for k, v in x.items() if k != "line"} for x in xs]
         except Exception as e:  # noqa: BLE001
             errors.append(f"road crossings: {type(e).__name__}: {e}")
         try:
@@ -653,15 +701,18 @@ def derive_proposals(project, ev: EvidenceLog) -> None:
                    "needed to compare with FEMA.",
                    ["project.datum_offset_ft"])
     pool = ev.first("reservoir.water_surface_project_datum_ft")
+    if pool is not None and pool < d.streambed_elev_ft - 5.0:  # no water stands behind a dam below its foot
+        pool = None
     normal = d.normal_pool_elev_ft
     how = "project normal pool"
     if normal is None and d.normal_storage_acft > 0:
         from ..hydrology import Reservoir
 
-        normal = Reservoir(d.model_copy(deep=True)).storage_elev(d.normal_storage_acft)
+        r = Reservoir(d.model_copy(deep=True))
+        normal = None if r.normal_pool_assumed else r.storage_elev(d.normal_storage_acft)
         how = "normal pool implied by the storage curve"
     if pool is not None and normal is None:
-        ev.propose("dam.normal_pool_elev_ft", round(pool, 1), f"Nothing gives the normal pool or the normal storage; on the lidar date the pool stood at {pool:.1f} ft "
+        ev.propose("dam.normal_pool_elev_ft", round(pool, 1), f"Nothing on the record tells where the normal pool stands; on the lidar date it stood at {pool:.1f} ft "
                    "(project datum, tied through the dam crest).", ["reservoir.water_surface_navd88_ft", "project.datum_offset_ft"])
     elif pool is not None and normal is not None and abs(pool - normal) > 3.0:
         ev.propose("dam.normal_pool_elev_ft", round(pool, 1),

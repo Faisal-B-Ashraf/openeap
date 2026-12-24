@@ -23,12 +23,13 @@ import yaml
 from .data.atlas14 import DDF
 from .project import Dam, HazardClass
 from .units import ACRE_TO_SQFT
+from .volumes import SAME, exponent, stand_in_pool
 
 # --- design flood requirement -------------------------------------------------
 
 
 def load_profiles() -> dict:
-    return yaml.safe_load(resources.files("openeap.config").joinpath("hazard_profiles.yaml").read_text())
+    return yaml.safe_load(resources.files("openeap.config").joinpath("hazard_profiles.yaml").read_text(encoding="utf-8"))
 
 
 @dataclass
@@ -238,19 +239,21 @@ class Reservoir:
     area_matched: bool = field(init=False, default=True)
     normal_pool_given: bool = field(init=False, default=False)
     normal_pool_assumed: str = field(init=False, default="")  # where the normal pool came from when nothing gives it
+    normal_pool_unknown: str = field(init=False, default="")  # and why nothing does
 
     def __post_init__(self) -> None:
-        self._fit()
         d = self.dam
+        self.normal_pool_given = d.normal_pool_elev_ft is not None
+        if not self.normal_pool_given and not d.stage_storage and 0 < d.max_storage_acft <= SAME * d.normal_storage_acft:
+            self.normal_pool_unknown = "The record gives one number for the storage at normal pool and at the top of the dam, which does not tell where the pool stands"
+            d.normal_pool_elev_ft, self.normal_pool_assumed = stand_in_pool(d)
+        self._fit()
         if d.normal_pool_elev_ft is None:  # no normal storage either: a pool must stand somewhere for a fair-weather failure
-            if d.outlets:
-                d.normal_pool_elev_ft, self.normal_pool_assumed = min(o.crest_elev_ft for o in d.outlets), "at the lowest spillway crest"
-            else:
-                d.normal_pool_elev_ft, self.normal_pool_assumed = d.streambed_elev_ft + 0.8 * (d.crest - d.streambed_elev_ft), "at 80% of the dam's height"
+            self.normal_pool_unknown = "Nothing gives the normal pool or the normal storage"
+            d.normal_pool_elev_ft, self.normal_pool_assumed = stand_in_pool(d)
 
     def _fit(self) -> None:
         d = self.dam
-        self.normal_pool_given = d.normal_pool_elev_ft is not None
         bed, crest = d.streambed_elev_ft, d.crest
         if d.stage_storage:
             pts = sorted(d.stage_storage)
@@ -266,7 +269,7 @@ class Reservoir:
         sn, smax, an = d.normal_storage_acft, d.max_storage_acft, d.surface_area_acres
         self.area_matched = False
         b = 2.0
-        hn = (d.normal_pool_elev_ft - bed) if self.normal_pool_given else None
+        hn = d.normal_pool_elev_ft - bed if d.normal_pool_elev_ft is not None else None
         if sn > 0 and hn is not None and 0 < hn < hmax and smax > sn:
             # Normal pool known: pass through (hn, Sn) and (hmax, Smax); check the surface area it implies.
             b = float(np.log(smax / sn) / np.log(hmax / hn))
@@ -279,6 +282,16 @@ class Reservoir:
             self.fit_note = (f"power-law fit S = {a:.4g}(h - {bed:g})^{b:.3f} through normal pool ({d.normal_pool_elev_ft:g} ft, "
                              f"{sn:,.0f} ac-ft) and top of dam (no stage-storage table); implied surface area at normal pool "
                              f"{self.area_at_normal_acres:,.0f} acres vs {an:,.0f} acres")
+            return
+        if sn > 0 and hn is not None and 0 < hn < hmax and an > 0:
+            # one number for both volumes: it stands for normal pool, and the lake's area there says how it goes on above
+            b = exponent(hn, sn, an)
+            self.b, self.a = b, sn / hn**b
+            self.area_matched = abs(b * sn / hn - an) / an <= 0.25
+            self.elev_storage = lambda h: float(self.a * max(h - bed, 0.0) ** b)
+            self.storage_elev = lambda v: float(bed + (max(v, 0.0) / self.a) ** (1.0 / b))
+            self.fit_note = (f"power-law fit S = {self.a:.4g}(h - {bed:g})^{b:.3f} through normal pool ({d.normal_pool_elev_ft:g} ft, {sn:,.0f} ac-ft) and the lake's {an:,.4g} acres, because the record gives "
+                             f"the same storage for the top of the dam; there it holds {self.elev_storage(crest):,.0f} ac-ft")
             return
         if sn > 0:
             # S'(hn) = a b hn^(b-1) = An  with  hn = b Sn / An  and  a hmax^b = Smax

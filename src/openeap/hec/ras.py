@@ -14,7 +14,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-import yaml
+
+from ..plain import read_rows, read_text, read_yaml, write_text
+from . import road_report
 
 
 def write_setup(run, outdir: Path) -> list[Path]:
@@ -58,7 +60,7 @@ def write_setup(run, outdir: Path) -> list[Path]:
     if rule.gis:
         lines += ["", f"GIS deliverable: {rule.gis.get('note', '')}. OpenEAP writes these to out/maps/gis/."]
     p = outdir / "ras_plans.md"
-    p.write_text("\n".join(lines) + "\n")
+    write_text(p, "\n".join(lines) + "\n")
     files.append(p)
 
     # 1. breach data per scenario, named as in the RAS Breach Data editor
@@ -81,24 +83,24 @@ def write_setup(run, outdir: Path) -> list[Path]:
             "",
             "| RAS field | Value |",
             "|---|---|",
-            f"| Breach Method | User Entered Data |",
-            f"| Center Station | (dam centerline at the maximum section; set from geometry) |",
+            "| Breach Method | User Entered Data |",
+            "| Center Station | (dam centerline at the maximum section; set from geometry) |",
             f"| Final Bottom Width | {rec.get(f'breach.{sid}.selected_bottom_width_ft')} ft |",
-            f"| Final Bottom Elevation | {d.streambed_elev_ft:g} ft |",
+            f"| Final Bottom Elevation | {run.project.breach_bottom:g} ft |",
             f"| Left Side Slope | {z} |",
             f"| Right Side Slope | {z} |",
-            f"| Breach Weir Coef | 2.6 (overtopping) / 3.0 (piping), adjust per RAS manual |",
+            "| Breach Weir Coef | 2.6 (overtopping) / 3.0 (piping), adjust per RAS manual |",
             f"| Full Formation Time | {rec.get(f'breach.{sid}.selected_tf_hr')} hr |",
             f"| Failure Mode | {'Overtop' if mode == 'overtopping' else 'Piping'} |",
         ]
         if mode == "piping":
             lines += [
-                f"| Piping Coefficient | 0.5 |",
-                f"| Initial Piping Elev | {d.streambed_elev_ft + 0.5 * hw:.1f} ft |",
+                "| Piping Coefficient | 0.5 |",
+                f"| Initial Piping Elev | {run.project.breach_bottom + 0.5 * hw:.1f} ft |",
             ]
         lines += [
             f"| Trigger | WS Elev = {rec.get(f'breach.{sid}.failure_pool_elev_ft')} ft |",
-            f"| Breach Progression | Linear |",
+            "| Breach Progression | Linear |",
             "",
             f"Method: {m}. Screening peak outflow {rec.get(f'breach.{sid}.peak_outflow_cfs'):,} cfs "
             f"at {rec.get(f'breach.{sid}.time_to_peak_hr')} hr after breach initiation (use to check the RAS result).",
@@ -107,14 +109,14 @@ def write_setup(run, outdir: Path) -> list[Path]:
     for c in dams:
         lines += _cascade_breach_data(c)
     p = outdir / "ras_breach_data.md"
-    p.write_text("\n".join(lines))
+    write_text(p, "\n".join(lines))
     files.append(p)
 
     # 2. elevation-storage for the RAS storage area
     p = outdir / "ras_storage_area_elev_volume.csv"
     top = d.crest + 10.0
     elevs = np.linspace(d.streambed_elev_ft, top, 41)
-    with open(p, "w", newline="") as f:
+    with open(p, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["elevation_ft", "volume_acft"])
         for e in elevs:
@@ -126,7 +128,7 @@ def write_setup(run, outdir: Path) -> list[Path]:
     if src.exists():
         for name, col in (("ras_sdf_inflow.csv", "inflow_cfs"), ("ras_sdf_outflow_dam_intact.csv", "outflow_cfs")):
             p = outdir / name
-            with open(src) as fi, open(p, "w", newline="") as fo:
+            with open(src, encoding="utf-8") as fi, open(p, "w", newline="", encoding="utf-8") as fo:
                 r = csv.DictReader(fi)
                 if col not in (r.fieldnames or []):
                     continue
@@ -169,12 +171,12 @@ def write_setup(run, outdir: Path) -> list[Path]:
                      _cell(r.get("mean_flow_cfs")), note]
             lines.append("| " + " | ".join(cells) + " |")
         p = outdir / "ras_side_streams.md"
-        p.write_text("\n".join(lines) + "\n")
+        write_text(p, "\n".join(lines) + "\n")
         files.append(p)
         src = run.outdir / "side_stream_inflows.csv"
         if src.exists():
             p = outdir / "ras_side_stream_inflows.csv"
-            p.write_text(src.read_text())
+            write_text(p, read_text(src))
             files.append(p)
 
     # 5. downstream locations as RAS Mapper reference points, and the screening corridor they were found in
@@ -259,6 +261,8 @@ class RasResults:
     structures: list[dict] = field(default_factory=list)
     hydrographs: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
     inundation: dict[str, dict] = field(default_factory=dict)
+    goes_on: dict[str, list[dict]] = field(default_factory=dict)  # where a limit is no shore: the model ends there and the flood goes on (GeoJSON lines)
+    roads: list[dict] = field(default_factory=list)  # what stood at each road, and what the flood did there: see road_report.py
 
 
 def _f(v):
@@ -269,25 +273,22 @@ def _f(v):
 
 def load_results(rdir: Path) -> RasResults:
     rdir = Path(rdir)
-    meta = yaml.safe_load((rdir / "model.yaml").read_text()) if (rdir / "model.yaml").exists() else {}
+    meta = read_yaml(rdir / "model.yaml") if (rdir / "model.yaml").exists() else {}
     R = RasResults(meta or {})
-    with open(rdir / "profiles.csv") as f:
-        for row in csv.DictReader(f):
-            r = {k: (_f(v) if k not in ("scenario", "xs") else v) for k, v in row.items()}
-            R.scenarios.setdefault(row["scenario"], []).append(r)
+    for row in read_rows(rdir / "profiles.csv"):
+        r = {k: (_f(v) if k not in ("scenario", "xs") else v) for k, v in row.items()}
+        R.scenarios.setdefault(row["scenario"], []).append(r)
     sp = rdir / "structures.csv"
     if sp.exists():
-        with open(sp) as f:
-            for row in csv.DictReader(f):
-                R.structures.append({k: (_f(v) if k not in ("scenario", "structure") else v) for k, v in row.items()})
+        for row in read_rows(sp):
+            R.structures.append({k: (_f(v) if k not in ("scenario", "structure") else v) for k, v in row.items()})
     for hp in rdir.glob("hydrograph_*.csv"):
         sid = hp.stem.removeprefix("hydrograph_")
-        t, q = [], []
-        with open(hp) as f:
-            for row in csv.DictReader(f):
-                t.append(float(row["time_hr"]))
-                q.append(float(row["flow_cfs"]))
-        R.hydrographs[sid] = (np.array(t), np.array(q))
+        rows = read_rows(hp)
+        R.hydrographs[sid] = (np.array([float(r["time_hr"]) for r in rows]), np.array([float(r["flow_cfs"]) for r in rows]))
     for gp in rdir.glob("inundation_*.geojson"):
-        R.inundation[gp.stem.removeprefix("inundation_")] = json.loads(gp.read_text())
+        R.inundation[gp.stem.removeprefix("inundation_")] = json.loads(gp.read_text(encoding="utf-8"))
+    for gp in rdir.glob("goes_on_*.geojson"):
+        R.goes_on[gp.stem.removeprefix("goes_on_")] = json.loads(gp.read_text(encoding="utf-8"))["features"]
+    R.roads = road_report.read(rdir)
     return R

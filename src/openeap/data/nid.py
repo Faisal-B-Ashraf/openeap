@@ -76,7 +76,7 @@ def fetch_inventory(nid_id: str, cache_dir: Optional[Path] = None) -> dict[str, 
     if cache_dir:
         cached = Path(cache_dir) / f"nid_{nid_id}.json"
         if cached.exists():
-            return json.loads(cached.read_text())
+            return json.loads(cached.read_text(encoding="utf-8"))
     r = net.get(f"{BASE}/dams/{nid_id}/inventory", timeout=TIMEOUT)
     data = r.json()
     if cache_dir:

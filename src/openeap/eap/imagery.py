@@ -35,7 +35,7 @@ class Source:
 
 
 def sources() -> list[Source]:
-    data = yaml.safe_load(CONFIG.read_text())
+    data = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
     return [Source(id=k, **v) for k, v in data["sources"].items()]
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Callable
 
 from .engine import Draft
 
@@ -14,6 +14,7 @@ def run_research(draft: Draft, http=None, printer: Callable[[str], None] = print
     from ..project import CascadeDam, Dam, DownstreamStructure, Project, ProjectMeta
     from ..research.collect import collect, derive_proposals
     from ..research.evidence import EvidenceLog
+    from . import place
 
     dam = dict(draft.data.get("dam") or {})
     if dam.get("latitude") is None or dam.get("longitude") is None:
@@ -38,7 +39,17 @@ def run_research(draft: Draft, http=None, printer: Callable[[str], None] = print
     else:
         complete = True
     ev = EvidenceLog.load(draft.root / draft.data.get("research_dir", "research") / "facts.json")
-    collect(proj, ev, http, printer=printer, only=only)
+    collect(proj, ev, http, printer=printer, only=only, move=True)
+    line = place.settle(draft, ev)
+    if line:
+        printer(f"  → {line}")
+        if draft.path:
+            draft.save()
+    if place.question(draft, ev):
+        try:
+            place.picture(draft, ev, http and http.get_bytes)
+        except Exception as e:  # noqa: BLE001 - the question can be answered without it
+            printer(f"  ! No aerial photo of the places: {type(e).__name__}: {e}")
     if complete:
         derive_proposals(proj, ev)
     ev.save()

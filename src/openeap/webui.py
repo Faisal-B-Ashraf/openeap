@@ -17,14 +17,16 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from openeap import DISCLAIMER, __version__
+from openeap import DISCLAIMER, __version__, web_advisor, web_doctor, web_roads
 from openeap.guide import engine as E
+from openeap.guide import place as P
 from openeap.guide.catalog import load_catalog
 from openeap.guide.files import FILE_KINDS, extract_text, read_file
 from openeap.hec import session as HS
 from openeap.hec import settings as HV
 from openeap.hec.hms_model import HecError
 from openeap.hec.programs import find_hms, find_ras
+from openeap.hec.roads import GROUP as ROADS
 from openeap.pipeline import STAGES, Run, map_steps, run_stages
 from openeap.progress import Progress, about, spent, words
 from openeap.project import Project
@@ -195,31 +197,51 @@ def onward_button(q: E.ItemState) -> None:
         st.rerun()
 
 
-def yes_no_card(draft: E.Draft, q: E.ItemState, states: list[E.ItemState]) -> None:
-    """Whether another dam fails too: what the screen found, then two buttons."""
+def buttons_card(draft: E.Draft, q: E.ItemState, states: list[E.ItemState]) -> None:
+    """A question with one button per answer: whether another dam fails too, or which place is the dam."""
     r = q.req
     was = typed_before(q)
     with st.container(border=True):
         back_button(draft, states, r.path)
         st.subheader(f"{q.icon} {r.label}")
         st.markdown(r.why)
-        (st.warning if q.status == "missing" else st.info)(q.message)
-        st.caption(f"What to weigh: {r.get} Screened with NID numbers only; HEC-RAS confirms it. "
-                   f"Goes in `{r.path}` in project.yaml.")
-        note = st.text_input("Why (goes in the report)", value=was.get("why", E.cascade_note(draft, r)), key=f"why-{r.path}")
+        photo = draft.root / draft.data.get("research_dir", "research") / P.PICTURE
+        if r.path == P.PATH and photo.exists():
+            st.image(str(photo), width=640)
+        (st.warning if q.ask else st.info)(q.message)
+        more = " Screened with NID numbers only; HEC-RAS confirms it." if r.kind == "yesno" else ""
+        st.caption(f"What to weigh: {r.get}{more} Goes in `{r.path}` in project.yaml.")
+        note = st.text_input("Why (goes in the report)", value=was.get("why", E.note_of(draft, r)), key=f"why-{r.path}")
         keep_typed(q, why=note)
-        a, b = st.columns(2)
-        for col, label, yes in ((a, "Yes, it fails too", True), (b, "No, it holds", False)):
-            kind = "primary" if q.value is yes else "secondary"
-            if col.button(label, key=f"{r.path}-{yes}", type=kind, width="stretch"):
-                E.answer_cascade(draft, r, yes, note)
-                done(draft, f"{r.label} {'Yes' if yes else 'No'}.", r.path)
+        now = {True: 0, False: 1}.get(q.value) if r.kind == "yesno" else r.choices.index(q.value) if q.value in r.choices else None
+        for i, (col, label) in enumerate(zip(st.columns(len(r.choices)), r.choices)):
+            if col.button(label, key=f"{r.path}-{i}", type="primary" if i == now else "secondary", width="stretch"):
+                E.answer_pick(draft, r, i, note)
+                done(draft, f"{r.label} {label}.", r.path)
         onward_button(q)
+
+
+def refresh_place(draft: E.Draft) -> None:
+    """Look everything up again when another place was chosen for the dam than the one the research went by."""
+    at = f"place:{draft.path}:{draft.get('dam.latitude')}:{draft.get('dam.longitude')}"
+    if ss.get("place_tried") == at or not P.stale(draft):
+        return
+    ss.place_tried = at
+    from openeap.guide.lookup import run_research
+
+    msgs: list[str] = []
+    with st.spinner("Looking everything up again at the place you chose for the dam (a few minutes)"):
+        try:
+            run_research(draft, printer=msgs.append)
+            flash("Everything was looked up again at the place you chose:\n" + "\n".join(msgs), "info")
+        except Exception as e:
+            flash(f"Not looked up again ({e}). Click Refresh research when you are online.", "warning")
+    st.rerun()
 
 
 def refresh_flood(draft: E.Draft, states: list[E.ItemState]) -> None:
     """Compute the flood corridor again once every cascade question is answered or skipped, if an answer changes it."""
-    if any(s.ask and s.req.kind == "yesno" and s.req.path not in ss.skipped for s in states) or not E.flood_is_stale(draft):
+    if any(s.ask and s.req.kind in ("yesno", "pick") and s.req.path not in ss.skipped for s in states) or not E.flood_is_stale(draft):
         return
     key = "flood:" + str({k: v.get("include") for k, v in (draft.data.get("cascade_dams") or {}).items()})
     if ss.get("flood_tried") == key:  # tried just now with these answers
@@ -240,8 +262,8 @@ def refresh_flood(draft: E.Draft, states: list[E.ItemState]) -> None:
 
 def question_card(draft: E.Draft, q: E.ItemState, states: list[E.ItemState]) -> None:
     r = q.req
-    if r.kind == "yesno":
-        yes_no_card(draft, q, states)
+    if r.kind in ("yesno", "pick"):
+        buttons_card(draft, q, states)
         return
     was = typed_before(q)
     with st.container(border=True):
@@ -254,9 +276,9 @@ def question_card(draft: E.Draft, q: E.ItemState, states: list[E.ItemState]) -> 
         if q.value is not None:
             st.markdown(f"Current value: **{E.fmt(q.value)}**" + (f"  \nSource: {q.source}" if q.source else ""))
 
-        names = []
+        names, offered = [], "What the other numbers give" if q.suggestions and q.suggestions[0].origin == "computed" else "From official sources"
         if q.suggestions:
-            names.append("From official sources")
+            names.append(offered)
         if q.value is not None:
             names.append("Keep it")
         if r.kind != "file":
@@ -269,8 +291,8 @@ def question_card(draft: E.Draft, q: E.ItemState, states: list[E.ItemState]) -> 
         tabs = dict(zip(names, st.tabs(names)))
         key = r.path
 
-        if "From official sources" in tabs:
-            with tabs["From official sources"]:
+        if offered in tabs:
+            with tabs[offered]:
                 for i, sg in enumerate(q.suggestions):
                     c1, c2 = st.columns([4, 1])
                     c1.markdown(f"**{E.fmt(sg.value)}** from {sg.source}" + (f"  \n{sg.note}" if sg.note else "")
@@ -495,6 +517,7 @@ def setup_page(path: Path) -> None:
               "under All inputs):\n" + "\n".join(f"- {x}" for x in filled), "info")
         st.rerun()
     states = E.assess(draft, cat)
+    refresh_place(draft)
     refresh_flood(draft, states)
     n, m = E.progress(states)
     st.progress(n / max(m, 1), text=f"{n} of {m} required and recommended inputs settled")
@@ -609,9 +632,11 @@ def variable_list(path: Path, r: Run, s: HV.Sheet) -> None:
         if rows:
             mine = sum(v.changed for v in rows)
             with st.expander(f"{g} ({len(rows)})" + (f"  🔵 {mine} changed" if mine else ""), expanded=i < 2 or bool(mine)):
+                if g == ROADS and web_roads.short(s):
+                    rows = [v for v in rows if not v.key.startswith("road_")]
                 for k, v in enumerate(rows):
                     variable_row(path, r, s.program, v, k)
-    rest = [v for v in s.vars if v.advanced]
+    rest = [v for v in s.vars if v.advanced and not v.key.startswith("road_")]  # those are on the page of the roads
     if rest:
         with st.expander(f"Settings the program itself has a default for ({len(rest)})", expanded=any(v.changed for v in rest)):
             for k, v in enumerate(rest):
@@ -650,6 +675,9 @@ def ahead_box(r: Run, what: str) -> None:
         if len(a["steps"]) > 1:
             st.markdown("\n".join(f"{i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)))
         st.caption(a["note"])
+        if a.get("known"):
+            with st.expander(f"What HEC lists about {a['known_for']} that touches this model ({len(a['known'])})"):
+                st.markdown("\n".join(f"- {x}" for x in a["known"]) + f"\n\n[HEC's list of known problems of this version]({a['known_page']})")
 
 
 def going(names: str, now: dict) -> None:
@@ -714,6 +742,7 @@ def models_page(path: Path) -> None:
         return
     outdir = Path(p.root) / "out"
     busy = job_box(path, outdir)
+    helper = st.container()  # its place is taken before anything that comes and goes, so that the box does not jump while an answer is written
     stamp = (str(path), path.stat().st_mtime)
     if (ss.get("hec") or {}).get("stamp") != stamp:
         with st.spinner("Working out the suggested values"):
@@ -733,6 +762,8 @@ def models_page(path: Path) -> None:
     r = h["run"]
     from openeap.hec import hms_model, ras_model
 
+    with helper:
+        web_advisor.panel(path, r, outdir, busy, flash)
     hms_now, hms_old = hms_model.current(r)
     t1, t2 = st.tabs(["Step 1: HEC-HMS, the flood at the dam", "Step 2: HEC-RAS, the flood below the dam"])
 
@@ -747,6 +778,7 @@ def models_page(path: Path) -> None:
             st.caption(off)
 
     with t1:
+        web_doctor.typed(path, r, "hms", flash)
         if hms_now is None and not busy:
             ahead_box(r, "hms")
         run_button("hms", "Run HEC-HMS", "" if progs["hms"].usable else progs["hms"].message())
@@ -765,13 +797,16 @@ def models_page(path: Path) -> None:
         if "ras" not in h:
             st.warning(h.get("ras_why", ""))
             return
-        if h["ras"].open:
-            for v in h["ras"].open:
-                question(path, r, v)
+        first = next((v for v in h["ras"].open if not v.key.startswith("road_")), None)
+        if first is not None:
+            question(path, r, first)
+            return
+        if web_roads.page(path, r, h["ras"], flash, variable_row, bar_in):
             return
         off = progs["ras"].message() if not progs["ras"].usable else "" if hms_now is not None else (
             "Run HEC-HMS first: HEC-RAS takes its flows from it.")
         meta, old = ras_model.current(r)
+        web_doctor.typed(path, r, "ras", flash)
         if meta is None and not busy:
             ahead_box(r, "ras")
         run_button("ras", "Run HEC-RAS", off)
@@ -779,11 +814,18 @@ def models_page(path: Path) -> None:
             st.dataframe(pd.DataFrame([{"run": ras_model.RUNS.get(k, k), "peak flow at the dam (cfs)": x["peak_dam_flow_cfs"], "highest pool (ft)": x["peak_pool_ft"],
                                         "flooded (acres)": x["flooded_acres"], "volume error (%)": x["volume_error_pct"], "computed in": x["compute_time"]}
                                        for k, x in meta["summary"].items()]), width="stretch", hide_index=True)
-            for x in meta["notes"]:
-                st.caption(x)
-            st.caption(f"The HEC-RAS project is {meta['project']}; open it in HEC-RAS to look at the model and the results. Go to Run and review for the maps and the EAP.")
+            for x in meta.get("look", []):
+                st.warning(x)
         elif old:
             st.warning(old)
+        web_doctor.panel(path, r, outdir, busy, flash)
+        if meta is not None:
+            notes = [x for x in meta["notes"] if x not in meta.get("look", [])]
+            if notes:
+                with st.expander(f"How the model was made ({len(notes)} note{'s' if len(notes) != 1 else ''})"):
+                    for x in notes:
+                        st.markdown(x)
+            st.caption(f"The HEC-RAS project is {meta['project']}; open it in HEC-RAS to look at the model and the results. Go to Run and review for the maps and the EAP.")
         variable_list(path, r, h["ras"])
 
 

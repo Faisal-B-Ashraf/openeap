@@ -2,7 +2,7 @@
 
 **DRAFT prepared with OpenEAP. Not for use until reviewed, revised as needed, and sealed by the Professional Engineer of record. Automated checks do not replace engineering judgment.**
 
-NID ID MD00046 | Prepared by OpenEAP demo | Draft 2026-12-23
+NID ID MD00046 | Prepared by OpenEAP demo | Draft 2026-12-24
 
 ## 1. Notification Flowcharts
 
@@ -84,7 +84,7 @@ Emergency management authorities decide on warnings and evacuation. The dam owne
 
 | Scenario | Peak breach outflow (screening) | Breach formation time |
 |---|---|---|
-| Sunny-day (fair weather) piping failure at normal pool | 8,305 cfs | 0.24 hr |
+| Sunny-day (fair weather) piping failure at normal pool | 4,611 cfs | 0.24 hr |
 | Hydrologic overtopping failure during the SDF | 174,474 cfs | 0.86 hr |
 
 ### Step 4: Termination and follow-up
@@ -153,9 +153,9 @@ Sunny-day breach: critical locations (times from the start of the breach)
 
 | Location | River mile | Max depth (ft) | Arrival (h:mm) | Peak (h:mm) |
 |---|---|---|---|---|
-| Road crossing A | 1.00 | 1.4 | 0:10 | 0:25 |
-| Residential area B | 2.20 | 0.9 | 0:20 | 0:45 |
-| Road crossing C | 3.40 | 0.4 | 0:35 | 1:00 |
+| Road crossing A | 1.00 | 0.1 | 0:10 | 0:25 |
+| Residential area B | 2.20 | 0.0 | not reached | not reached |
+| Road crossing C | 3.40 | 0.0 | not reached | not reached |
 | Park facility D | 4.60 | 0.0 | not reached | not reached |
 
 SDF, dam intact: critical locations (times on the same clock as the breach run, for comparison)
@@ -179,9 +179,9 @@ Sunny-day breach down the valley, times from the start of the breach.
 
 | River mile | Arrival (h:mm) | Peak (h:mm) | Highest water (ft, NAVD88) | Depth (ft) | Peak flow (cfs) |
 |---|---|---|---|---|---|
-| 0 | 0:00 | 0:15 | 606.4 | 5.8 | 8,305 |
-| 1 | 0:10 | 0:25 | 594.0 | 5.3 | 6,937 |
-| 4 | 0:40 | 1:05 | 556.8 | 4.2 | 4,042 |
+| 0 | 0:00 | 0:15 | 605.0 | 4.5 | 4,611 |
+| 1 | 0:10 | 0:25 | 592.7 | 4.1 | 3,851 |
+| 4 | 0:40 | 1:05 | 555.8 | 3.2 | 2,244 |
 
 | Sheet | River miles | Scale (1 in =) | Why this scale |
 |---|---|---|---|
@@ -205,7 +205,7 @@ Sunny-day breach down the valley, times from the start of the breach.
 
 | Scenario | Method | hw (ft) | Vw (ac-ft) | Avg width (ft) | tf (hr) | Peak (cfs) |
 |---|---|---|---|---|---|---|
-| Sunny-day (fair weather) piping failure at normal pool | froehlich_2008 | 11.5 | 600 | 80 | 0.24 | 8,305 |
+| Sunny-day (fair weather) piping failure at normal pool | froehlich_2008 | 11.5 | 600 | 80 | 0.24 | 4,611 |
 | Hydrologic overtopping failure during the SDF | froehlich_2008 | 67.8 | 7,461 | 241 | 0.86 | 174,474 |
 
 Full inputs, intermediate values and references are in calc_record.json.
@@ -214,62 +214,63 @@ Full inputs, intermediate values and references are in calc_record.json.
 
 | Check | Status | Finding | Sign-off |
 |---|---|---|---|
-| intake.demo_data | WARN | Project is flagged as a demonstration; some inputs are assumed and marked as such. | approve by Test Engineer, PE 2026-12-23 |
-| intake.hazard_class | SIGNOFF | Confirm hazard potential classification: High. This is an engineering and regulatory determination the agent cannot make. | approve by Test Engineer, PE 2026-12-23 |
+| intake.demo_data | WARN | Project is flagged as a demonstration; some inputs are assumed and marked as such. | approve by Test Engineer, PE 2026-12-24 |
+| intake.hazard_class | SIGNOFF | Confirm hazard potential classification: High. This is an engineering and regulatory determination the agent cannot make. | approve by Test Engineer, PE 2026-12-24 |
 | intake.coordinates | PASS | Dam location 39.1140, -77.1295 is inside the U.S. and territories |  |
 | intake.storage_order | PASS | Normal storage is less than or equal to max storage. |  |
 | intake.mean_depth | PASS | Mean depth at normal pool = 8.1 ft is plausible |  |
-| intake.stage_storage | WARN | No stage-storage table; using power-law fit S = 18.48(h - 0)^1.423 through normal pool and top of dam (no stage-storage table). Replace with a survey-based curv | approve by Test Engineer, PE 2026-12-23 |
-| intake.outlet.Emergency spillway | WARN | Outlet 'Emergency spillway' crest 51.9 ft, length 180 ft is back-calculated from NID maxDischarge (25,652 cfs) at top of dam, C = 3.0 (ASSUMED). Verify against  | approve by Test Engineer, PE 2026-12-23 |
+| intake.stage_storage | WARN | No stage-storage table; using power-law fit S = 18.48(h - 0)^1.423 through normal pool and top of dam (no stage-storage table). Replace with a survey-based curv | approve by Test Engineer, PE 2026-12-24 |
+| intake.outlet.Emergency spillway | WARN | Outlet 'Emergency spillway' crest 51.9 ft, length 180 ft is back-calculated from NID maxDischarge (25,652 cfs) at top of dam, C = 3.0 (ASSUMED). Verify against  | approve by Test Engineer, PE 2026-12-24 |
 | intake.spillway_vs_nid | PASS | Spillway capacity at crest / NID max discharge = 1 : within the typical range |  |
-| intake.downstream_dams | SIGNOFF | Confirm which NID dams lie downstream within the study reach: none listed. Nearby dams are not necessarily downstream; this needs a map review. | approve by Test Engineer, PE 2026-12-23 |
+| intake.downstream_dams | SIGNOFF | Confirm which NID dams lie downstream within the study reach: none listed. Nearby dams are not necessarily downstream; this needs a map review. | approve by Test Engineer, PE 2026-12-24 |
 | intake.downstream_structures | PASS | 4 downstream locations listed. |  |
-| hydrology.sdf_requirement | SIGNOFF | Spillway design flood for a High hazard dam under profile 'fema_p94': PMF. Profile is a default; confirm against the governing regulation. | approve by Test Engineer, PE 2026-12-23 |
+| hydrology.sdf_requirement | SIGNOFF | Spillway design flood for a High hazard dam under profile 'fema_p94': PMF. Profile is a default; confirm against the governing regulation. | approve by Test Engineer, PE 2026-12-24 |
 | hydrology.atlas14_monotonic | PASS | Atlas 14 depths increase with duration and recurrence interval |  |
 | hydrology.curve_number | PASS | Curve number = 75 : within the typical range |  |
-| hydrology.pmp_caveat_1 | WARN | The dam is at the edge of a stippled region of the HMR-51 maps (Sec 1.4.2, terrain effects not evaluated, estimates might be deficient). Look at the printed fig | approve by Test Engineer, PE 2026-12-23 |
+| hydrology.pmp_caveat_1 | WARN | The dam is at the edge of a stippled region of the HMR-51 maps (Sec 1.4.2, terrain effects not evaluated, estimates might be deficient). Look at the printed fig | approve by Test Engineer, PE 2026-12-24 |
 | hydrology.pmp_vs_atlas14 | PASS | PMP / 1000-yr 24-hr rainfall = 2.53 : within the typical range |  |
-| hydrology.pmp_source | SIGNOFF | Confirm PMP depth 34.7 in from: NOAA HMR-51 (1978), 24-hr all-season PMP: Fig 20 (10 sq mi, report p. 50) and Fig 25 (200 sq mi, report p. 55) read at the dam,  | approve by Test Engineer, PE 2026-12-23 |
+| hydrology.pmp_source | SIGNOFF | Confirm PMP depth 34.7 in from: NOAA HMR-51 (1978), 24-hr all-season PMP: Fig 20 (10 sq mi, report p. 50) and Fig 25 (200 sq mi, report p. 55) read at the dam,  | approve by Test Engineer, PE 2026-12-24 |
 | hydrology.uh_volume | PASS | Discretized SCS unit hydrograph holds 1.002 in before normalization (0.2% error). |  |
 | hydrology.runoff_le_rain | PASS | Runoff 31.00 in <= rainfall 34.70 in. |  |
 | hydrology.mass_balance | PASS | Routing volume balance error -0.000% (inflow - outflow - change in storage). |  |
 | hydrology.attenuation | PASS | Peak outflow 39,631 cfs <= peak inflow 42,655 cfs. |  |
 | hydrology.side_streams | INFO | Side streams below the dam were not identified (Look up official sources finds them from NHDPlus). Add their inflows in HEC-RAS yourself. |  |
-| hydrology.hms | WARN | HEC-HMS has not run yet. Until it does, OpenEAP's own calculation of the design flood stands in: peak inflow 42,655 cfs, peak pool 67.82 ft. Look over the HEC-H | approve by Test Engineer, PE 2026-12-23 |
-| hydrology.overtopping | WARN | The SDF (PMF) overtops the dam by 2.82 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping. | approve by Test Engineer, PE 2026-12-23 |
-| breach.sunny_day.froehlich_2008.width | WARN | Sunny-day (fair weather) piping failure at normal pool / froehlich_2008: average breach width / dam height = 1.23 : below the typical range (>= 2.0) | approve by Test Engineer, PE 2026-12-23 |
-| breach.sunny_day.froehlich_2008.z | PASS | froehlich_2008: breach side slope (H:1V) = 0.7 : within the typical range |  |
+| hydrology.hms | WARN | HEC-HMS has not run yet. Until it does, OpenEAP's own calculation of the design flood stands in: peak inflow 42,655 cfs, peak pool 67.82 ft. Look over the HEC-H | approve by Test Engineer, PE 2026-12-24 |
+| hydrology.overtopping | WARN | The SDF (PMF) overtops the dam by 2.82 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping. | approve by Test Engineer, PE 2026-12-24 |
+| breach.sunny_day.froehlich_2008.width | WARN | Sunny-day (fair weather) piping failure at normal pool / froehlich_2008: average breach width / dam height = 1.23 : below the typical range (>= 2.0) | approve by Test Engineer, PE 2026-12-24 |
+| breach.sunny_day.froehlich_2008.z | PASS | Sunny-day (fair weather) piping failure at normal pool / froehlich_2008: breach side slope (H:1V) = 0.7 : within the typical range |  |
 | breach.sunny_day.froehlich_2008.tf | PASS | froehlich_2008: breach formation time = 0.243 hr: within the typical range |  |
 | breach.sunny_day.froehlich_1995.width | INFO | Sunny-day (fair weather) piping failure at normal pool / froehlich_1995: average breach width / dam height = 1.21 : below the typical range (>= 2.0) (alternativ |  |
-| breach.sunny_day.froehlich_1995.z | PASS | froehlich_1995: breach side slope (H:1V) = 0.9 : within the typical range |  |
+| breach.sunny_day.froehlich_1995.z | PASS | Sunny-day (fair weather) piping failure at normal pool / froehlich_1995: breach side slope (H:1V) = 0.8 : within the typical range |  |
+| breach.sunny_day.froehlich_1995.shape | INFO | Sunny-day (fair weather) piping failure at normal pool / froehlich_1995: Side slopes of 0.9:1 over 65 ft leave an average width of 79 ft only 20 ft at the botto |  |
 | breach.sunny_day.froehlich_1995.tf | PASS | froehlich_1995: breach formation time = 0.223 hr: within the typical range |  |
 | breach.sunny_day.macdonald_1984.z | PASS | macdonald_1984: breach side slope (H:1V) = 0.5 : within the typical range |  |
 | breach.sunny_day.macdonald_1984.tf | PASS | macdonald_1984: breach formation time = 0.297 hr: within the typical range |  |
-| breach.sunny_day.von_thun_1990.width | INFO | Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: average breach width / dam height = 0.752 : below the hard limit 1.0 (alternative method |  |
-| breach.sunny_day.von_thun_1990.bottom_width | INFO | von_thun_1990: negative breach bottom width (-16.1 ft); side slope too flat for this width. (alternative method, not selected) |  |
-| breach.sunny_day.von_thun_1990.z | PASS | von_thun_1990: breach side slope (H:1V) = 1 : within the typical range |  |
-| breach.sunny_day.von_thun_1990.tf | INFO | von_thun_1990: breach formation time = 0.0528 hr: below the typical range (>= 0.1) (alternative method, not selected) |  |
+| breach.sunny_day.von_thun_1990.width | INFO | Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: average breach width / dam height = 0.752 : below the range agencies give (>= 1.0). Keep |  |
+| breach.sunny_day.von_thun_1990.z | PASS | Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: breach side slope (H:1V) = 0.5 : within the typical range |  |
+| breach.sunny_day.von_thun_1990.shape | INFO | Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: Side slopes of 1:1 over 65 ft leave an average width of 49 ft no bottom. The breach keep |  |
+| breach.sunny_day.von_thun_1990.tf | INFO | von_thun_1990: breach formation time = 0.0528 hr: below the range agencies give (>= 0.1). Keep it with a reason in the sign-off, or change it (alternative metho |  |
 | breach.sunny_day.width_spread | PASS | Sunny-day (fair weather) piping failure at normal pool: breach widths differ by a factor of 1.64 across methods. |  |
-| breach.sunny_day.tf_spread | WARN | Sunny-day (fair weather) piping failure at normal pool: failure times differ by a factor of 5.62 across methods. | approve by Test Engineer, PE 2026-12-23 |
-| breach.sunny_day.peak_vs_regression | PASS | Sunny-day (fair weather) piping failure at normal pool: simulated peak (froehlich_2008) / regression median = 1.2 : within the typical range |  |
-| breach.sunny_day.selection | SIGNOFF | Sunny-day (fair weather) piping failure at normal pool: approve breach parameters from froehlich_2008: average width 80 ft, bottom width 35 ft, side slope 0.7:1 | approve by Test Engineer, PE 2026-12-23 |
+| breach.sunny_day.tf_spread | WARN | Sunny-day (fair weather) piping failure at normal pool: failure times differ by a factor of 5.62 across methods. | approve by Test Engineer, PE 2026-12-24 |
+| breach.sunny_day.peak_vs_regression | PASS | Sunny-day (fair weather) piping failure at normal pool: simulated peak (froehlich_2008) / regression median = 0.667 : within the typical range |  |
+| breach.sunny_day.selection | SIGNOFF | Sunny-day (fair weather) piping failure at normal pool: approve breach parameters from froehlich_2008: average width 80 ft, bottom width 35 ft, side slope 0.7:1 | approve by Test Engineer, PE 2026-12-24 |
 | breach.sdf.froehlich_2008.width | PASS | Hydrologic overtopping failure during the SDF / froehlich_2008: average breach width / dam height = 3.71 : within the typical range |  |
-| breach.sdf.froehlich_2008.z | PASS | froehlich_2008: breach side slope (H:1V) = 1 : within the typical range |  |
+| breach.sdf.froehlich_2008.z | PASS | Hydrologic overtopping failure during the SDF / froehlich_2008: breach side slope (H:1V) = 1 : within the typical range |  |
 | breach.sdf.froehlich_2008.tf | PASS | froehlich_2008: breach formation time = 0.858 hr: within the typical range |  |
 | breach.sdf.froehlich_1995.width | PASS | Hydrologic overtopping failure during the SDF / froehlich_1995: average breach width / dam height = 3.8 : within the typical range |  |
-| breach.sdf.froehlich_1995.z | INFO | froehlich_1995: breach side slope (H:1V) = 1.4 : above the typical range (<= 1.0) (alternative method, not selected) |  |
+| breach.sdf.froehlich_1995.z | INFO | Hydrologic overtopping failure during the SDF / froehlich_1995: breach side slope (H:1V) = 1.4 : above the typical range (<= 1.0) (alternative method, not selec |  |
 | breach.sdf.froehlich_1995.tf | PASS | froehlich_1995: breach formation time = 0.848 hr: within the typical range |  |
 | breach.sdf.macdonald_1984.z | PASS | macdonald_1984: breach side slope (H:1V) = 0.5 : within the typical range |  |
 | breach.sdf.macdonald_1984.tf | PASS | macdonald_1984: breach formation time = 0.986 hr: within the typical range |  |
 | breach.sdf.von_thun_1990.width | INFO | Hydrologic overtopping failure during the SDF / von_thun_1990: average breach width / dam height = 4.76 : above the typical range (<= 4.0) (alternative method,  |  |
-| breach.sdf.von_thun_1990.z | PASS | von_thun_1990: breach side slope (H:1V) = 1 : within the typical range |  |
+| breach.sdf.von_thun_1990.z | PASS | Hydrologic overtopping failure during the SDF / von_thun_1990: breach side slope (H:1V) = 1 : within the typical range |  |
 | breach.sdf.von_thun_1990.tf | PASS | von_thun_1990: breach formation time = 0.31 hr: within the typical range |  |
 | breach.sdf.width_spread | PASS | Hydrologic overtopping failure during the SDF: breach widths differ by a factor of 1.28 across methods. |  |
 | breach.sdf.tf_spread | PASS | Hydrologic overtopping failure during the SDF: failure times differ by a factor of 3.18 across methods. |  |
 | breach.sdf.peak_vs_regression | PASS | Hydrologic overtopping failure during the SDF: simulated peak (froehlich_2008) / regression median = 1.66 : within the typical range |  |
-| breach.sdf.selection | SIGNOFF | Hydrologic overtopping failure during the SDF: approve breach parameters from froehlich_2008: average width 241 ft, bottom width 176 ft, side slope 1.0:1, forma | approve by Test Engineer, PE 2026-12-23 |
+| breach.sdf.selection | SIGNOFF | Hydrologic overtopping failure during the SDF: approve breach parameters from froehlich_2008: average width 241 ft, bottom width 176 ft, side slope 1.0:1, forma | approve by Test Engineer, PE 2026-12-24 |
 | hydraulics.map_rule | INFO | Limits the EAP must map, from Maryland Department of the Environment, Dam Safety Permits Division, high hazard: SDF breach, Sunny-day breach (MDE Dam Safety, In |  |
-| hydraulics.synthetic | WARN | These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model. Do not use for an actual EAP. | approve by Test Engineer, PE 2026-12-23 |
+| hydraulics.synthetic | WARN | These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model. Do not use for an actual EAP. | approve by Test Engineer, PE 2026-12-24 |
 | hydraulics.sunny_day.arrival_order | PASS | sunny_day: arrival times increase downstream. |  |
 | hydraulics.sunny_day.attenuation | PASS | sunny_day: largest downstream increase in peak flow is 0.0% |  |
 | hydraulics.sunny_day.peak_vs_screening | PASS | sunny_day: HEC-RAS peak at dam / OpenEAP screening peak = 1 : within the typical range |  |
@@ -282,28 +283,28 @@ Full inputs, intermediate values and references are in calc_record.json.
 | hydraulics.sdf_no_breach.attenuation | PASS | sdf_no_breach: largest downstream increase in peak flow is 0.0% |  |
 | hydraulics.structures_covered | PASS | All 4 downstream locations have results. |  |
 | hydraulics.incremental_consequence | PASS | Largest incremental depth at a listed structure is 10.3 ft. |  |
-| hydraulics.model_end | WARN | At the last cross section with results, river mile 5.2, the dam's failure still raises the design flood by 7.2 ft and the sunny-day breach flood still raises th | approve by Test Engineer, PE 2026-12-23 |
-| hydraulics.fema_validation | WARN | FEMA has an effective 1% profile on this reach (121 lettered cross sections) but no 100-yr no-breach run was imported. Add scenario 'q100_no_breach' to validate | approve by Test Engineer, PE 2026-12-23 |
-| hydraulics.model_review | SIGNOFF | Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters. | approve by Test Engineer, PE 2026-12-23 |
+| hydraulics.model_end | WARN | At the last cross section with results, river mile 5.2, the dam's failure still raises the design flood by 7.2 ft and the sunny-day breach flood still raises th | approve by Test Engineer, PE 2026-12-24 |
+| hydraulics.fema_validation | WARN | FEMA has an effective 1% profile on this reach (121 lettered cross sections) but no 100-yr no-breach run was imported. Add scenario 'q100_no_breach' to validate | approve by Test Engineer, PE 2026-12-24 |
+| hydraulics.model_review | SIGNOFF | Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters. | approve by Test Engineer, PE 2026-12-24 |
 | research.provenance | PASS | All 42 facts have a source link and retrieval date. |  |
 | research.drainage_area | PASS | Drainage area: project value 12.8 sq mi agrees with 12.8 (USACE National Inventory of Dams); 12.76 (USGS NLDI basin). |  |
 | research.height | PASS | Dam height: project value 65.0 ft agrees with 65.0 (USACE National Inventory of Dams). |  |
 | research.height_lower_bound | PASS | Lidar shows the crest 62.9 ft above the lowest surface downstream (ground or water at the toe (lidar does not see below water)). Lidar cannot see the streambed  |  |
-| research.normal_pool | WARN | Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest: project uses 11.5 ft, but 23.9 ft (USGS 3DEP  | approve by Test Engineer, PE 2026-12-23 |
-| research.crest_low_point | WARN | Lidar crest profile: lowest point 357.7 ft NAVD88 is 7.9 ft below the crest at the valley centerline (365.6 ft), +150 ft from the valley centerline (a spillway  | approve by Test Engineer, PE 2026-12-23 |
+| research.normal_pool | WARN | Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest: project uses 11.5 ft, but 23.9 ft (USGS 3DEP  | approve by Test Engineer, PE 2026-12-24 |
+| research.crest_low_point | WARN | Lidar crest profile: lowest point 357.7 ft NAVD88 is 7.9 ft below the crest at the valley centerline (365.6 ft), +150 ft from the valley centerline (a spillway  | approve by Test Engineer, PE 2026-12-24 |
 | research.upstream_dams | PASS | No dams found upstream on the mainstem (USGS NLDI). |  |
 | research.downstream_dams | PASS | Dams on the downstream flow path (USGS NLDI): none |  |
 | research.fema_study | PASS | FEMA effective study 24031C, FIRM panel 24031C0332D effective 2006-09-29; 121 lettered cross sections with 1% water-surface elevations on the flow path. The hyd |  |
-| research.storage_survey | WARN | No stage-storage table and no reservoir survey found for a dam completed in 1965. Sediment may have reduced storage; consider a bathymetric survey or the latest | approve by Test Engineer, PE 2026-12-23 |
+| research.storage_survey | WARN | No stage-storage table and no reservoir survey found for a dam completed in 1965. Sediment may have reduced storage; consider a bathymetric survey or the latest | approve by Test Engineer, PE 2026-12-24 |
 | research.pmp_study | INFO | No state or site-specific PMP study recorded. OpenEAP reads HMR-51 at the dam (the hydrology gate shows the depth and figures); a state or site-specific study,  |  |
-| research.update.datum_offset_ft | SIGNOFF | Proposed project update: datum_offset_ft = 300.6. The lidar crest tied to the project top of dam gives the NAVD88 offset; needed to compare with FEMA. Approve,  | approve by Test Engineer, PE 2026-12-23 |
-| research.update.dam.normal_pool_elev_ft | SIGNOFF | Proposed project update: dam.normal_pool_elev_ft = 23.9. Pool on the lidar date (23.9 ft on the project datum, tied through the dam crest) differs from the norm | approve by Test Engineer, PE 2026-12-23 |
+| research.update.datum_offset_ft | SIGNOFF | Proposed project update: datum_offset_ft = 300.6. The lidar crest tied to the project top of dam gives the NAVD88 offset; needed to compare with FEMA. Approve,  | approve by Test Engineer, PE 2026-12-24 |
+| research.update.dam.normal_pool_elev_ft | SIGNOFF | Proposed project update: dam.normal_pool_elev_ft = 23.9. Pool on the lidar date (23.9 ft on the project datum, tied through the dam crest) differs from the norm | approve by Test Engineer, PE 2026-12-24 |
 
 ### Appendix C: Revision record
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-23 | Initial draft (OpenEAP 0.11.3) | OpenEAP demo |
+| 0 | 2026-12-24 | Initial draft (OpenEAP 0.12.0) | OpenEAP demo |
 
 ### Appendix D: Distribution list and resources
 

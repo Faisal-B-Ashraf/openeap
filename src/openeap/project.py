@@ -10,8 +10,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-import yaml
-from pydantic import BaseModel, Field, field_validator
+import click
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from .plain import read_yaml, to_yaml, write_text
 
 
 class HazardClass(str, Enum):
@@ -37,6 +39,7 @@ class Dam(BaseModel):
     name: str
     latitude: float
     longitude: float
+    place: Optional[Literal["lidar", "given"]] = None  # the answer where the lidar shows the dam away from the point given for it
     state: Optional[str] = None
     county: Optional[str] = None
     river: Optional[str] = None
@@ -74,7 +77,7 @@ class Hydrology(BaseModel):
     lag_hr: Optional[float] = Field(None, description="SCS lag; if omitted, estimated with the SCS lag equation")
     hydraulic_length_ft: Optional[float] = None
     watershed_slope_pct: Optional[float] = None
-    timestep_min: float = 5.0
+    timestep_min: Optional[float] = Field(None, gt=0, description="time step of the storm model; if omitted, 5 minutes, or less where the watershed answers faster")
     atlas14_csv: Optional[str] = None
     pmp_24hr_in: Optional[float] = Field(None, description="24-hr PMP depth for the drainage area (HMR-51/52 or state study)")
     pmp_source: Optional[str] = None
@@ -89,11 +92,24 @@ class Hydrology(BaseModel):
     peak_rate_factor: int = Field(484, ge=100, le=600, description="SCS unit hydrograph peak rate factor")
     baseflow_cfs: float = Field(0.0, ge=0)
 
+    @model_validator(mode="after")
+    def _own_step(self):
+        """HEC asks for at least five points on the rising limb of the unit hydrograph, which rises over the lag and half a step."""
+        if self.timestep_min is None:
+            lag = self.lag_hr
+            if lag is None and self.hydraulic_length_ft and self.watershed_slope_pct:
+                from .hydrology import scs_lag_hr
+
+                lag = scs_lag_hr(self.hydraulic_length_ft, self.curve_number, self.watershed_slope_pct)
+            self.timestep_min = next((float(m) for m in (5, 4, 3, 2) if lag is None or m <= 60 * lag / 4.5), 1.0)
+        return self
+
 
 class BreachConfig(BaseModel):
     failure_modes: list[Literal["overtopping", "piping"]] = Field(default_factory=lambda: ["overtopping", "piping"])
     selected_method: Optional[str] = Field(None, description="Set after PE sign-off, e.g. 'froehlich_2008'")
     piping_pool_elev_ft: Optional[float] = Field(None, description="Pool at failure for the sunny-day (piping) case")
+    bottom_elev_ft: Optional[float] = Field(None, description="Bottom of the breach, project datum. Without it the breach goes down to the streambed at the dam")
 
 
 class DownstreamStructure(BaseModel):
@@ -171,6 +187,14 @@ class Models(BaseModel):
     before: dict[str, Any] = Field(default_factory=dict, description="OpenEAP's value of a project input changed on the lists")
 
 
+class Decision(BaseModel):
+    """Something the troubleshooter asked about, and the engineer keeps as it is (openeap/expert/doctor.py)."""
+    reason: str
+    on: Optional[str] = Field(None, description="the date")
+    about: str = Field("", description="what was found then")
+    numbers: dict[str, float] = Field(default_factory=dict, description="the numbers it was about: when they move, OpenEAP asks again")
+
+
 class Mapping(BaseModel):
     """Inundation map sheets (eap/sheets.py) and the limits they show (config/map_scenarios.yaml)."""
     rule: str = Field("auto", description="map scenario rule: auto (by state), nysdec, mde, ferc or federal")
@@ -203,6 +227,7 @@ class Project(BaseModel):
     contacts: list[Contact] = Field(default_factory=list)
     ras_results_dir: Optional[str] = None
     models: Models = Field(default_factory=Models)
+    decisions: dict[str, Decision] = Field(default_factory=dict, description="what the troubleshooter found and the engineer keeps, with the reason")
     mapping: Mapping = Field(default_factory=Mapping)
     research_dir: str = "research"
     reach_mi: float = Field(15.0, gt=0, le=100, description="miles of river below the dam that research, HEC-RAS and the maps look at")
@@ -229,16 +254,28 @@ class Project(BaseModel):
             p = Path(self.root) / p
         return p
 
+    @property
+    def breach_bottom(self) -> float:
+        """How far down the breach goes: to the streambed at the dam unless the project says otherwise."""
+        return self.dam.streambed_elev_ft if self.breach.bottom_elev_ft is None else self.breach.bottom_elev_ft
+
     @classmethod
     def load(cls, path: str | Path) -> "Project":
         path = Path(path)
-        data = yaml.safe_load(path.read_text())
+        data = read_yaml(path)
         proj = cls.model_validate(data)
         proj.root = str(path.parent.resolve())
         return proj
 
     def save(self, path: str | Path) -> None:
-        Path(path).write_text(yaml.safe_dump(self.model_dump(mode="json", exclude_none=True), sort_keys=False))
+        write_text(path, to_yaml(self.model_dump(mode="json", exclude_none=True), allow_unicode=True))
+
+
+class ProjectFile(click.Path):
+    """A project on the command line: its project.yaml, or the folder that is in."""
+
+    def convert(self, value, param, ctx):
+        return super().convert(str(Path(value) / "project.yaml") if Path(value).is_dir() else value, param, ctx)
 
 
 class CalcRecord(BaseModel):
@@ -279,4 +316,4 @@ class CalcRecord(BaseModel):
 
     @classmethod
     def load(cls, path: str | Path) -> "CalcRecord":
-        return cls.model_validate_json(Path(path).read_text())
+        return cls.model_validate_json(Path(path).read_text(encoding="utf-8"))

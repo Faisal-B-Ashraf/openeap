@@ -1,17 +1,18 @@
 # Numeric limits used by the validation gates. Every limit carries its source.
 # Edit a copy and pass it with --limits to apply your agency's criteria.
+# warn_*: unusual, sign it off. guide_*: outside the agency's guide, sign it off with a reason. fail_*: the stage stays closed.
 
 breach_earthen_engineered:
   source: "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2"
-  width_over_height: {fail_below: 1.0, warn_below: 2.0, warn_above: 4.0, fail_above: 5.0}
+  width_over_height: {guide_below: 1.0, warn_below: 2.0, warn_above: 4.0, guide_above: 5.0}
   side_slope_z: {warn_below: 0.25, warn_above: 1.0}
-  failure_time_hr: {fail_below: 0.05, warn_below: 0.1, warn_above: 1.0, fail_above: 4.0}
+  failure_time_hr: {guide_below: 0.1, warn_above: 1.0, guide_above: 4.0}
 
 breach_earthen_non_engineered:
   source: "FERC (1987) as summarized in Wahl (1998), USBR DSO-98-004, Table 2"
-  width_over_height: {fail_below: 1.0, warn_below: 2.0, warn_above: 4.0, fail_above: 5.0}
+  width_over_height: {guide_below: 1.0, warn_below: 2.0, warn_above: 4.0, guide_above: 5.0}
   side_slope_z: {warn_below: 1.0, warn_above: 2.0}
-  failure_time_hr: {fail_below: 0.05, warn_below: 0.1, warn_above: 0.5, fail_above: 4.0}
+  failure_time_hr: {guide_below: 0.1, warn_above: 0.5, guide_above: 4.0}
 
 breach_method_spread:
   source: "OpenEAP default; Froehlich (2008) reports roughly +/-30-60% prediction intervals"
@@ -20,7 +21,7 @@ breach_method_spread:
 
 peak_flow:
   source: "OpenEAP default; regression scatter in Wahl (2004) J. Hydraul. Eng. 130(5) is about +/- one order of magnitude"
-  sim_vs_regression_median: {fail_below: 0.2, warn_below: 0.5, warn_above: 2.0, fail_above: 5.0}
+  sim_vs_regression_median: {guide_below: 0.1, warn_below: 0.5, warn_above: 2.0, guide_above: 10.0, guide: the scatter of the formulas}
   ras_vs_screening: {fail_below: 0.33, warn_below: 0.7, warn_above: 1.3, fail_above: 3.0}
 
 hydrology:

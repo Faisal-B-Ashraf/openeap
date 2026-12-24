@@ -9,8 +9,8 @@ tables, and every fallback is spelled out. An AI helper adds two things:
 
 Pluggable providers:
 
-  OllamaProvider  an open-source model running locally through Ollama (https://ollama.com),
-                  e.g. `ollama pull qwen3` then choose it here. Nothing leaves your computer.
+  OllamaProvider  an open-source model running locally through Ollama (https://ollama.com). `openeap ai` says
+                  which model fits this computer and downloads it. Nothing leaves your computer.
   ClaudeProvider  Claude through the Anthropic API (`pip install openeap[agent]` and a key).
 
 Whatever the provider, a value is only offered if its quote is found word for word in the
@@ -22,8 +22,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import requests
 
@@ -46,16 +47,54 @@ class Provider:
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
+class Model:
+    """An open model that sat OpenEAP's exam (docs/training_record.md)."""
+    name: str  # as Ollama knows it
+    gb: float  # to download
+    memory_gb: float  # what the computer should have
+    says: str
+
+
+MODELS = [Model("qwen3.5:9b", 6.6, 15.0, "the better of the two, for a computer with 16 GB of memory or more"),
+          Model("qwen3.5:4b", 3.3, 7.0, "for a computer with 8 GB of memory")]
+
+
+def memory_gb() -> float:
+    """The memory of this computer, 0 when it cannot be told."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(k, ctypes.c_ulonglong) for k in ("total", "free", "page", "page_free", "virtual", "virtual_free", "more")]
+
+            m = Status(size=ctypes.sizeof(Status))
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.total / 1e9
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+    except (AttributeError, ValueError, OSError):
+        return 0.0
+
+
+def suggested_model(memory: Optional[float] = None) -> Model:
+    """The model of the exam that fits this computer's memory."""
+    m = memory_gb() if memory is None else memory
+    return next((x for x in MODELS if m >= x.memory_gb), MODELS[-1])
+
+
+def ollama_base(base_url: Optional[str] = None) -> str:
+    base = base_url or os.environ.get("OLLAMA_HOST") or "http://localhost:11434"
+    return (base if "://" in base else "http://" + base).replace("://0.0.0.0", "://127.0.0.1").rstrip("/")
+
+
 class OllamaProvider(Provider):
     """A local open-source model served by Ollama (POST /api/chat, structured output via `format`)."""
 
     def __init__(self, model: Optional[str] = None, base_url: Optional[str] = None, timeout: float = 600.0,
-                 num_ctx: int = 16384):
-        base = base_url or os.environ.get("OLLAMA_HOST") or "http://localhost:11434"
-        if "://" not in base:
-            base = "http://" + base
-        self.base = base.rstrip("/")
-        self.timeout, self.num_ctx = timeout, num_ctx
+                 num_ctx: int = 16384, most: int = 4000):
+        self.base = ollama_base(base_url)
+        self.timeout, self.num_ctx, self.most = timeout, num_ctx, most
         self.model = model or os.environ.get("OPENEAP_OLLAMA_MODEL") or self._first_model()
         self.name = f"{self.model} (local, Ollama)"
         self.chunk_chars = max(4000, int(num_ctx * 2.2))  # about 3.5 characters per token, leave room for the prompt
@@ -66,10 +105,11 @@ class OllamaProvider(Provider):
         return [m["name"] for m in r.json().get("models", [])]
 
     def _first_model(self) -> str:
+        """One of the models that sat the exam when it is there, else whichever there is."""
         ms = self.models()
         if not ms:
-            raise RuntimeError("Ollama is running but has no models. Pull one first, e.g. `ollama pull qwen3`.")
-        return ms[0]
+            raise RuntimeError("Ollama is running but has no models. `openeap ai --get` downloads the one that fits this computer.")
+        return next((x.name for x in MODELS if x.name in ms), ms[0])
 
     def json(self, system: str, prompt: str, schema: dict) -> dict:
         body = {
@@ -77,12 +117,44 @@ class OllamaProvider(Provider):
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": prompt + "\n\nAnswer with JSON matching this schema:\n" + json.dumps(schema)}],
             "stream": False,
+            "think": False,  # a model that thinks aloud first takes minutes on a computer without a graphics card, and some then leave the answer empty
             "format": schema,
-            "options": {"temperature": 0, "num_ctx": self.num_ctx},
+            "keep_alive": "15m",
+            "options": {"temperature": 0, "num_ctx": self.num_ctx, "num_predict": self.most},
         }
         r = requests.post(f"{self.base}/api/chat", json=body, timeout=self.timeout)
-        r.raise_for_status()
-        return json.loads(r.json()["message"]["content"])
+        if r.status_code >= 400:
+            raise RuntimeError(f"Ollama says: {_error(r)}")
+        d = r.json()
+        try:
+            return json.loads(d["message"]["content"])
+        except ValueError:
+            raise RuntimeError("The answer was cut off." if d.get("done_reason") == "length" else "The model did not keep to the form of the answer.") from None
+
+
+def _error(r) -> str:
+    try:
+        return str(r.json().get("error") or r.reason)
+    except ValueError:
+        return str(r.reason)
+
+
+def pull(model: str, say: Callable[[float, str], None] = lambda share, words: None, base_url: Optional[str] = None) -> None:
+    """Let Ollama download a model. say() hears the share that is there and how much that is in words. A stopped download goes on where it was."""
+    total: dict[str, float] = {}
+    have: dict[str, float] = {}
+    with requests.post(f"{ollama_base(base_url)}/api/pull", json={"model": model, "stream": True}, stream=True, timeout=(10, 600)) as r:
+        if r.status_code >= 400:
+            raise RuntimeError(f"Ollama says: {_error(r)}")
+        for line in r.iter_lines():
+            d = json.loads(line) if line else {}
+            if d.get("error"):
+                raise RuntimeError(f"Ollama says: {d['error']}")
+            if d.get("digest") and d.get("total"):
+                total[d["digest"]], have[d["digest"]] = d["total"], max(d.get("completed", 0), have.get(d["digest"], 0))
+                a, b = sum(have.values()), sum(total.values())
+                say(a / b, f"{a / 1e9:.1f} of {b / 1e9:.1f} GB")
+    say(1.0, "done")
 
 
 class ClaudeProvider(Provider):
@@ -123,12 +195,12 @@ def ollama_status(base_url: Optional[str] = None) -> tuple[bool, list[str], str]
     """(running, installed models, message)."""
     try:
         p = OllamaProvider.__new__(OllamaProvider)
-        base = base_url or os.environ.get("OLLAMA_HOST") or "http://localhost:11434"
-        p.base = (base if "://" in base else "http://" + base).rstrip("/")
+        p.base = ollama_base(base_url)
         ms = p.models()
-        return True, ms, (f"Ollama is running with {len(ms)} model(s)." if ms else "Ollama is running but has no models.")
-    except Exception:
-        return False, [], "Ollama is not running on this computer (install it from ollama.com, then `ollama pull qwen3`)."
+    except Exception:  # noqa: BLE001 - not there, not started, or something else on its port
+        return False, [], "Ollama is not running on this computer. It is free: install it from https://ollama.com/download and start it."
+    m = suggested_model()
+    return True, ms, (f"Ollama is running with {len(ms)} model{'s' if len(ms) != 1 else ''}." if ms else f"Ollama is running but has no model yet. {m.name} fits this computer ({m.gb:g} GB to download).")
 
 
 def claude_status() -> tuple[bool, str]:

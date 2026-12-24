@@ -1,0 +1,135 @@
+# The breach itself. See ras.yaml for the form.
+- id: breach_modes
+  ask: In what ways can the dam fail in HEC-RAS? | overtopping or piping | failure mode
+  say: By overtopping, where the breach starts at the crest and cuts down, and by piping, where it starts as a hole inside the dam that grows until the top falls in. An emergency plan mostly uses piping for the sunny-day failure and overtopping for the failure in the design flood.
+  proof: overtopping.{0,300}piping|piping.{0,300}overtopping
+- id: breach_trigger
+  ask: How do I say when the dam starts to fail? | breach trigger | failure trigger mode
+  say: In three ways. When the pool reaches a level, when it has stayed above a level for some time, or at a date and time you set. For the design flood let it start at the highest pool, because that gives the largest flood. For a sunny day set a time after the river has settled, with the pool at its normal level.
+  proof: (WS Elev|water surface elevation).{0,600}(duration|set time|set to a time|specified time)
+- id: breach_size
+  ask: How wide would the breach of my dam be? | how wide can the hole in an earth dam get | breach width | which size of breach should I use
+  say: For an earthen dam the average width is mostly two to five times the height of the dam, and federal guides allow 0.5 to 5 times. Work it out with regression equations from past failures, Froehlich 2008 for most dams, with the height of the breach and the volume above its bottom. OpenEAP computes several, suggests one and shows the range. Give me height and storage, and I work it out here.
+  proof: (breach (bottom )?width|average breach width).{0,900}(HD|height)
+- id: froehlich
+  ask: What are Froehlich's equations? | Froehlich 2008 | is the hole wider when water goes over the top or when it leaks through
+  say: Froehlich (2008) took 74 failures of earthen dams and gives the average breach width and the time to form it from the height of the breach and the volume of water above its bottom. For overtopping the breach is 1.3 times as wide as for piping, with side slopes of 1.0 instead of 0.7. OpenEAP takes them as its first suggestion for earthen dams.
+  proof: froehlich.{0,900}(1\.3|0\.7)
+- id: macdonald
+  ask: What does MacDonald and Langridge-Monopolis give? | breach by eroded volume
+  say: It gives the volume of soil that the water carries away, from the volume of water that leaves and the depth of water behind the dam. The width of the breach follows from the shape of the dam. It is used for a second opinion. It can give a breach wider than the valley, so compare the width with the length of the dam.
+  proof: macdonald
+- id: von_thun
+  ask: What does Von Thun and Gillette give? | breach width from water depth and reservoir size
+  say: A breach width of 2.5 times the depth of water plus a number between 20 and 180 ft that grows with the reservoir, and a time to form that differs between soil that erodes easily and soil that resists. Its times are short, so its floods are large. It suits a careful upper estimate.
+  proof: von ?thun
+- id: xu_zhang
+  ask: What does Xu and Zhang add? | erodibility of the dam in the breach equations
+  say: Their equations know the kind of dam (with a core wall, concrete face, or plain earth), the way it fails and how easily the soil erodes. Their time covers more of the slow beginning and end of the breach than the others, so do not enter it as the full formation time in HEC-RAS without a second look.
+  proof: xu.{0,20}zhang
+- id: regress_limits
+  ask: Can I use Froehlich for a concrete dam? | breach equations for concrete or masonry dams
+  say: No. These equations were made from failures of earthen and rockfill dams. A concrete gravity dam loses one or more of its blocks, a concrete arch goes almost whole and almost at once. Take the block widths from the drawings, with side slopes of zero.
+  proof: (concrete).{0,600}(regression|equations|not (apply|appropriate|applicable))
+- id: concrete
+  ask: How fast does a concrete dam fail? | breach of a concrete arch or gravity dam
+  say: A concrete arch dam within 0.1 hour, over most of its length. A concrete gravity dam in 0.1 to 0.5 hour, by losing blocks that are together up to half of its length. Such a sudden failure makes the largest peak, so the size of the reservoir and the shape of the valley decide the rest.
+  proof: (concrete).{0,300}(arch|gravity).{0,600}0\.1
+- id: breach_time
+  ask: How long does it take until the breach is fully open? | breach formation time | how quickly does the dam give way
+  say: Earthen dams mostly take from a few tenths of an hour to a few hours. Federal guides allow 0.1 to 4 hours. HEC-RAS wants the time from the first real erosion of the upstream face until the breach has its full size, and not the hours of seepage before. The shorter it is, the higher the peak, above all behind a small reservoir.
+  proof: (breach (formation|development) time|failure time).{0,900}(hour|hrs)
+- id: breach_time_effect
+  ask: What if the dam fails faster than I think? | effect of the breach formation time on the peak | does it matter how quickly it gives way
+  say: A faster failure gives a higher peak at the dam. Behind a small reservoir it matters a great deal, because the lake runs down while the breach still grows. Behind a large one it hardly matters, for the lake is still full when the breach has opened. Farther downstream the difference shrinks. Run the shortest time that is still reasonable and show what it does.
+  proof: (breach|failure|formation|development) time.{0,900}(peak).{0,600}
+- id: progression
+  ask: Does the breach grow evenly or slow at first? | breach progression linear or sine wave
+  say: You choose. Linear grows by the same amount in each minute. The sine curve starts slowly, is fastest in the middle and ends slowly, which is closer to what is seen. The peak at the dam differs little between them. You can also enter your own curve.
+  proof: (progression).{0,400}(linear|sine)
+- id: growth
+  ask: How does HEC-RAS let a breach get deeper and wider? | when is the breach down to its bottom | shape of the breach while it grows | does the piping hole get wider
+  say: When the dam is overtopped, the breach starts at the crest and gets wider and deeper at one pace, the larger of its bottom width and its depth over the formation time. So the smaller of the two is complete sooner. A breach 60 ft wide and 30 ft deep is all the way down after half the time. When the dam is piping, the hole is a square around the level where it starts. It grows at the same pace, but no wider than the bottom of the breach. When its top reaches the pool the roof falls in, and from then on the side slopes lean over little by little until the breach is formed. HEC's manuals do not describe this. OpenEAP found it by experiment with HEC-RAS 6.6.
+- id: peak_twice
+  ask: Can I check the breach peak without HEC-RAS? | independent check of the peak flow at the dam | level pool routing of the breach | is the peak at the dam plausible
+  say: Yes. Let the reservoir run out through the breach by its storage curve and the weir equation, step by step, with nothing holding the water back below the dam. HEC-RAS can have less where the water below stands high, but hardly more. OpenEAP does this after every run and shows both numbers. In 2D they agreed within 3 percent at the first five dams.
+- id: breach_coef
+  ask: What coefficient do I use for water going through the breach? | breach weir coefficient
+  say: HEC gives 2.6 to 3.3 for earthen dams with a clay core, 2.6 to 3.0 for sand and gravel, 3.1 to 3.3 for a concrete arch and 2.6 to 3.0 for a concrete gravity dam, in US units. For a small lake behind a high dam HEC suggests about 3.2, because the peak comes while the breach still cuts down. OpenEAP takes 2.6 for earthen dams.
+  proof: 2\.6 ?(-|–|to) ?3\.3
+- id: piping
+  ask: How is the flow worked out while there is only a hole in the dam? | piping coefficient | initial piping elevation
+  say: As flow through an orifice under pressure, with a coefficient of 0.5 to 0.6. The hole starts at the level you enter, and grows until its top reaches the water or the crest. Then the soil above falls in and HEC-RAS goes on with the weir equation. Put the starting level at the weakest place, often near the bottom around the outlet pipe.
+  proof: (piping).{0,600}(orifice|0\.5)
+- id: breach_bottom
+  ask: How deep does the breach cut? | final bottom elevation of the breach
+  say: Usually down to the stream bed at the downstream toe, because flowing water cuts until it meets rock or the valley floor. It cannot go below the ground there. In 2D HEC-RAS lowers the cells when you go deeper, in 1D the run gets stuck. A concrete base, rock or a high tailwater can stop it higher up.
+  proof: (final bottom elevation|bottom elevation).{0,600}
+- id: side_slopes
+  ask: Which side slopes does a breach have? | breach side slope horizontal to vertical
+  say: For earthen dams 0 to 1 horizontal to 1 vertical. Froehlich 2008 gives 0.7 for piping and 1.0 for overtopping. For concrete dams 0. They matter much less for the peak than the width of the bottom and the time.
+  proof: side slopes?.{0,600}(0 to 1|0\.7|1\.0)
+- id: breach_center
+  ask: Where along the dam do I put the breach? | breach center station
+  say: Where the dam is highest, which is where the old stream bed runs. There the breach is deepest and the flood largest. Or at a known weak place, such as the outlet pipe or the end of a spillway wall. In a wide valley try both. OpenEAP looks for the deepest place at the foot of the dam in the lidar, because the stream on the map crosses 1 dam in 7 far from it.
+  proof: center station
+- id: small_large
+  ask: Does the size of the reservoir change the breach flood? | small pond or large lake
+  say: Yes, more than anything else. A small pond empties while the breach still grows, so its peak depends on how fast that goes, and the flood dies out within a few miles. A large lake keeps its level until the breach is open, so the width of the breach sets the peak, and the flood travels far with little loss.
+  proof: relatively low volume of water in comparison to the height
+- id: tailwater
+  ask: The valley below the dam is already full of water, does the dam still empty as fast? | tailwater effect on the breach flow | submerged breach
+  say: No. When the water below stands above the bottom of the breach by more than about three quarters of the depth in it, it holds the flow back. That happens in narrow valleys, above a road bank or a second dam, and in a design flood. HEC-RAS takes it into account when the first section or cells below the dam are right.
+  proof: (tailwater|submer).{0,600}(breach|weir|dam)
+- id: peak_equations
+  ask: Is there a quick formula to see whether my peak is about right? | peak flow regression equations | check the breach peak
+  say: Yes. Equations from past failures give the peak from the height of water and the volume, among them USBR 1982, MacDonald, Froehlich 1995 and Xu and Zhang. They scatter by a factor of two or more either way. Use them to see whether HEC-RAS is in the right range, not in its place. They do not hold for concrete dams. OpenEAP shows them beside its own peak.
+  proof: (peak flow).{0,400}(regression|equations)
+- id: volume_check
+  ask: How do I check that the flood out of the dam is not too big? | does the breach hydrograph hold too much water
+  say: Add up the water under the flood curve. It cannot be more than what stood in the lake above the bottom of the breach, plus what flowed in during the run. When it is more, look at the storage curve and at the volume error. OpenEAP makes this check on every run.
+  proof: (volume).{0,400}(hydrograph|reservoir|breach)
+- id: sunny_pool
+  ask: Which water level does the lake have when it fails on a sunny day? | sunny day failure pool elevation
+  say: The normal pool, that is the level at which the lake stands most of the year, usually the crest of the main spillway. Some states want the lake full to the emergency spillway. No storm falls, the river has its mean flow, and people below have no warning from the weather.
+  proof: (sunny day|normal pool|fair weather)
+- id: flood_failure
+  ask: When does the dam fail in the design flood? | breach at the highest pool
+  say: At the highest level the pool reaches in that flood. That gives the largest flood below. If the dam is overtopped, the depth of water on the crest decides whether a real failure would come sooner. Also run the same flood without a failure, because the plan has to show what the failure adds.
+  proof: (maximum|peak).{0,200}(pool|reservoir|water surface).{0,400}(breach|fail)
+- id: no_breach_run
+  ask: Why do I need a run without a breach? | non-breach scenario | dam intact
+  say: Because the design flood floods the valley anyway. Only the difference between the two runs is due to the failure, and it decides the hazard class and where the study may end. HEC-RAS keeps the same model and turns the breach off in a second plan.
+  proof: (without|non-?breach|no breach|with and without).{0,400}(breach|fail)
+- id: breach_did_not
+  ask: My dam did not breach | the breach never opened | no breach in the results
+  say: The trigger was never met. Most often the pool stays an inch or two below the trigger level, the start date lies after the end of the run, or "Breach this structure" is not ticked. Compare the highest pool in the results with the trigger. OpenEAP finds this after a run and sets the trigger just below the highest pool.
+  proof: (trigger|breach this structure)
+- id: breach_at_once
+  ask: The dam failed at the very start of the run | breach opens at once
+  say: The pool already stands above the trigger level when the run begins, or the start date lies before it. Check the starting level of the reservoir, its datum, and the storage curve. For a sunny-day failure a set date is safer than a level.
+  proof: (trigger|starting date|start date|initial elevation)
+- id: overtop_no_fail
+  ask: Water runs over my dam but it does not fail, is that all right? | overtopping without failure
+  say: It can be, for a short time and a shallow depth over good grass or a paved crest. In 20 failures that were studied the water stood 0.5 to 2 ft over the crest before the dam gave way. Most states take an earthen dam to fail once water runs over it for more than a short time, so look into your state's guide, and say in the plan what depth and duration you assumed and why.
+  proof: overtopp.{0,600}(erosion|embankment|crest)
+- id: physical_breach
+  ask: Can HEC-RAS work out the breach from the soil? | simplified physical breaching | DLBreach
+  say: Partly. With the simplified physical method you give a rate at which soil erodes for each speed of the water, and HEC-RAS lets the breach grow with the flow. Newer versions also have DLBreach, which needs data on the soil. Both are only as good as that data. For most emergency plans widths and times from regression equations are what the state expects.
+  proof: (simplified physical|DLBreach)
+- id: outlet_open
+  ask: Are the outlets and gates open when the dam fails? | outlet works during a breach
+  say: For a sunny-day failure they usually let out the normal release, which is small next to the breach. In the design flood the spillway runs as designed. Some states ask to take a gate as stuck. Outlet pipes are mostly left closed, which is the careful side.
+  proof: (gate|outlet).{0,400}
+- id: hydraulic_height
+  ask: Which height of the dam do I use in the breach equations? | hydraulic height or structural height
+  say: The height of the breach, from the crest down to the bottom of the breach at the stream bed, and the depth of water above that bottom at the moment of failure. The structural height in the National Inventory also counts the part below the ground, so it can be many feet too large. OpenEAP measures the drop to the toe in the lidar and asks when the two do not fit.
+  proof: height of (the )?(breach|dam|water)
+- id: water_left
+  ask: Does all of the water leave the lake? | dead storage below the breach
+  say: Only the water above the bottom of the breach. What lies deeper stays, and mud and tree trunks stay too. That is why the storage curve matters. The equations and HEC-RAS both count the volume above the bottom of the breach only.
+  proof: volume.{0,200}(above|below).{0,100}(breach|invert|bottom)
+- id: other_study
+  ask: Why is my peak different from an older study? | my breach peak does not match the state's number
+  say: Compare in this order. The volume in the lake at failure, the height and width of the breach, the time to form, the coefficient, and whether the older study used a level pool. Older studies with DAMBRK or HEC-1 often used wider and faster breaches. Farther downstream the terrain matters, because lidar shows a wider valley than old maps.
+  proof: (breach).{0,900}(sensitiv|compar|differen)

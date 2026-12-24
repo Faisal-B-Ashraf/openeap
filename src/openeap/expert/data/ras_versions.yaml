@@ -1,0 +1,214 @@
+# What HEC says is wrong with each version of HEC-RAS, as far as it touches a dam failure model. From HEC's own pages of known issues, one for each version.
+# first, last: the first and the last version that HEC lists it for. cured: the first version without it; empty while HEC still works on it.
+# when: what a model must have for it to matter, all of them (versions.traits). own: how OpenEAP keeps clear of it in the models that it writes.
+newest: "7.0.2"
+as_of: "2026-12-23"
+pages:
+  "6.0": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/58632956/.HEC-RAS+Known+Issues+v6.0
+  "6.1": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/71700977/.HEC-RAS+Known+Issues+v6.1
+  "6.2": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/91127810/.HEC-RAS+Known+Issues+v6.2
+  "6.3": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/105583447/.HEC-RAS+Known+Issues+v6.3
+  "6.3.1": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/118098051/.HEC-RAS+Known+Issues+v6.3.1
+  "6.4": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/139734225/.HEC-RAS+Known+Issues+v6.4
+  "6.4.1": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/146343799/.HEC-RAS+Known+Issues+v6.4.1
+  "6.5": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/183109911/.HEC-RAS+Known+Issues+v6.5
+  "6.6": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/213680132/.HEC-RAS+Known+Issues+v6.6
+  "7.0": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/355271384/.HEC-RAS+Known+Issues+v7.0
+  "7.0.1": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/361170265/.HEC-RAS+Known+Issues+v7.0.1
+  "7.0.2": https://www.hec.usace.army.mil/confluence/spaces/RASKI/pages/384139841/.HEC-RAS+Known+Issues+v7.0.2
+
+issues:
+  # ---- the breach
+  breach_with_2d_equation:
+    first: "6.2"
+    last: "6.2"
+    cured: "6.3"
+    when: [breach, breach_2d_equation]
+    serious: true
+    tells: The breach does not open as it is set, because the water over this structure is computed with the 2D equations.
+    do: Choose the weir equation for the structure that breaches, or use version 6.3 or later.
+    own: OpenEAP always uses the weir equation at the dam.
+  breach_simplified_at_once:
+    first: "6.4.1"
+    last: "6.5"
+    cured: "6.6"
+    when: [breach, breach_simplified]
+    serious: true
+    tells: With the simplified physical breach method the breach can cut down to its full depth almost at once.
+    do: Look at the breach's depth over time. Use version 6.6 or later, or enter the breach's size and time yourself.
+  breach_simplified_never:
+    first: "7.0.2"
+    last: "7.0.2"
+    cured: ""
+    when: [breach, breach_simplified, breach_2d_equation]
+    serious: true
+    tells: With the simplified physical method and the 2D equations over the structure, the breach never forms unless the mass wasting feature is on.
+    do: Turn on mass wasting, or choose the weir equation for this structure.
+  breach_dlbreach:
+    first: "6.4.1"
+    last: "7.0.1"
+    cured: "7.0.2"
+    when: [breach, breach_dlbreach]
+    serious: true
+    tells: "The DLBreach method has several errors in this version: it widens too fast, it goes wrong with a time step that adjusts itself, and it takes the grain size in meters where the window says millimeters."
+    do: Use version 7.0.2 or later for DLBreach, or enter the breach's size and time yourself.
+
+  # ---- the computation
+  runs_differ:
+    first: "6.0"
+    last: "6.6"
+    cured: "7.0"
+    when: [2d, several_cores]
+    tells: The same model can give a slightly different answer each time it runs on several processor cores. HEC says that sound models hardly notice, but models close to going unstable do.
+    do: If two runs of the same model differ, cure what makes it unstable first, or set the number of cores to 1.
+  post_processor_stops:
+    first: "6.3.1"
+    last: "6.3.1"
+    cured: "6.4"
+    when: [adjusting_step]
+    tells: 'With a time step that adjusts itself the run can end in "severe (157): Program Exception - access violation" while HEC-RAS writes its last results.'
+    do: If that happens, switch the adjusting time step off, or use version 6.4 or later.
+  step_by_residence_time:
+    first: "6.1"
+    last: "6.1"
+    cured: "6.2"
+    when: [2d, adjusting_step]
+    tells: The time step that adjusts itself always goes by how long the water stays in a cell, whatever is chosen, so it can be longer or shorter than you expect.
+    do: Look at the time steps that the run really took, or use version 6.2 or later.
+  many_cells:
+    first: "6.2"
+    last: "6.2"
+    cured: "6.3"
+    when: [2d, over_500000_cells]
+    tells: A 2D area with more than 500,000 to 750,000 cells stops the run with exit code -1073741571.
+    do: Use fewer cells or several 2D areas, or use version 6.3 or later.
+
+  # ---- the ground
+  terrain_one_too_high:
+    first: "6.4"
+    last: "6.4"
+    cured: "6.4.1"
+    when: [2d]
+    serious: true
+    tells: A new terrain can come out 1.0 too high everywhere.
+    do: Compare the terrain with the lidar at a place you know. When you make the terrain, set the vertical conversion to Custom and add 0; or use version 6.4.1 or later.
+    own: OpenEAP compares the terrain that HEC-RAS made with the lidar before it goes on.
+  terrain_outside_the_project:
+    first: "6.6"
+    last: "6.6"
+    cured: ""
+    when: [2d]
+    tells: 'With the terrain outside of the project''s folder the run stops with "Cannot recompute 2D Property Tables - No Terrain is associated with this geometry".'
+    do: Move the terrain into the project's folder, or leave RAS Mapper open while the model runs.
+    own: OpenEAP keeps the terrain inside the project's folder.
+  replaced_ground_leaks:
+    first: "6.0"
+    last: "6.0"
+    cured: "6.1"
+    when: [2d, terrain_edits]
+    tells: Water runs through terrain edits of the kind "Replace Terrain Value", even where they stand higher than the water.
+    do: Use another kind of edit, for example "Set if higher", or use version 6.1 or later.
+    own: OpenEAP changes the ground before HEC-RAS sees it.
+
+  # ---- structures
+  flow_over_structures:
+    first: "6.4.1"
+    last: "6.4.1"
+    cured: "6.5"
+    when: [2d, structure_2d]
+    tells: The flow over a road or another structure in a 2D area is less accurate, because HEC-RAS also takes the water level from cells that have no connection to it.
+    do: Look at the water level along the structure. Version 6.5 and later get it right.
+  bridges_in_several_areas:
+    first: "6.2"
+    last: "6.2"
+    also: ["6.0", "6.5"]
+    cured: "6.6"
+    when: [2d, bridge_2d, several_areas]
+    tells: 'Bridges in more than one 2D area stop the run with "allocatable array is already allocated".'
+    do: Put everything in one 2D area, or use version 6.3 to 6.4.1, or 6.6 and later.
+    own: OpenEAP makes one 2D area.
+  bridge_of_100_cells:
+    first: "6.0"
+    last: "6.0"
+    cured: "6.1"
+    when: [2d, bridge_2d]
+    tells: A bridge in a 2D area with 100 or more cells along it stops the run, or lets no water through.
+    do: Use larger cells at the bridge, or use version 6.1 or later.
+  bridge_flow_reported_low:
+    first: "6.2"
+    last: "6.2"
+    cured: "6.3"
+    when: [2d, bridge_2d]
+    serious: true
+    tells: The flow and the velocity that HEC-RAS reports at a bridge in a 2D area can be lower than what it computed. The water levels are right.
+    do: Take the flow from the cells just above or below the bridge, or use version 6.3 or later.
+  bridge_shares_a_cell:
+    first: "6.5"
+    last: "6.5"
+    cured: "6.6"
+    when: [2d, bridge_2d, inflow_2d]
+    tells: When a bridge touches a cell that an inflow line, a culvert, a gate or a pump touches too, their flow shows up somewhere else in the model.
+    do: Keep at least one cell between the bridge and the other one, or use version 6.6, which stops with a message instead.
+  bridge_of_800_cells:
+    first: "7.0"
+    last: "7.0"
+    cured: "7.0.1"
+    when: [2d, bridge_2d]
+    tells: A model with more than 800 cells between a bridge and its upstream section does not run.
+    do: Let the bridge's deck reach over the opening only and use larger cells there, or use version 7.0.1 or later.
+  bridge_after_the_run:
+    first: "7.0.2"
+    last: "7.0.2"
+    cured: ""
+    when: [2d, bridge_2d]
+    tells: 'After a run with a bridge in a 2D area the last step can fail with "An error occurred while reading 2D bridge". HEC says that the results are right.'
+    do: Go on with the results.
+  gate_flow_wrong:
+    first: "7.0.1"
+    last: "7.0.1"
+    cured: "7.0.2"
+    when: [2d, gate_2d, energy_headwater]
+    serious: true
+    tells: The flow through a gate in a 2D connection is wrong when its line has no coordinates and the headwater is the energy grade line.
+    do: Give the gate a line with coordinates, choose the water surface for the headwater, or use version 7.0.2 or later.
+  culvert_flow_missing:
+    first: "7.0.1"
+    last: "7.0.1"
+    cured: "7.0.2"
+    when: [2d, culvert_2d, overflow_2d_equation, energy_headwater]
+    serious: true
+    tells: A culvert in a 2D connection passes nothing when its line has no coordinates, the headwater is the energy grade line, and the water over the road is computed with the 2D equations.
+    do: Give the culvert a line with coordinates, choose the weir equation, or use version 7.0.2 or later.
+    own: OpenEAP uses the weir equation over roads.
+  culvert_blocked:
+    first: "6.1"
+    last: "6.1"
+    cured: "6.2"
+    when: [2d, culvert_2d]
+    serious: true
+    tells: A culvert in a 2D connection can be blocked completely, or stop the run, when its field "Depth Blocked" is empty.
+    do: Type 0 in that field, or use version 6.2 or later.
+    own: OpenEAP always fills in that field.
+
+  # ---- after the run
+  several_areas_error_map:
+    first: "7.0"
+    last: "7.0"
+    cured: "7.0.1"
+    when: [2d, several_areas]
+    tells: The map of the largest water surface error can be wrong when there is more than one 2D area.
+    do: Take the errors from the computation log, or use version 7.0.1 or later.
+  mapper_changes_the_geometry:
+    first: "6.2"
+    last: "6.2"
+    cured: "6.3"
+    when: [1d, structure_1d]
+    tells: Saving the geometry in RAS Mapper changes more than you edited. It writes new junction lengths and fills in empty low chords of bridges.
+    do: After you save in RAS Mapper, look at the bridges and junctions again, or make the change in the geometry editor.
+  other_plan_deleted:
+    first: "6.6"
+    last: "6.6"
+    cured: "7.0"
+    when: [several_plans]
+    tells: When you delete a plan in HEC-RAS, it also deletes the results of the plan that is open.
+    do: Open the plan that you want to delete before you delete it, or copy the result files first.

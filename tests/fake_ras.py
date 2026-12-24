@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
+from openeap.hec import ras1d_files
 from openeap.hec.ras_files import AREA, DAM, OUTLET, POOL
 from openeap.research import downstream as DS
 
@@ -29,6 +30,27 @@ def tables(geometry: Path) -> str:
     return ""
 
 
+def road_curve(k) -> tuple[np.ndarray, np.ndarray]:
+    """The water above a road for flows up to the largest one its table was made for, nothing below it holding it back."""
+    q = np.geomspace(100.0, k.most, 24)
+    return q, float(k.top_up[1].min()) + (q / (2.6 * 300.0)) ** (2 / 3)
+
+
+def reservoir(built, pl, t: np.ndarray, t0: float) -> tuple[np.ndarray, np.ndarray]:
+    """(flow at the dam, pool) that belong together: up to `t0` the storm lifts the pool by 2 ft where it brings that much, and then the breach lets out no more than there is."""
+    e, v = np.array(built.scene.elev_volume, float).T
+    added = lambda q: np.r_[0.0, np.cumsum((q[1:] + q[:-1]) / 2 * np.diff(t))] * 3600 / 43560  # noqa: E731  (acre-ft)
+    dt, into = pl.pool_inflow
+    came, start = np.interp(t, np.arange(len(into)) * dt / 60, into), pl.pool_start_elev
+    have, wanted = np.interp([start, start + 2.0], e, v)
+    q = came * (1 - min((wanted - have) / max(np.interp(t0, t, added(came)), 1e-9), 1.0) * (pl.sid != "sunny_day") * (t <= t0))
+    if pl.breach:
+        top = t[np.argmin(abs(t - t0 - 0.25))]
+        wide = min(0.4, 0.8 * (have - v[0]) * 43560 / 3600 / (PEAK[pl.sid] * np.sqrt(np.pi)))
+        q = np.maximum(q, PEAK[pl.sid] * np.exp(-(((t - top) / wide) ** 2)) * (t > t0))
+    return q, np.interp(have + added(came - q), v, e)
+
+
 def write_1d(hdf: Path, built, pl) -> Path:
     """The same made-up wave through the cross sections of a 1D model."""
     import h5py
@@ -44,17 +66,21 @@ def write_1d(hdf: Path, built, pl) -> Path:
     h = DEEP[pl.sid] * (slow * np.ones((1, len(s))) if pl.sid == "sdf_no_breach" else wave)
     if pl.sid == "sdf":
         h = np.maximum(h, DEEP["sdf_no_breach"] * slow)
-    pool = np.interp(t, [0, t0, pl.hours], [pl.pool_start_elev, pl.pool_start_elev + (0 if pl.sid == "sunny_day" else 2.0), pl.pool_start_elev - 15])
+    q_dam, pool = reservoir(built, pl, t, t0)
     wse = low + np.maximum(h, 0.5)
     wse[:, :2] = pool[:, None]
-    q = PEAK[pl.sid] * (slow * np.ones((1, len(s))) if pl.sid == "sdf_no_breach" else np.exp(-(((t[:, None] - t0 - 0.25 - r / 5280 / MPH) / 0.4) ** 2)) * np.exp(-r / 60000))
-    if pl.sid == "sunny_day":  # no more water than the reservoir holds
-        q[:, :2] = PEAK[pl.sid] * np.exp(-(((t[:, None] - t0 - 0.25) / 0.12) ** 2))
-    q = np.maximum(q, sc.pilot_cfs)
+    rise = np.clip((slow - slow[0]) / (1 - slow[0]), 0, None)  # from the first flow up, as after the time to settle
+    q = PEAK[pl.sid] * (rise * np.ones((1, len(s))) if pl.sid == "sdf_no_breach" else np.exp(-(((t[:, None] - t0 - 0.25 - r / 5280 / MPH) / 0.4) ** 2)) * np.exp(-r / 60000))
+    q = np.maximum(q, ras1d_files.first_flows(sc, pl))
+    q[:, :2] = q_dam[:, None]
     hdf.unlink(missing_ok=True)
     with h5py.File(hdf, "w") as f:
         at = np.array([(b"River", b"Below dam", x.rs.encode()) for x in sc.sections], dtype=[("River", "S16"), ("Reach", "S16"), ("RS", "S8")])
         f["Geometry/Cross Sections/Attributes"] = at
+        for k in sc.nodes:
+            v = np.column_stack(road_curve(k))
+            f[f"Geometry/Structures/Property Tables/River, Below dam ({k.rs})/Info"] = np.array([[0, len(v)]])
+            f[f"Geometry/Structures/Property Tables/River, Below dam ({k.rs})/Values"] = v
         ser = f.create_group("Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series")
         ser["Time"] = t / 24
         ser["Cross Sections/Water Surface"], ser["Cross Sections/Flow"] = wse.astype("float32"), q.astype("float32")
@@ -105,14 +131,16 @@ def write(hdf: Path, built, pl, geometry: Path = None) -> Path:
     h = np.maximum(DEEP[pl.sid] * wave(t, s) if pl.sid != "sdf_no_breach" else DEEP[pl.sid] * np.exp(-(((t[:, None] - t0) / 3) ** 2)) * np.ones((1, len(s))), base)
     wse = np.maximum(bed + h, np.where(np.isnan(low), -np.inf, low))
     wse[:, np.isnan(low)] = np.nan
-    q_dam = PEAK[pl.sid] * (np.exp(-(((t - t0 - 0.25) / 0.4) ** 2)) if pl.sid != "sdf_no_breach" else np.exp(-(((t - t0) / 3) ** 2)))
+    q_dam, pool = reservoir(built, pl, t, t0)
     q = np.zeros((len(t), len(faces)), "float32")
-    row = np.floor(s / cell).astype(int)
-    width = np.bincount(np.maximum(row[: len(c)], 0))
+    row = np.maximum(np.floor(s / cell).astype(int), 0)
     a, b = faces.T
-    down = np.where(row[b] > row[a], 1.0, np.where(row[b] < row[a], -1.0, 0.0)) * (b < len(c))
+    at, down = np.minimum(row[a], row[b]), np.sign(row[b] - row[a])
+    wet = np.nan_to_num(wse.max(axis=0) - low) > 0.1
+    both = wet[a] & wet[b] & (down != 0)
+    down = down * (both | (np.bincount(at, both) == 0)[at])  # between wet cells, the same through each at one distance from the dam; past a dry road through every face
     att = np.exp(-s[a] / 60000)
-    q[:] = q_dam[:, None] * (down * att / np.maximum(width[np.maximum(np.minimum(row[a], row[b]), 0)], 1))[None, :]
+    q[:] = q_dam[:, None] * (down * att / np.maximum(np.bincount(at, np.abs(down))[at], 1))[None, :]
     hdf.unlink(missing_ok=True)
     with h5py.File(hdf, "w") as f:
         g = f.create_group(f"Geometry/2D Flow Areas/{AREA}")
@@ -133,9 +161,11 @@ def write(hdf: Path, built, pl, geometry: Path = None) -> Path:
         con = ser.create_group(f"SA 2D Area Conn/{DAM}")
         con["Structure Variables"] = np.column_stack([q_dam, q_dam, np.full(len(t), pl.pool_start_elev), np.full(len(t), pl.pool_start_elev - 20)])
         if pl.breach:
-            br = con.create_dataset("Breaching Variables", data=np.column_stack([np.zeros((len(t), 6)), np.where(t > t0, q_dam, np.nan), np.zeros((len(t), 3))]))
+            b, open_ = pl.breach, np.clip((t - t0) / max(pl.breach.formation_hr, 1e-6), 0, 1)
+            grown = [open_ * b.bottom_width_ft, np.interp(open_, [0, 1], [built.ground_crest if hasattr(built, "ground_crest") else pl.pool_start_elev, b.bottom_elev]),
+                     open_ * b.left_slope, open_ * b.right_slope]
+            br = con.create_dataset("Breaching Variables", data=np.column_stack([np.zeros((len(t), 2)), *grown, np.where(t > t0, q_dam, np.nan), np.zeros((len(t), 3))]))
             br.attrs["Breach at Time (Days)"] = t0 / 24
-        pool = np.interp(t, [0, t0, pl.hours], [pl.pool_start_elev, pl.pool_start_elev + (0 if pl.sid == "sunny_day" else 2.0), pl.pool_start_elev - 15])
         st = ser.create_group("Storage Areas")
         st["Water Surface"] = pool[:, None]
         st.attrs["Name"] = POOL

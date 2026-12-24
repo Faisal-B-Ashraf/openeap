@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 HMS_STEPS = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60]
 
@@ -38,6 +38,8 @@ class Var:
     value: Any = None
     changed: bool = False
     source: str = ""
+    check: Optional[Callable[[str], Any]] = None  # of a text: raises ValueError with what is wrong with it
+    link: str = ""  # a web page that shows the thing itself
 
     @property
     def shown(self) -> str:
@@ -85,6 +87,8 @@ def coerce(v: Var, raw: Any) -> Any:
         t = str(raw).strip()
         if not t:
             raise ValueError(f"{v.label}: enter a value")
+        if v.check is not None:
+            v.check(t)
         return t
     try:
         x = float(str(raw).replace(",", "").strip())
@@ -237,8 +241,8 @@ class Sheet:
 
     def unanswered(self) -> str:
         """What the user has to choose before a run, or ''."""
-        return " ".join(f"{v.label} Choose first, on the HEC models page or with `openeap models`: {' or '.join(map(str, v.choices))}. "
-                        f"OpenEAP suggests {v.suggested}. {v.why}" for v in self.open)
+        return " ".join(f"{v.label.rstrip('?.')}{'?' if '?' in v.label else '.'} Choose first, on the HEC models page or with `openeap models`: "
+                        + (f"{' or '.join(map(str, v.choices))}. OpenEAP suggests {v.suggested}. " if v.choices else "") + v.why for v in self.open)
 
     @property
     def groups(self) -> list[str]:
@@ -376,8 +380,8 @@ def hms(run) -> Sheet:
                   f"NRCS lag equation. Its basin is {r['drainage_area_sqmi']:g} sq mi.", units="hr", low=0.05, high=200)
 
     s.group = "Run"
-    s.input("hydrology.timestep_min", "Time step", "A fifth of the lag or less keeps the peak sharp; HEC-HMS warns above about 0.29 of the "
-            f"lag ({lag:g} hr here).", units="min", kind="choice", choices={float(x): str(x) for x in HMS_STEPS})
+    s.input("hydrology.timestep_min", "Time step", "HEC asks for five to ten points on the rising limb of the unit hydrograph, so a fifth of the lag or less. HEC-HMS "
+            f"itself warns only above about 0.29 of the lag ({lag:g} hr here).", units="min", kind="choice", choices={float(x): str(x) for x in HMS_STEPS})
     lags = [lag] + [r["lag_hr"] for r in rows]
     storm = float(h.storm_duration_hr) if req.kind == "ari" and method == "atlas14_balanced" else 24.0
     dur = 12 * int(-(-max(48.0, storm + 6 * max(lags) + 12) // 12))

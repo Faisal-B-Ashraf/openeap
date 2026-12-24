@@ -71,13 +71,24 @@ def flow_direction(flowline: list[tuple[float, float]], lon: float, lat: float, 
     return d[0] / n, d[1] / n
 
 
+def solid(v: np.ndarray, step_ft: float) -> np.ndarray:
+    """Elevations along a line without the holes of the national data: zeros where the line is high, and what was blended with them at the rim (see hec.ground.mend)."""
+    zero = np.flatnonzero(np.abs(v) < 0.5)
+    if not len(zero) or not np.nanmedian(v) > 100.0:
+        return v
+    off = np.abs(np.arange(len(v))[:, None] - zero[None, :]).min(axis=1) * step_ft
+    good = v[(off > 350.0) & ~np.isnan(v)]
+    return np.where((off <= 350.0) & (v < good.min() - 10.0), np.nan, v) if len(good) and good.min() > 30.0 else v
+
+
 def analyze_crest(z: Sampler, lon: float, lat: float, flow: tuple[float, float], crest_length_ft: float,
-                  search_ft: float = 500.0, step_ft: float = 25.0) -> CrestAnalysis:
+                  search_ft: float = 500.0, step_ft: float = 25.0, near_ft: float = 250.0) -> CrestAnalysis:
+    """near_ft: how far up- and downstream of the point the crest can lie."""
     fx, fy = flow
     s = np.arange(-search_ft, search_ft + step_ft, step_ft)
     pts = [_offset(lon, lat, fx * d, fy * d) for d in s]
-    zv = np.array([np.nan if v is None else v for v in z(pts)], float)
-    near = np.abs(s) <= min(250.0, search_ft)
+    zv = solid(np.array([np.nan if v is None else v for v in z(pts)], float), step_ft)
+    near = np.abs(s) <= min(near_ft, search_ft)
     i_crest = int(np.nanargmax(np.where(near, zv, np.nan)))
     crest = float(zv[i_crest])
     s0 = s[i_crest]
@@ -94,7 +105,7 @@ def analyze_crest(z: Sampler, lon: float, lat: float, flow: tuple[float, float],
     half = crest_length_ft / 2.0
     t = np.arange(-half, half + step_ft / 2, step_ft / 2)
     cp = [_offset(clon, clat, -fy * d, fx * d) for d in t]
-    cz = np.array([np.nan if v is None else v for v in z(cp)], float)
+    cz = solid(np.array([np.nan if v is None else v for v in z(cp)], float), step_ft / 2)
     core = np.abs(t) <= 0.8 * half  # ignore the abutment ends
     i_low = int(np.nanargmin(np.where(core, cz, np.nan)))
     # a water surface at the toe shows up as several equal (hydro-flattened) returns

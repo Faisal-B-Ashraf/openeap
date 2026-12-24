@@ -14,14 +14,16 @@ def _normal_pool(dam: dict) -> Optional[float]:
     from .project import Dam
 
     try:
-        pool = Reservoir(Dam(**dam)).dam.normal_pool_elev_ft
+        r = Reservoir(Dam(**dam))
     except (ValueError, TypeError, ZeroDivisionError, OverflowError):
         return None
-    return pool if pool is not None and pool < 0.93 * dam["height_ft"] else None  # normal and largest storage alike say nothing about the pool
+    pool = r.dam.normal_pool_elev_ft
+    return pool if pool is not None and not r.normal_pool_assumed and pool < 0.93 * dam["height_ft"] else None  # normal and largest storage (nearly) alike say nothing about the pool
 
 
 AT_POOL = "it is taken as {} ft long with its crest at the normal pool ({} ft)"  # the numbers tell whether somebody has changed them since
 _AT_POOL = re.compile(re.escape(AT_POOL).replace(r"\{\}", r"(-?[\d.]+)"))
+_PASSES = re.compile(r"back-calculated from NID maxDischarge \(([\d,]+) cfs\) at top of dam, C = ([\d.]+)")
 
 
 def nid_spillway(dam: dict, width: Optional[float], weir_c: float = 3.0) -> Optional[dict]:
@@ -52,18 +54,29 @@ def nid_spillway(dam: dict, width: Optional[float], weir_c: float = 3.0) -> Opti
 
 def spillway_follows_pool(dam: dict) -> str:
     """Once the normal pool is known, a spillway that was set at the normal pool moves with it and still passes the same flow at the top of
-    the dam. A spillway whose crest or length somebody has entered stays. Returns what changed, or an empty text."""
+    the dam. So does one whose crest follows from the width on record and stands below the pool: an open spillway holds no water back above
+    its crest, so another one, wider and higher, passes the flow on record. A spillway whose crest or length somebody has entered stays.
+    Returns what changed, or an empty text."""
     pool, bed = dam.get("normal_pool_elev_ft"), dam.get("streambed_elev_ft") or 0.0
     top = dam.get("crest_elev_ft") if dam.get("crest_elev_ft") is not None else bed + (dam.get("height_ft") or 0.0)
+    if pool is None or not bed < pool < top:
+        return ""
     for o in dam.get("outlets") or []:
-        at, old = _AT_POOL.search(str(o.get("source"))), o.get("crest_elev_ft")
-        if pool is None or not at or (o.get("length_ft"), old) != (float(at[1]), float(at[2])):
+        source, old, long = str(o.get("source")), o.get("crest_elev_ft"), o.get("length_ft")
+        at, passes = _AT_POOL.search(source), _PASSES.match(source)
+        if not old or not long or old >= top:
             continue
-        if abs(pool - old) < 0.05 or not bed < pool <= bed + 0.95 * (top - bed):
+        if at:
+            if (long, old) != (float(at[1]), float(at[2])) or abs(pool - old) < 0.05:
+                continue
+        elif not passes or pool < old + max(0.5, 0.02 * (top - bed)) or abs(float(passes[2]) * long * (top - old) ** 1.5 / float(passes[1].replace(",", "")) - 1) > 0.02:
             continue
-        o["length_ft"] = round(o["length_ft"] * ((top - old) / (top - pool)) ** 1.5, 1)
-        o["crest_elev_ft"] = round(float(pool), 2)
-        o["source"] = o["source"].replace(at[0], AT_POOL.format(o["length_ft"], o["crest_elev_ft"]))
+        new = round(long * ((top - old) / (top - pool)) ** 1.5, 1)
+        if new > max(long, dam.get("crest_length_ft") or 0.0):
+            continue  # the dam has no room for it: volumes.look asks which of the two levels is right
+        o["length_ft"], o["crest_elev_ft"] = new, round(float(pool), 2)
+        says = AT_POOL.format(new, o["crest_elev_ft"])
+        o["source"] = source.replace(at[0], says) if at else source.replace(passes[0], f"{passes[0]}; the NID's width of {long:g} ft would put the crest {pool - old:.1f} ft below the normal pool, so {says}")
         return f"Spillway: crest moved from {old:g} to {pool:g} ft with the normal pool, length {o['length_ft']:g} ft"
     return ""
 

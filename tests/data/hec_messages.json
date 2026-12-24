@@ -1,0 +1,1220 @@
+[
+ {
+  "case": "1d_bank_not_on_point",
+  "of": "ras",
+  "means": "ras_section_banks",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:26307\n     - Left bank station not in station elevation data.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:26307 | Left bank station not in station elevation data."
+ },
+ {
+  "case": "1d_bank_outside",
+  "of": "ras",
+  "means": "ras_section_banks",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:26307\n     - Right bank station not in station elevation data.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:26307 | Right bank station not in station elevation data."
+ },
+ {
+  "case": "1d_breach_below_ground",
+  "of": "ras",
+  "means": "ras_too_long",
+  "also": [],
+  "words": "Project File:  C:\\Dams\\ras4_loud_1d_breach_below_ground\\openeap.prj\nProject Name:  Scs-Wildhorse Creek Site-051\nPlan Name:     Sunny-day breach\nShort ID:      Sunny-day breach\nStarting Time:   31Dec2029 2400\nEnding Time:     02Jan2030 0400\nHEC-RAS did not finish the plan in 2 minutes and was stopped. Last lines: #             23DEC26 at 07:41:44              # #                                              # ################################################"
+ },
+ {
+  "case": "1d_breach_beside_dam",
+  "of": "ras",
+  "means": "ras_breach_off_dam",
+  "also": [],
+  "words": "Dam (Inline Structure) Breach Data at River: \"River\"  Reach: \"Below dam\"  RS: \"30003\"\n      Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Dam (Inline Structure) Breach Data at River: \"River\"  Reach: \"Below dam\"  RS: \"30003\" | Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width."
+ },
+ {
+  "case": "1d_breach_bottom_above_start",
+  "of": "ras",
+  "means": "ras_pipe_low",
+  "also": [],
+  "words": "Dam (Inline Structure) Breach Data at River: \"River\"  Reach: \"Below dam\"  RS: \"30003\"\n      Initial piping elevation is lower than the final breach elevation.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Dam (Inline Structure) Breach Data at River: \"River\"  Reach: \"Below dam\"  RS: \"30003\" | Initial piping elevation is lower than the final breach elevation."
+ },
+ {
+  "case": "1d_breach_time_zero",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Notes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:44:20 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 308 ms\nComputing Edge Lines\nEdge Lines generated in 59 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 104 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nBreach at   River Below dam 30003   at   01JAN2030 00:00:05\nOverall Volume Accounting Error in Acre Feet:    -26.9122636027\nOverall Volume Accounting Error as percentage:             2.307\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\nFinished Unsteady Flow Simulation\nReading Unsteady Data for Post Process...\nCompleted Reading Unsteady Data for Post Process\nRunning Post Processor  HEC-RAS 6.6 September 2024\nFinished Post Processing\nGenerating Time Series Post Process File ...\nWriting 1D Data: Water-Surface\nWriting 1D Data: Flow\nWriting SA Data: Water-Surface\nWriting SA Data: Inflow\nTime Series Post Process file generated [175 ms]\nComputations Summary\nCom\n...\n                        1002.           840.5           134.4\n    Start 1D Reach  Final 1D Reach   Starting SA's      Final SA's\n    **************  **************   *************      **********\n             130.0           138.2           62.05          0.2568\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            974.8\nTotal Boundary Flux of Water Out           1002.\nStarting Volume                            192.0\nEnding Volume                              138.5\n                             Error   Percent Error\n                             *****   *************\n                    -26.9122636027           2.307"
+ },
+ {
+  "case": "1d_breach_wider_than_dam",
+  "of": "ras",
+  "means": "ras_breach_off_dam",
+  "also": [],
+  "words": "Dam (Inline Structure) Breach Data at River: \"River\"  Reach: \"Below dam\"  RS: \"30003\"\n      Bottom of breach is beyond the left side of the weir. Move the center station and/or decrease the final bottom width.\n      Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Dam (Inline Structure) Breach Data at River: \"River\"  Reach: \"Below dam\"  RS: \"30003\" | Bottom of breach is beyond the left side of the weir. Move the center station and/or decrease the final bottom width. | Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width"
+ },
+ {
+  "case": "1d_curve_goes_down",
+  "of": "ras",
+  "means": "ras_curve_falls",
+  "also": [],
+  "words": "Storage Area: Reservoir\n - Volume Elevation relationship does not have increasing volume.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area: Reservoir | Volume Elevation relationship does not have increasing volume."
+ },
+ {
+  "case": "1d_curve_one_point",
+  "of": "ras",
+  "means": "ras_curve_empty",
+  "also": [],
+  "words": "Storage Area: Reservoir\n - Volume Elevation relationship requires at least two points.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area: Reservoir | Volume Elevation relationship requires at least two points."
+ },
+ {
+  "case": "1d_date_backwards",
+  "of": "ras",
+  "means": "ras_dates",
+  "also": [],
+  "words": "The following errors were found preparing unsteady flow data for simulation:\nUnsteady Flow file: C:\\Dams\\ras4_loud_1d_date_backwards\\openeap.u01\nSimulation starting date/time (01Jan2030 2400) must be before ending time (31Dec2029 2400).\nHEC-RAS did not finish the plan in 2 minutes and was stopped."
+ },
+ {
+  "case": "1d_fd_dry_river",
+  "of": "ras",
+  "means": "ras_unstable",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:50:13 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 777 ms\nComputing Edge Lines\nEdge Lines generated in 120 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 313 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Difference Numerical Solution\n     Number of warm up time steps:    2160\n   ****   ERROR:  Solution Solver Failed   ****\nMinimum error exceeds allowable tolerance at   31DEC2029   24:00:00\nRiver           \tBelow dam       \t29658\n*****  Warning!  Extrapolated above Cross Section Table at:  *****\n       (The extrapolation may have been caused by model instability)\n    River Below dam    R.S.   27899\nOverall Volume Accounting Error in Acre Feet:             373.6\nOverall Volume Accounting Error as percentage:             7127.\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\n   ****   The Model Has One Or More Error(s)   ****\nUnsteady Flow Simulation Terminated\nReading Unsteady Data for Post Process...\nSimulation went unstable at: 31DEC2029 24:00:00\nNo data for post processing\nGenerating Time Series Post Process File ...\nWriting 1D Data: Water-Surface\nWriting 1D Data: Flow\nWriting SA Data: Water-Surface\nWriting SA Data: Inflow\nTime Series Post Process file generated [372 ms]\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       7\nPreprocessing Geometry\t       3\nUns\n...\n*****   *************      **********\n                             316.9                           61.83\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            5.243\nTotal Boundary Flux of Water Out          0.1741\nStarting Volume                     0.0000000000\nEnding Volume                              378.7\n                             Error   Percent Error\n                             *****   *************\n                             373.6           7127.\nUnsteady Went Unstable\nHEC-RAS did not finish the plan: Unsteady Went Unstable. Last lines: Error   Percent Error *****   ************* 373.6           7127."
+ },
+ {
+  "case": "1d_fd_long_step",
+  "of": "ras",
+  "means": "ras_unstable",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:49:21 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 301 ms\nComputing Edge Lines\nEdge Lines generated in 70 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 257 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Difference Numerical Solution\n     Number of warm up time steps:    2160\n   ****   ERROR:  Solution Solver Failed   ****\nMinimum error exceeds allowable tolerance at   31DEC2029   24:00:00\nRiver           \tBelow dam       \t29502\nOverall Volume Accounting Error in Acre Feet:    7691809325056.\nOverall Volume Accounting Error as percentage:   22467007890523.\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\n   ****   The Model Has One Or More Error(s)   ****\nUnsteady Flow Simulation Terminated\nReading Unsteady Data for Post Process...\nSimulation went unstable at: 31DEC2029 24:00:00\nNo data for post processing\nGenerating Time Series Post Process File ...\nWriting 1D Data: Water-Surface\nWriting 1D Data: Flow\nWriting SA Data: Water-Surface\nWriting SA Data: Inflow\nTime Series Post Process file generated [166 ms]\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       3\nPreprocessing Geometry\t       1\nUnsteady Flow Computations\t       2\nPost-Processing\t<1\nGenerating Time Series Post Process\t       1\nComplete Process\t       9\nComputation Speed\tSimulation/Runtime\nUnsteady Flow\n...\n************  **************   *************      **********\n                    7691809325056.\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            34.24\nTotal Boundary Flux of Water Out           34.46\nStarting Volume                     0.0000000000\nEnding Volume                     7691809325056.\n                             Error   Percent Error\n                             *****   *************\n                    7691809325056. 22467007890523.\nUnsteady Went Unstable\nHEC-RAS did not finish the plan: Unsteady Went Unstable. Last lines: Error   Percent Error *****   ************* 7691809325056. 22467007890523."
+ },
+ {
+  "case": "1d_fv_long_step",
+  "of": "ras",
+  "means": "ras_unstable",
+  "also": [],
+  "words": "Notes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:49:34 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 620 ms\nComputing Edge Lines\nEdge Lines generated in 117 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 290 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nBreach at   River Below dam 30003   at   01JAN2030 00:10:00\nMaximum iteration location              \t\tRS\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:20:00  River           \tBelow dam       \t29502   \t  922.36\t   0.113\t20\n01JAN2030 00:30:00  River           \tBelow dam       \t27899   \t  913.31\t   0.027\t20\n 1D Solution went unstable\n In 1D area:\nOverall Volume Accounting Error in Acre Feet:             6.356\nOverall Volume Accounting Error as percentage:             3.625\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\nUnsteady Flow Simulation Terminated\nReading Unsteady Data for Post Process...\nSimulation went unstable at: 01JAN2030 00:40:00\nCompleted Reading Unstea\n...\n*****   *************      **********\n             122.5           160.1           62.28           32.68\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            23.21\nTotal Boundary Flux of Water Out           21.59\nStarting Volume                            184.8\nEnding Volume                              192.8\n                             Error   Percent Error\n                             *****   *************\n                             6.356           3.625\nUnsteady Went Unstable\nHEC-RAS did not finish the plan: Unsteady Went Unstable. Last lines: Error   Percent Error *****   ************* 6.356           3.625"
+ },
+ {
+  "case": "1d_htab_below_ground",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Notes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:46:41 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 282 ms\nComputing Edge Lines\nEdge Lines generated in 80 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 245 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nBreach at   River Below dam 30003   at   01JAN2030 00:00:05\nMaximum iteration location              \t\tRS\t WSEL\tERROR\tITERATIONS\n01JAN2030 01:55:45  River           \tBelow dam       \t29883   \t  921.58\t   0.027\t20\n01JAN2030 01:56:30  River           \tBelow dam       \t29883   \t  921.56\t   0.026\t20\n01JAN2030 01:58:15  River           \tBelow dam       \t29883   \t  921.52\t   0.025\t20\n01JAN2030 02:00:15  River           \tBelow dam       \t29883   \t  921.48\t   0.022\t20\n01JAN2030 02:02:00  River           \tBelow dam       \t29883   \t  921.44\t   0.021\t20\n01JAN2030 02:47:30  River           \tBelow dam       \t29883   \t  920.78\t   0.025\t20\nOverall Volume Accounting Error in Acre Feet:    -26.9215471826\nOverall Volume Acco\n...\n                        1002.           840.5           134.4\n    Start 1D Reach  Final 1D Reach   Starting SA's      Final SA's\n    **************  **************   *************      **********\n             130.0           138.2           62.05          0.2473\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            974.8\nTotal Boundary Flux of Water Out           1002.\nStarting Volume                            192.1\nEnding Volume                              138.4\n                             Error   Percent Error\n                             *****   *************\n                    -26.9215471826           2.308"
+ },
+ {
+  "case": "1d_htab_too_low",
+  "of": "ras",
+  "means": "ras_unstable",
+  "also": [],
+  "words": "Notes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:48:48 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 293 ms\nComputing Edge Lines\nEdge Lines generated in 132 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 368 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\n 1D Solution went unstable\n In 1D area:\nOverall Volume Accounting Error in Acre Feet:             298.9\nOverall Volume Accounting Error as percentage:           618151.\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\nUnsteady Flow Simulation Terminated\nReading Unsteady Data for Post Process...\nSimulation went unstable at: 31DEC2029 24:00:00\nNo data for post processing\nGenerating Time Series Post Process File ...\nWriting 1D Data: Water-Surface\nWriting 1D Data: Flow\nWriting SA Data: Water-Surface\nWriting SA Data: Inflow\nTime Series Post Process file generated [297 ms]\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t  \n...\n*****   *************      **********\n                             137.9                           61.82\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In          0.04836\nTotal Boundary Flux of Water Out           99.22\nStarting Volume                     0.0000000000\nEnding Volume                              199.7\n                             Error   Percent Error\n                             *****   *************\n                             298.9         618151.\nUnsteady Went Unstable\nHEC-RAS did not finish the plan: Unsteady Went Unstable. Last lines: Error   Percent Error *****   ************* 298.9         618151."
+ },
+ {
+  "case": "1d_inflow_short",
+  "of": "ras",
+  "means": "ras_flow_short",
+  "also": [],
+  "words": "Boundary at River: River  Reach: Below dam  RS: 19399 to 18899\n      Time series data ends before the end of the simulation.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Boundary at River: River  Reach: Below dam  RS: 19399 to 18899 | Time series data ends before the end of the simulation."
+ },
+ {
+  "case": "1d_length_zero",
+  "of": "ras",
+  "means": "ras_section_length",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:26307\n     - Main channel length is less than or equal to zero, HEC-RAS requires a positive reach length.\n     - Left overbank length is less than or equal to zero, HEC-RAS requires a positive reach length.\n     - Right overbank length is less than or equal to zero, HEC-RAS requires a positive reach length.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:26307 | Main channel length is less than or equal to zero, HEC-RAS requires a positive reach length. | Left overbank length is less than or equal to zero, HEC-RAS requires a positive reach length. | Right overbank length is less than or equal to zero, HEC-RAS requires a positive reac"
+ },
+ {
+  "case": "1d_no_flow_file",
+  "of": "ras",
+  "means": "ras_file_gone",
+  "also": [],
+  "words": "RAS\nUnable to locate file: \"C:\\Dams\\ras4_loud_1d_no_flow_file\\openeap.u01\"\nRiver: River            Reach: Below dam        needs an downstream boundary condition.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: River            Reach: Below dam        needs an downstream boundary condition."
+ },
+ {
+  "case": "1d_no_geometry_file",
+  "of": "ras",
+  "means": "ras_file_gone",
+  "also": [],
+  "words": "RAS\nUnable to locate file: \"C:\\Dams\\ras4_loud_1d_no_geometry_file\\openeap.g01\"\nNotes generated when writing the computation files:\nA Lateral Inflow boundary condition in the unsteady flow boundary data was specified at: River-Below dam RS: 19399\nbut was not used because this location does not exist in the current geometry file.\nA Lateral Inflow boundary condition in the unsteady flow boundary data was specified at: River-Below dam RS: 11399\nA Lateral Inflow boundary condition in the unsteady flow boundary data was specified at: River-Below dam RS: 5187\nA Lateral Inflow boundary condition in the unsteady flow boundary data was specified at: River-Below dam RS: 399\nA Lateral Inflow boundary condition in the unsteady flow boundary data was specified for Storage Area: Reservoir\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:36:00 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:    2160\nOverall Volume Accounting Error in Acre Feet:      0.0000000000\nOverall Volume Accounting Error as percentage:      0.0000000000\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\nFinished Unsteady Flow Simulation\n1D Post Process Skipped (simulation is all 2D)\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       1\nPreprocessing Geometry\t<1\nUnsteady Flow Computations\t      54\nComplete Process\t      56\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Comp\n...\nPrecip Excess\n         *********      **********       *********        ********     ***********      **********   *************\n    Start 1D Reach  Final 1D Reach   Starting SA's      Final SA's\n    **************  **************   *************      **********\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In     0.0000000000\nTotal Boundary Flux of Water Out    0.0000000000\nStarting Volume                     0.0000000000\nEnding Volume                       0.0000000000\n                             Error   Percent Error\n                             *****   *************\n                      0.0000000000    0.0000000000"
+ },
+ {
+  "case": "1d_no_inflow",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Notes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:39:38 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 261 ms\nComputing Edge Lines\nEdge Lines generated in 60 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 161 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nBreach at   River Below dam 30003   at   01JAN2030 00:00:05\nMaximum iteration location              \t\tRS\t WSEL\tERROR\tITERATIONS\n01JAN2030 01:56:30  River           \tBelow dam       \t29883   \t  921.56\t   0.026\t20\n01JAN2030 01:58:15  River           \tBelow dam       \t29883   \t  921.52\t   0.025\t20\n01JAN2030 02:00:00  River           \tBelow dam       \t29883   \t  921.49\t   0.022\t20\n01JAN2030 02:02:00  River           \tBelow dam       \t29883   \t  921.44\t   0.020\t20\nOverall Volume Accounting Error in Acre Feet:    -26.4334698972\nOverall Volume Accounting Error as percentage:             2.507\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\nFinished Unsteady Flow \n...\n                        903.6           738.9           134.4\n    Start 1D Reach  Final 1D Reach   Starting SA's      Final SA's\n    **************  **************   *************      **********\n             119.1           124.2           62.05          0.2473\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            873.3\nTotal Boundary Flux of Water Out           903.6\nStarting Volume                            181.2\nEnding Volume                              124.4\n                             Error   Percent Error\n                             *****   *************\n                    -26.4334698972           2.507"
+ },
+ {
+  "case": "1d_no_initial_flow",
+  "of": "ras",
+  "means": "ras_no_start_flow",
+  "also": [],
+  "words": "RAS\nOutput DSS Filename: \"C:\\Dams\\ras4_loud_1d_no_initial_flow\\openeap.dss\" was not found.\nNotes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:49:08 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 321 ms\nComputing Edge Lines\nEdge Lines generated in 55 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 179 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nERROR with Initial Flow for Reach\nThe program cannot figure out an Initial Flow condition for\nRiver Below dam  because the upstream end of this reach\nis directly connected to a storage area.  Please enter\nan Initial Conditions Flow for this reach in the Unsteady Flow Data editor\nReading Unsteady Data for Post Process...\nGenerating Time Series Post Process File ...\nWriting 1D Data: Water-Surface\nWriting 1D Data: Flow\nWriting SA Data: Water-Surface\nWriting SA Data: Inflow\nTime Series Post Process file generated [143 ms]\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       3\nPre\n...\nsing Geometry\t       1\nUnsteady Flow Computations\t       1\nPost-Processing\t<1\nGenerating Time Series Post Process\t<1\nComplete Process\t       9\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Computations\t97297x\nComplete Process\t11200x\nProject File:  C:\\Dams\\ras4_loud_1d_no_initial_flow\\openeap.prj\nProject Name:  Scs-Wildhorse Creek Site-051\nPlan Name:     Sunny-day breach\nShort ID:      Sunny-day breach\nStarting Time:   31Dec2029 2400\nEnding Time:     02Jan2030 0400\nRunning Unsteady\nHEC-RAS did not finish the plan: Running Unsteady. Last lines: #             23DEC26 at 07:49:15              # #                                              # ################################################"
+ },
+ {
+  "case": "1d_no_initial_pool",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Notes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:31:36 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 202 ms\nComputing Edge Lines\nEdge Lines generated in 127 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 253 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nBreach at   River Below dam 30003   at   01JAN2030 00:00:05\nMaximum iteration location              \t\tRS\t WSEL\tERROR\tITERATIONS\n01JAN2030 01:56:30  River           \tBelow dam       \t29883   \t  921.56\t   0.026\t20\n01JAN2030 01:58:15  River           \tBelow dam       \t29883   \t  921.52\t   0.025\t20\n01JAN2030 02:00:00  River           \tBelow dam       \t29883   \t  921.49\t   0.022\t20\n01JAN2030 02:02:00  River           \tBelow dam       \t29883   \t  921.44\t   0.020\t20\nOverall Volume Accounting Error in Acre Feet:    -26.9265854403\nOverall Volume Accounting Error as percentage:             2.308\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\nFinished Unsteady Flow\n...\n                        1002.           840.5           134.4\n    Start 1D Reach  Final 1D Reach   Starting SA's      Final SA's\n    **************  **************   *************      **********\n             130.0           138.2           62.05          0.2473\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            974.8\nTotal Boundary Flux of Water Out           1002.\nStarting Volume                            192.0\nEnding Volume                              138.4\n                             Error   Percent Error\n                             *****   *************\n                    -26.9265854403           2.308"
+ },
+ {
+  "case": "1d_no_outlet",
+  "of": "ras",
+  "means": "ras_no_boundary",
+  "also": [],
+  "words": "River: River            Reach: Below dam        needs an downstream boundary condition.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: River            Reach: Below dam        needs an downstream boundary condition."
+ },
+ {
+  "case": "1d_outlet_slope_zero",
+  "of": "ras",
+  "means": "ras_outlet_no_slope",
+  "also": [],
+  "words": "RAS\nOutput DSS Filename: \"C:\\Dams\\ras4_loud_1d_outlet_slope_zero\\openeap.dss\" was not found.\nNotes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:31:19 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 563 ms\nComputing Edge Lines\nEdge Lines generated in 125 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 212 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nSLOPE CONVEYANCE STARTING METHOD HAS BEEN\nCHOOSEN\nHOWEVER, THE SLOPE HAS NOT BEEN DEFINED\nUnsteady flow encountered an error.\nReading Unsteady Data for Post Process...\nGenerating Time Series Post Process File ...\nWriting 1D Data: Water-Surface\nWriting 1D Data: Flow\nWriting SA Data: Water-Surface\nWriting SA Data: Inflow\nTime Series Post Process file generated [215 ms]\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       5\nPreprocessing Geometry\t       2\nUnsteady Flow Computations\t       1\nPost-Processing\t<1\nGenerating Time Series Post Process\t       1\nComplete Process\t      11\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Computations\t84281x\nComplete Process\t8621x\nProject File:  C:\\Dams\\ras4_loud_1d_outlet_slope_zero\\openeap.prj\nProject Name:  Scs-Wildhorse Creek Site-051\nPlan Name:     Sunny-day breach\nShort ID:      Sunny-day breach\nStarting Time:   31Dec2029 2400\nEnding Time:     02Jan2030 0400\nRunning Unsteady\nHEC-RAS did not finish the plan: Running Unsteady. Last lines: #             23DEC26 at 07:31:28              # #                                              # ################################################"
+ },
+ {
+  "case": "1d_output_finer_than_step",
+  "of": "ras",
+  "means": "ras_output_fine",
+  "also": [],
+  "words": "The hydrograph output interval is less than the computation time step.\nThe Mapping Output Interval is less than the computation time step.\nThe Detailed Profile Output Interval is less than the computation time step.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: The hydrograph output interval is less than the computation time step. | The Mapping Output Interval is less than the computation time step. | The Detailed Profile Output Interval is less than the computation time step."
+ },
+ {
+  "case": "1d_pool_above_curve",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Notes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:33:57 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 293 ms\nComputing Edge Lines\nEdge Lines generated in 66 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 174 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nBreach at   River Below dam 30003   at   01JAN2030 00:00:05\nMaximum iteration location              \t\tRS\t WSEL\tERROR\tITERATIONS\n01JAN2030 02:22:10  River           \tBelow dam       \t29883   \t  921.52\t   0.025\t20\n01JAN2030 02:23:55  River           \tBelow dam       \t29883   \t  921.48\t   0.022\t20\nOverall Volume Accounting Error in Acre Feet:             88.99\nOverall Volume Accounting Error as percentage:             1.454\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\nFinished Unsteady Flow Simulation\nReading Unsteady Data for Post Process...\nCompleted Reading Unsteady Data for Post Process\nRunning Post Processor  HEC-RAS 6.6 September 2024\nFinished Post P\n...\n                        6070.           840.5           134.4\n    Start 1D Reach  Final 1D Reach   Starting SA's      Final SA's\n    **************  **************   *************      **********\n             4865.           139.8           280.9          0.2473\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            974.8\nTotal Boundary Flux of Water Out           6070.\nStarting Volume                            5146.\nEnding Volume                              140.1\n                             Error   Percent Error\n                             *****   *************\n                             88.99           1.454"
+ },
+ {
+  "case": "1d_pool_below_curve",
+  "of": "ras",
+  "means": "ras_pool_low",
+  "also": [],
+  "words": "Storage Area: \"Reservoir\" has an initial elevation of 700(ft). The minimum elevation specified in the geometry is 914.4(ft)\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area: \"Reservoir\" has an initial elevation of 700(ft). The minimum elevation specified in the geometry is 914.4(ft)"
+ },
+ {
+  "case": "1d_section_600_points",
+  "of": "ras",
+  "means": "ras_section_points",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:26307\n     - The maximum number of station-elevation points, blocked obstructions, and levees is 500 points.  Blocked Obstructions add 4 points and levees add one point each. The number of points can be reduced with the XS Points Filter Tool (under the Tools menu on the main geometric data window).\n     - Left bank station not in station elevation data.\n     - Right bank station not in station elevation data.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:26307 | The maximum number of station-elevation points, blocked obstructions, and levees is 500 points.  Blocked Obstructions add 4 points and levees add one point each. The number of points can be reduced with the XS Points Filter Tool (under the Tools menu on the main geometric dat"
+ },
+ {
+  "case": "1d_section_double_station",
+  "of": "ras",
+  "means": "ras_section_twice",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:26307\n     - is a duplicate RS.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:26307 | is a duplicate RS."
+ },
+ {
+  "case": "1d_section_n_zero",
+  "of": "ras",
+  "means": "ras_section_no_n",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:26307\n     - No Manning's n data or friction heights k set.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:26307 | No Manning's n data or friction heights k set."
+ },
+ {
+  "case": "1d_section_no_n",
+  "of": "ras",
+  "means": "ras_section_no_n",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:26307\n     - No Manning's n data or friction heights k set.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:26307 | No Manning's n data or friction heights k set."
+ },
+ {
+  "case": "1d_stations_mixed",
+  "of": "ras",
+  "means": "ras_section_stations",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:26307\n     - Station data is not in increasing order, stationing needs to maintain (vertical walls) or increase. At point(s): Sta: 210 < 200 pt#: 6-7 Sta: 200 < 180 pt#: 7-8\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:26307 | Station data is not in increasing order, stationing needs to maintain (vertical walls) or increase. At point(s): Sta: 210 < 200 pt#: 6-7 Sta: 200 < 180 pt#: 7-8"
+ },
+ {
+  "case": "1d_step_uneven",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Notes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:28:49 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 417 ms\nComputing Edge Lines\nEdge Lines generated in 94 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 424 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nBreach at   River Below dam 30003   at   01JAN2030 00:00:07\nMaximum iteration location              \t\tRS\t WSEL\tERROR\tITERATIONS\n01JAN2030 02:00:59  River           \tBelow dam       \t29883   \t  921.46\t   0.027\t20\n01JAN2030 02:07:17  River           \tBelow dam       \t29883   \t  921.33\t   0.024\t20\nOverall Volume Accounting Error in Acre Feet:    -24.2306318849\nOverall Volume Accounting Error as percentage:             2.087\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\nFinished Unsteady Flow Simulation\nReading Unsteady Data for Post Process...\nCompleted Reading Unsteady Data for Post Process\nRunning Post Processor  HEC-RAS 6.6 September 2024\nFinished Post P\n...\n                        998.7           840.5           134.4\n    Start 1D Reach  Final 1D Reach   Starting SA's      Final SA's\n    **************  **************   *************      **********\n             124.5           138.3           62.15          0.2472\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            974.8\nTotal Boundary Flux of Water Out           998.7\nStarting Volume                            186.7\nEnding Volume                              138.6\n                             Error   Percent Error\n                             *****   *************\n                    -24.2306318849           2.087"
+ },
+ {
+  "case": "1d_text_in_number",
+  "of": "ras",
+  "means": "ras_outlet_no_slope",
+  "also": [],
+  "words": "RAS\nOutput DSS Filename: \"C:\\Dams\\ras4_loud_1d_text_in_number\\openeap.dss\" was not found.\nNotes generated when writing the computation files:\nWarning - XS's  were found to have a reach length less than half the main channel width\n  The 1D finite volume method is sensitive to the volume between XS's.\n  Locations with very short reach lengths (small volumes) may require short time steps to remain stable.\n  River: River Reach: Below dam RS locations:\n  30033   , 30013   , 1\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:46:10 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing Bank Lines\nBank lines generated in 183 ms\nComputing Edge Lines\nEdge Lines generated in 28 ms\nComputing XS Interpolation Surface\nXS Interpolation Surface generated in 129 ms\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     1D Unsteady Finite Volume Numerical Solution\n     Number of warm up time steps:    2160\nSLOPE CONVEYANCE STARTING METHOD HAS BEEN\nCHOOSEN\nHOWEVER, THE SLOPE HAS NOT BEEN DEFINED\nUnsteady flow encountered an error.\nReading Unsteady Data for Post Process...\nGenerating Time Series Post Process File ...\nWriting 1D Data: Water-Surface\nWriting 1D Data: Flow\nWriting SA Data: Water-Surface\nWriting SA Data: Inflow\nTime Series Post Process file generated [140 ms]\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       2\nPreprocessing Geometry\t       1\nUnsteady Flow Computations\t       1\nPost-Processing\t<1\nGenerating Time Series Post Process\t<1\nComplete Process\t       7\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Computations\t53503x\nComplete Process\t12662x\nProject File:  C:\\Dams\\ras4_loud_1d_text_in_number\\openeap.prj\nProject Name:  Scs-Wildhorse Creek Site-051\nPlan Name:     Sunny-day breach\nShort ID:      Sunny-day breach\nStarting Time:   31Dec2029 2400\nEnding Time:     02Jan2030 0400\nRunning Unsteady\nHEC-RAS did not finish the plan: Running Unsteady. Last lines: #             23DEC26 at 07:46:16              # #                                              # ################################################"
+ },
+ {
+  "case": "1d_units_si",
+  "of": "ras",
+  "means": "ras_too_long",
+  "also": [],
+  "words": "Project File:  C:\\Dams\\ras5_loud_1d_units_si\\openeap.prj\nProject Name:  Scs-Wildhorse Creek Site-051\nPlan Name:     Sunny-day breach\nShort ID:      Sunny-day breach\nStarting Time:   31Dec2029 2400\nEnding Time:     02Jan2030 0400\nHEC-RAS did not finish the plan in 2 minutes and was stopped. Last lines: #             23DEC26 at 08:05:16              # #                                              # ################################################"
+ },
+ {
+  "case": "1d_unix_line_ends",
+  "of": "ras",
+  "means": "ras_too_long",
+  "also": [],
+  "words": "HEC-RAS did not finish the plan in 2 minutes and was stopped."
+ },
+ {
+  "case": "1d_window_long",
+  "of": "ras",
+  "means": "ras_flow_short",
+  "also": [],
+  "words": "Boundary at River: River  Reach: Below dam  RS: 19399 to 18899\n      Time series data ends before the end of the simulation.\nBoundary at River: River  Reach: Below dam  RS: 11399 to 10899\nBoundary at River: River  Reach: Below dam  RS: 5187 to 4899\nBoundary at River: River  Reach: Below dam  RS: 399 to 1\nBoundary at SA: Reservoir\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Boundary at River: River  Reach: Below dam  RS: 19399 to 18899 | Time series data ends before the end of the simulation. | Boundary at River: River  Reach: Below dam  RS: 11399 to 10899 | Time series data ends before the end of the simulation. | Boundary at River: River  Reach: Below dam  RS: 5187 to 4899 | Time series data"
+ },
+ {
+  "case": "2d_breach_below_ground",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:22:45 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 2.50 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nThe SA 2D Connection at  Dam\nhas a weir breach lower than the cells they are connected to\nfor 2D Area Valley\nRiv Sta\tWeir Sta\tWeir Elv\tCell\tCell Elv\t    Face Points\n\t   571.30\t  850.000\t    2175\t  914.406\t    2329      2314\n\t   584.90\t  850.000\t    2175\t  914.406\t    2329      2314\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\n01JAN2030 00:02:49       timestep =              9.375      (sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:04:13  Valley\tCell #\t      2081\t  915.22\t   0.033\t20\n01JAN2030 00:04:41  Valley\tCell #\t      2059\t  912.79\t   0.010\t20\n01JAN2030 00:05:56  Valley\tCell #\t      2039\t  912.85\t   0.019\t20\n01JAN2030 00:06:06  Valley\tCell #\t      2039\t  912.89\t   0.011\t20\n01JAN2030 00:06:24  Valley\tCell #\t      1995\t  913.95\t   0.012\t20\n01JAN2030 00:06:34       time\n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley         0.09448           13.41           656.3           992.5           349.5           53.26\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            26.02\nTotal Boundary Flux of Water Out           47.24\nStarting Volume                            72.10\nEnding Volume                              13.41\n                             Error   Percent Error\n                             *****   *************\n                    -37.4648664337           38.19"
+ },
+ {
+  "case": "2d_breach_beside_dam",
+  "of": "ras",
+  "means": "ras_breach_off_dam",
+  "also": [],
+  "words": "Storage Area Connection Breach Data at SA Connection: \"Dam\"\n      Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area Connection Breach Data at SA Connection: \"Dam\" | Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width."
+ },
+ {
+  "case": "2d_breach_bottom_above_start",
+  "of": "ras",
+  "means": "ras_pipe_low",
+  "also": [],
+  "words": "Storage Area Connection Breach Data at SA Connection: \"Dam\"\n      Initial piping elevation is lower than the final breach elevation.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area Connection Breach Data at SA Connection: \"Dam\" | Initial piping elevation is lower than the final breach elevation."
+ },
+ {
+  "case": "2d_breach_time_zero",
+  "of": "ras",
+  "means": "ras_unstable",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:23:17 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 3.11 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\n01JAN2030 00:03:07       timestep =            37.5          (sec)\n01JAN2030 00:03:45       timestep =            18.75        (sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:05:00  Valley\tCell #\t      2080\t  912.81\t   0.018\t20\n01JAN2030 00:05:37       timestep =            37.5          (sec)\n01JAN2030 00:06:15       timestep =            18.75        (sec)\n01JAN2030 00:06:34       timestep =              9.375      (sec)\n01JAN2030 00:07:49       timestep =            18.75        (sec)\n01JAN2030 00:09:04  Valley\tCell #\t      2060\t  912.50\t   0.016\t20\n01JAN2030 00:12:30  Valley\tCell #\t      1997\t  910.51\t   0.038\t20\n01JAN2030 00:12:49  Valley\tCell #\t      1977\t  910.54\t   0.028\t20\n01JAN2030 00:14:23  Valley\tCell #\t      1938\t \n...\n**\n            Valley         0.09448                        Infinity          0.6051       -Infinity\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            5.207\nTotal Boundary Flux of Water Out          0.6051\nStarting Volume                            72.10\nEnding Volume                           Infinity\n                             Error   Percent Error\n                             *****   *************\n                          Infinity        Infinity\nUnsteady Went Unstable\nHEC-RAS did not finish the plan: Unsteady Went Unstable. Last lines: Error   Percent Error *****   ************* Infinity        Infinity"
+ },
+ {
+  "case": "2d_breach_wider_than_dam",
+  "of": "ras",
+  "means": "ras_breach_off_dam",
+  "also": [],
+  "words": "Storage Area Connection Breach Data at SA Connection: \"Dam\"\n      Bottom of breach is beyond the left side of the weir. Move the center station and/or decrease the final bottom width.\n      Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area Connection Breach Data at SA Connection: \"Dam\" | Bottom of breach is beyond the left side of the weir. Move the center station and/or decrease the final bottom width. | Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width."
+ },
+ {
+  "case": "2d_cell_many_sides",
+  "of": "ras",
+  "means": "ras_mesh_refused",
+  "also": [],
+  "words": "2D Flow Area: Valley\n - Error generating Mesh. Please review mesh for errors.\n      Status message = 1 cell(s) with more than 8 sides.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: 2D Flow Area: Valley | Error generating Mesh. Please review mesh for errors. | Status message = 1 cell(s) with more than 8 sides."
+ },
+ {
+  "case": "2d_connection_to_nowhere",
+  "of": "ras",
+  "means": "ras_loose_connection",
+  "also": [],
+  "words": "SA/2D Connection: Dam\n     The \"end\" part of the connection refers to a storage area that is not in geometry data.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: SA/2D Connection: Dam | The \"end\" part of the connection refers to a storage area that is not in geometry data."
+ },
+ {
+  "case": "2d_curve_goes_down",
+  "of": "ras",
+  "means": "ras_curve_falls",
+  "also": [],
+  "words": "Storage Area: Reservoir\n - Volume Elevation relationship does not have increasing volume.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area: Reservoir | Volume Elevation relationship does not have increasing volume."
+ },
+ {
+  "case": "2d_curve_one_point",
+  "of": "ras",
+  "means": "ras_curve_empty",
+  "also": [],
+  "words": "Storage Area: Reservoir\n - Volume Elevation relationship requires at least two points.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area: Reservoir | Volume Elevation relationship requires at least two points."
+ },
+ {
+  "case": "2d_date_backwards",
+  "of": "ras",
+  "means": "ras_dates",
+  "also": [],
+  "words": "The following errors were found preparing unsteady flow data for simulation:\nUnsteady Flow file: C:\\Dams\\ras4_loud_2d_date_backwards\\openeap.u01\nSimulation starting date/time (01Jan2030 2400) must be before ending time (31Dec2029 2400).\nHEC-RAS did not finish the plan in 2 minutes and was stopped."
+ },
+ {
+  "case": "2d_elm_long_step",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:25:42 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 2.30 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:10:00  Valley\tCell #\t       482\t  880.42\t   1.549\t22\nBreach at   Dam   at   01JAN2030 00:10:00\n01JAN2030 00:20:00  Valley\tCell #\t       480\t  881.38\t   0.647\t25\n01JAN2030 00:30:00  Valley\tCell #\t       526\t  871.89\t   3.508\t20\n01JAN2030 00:40:00  Valley\tCell #\t       526\t  871.89\t   3.508\t22\n01JAN2030 00:50:00  Valley\tCell #\t       398\t  878.75\t   1.957\t26\n01JAN2030 01:00:00  Valley\tCell #\t      1918\t  915.67\t   8.782\t20\n01JAN2030 01:10:00  Valley\tCell #\t      1858\t  911.89\t   6.783\t24\n01JAN2030 01:20:00  Valley\tCell #\t      1707\t  909.62\t   7.859\t24\n01JAN2030 01:30:00  Valley\tCell #\t       399\t  869.43\t   5.431\t21\n01JAN2030 01:40:00  Valley\tCell #\t       442\t  866.44\t   9.199\t21\n01JAN2030 01:50:00  Valley\tCell #\t      1526\t  902.27\t   8.970\t23\n01JAN2030 02:00:00  Valley\tCell #\t       484\t  870.35\t   2.461\t26\n01JAN2030 02:10:00  Valley\tCell #\t       484\t  870.36\t   2.464\t22\n01JAN2030 02:20:00  Valley\tCell #\t       484\t  870.39\t   2.499\t22\n01JAN2030 02:30:00  Valley\tCell\n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley           7.506           26.01           95.99           77.69          0.2101          0.2189\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            26.02\nTotal Boundary Flux of Water Out           71.08\nStarting Volume                            79.80\nEnding Volume                              30.58\n                             Error   Percent Error\n                             *****   *************\n                     -4.1556936783           4.104"
+ },
+ {
+  "case": "2d_em_solver_long_step",
+  "of": "ras",
+  "means": "ras_output_fine",
+  "also": [],
+  "words": "The hydrograph output interval is less than the computation time step.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: The hydrograph output interval is less than the computation time step."
+ },
+ {
+  "case": "2d_em_solver_old_turbulence",
+  "of": "ras",
+  "means": "ras_turbulence",
+  "also": [],
+  "words": "2D Flow Area: 'Valley' is using the 'SWE-EM' solver and has the non-conservative turbulence formulation selected. This solver can only model the new conservative formulation.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: 2D Flow Area: 'Valley' is using the 'SWE-EM' solver and has the non-conservative turbulence formulation selected. This solver can only model the new conservative formulation."
+ },
+ {
+  "case": "2d_inflow_short",
+  "of": "ras",
+  "means": "ras_flow_short",
+  "also": [],
+  "words": "Boundary at SA: Reservoir\n      Time series data ends before the end of the simulation.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Boundary at SA: Reservoir | Time series data ends before the end of the simulation."
+ },
+ {
+  "case": "2d_no_flow_file",
+  "of": "ras",
+  "means": "ras_file_gone",
+  "also": [],
+  "words": "RAS\nUnable to locate file: \"C:\\Dams\\ras4_loud_2d_no_flow_file\\openeap.u01\"\n2D Flow Area: 'Valley' at BCLine: 'Outlet' needs flow or stage hydrograph boundary condition.\n2D Flow Area: 'Valley' at BCLine: 'Side 1' needs flow or stage hydrograph boundary condition.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: 2D Flow Area: 'Valley' at BCLine: 'Outlet' needs flow or stage hydrograph boundary condition. | 2D Flow Area: 'Valley' at BCLine: 'Side 1' needs flow or stage hydrograph boundary condition."
+ },
+ {
+  "case": "2d_no_geometry_file",
+  "of": "ras",
+  "means": "ras_file_gone",
+  "also": [],
+  "words": "RAS\nUnable to locate file: \"C:\\Dams\\ras4_loud_2d_no_geometry_file\\openeap.g01\"\nNotes generated when writing the computation files:\nA Lateral Inflow boundary condition in the unsteady flow boundary data was specified for Storage Area: Reservoir\nbut was not used because this location does not exist in the current geometry file.\nPlan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:18:57 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nOverall Volume Accounting Error in Acre Feet:      0.0000000000\nOverall Volume Accounting Error as percentage:      0.0000000000\nPlease review \"Computational Log File\" output for volume accounting details\nWriting Results to DSS\nFinished Unsteady Flow Simulation\n1D Post Process Skipped (simulation is all 2D)\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       2\nPreprocessing Geometry\t<1\nUnsteady Flow Computations\t      17\nComplete Process\t      20\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Computations\t1434x\nComplete Process\t1255x\nProject File:  C:\\Dams\\ras4_loud_2d_no_geometry_file\\openeap.prj\nProject Name:  Scs-Wildhorse Creek Site-051\nPlan Name:     Sunny-day breach\nShort ID:      Sunny-day breach\nStarting Time:   31Dec2029 2400\nEnding Time:     01\n...\nPrecip Excess\n         *********      **********       *********        ********     ***********      **********   *************\n    Start 1D Reach  Final 1D Reach   Starting SA's      Final SA's\n    **************  **************   *************      **********\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In     0.0000000000\nTotal Boundary Flux of Water Out    0.0000000000\nStarting Volume                     0.0000000000\nEnding Volume                       0.0000000000\n                             Error   Percent Error\n                             *****   *************\n                      0.0000000000    0.0000000000"
+ },
+ {
+  "case": "2d_no_inflow",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:22:02 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 3.25 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\n01JAN2030 00:03:07       timestep =            37.5          (sec)\n01JAN2030 00:03:45       timestep =            18.75        (sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:07:49  Valley\tCell #\t      2080\t  912.84\t   0.022\t20\n01JAN2030 00:09:23  Valley\tCell #\t      2058\t  913.29\t   0.024\t20\n01JAN2030 00:09:41  Valley\tCell #\t      2081\t  915.19\t   0.067\t20\n01JAN2030 00:10:00  Valley\tCell #\t      2058\t  914.59\t   0.010\t20\n01JAN2030 00:10:38  Valley\tCell #\t      2059\t  912.90\t   0.112\t20\n01JAN2030 00:14:04  Valley\tCell #\t      2016\t  915.73\t   0.063\t21\n01JAN2030 00:14:23  Valley\tCell #\t      1996\t  914.03\t   0.081\t20\n01JAN2030 00:15:38  Valley\tCell #\t      1938\t  907.94\t   0.298\t21\n01JAN2030 00:15:56  Valley\tCell #\t      1956\t  \n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley         0.09448           24.65           105.8           81.25        0.001019        0.000963\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            25.40\nTotal Boundary Flux of Water Out           73.08\nStarting Volume                            72.09\nEnding Volume                              28.37\n                             Error   Percent Error\n                             *****   *************\n                             3.959           4.222"
+ },
+ {
+  "case": "2d_no_initial_pool",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:10:16 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 3.46 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\n01JAN2030 00:03:07       timestep =            37.5          (sec)\n01JAN2030 00:03:45       timestep =            18.75        (sec)\n01JAN2030 00:05:37       timestep =            37.5          (sec)\n01JAN2030 00:06:52       timestep =            18.75        (sec)\n01JAN2030 00:08:45       timestep =            37.5          (sec)\n01JAN2030 00:11:52       timestep =            18.75        (sec)\n01JAN2030 00:13:45       timestep =            37.5          (sec)\n01JAN2030 00:18:07       timestep =            18.75        (sec)\n01JAN2030 00:18:26       timestep =              9.375      (sec)\n01JAN2030 00:19:22       timestep =            18.75        (sec)\n01JAN2030 00:21:15       timestep =            37.5          (sec)\n01JAN2030 00:23:07       timestep =            18.75        (sec)\n01JAN2030\n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley         0.09448           6.878           25.40           18.64         0.02324         0.09149\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            26.02\nTotal Boundary Flux of Water Out           18.64\nStarting Volume                          0.09679\nEnding Volume                              7.500\n                             Error   Percent Error\n                             *****   *************\n                           0.02411         0.09234"
+ },
+ {
+  "case": "2d_no_n",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:25:04 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 2.51 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\n01JAN2030 00:03:07       timestep =            37.5          (sec)\n01JAN2030 00:05:00       timestep =            18.75        (sec)\n01JAN2030 00:07:11       timestep =              9.375      (sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:09:13  Valley\tCell #\t      2058\t  913.65\t   0.012\t20\n01JAN2030 00:19:41       timestep =            18.75        (sec)\n01JAN2030 00:20:00  Valley\tCell #\t      1669\t  899.41\t   0.011\t20\n01JAN2030 00:25:38  Valley\tCell #\t      1687\t  901.15\t   0.042\t20\n01JAN2030 00:33:45  Valley\tCell #\t      1463\t  896.69\t   0.075\t20\n01JAN2030 00:34:04  Valley\tCell #\t      1442\t  895.88\t   0.017\t20\n01JAN2030 00:40:00  Valley\tCell #\t      1192\t  880.36\t   0.026\t20\n01JAN2030 00:43:08  Valley\tCell #\t      1306\t  \n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley         0.09459           22.14           102.9           80.83   -0.0069087814        0.006715\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            26.02\nTotal Boundary Flux of Water Out           75.52\nStarting Volume                            72.10\nEnding Volume                              25.67\n                             Error   Percent Error\n                             *****   *************\n                             3.078           3.254"
+ },
+ {
+  "case": "2d_no_outlet",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:09:04 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 3.70 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:07:30  Valley\tCell #\t      2080\t  912.81\t   0.026\t20\n01JAN2030 00:09:04  Valley\tCell #\t      2081\t  915.19\t   0.055\t20\n01JAN2030 00:09:23  Valley\tCell #\t      2081\t  915.19\t   0.062\t20\n01JAN2030 00:10:00  Valley\tCell #\t      2059\t  912.79\t   0.016\t20\n01JAN2030 00:10:19  Valley\tCell #\t      2059\t  912.91\t   0.123\t20\n01JAN2030 00:13:45  Valley\tCell #\t      2016\t  915.73\t   0.063\t21\n01JAN2030 00:14:04  Valley\tCell #\t      1996\t  914.03\t   0.081\t20\n01JAN2030 00:15:19  Valley\tCell #\t      1938\t  907.95\t   0.297\t21\n01JAN2030 00:15:38  Valley\tCell #\t      1956\t  912.08\t   0.011\t20\n01JAN2030 00:15:56  Valley\tCell #\t      1918\t  907.00\t   0.226\t20\n01JAN2030 00:16:15  Valley\tCell #\t      1898\t  9\n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley         0.09448           98.19           106.4           8.266        0.004000        0.003761\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            26.02\nTotal Boundary Flux of Water Out    0.0000000000\nStarting Volume                            72.10\nEnding Volume                              102.0\n                             Error   Percent Error\n                             *****   *************\n                             3.897           4.133"
+ },
+ {
+  "case": "2d_no_points",
+  "of": "ras",
+  "means": "ras_mesh_refused",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:24:31 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nValley: Mesh 'Valley' was not created successfully.\nGeometry Writer Failed\nError Processing Geometry\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       1\nComplete Process\t       1\nHEC-RAS did not finish the plan: the result file holds no unsteady results. It says: Geometry Writer Failed | Error Processing Geometry"
+ },
+ {
+  "case": "2d_no_terrain",
+  "of": "ras",
+  "means": "ras_terrain_none",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:24:04 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nValley: Cannot recompute 2D property tables - No terrain is associated with this geometry.\n                                           Go to the GIS Tools\\RAS Mapper window and right click on this geometry in the left\nError Processing Geometry\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       1\nComplete Process\t       1\nHEC-RAS did not finish the plan: the result file holds no unsteady results. It says: Error Processing Geometry"
+ },
+ {
+  "case": "2d_outlet_line_inside",
+  "of": "ras",
+  "means": "ras_outlet_line",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:24:53 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 2.80 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nHDF_ERROR trying to use HDF output file\nSubroutine READ_UN_Q2D_BC\nHDF5-DIAG: Error detected in HDF5 (1.8.11) thread 0:\n2D: Valley BCLine: Outlet\nCheck that all of the boundary conditions appear correct\nHDF_ERROR trying to close HDF output file:\n    major: Attribute\nError starting unsteady simulation - Stopping compute process\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       5\nPreprocessing Geometry\t<1\nUnsteady Flow Computations\t<1\nComplete Process\t       6\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Computations\t38356x\nComplete Process\t3886x\nProject File:  C:\\Dams\\ras4_loud_2d_outlet_line_inside\\openeap.prj\nProject Name:  Scs-Wildhorse Creek Site-051\nPlan Name:     Sunny-day breach\nShort ID:      Sunny-day breach\nStarting Time:   31Dec2029 2400\nEnding Time:     01Jan2030 0700\nUnsteady failed to run\nHEC-RAS did not finish the plan: Unsteady failed to run. Last lines: #             23DEC26 at 07:24:59              # #                                              # ################################################"
+ },
+ {
+  "case": "2d_outlet_slope_zero",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:09:49 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 3.87 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\n01JAN2030 00:03:07       timestep =            37.5          (sec)\n01JAN2030 00:03:45       timestep =            18.75        (sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:07:49  Valley\tCell #\t      2080\t  912.81\t   0.024\t20\n01JAN2030 00:09:23  Valley\tCell #\t      2081\t  915.19\t   0.057\t20\n01JAN2030 00:09:41  Valley\tCell #\t      2081\t  915.19\t   0.066\t20\n01JAN2030 00:10:19  Valley\tCell #\t      2059\t  912.79\t   0.014\t20\n01JAN2030 00:10:38  Valley\tCell #\t      2059\t  912.91\t   0.124\t20\n01JAN2030 00:14:04  Valley\tCell #\t      2016\t  915.68\t   0.055\t20\n01JAN2030 00:14:23  Valley\tCell #\t      1995\t  913.95\t   0.022\t20\n01JAN2030 00:14:41  Valley\tCell #\t      1996\t  914.15\t   0.042\t20\n01JAN2030 00:15:38  Valley\tCell #\t      1938\t  \n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley         0.09448           98.21           106.4           8.263        0.004864        0.004573\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            26.02\nTotal Boundary Flux of Water Out    0.0000000000\nStarting Volume                            72.10\nEnding Volume                              102.0\n                             Error   Percent Error\n                             *****   *************\n                             3.920           4.157"
+ },
+ {
+  "case": "2d_output_finer_than_step",
+  "of": "ras",
+  "means": "ras_output_fine",
+  "also": [],
+  "words": "The hydrograph output interval is less than the computation time step.\nThe Mapping Output Interval is less than the computation time step.\nThe Detailed Profile Output Interval is less than the computation time step.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: The hydrograph output interval is less than the computation time step. | The Mapping Output Interval is less than the computation time step. | The Detailed Profile Output Interval is less than the computation time step."
+ },
+ {
+  "case": "2d_points_outside",
+  "of": "ras",
+  "means": "ras_mesh_refused",
+  "also": [],
+  "words": "2D Flow Area: Valley\n - Error generating Mesh. Please review mesh for errors.\n      Status message = 1 point(s) detected outside the perimeter of the 2D-area.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: 2D Flow Area: Valley | Error generating Mesh. Please review mesh for errors. | Status message = 1 point(s) detected outside the perimeter of the 2D-area."
+ },
+ {
+  "case": "2d_points_too_close",
+  "of": "ras",
+  "means": "ras_mesh_refused",
+  "also": [],
+  "words": "2D Flow Area: Valley\n - Error generating Mesh. Please review mesh for errors.\n      Status message = 1 near-duplicate point(s) detected.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: 2D Flow Area: Valley | Error generating Mesh. Please review mesh for errors. | Status message = 1 near-duplicate point(s) detected."
+ },
+ {
+  "case": "2d_pool_above_curve",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:10:42 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 3.54 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:00:05  Valley\tCell #\t      1843\t  951.65\t   0.121\t20\n01JAN2030 00:00:05       timestep =              2.344      (sec)\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:03:45  Valley\tCell #\t       799\t  873.49\t   0.013\t20\n01JAN2030 00:06:15       timestep =              4.688      (sec)\n01JAN2030 00:06:29  Valley\tCell #\t       853\t  910.79\t   0.034\t20\n01JAN2030 01:03:17       timestep =              9.375      (sec)\n01JAN2030 02:47:49       timestep =            18.75        (sec)\n01JAN2030 04:34:22       timestep =            37.5          (sec)\n01JAN2030 04:36:15  Valley\tCell #\t       742\t  881.47\t   0.030\t20\n01JAN2030 04:36:53  Valley\tCell #\t       742\t  881.56\t   0.141\t20\n01JAN2030 04:37:30  Valley\tCell #\t       742\t  881.78\t   0.642\t21\n01JAN2030 04:38:08  Valley\tCell #\t       742\t  881.60\t   0.441\t20\n01JAN2030 04:38:45  Valley\tCell #\t       742\t  \n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley           8738.           58.40           9072.          17752.          0.5411        0.003048\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            26.02\nTotal Boundary Flux of Water Out          17746.\nStarting Volume                           17746.\nEnding Volume                              62.27\n                             Error   Percent Error\n                             *****   *************\n                             36.35          0.2046"
+ },
+ {
+  "case": "2d_pool_below_curve",
+  "of": "ras",
+  "means": "ras_pool_low",
+  "also": [],
+  "words": "Storage Area: \"Reservoir\" has an initial elevation of 700(ft). The minimum elevation specified in the geometry is 914.4(ft)\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area: \"Reservoir\" has an initial elevation of 700(ft). The minimum elevation specified in the geometry is 914.4(ft)"
+ },
+ {
+  "case": "2d_step_uneven",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:08:23 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 2.82 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:00.0    Minimum adaptive timestep = 00:00.235\nInitial adaptive timestep = 00:03.75\nBreach at   Dam   at   01JAN2030 00:00:03\n01JAN2030 00:00:22       timestep =              7.5          (sec)\n01JAN2030 00:01:00       timestep =            15             (sec)\n01JAN2030 00:02:30       timestep =            30             (sec)\n01JAN2030 00:04:00       timestep =            15             (sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:07:45  Valley\tCell #\t      2080\t  912.81\t   0.012\t20\n01JAN2030 00:09:00  Valley\tCell #\t      2058\t  912.74\t   0.018\t20\n01JAN2030 00:09:30  Valley\tCell #\t      2081\t  915.20\t   0.028\t20\n01JAN2030 00:10:30  Valley\tCell #\t      2059\t  912.83\t   0.035\t20\n01JAN2030 00:13:45  Valley\tCell #\t      2016\t  915.61\t   0.034\t20\n01JAN2030 00:14:00  Valley\tCell #\t      1996\t  913.95\t   0.010\t20\n01JAN2030 00:14:15  Valley\tCell #\t      1995\t  913.97\t   0.018\t20\n01JAN2030 00:15:30  Valley\tCell #\t      1938\t  908.11\t   0.124\t20\n01JAN2030 00:16:00  Valley\tCell #\t      1\n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley         0.07559           24.85           106.1           81.32   -0.0035838885        0.003378\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            26.02\nTotal Boundary Flux of Water Out           73.24\nStarting Volume                            72.08\nEnding Volume                              28.63\n                             Error   Percent Error\n                             *****   *************\n                             3.781           4.009"
+ },
+ {
+  "case": "2d_terrain_cut",
+  "of": "ras",
+  "means": "ras_terrain_short",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:24:12 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\nERROR: Unable to compute face tables. The terrain associated with this geometry does not completely cover the 2D Flow Area 'Valley'. See face(s) #(28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250,\nHEC-RAS did not finish the plan: the result file holds no unsteady results. It says: ERROR: Unable to compute face tables. The terrain associated with this geometry does not completely cover the 2D Flow Area 'Valley'. See face(s) #(28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 213, 214, 215, 216, 217, 218, 219, 220, 221,"
+ },
+ {
+  "case": "2d_text_in_number",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:23:37 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 3.04 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\n01JAN2030 00:03:07       timestep =            37.5          (sec)\n01JAN2030 00:03:45       timestep =            18.75        (sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:07:49  Valley\tCell #\t      2080\t  912.81\t   0.024\t20\n01JAN2030 00:09:23  Valley\tCell #\t      2081\t  915.19\t   0.057\t20\n01JAN2030 00:09:41  Valley\tCell #\t      2081\t  915.19\t   0.066\t20\n01JAN2030 00:10:19  Valley\tCell #\t      2059\t  912.79\t   0.014\t20\n01JAN2030 00:10:38  Valley\tCell #\t      2059\t  912.91\t   0.124\t20\n01JAN2030 00:14:04  Valley\tCell #\t      2016\t  915.68\t   0.055\t20\n01JAN2030 00:14:23  Valley\tCell #\t      1995\t  913.95\t   0.022\t20\n01JAN2030 00:14:41  Valley\tCell #\t      1996\t  914.15\t   0.042\t20\n01JAN2030 00:15:38  Valley\tCell #\t      1938\t  \n...\n           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley         0.09448           98.21           106.4           8.263        0.004864        0.004573\n                 ***   Total Volume Accounting (for the entire model) in Acre Feet   ***\nTotal Boundary Flux of Water In            26.02\nTotal Boundary Flux of Water Out    0.0000000000\nStarting Volume                            72.10\nEnding Volume                              102.0\n                             Error   Percent Error\n                             *****   *************\n                             3.920           4.157"
+ },
+ {
+  "case": "2d_two_names_alike",
+  "of": "ras",
+  "means": "ras_lines_overlap",
+  "also": [],
+  "words": "2D Flow Area: 'Valley' has external boundary conditions 'BCLine: Outlet' and 'BCLine: Outlet' that use the same face (1870). Boundary conditions cannot overlap on the same mesh face.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: 2D Flow Area: 'Valley' has external boundary conditions 'BCLine: Outlet' and 'BCLine: Outlet' that use the same face (1870). Boundary conditions cannot overlap on the same mesh face."
+ },
+ {
+  "case": "2d_units_si",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 08:04:59 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 6.25 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\n01JAN2030 00:03:07       timestep =            37.5          (sec)\n01JAN2030 00:10:00       timestep =       01:15            (min:sec)\n01JAN2030 00:13:45       timestep =            37.5          (sec)\n01JAN2030 00:18:45       timestep =       01:15            (min:sec)\n01JAN2030 00:21:15       timestep =            37.5          (sec)\n01JAN2030 00:26:15       timestep =       01:15            (min:sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:35:00  Valley\tCell #\t       219\t  881.07\t   0.014\t20\n01JAN2030 00:42:30       timestep =            37.5          (sec)\n01JAN2030 00:46:15       timestep =       01:15            (min:sec)\n01JAN2030 01:02:30  Valley\tCell #\t       527\t  855.95\t   0.017\t20\n01JAN2030 01:02:30       timeste\n...\now           Error   Percent Error\n           *******    ************      **********      **********     ***********           *****   *************\n            Valley           4.116           464.2           1198.           738.2          0.1674         0.01397\n                 ***  Total Volume Accounting (for the entire model) in 1000 m^3   ***\nTotal Boundary Flux of Water In            1133.\nTotal Boundary Flux of Water Out           738.2\nStarting Volume                            76.22\nEnding Volume                              465.8\n                             Error   Percent Error\n                             *****   *************\n                     -5.4763033443          0.4534"
+ },
+ {
+  "case": "2d_unix_line_ends",
+  "of": "ras",
+  "means": "ras_too_long",
+  "also": [],
+  "words": "HEC-RAS did not finish the plan in 2 minutes and was stopped."
+ },
+ {
+  "case": "2d_weir_below_ground",
+  "of": "ras",
+  "means": "ras_dam_low",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:24:37 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 2.65 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nERROR with Connection(s)\nThe SA 2D Connection at  Dam\nhas a weir elevation lower than the cells they are connected to\nfor 2D Area Valley\nThis is not allowed in HEC-RAS:\nRiv Sta\tWeir Sta\tWeir Elv\tCell\tCell Elv\t    Face Points\n\t     0.00\t  894.310\t    2195\t  933.797\t    2351      2344\n\t     8.10\t  894.310\t    2195\t  933.797\t    2351      2344\n\t     8.10\t  911.400\t    2195\t  933.797\t    2351      2344\n\t    49.46\t  911.400\t    2195\t  933.797\t    2351      2344\n\t   120.71\t  911.400\t    2188\t  931.844\t    2344      2342\n\t   391.79\t  911.400\t    2187\t  929.656\t    2342      2331\n\t   447.47\t  911.400\t    2176\t  914.406\t    2331      2329\n\t   734.12\t  911.400\t    2175\t  914.406\t    2329      2314\n\t   774.24\t  911.400\t    2160\t  923.508\t    2314      2312\n\t   937.62\t  911.400\t    2159\t  926.344\t    2312      2311\n\t  1190.56\t  911.400\t    2158\t  931.750\t    2311      2293\n\t  1218.10\t  911.400\t    2140\t  944.562\t    2293      2291\nhas a weir breach lower than the cells they are connected to\nError starting unsteady simulation - Stopping compute process\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       4\nPreprocessing Geometry\t<1\nUnsteady Flow Computations\t       1\nComplete Process\t       6\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Computations\t17962x\nComplete Process\t3847x\nProject File:  C:\\Dams\\ras4_loud_2d_weir_below_ground\\openeap.prj\nProject Name:  Scs-Wildhorse Creek Site-051\nPlan Name:     Sunny-day breach\nShort ID:      Sunny-day breach\nStarting Time:   31Dec2029 2400\nEnding Time:     01Jan2030 0700\nUnsteady failed to run\nHEC-RAS did not finish the plan: Unsteady failed to run. Last lines: #             23DEC26 at 07:24:42              # #                                              # ################################################"
+ },
+ {
+  "case": "2d_weir_short",
+  "of": "ras",
+  "means": "ras_breach_off_dam",
+  "also": [],
+  "words": "Storage Area Connection Breach Data at SA Connection: \"Dam\"\n      Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Storage Area Connection Breach Data at SA Connection: \"Dam\" | Bottom of breach is beyond the right side of the weir. Move the center station and/or decrease the final bottom width."
+ },
+ {
+  "case": "2d_window_long",
+  "of": "ras",
+  "means": "ras_flow_short",
+  "also": [],
+  "words": "Boundary at SA: Reservoir\n      Time series data ends before the end of the simulation.\nBoundary at 2D: Valley BCLine: Side 1\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: Boundary at SA: Reservoir | Time series data ends before the end of the simulation. | Boundary at 2D: Valley BCLine: Side 1 | Time series data ends before the end of the simulation."
+ },
+ {
+  "case": "env_decimal_comma",
+  "of": "ras",
+  "means": "ras_decimal",
+  "also": [],
+  "words": "decimal sign: ,\nThis computer's region settings use “,” as the decimal sign. HEC-RAS then misreads every number (914.4 becomes 9144) and says nothing. In Windows' Settings, Time & language, Region, Additional settings, set the decimal symbol to a point and the digit grouping symbol to a comma, and run it again."
+ },
+ {
+  "case": "env_folder_long",
+  "of": "ras",
+  "means": "ras_path_long",
+  "also": [],
+  "words": "path too long: 268\nThe model's folder has too long a path for HEC-RAS: 268 characters for Terrain.ground_ft.tif, 250 at most. Move the project to a shorter place, such as C:\\Dams\\Name, and run it again."
+ },
+ {
+  "case": "env_folder_not_latin",
+  "of": "ras",
+  "means": "ras_too_long",
+  "also": [],
+  "words": "it wrote no results.\nHEC-RAS did not finish the plan in 2 minutes and was stopped. Larger cells or a longer computation interval make it faster."
+ },
+ {
+  "case": "env_folder_with_accents",
+  "of": "ras",
+  "means": "ras_folder_letters",
+  "also": [],
+  "words": "Error writing geometry file (hdf version): C:\\Dams\\ras_env_José_Müller\\openeap.g01.hdf\nit wrote no results.\nHEC-RAS stopped and shows a message: Error writing geometry file (hdf version): C:\\Dams\\ras_env_José_Müller\\openeap.g01.hdf"
+ },
+ {
+  "case": "env_folder_with_spaces_and_signs",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": ""
+ },
+ {
+  "case": "env_results_open_elsewhere",
+  "of": "ras",
+  "means": "ras_held",
+  "also": [],
+  "words": "held open: C:\\Dams\\ras5_env\\openeap.p01.hdf\nAnother program has openeap.p01.hdf open, probably HEC-RAS or RAS Mapper with this model. Close it and run again."
+ },
+ {
+  "case": "env_solver_dies",
+  "of": "ras",
+  "means": "ras_solver_died",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:46:24 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 4.09 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\nGeometric Preprocessor HEC-RAS 6.6 September 2024\nFinished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nUnsteady Input Summary:\n     Number of warm up time steps:   20\n     2D Unsteady SWE-ELM Equation Set (faster)\n     2D number of Solver Cores:    1\nMaximum adaptive timestep = 01:15.0    Minimum adaptive timestep = 00:00.293\nInitial adaptive timestep = 00:04.688\nBreach at   Dam   at   01JAN2030 00:00:04\n01JAN2030 00:00:28       timestep =              9.375      (sec)\n01JAN2030 00:01:15       timestep =            18.75        (sec)\n01JAN2030 00:03:07       timestep =            37.5          (sec)\n01JAN2030 00:03:45       timestep =            18.75        (sec)\nMaximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS\n01JAN2030 00:07:49  Valley\tCell #\t      2080\t  912.81\t   0.024\t20\n01JAN2030 00:09:23  Valley\tCell #\t      2081\t  915.19\t   0.057\t20\n01JAN2030 00:09:41  Valley\tCell #\t      2081\t  915.19\t   0.066\t20\n01JAN2030 00:10:19  Valley\tCell #\t      2059\t  912.79\t   0.014\t20\n01JAN2030 00:10:38  Valley\tCell #\t      2059\t  912.91\t   0.124\t20\n01JAN2030 00:14:04  Valley\tCell #\t      2016\t  915.68\t   0.055\t20\n01JAN2030 00:14:23  Valley\tCell #\t      1995\t  913.95\t   0.022\t20\n01JAN2030 00:14:41  Valley\tCell #\t      1996\t  914.15\t   0.042\t20\n01JAN2030 00:15:38  Valley\tCell #\t      1938\t  908.25\t   0.370\t20\n01JAN2030 00:16:15  Valley\tCell #\t      1918\t  907.18\t   0.154\t2\n...\nep =            18.75        (sec)\n01JAN2030 00:47:30  Valley\tCell #\t      1231\t  882.92\t   0.012\t20\n01JAN2030 00:48:08  Valley\tCell #\t      1192\t  880.37\t   0.036\t20\n01JAN2030 00:48:07       timestep =            37.5          (sec)\nError with program: RasUnsteady.exe  Process Count = 3  Exit Code = 1\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       7\nPreprocessing Geometry\t<1\nUnsteady Flow Computations\t       4\nComplete Process\t      12\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Computations\t5570x\nComplete Process\t1980x\nthe result file holds no unsteady results.\nHEC-RAS did not finish the plan: the result file holds no unsteady results."
+ },
+ {
+  "case": "env_sound",
+  "of": "ras",
+  "means": null,
+  "also": [],
+  "words": ""
+ },
+ {
+  "case": "env_terrain_gone",
+  "of": "ras",
+  "means": "ras_terrain_none",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 07:46:59 AM\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nValley: Cannot recompute 2D property tables - No terrain is associated with this geometry.\n                                           Go to the GIS Tools\\RAS Mapper window and right click on this geometry in the left\nError Processing Geometry\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t       3\nComplete Process\t       3\nthe result file holds no unsteady results.\nHEC-RAS did not finish the plan: the result file holds no unsteady results. It says: Error Processing Geometry"
+ },
+ {
+  "case": "env_unix_line_ends",
+  "of": "ras",
+  "means": "ras_too_long",
+  "also": [],
+  "words": "it wrote no results.\nHEC-RAS did not finish the plan in 1 minutes and was stopped. Larger cells or a longer computation interval make it faster."
+ },
+ {
+  "case": "hms_abstraction_huge",
+  "of": "hms",
+  "means": "hms_abstraction_invalid",
+  "also": [],
+  "words": "ERROR 41742:  Invalid initial loss for subbasin \"Dam watershed\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:29:27.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/abstraction_huge/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:29:27 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/abstraction_huge/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_area_acres",
+  "of": "hms",
+  "means": "hms_table_top",
+  "also": [],
+  "words": "ERROR 41346:  Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 04:55.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:13.\nWARNING: Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 04:55.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/area_acres/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\ne)\nDec 23, 2026 7:27:13 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/area_acres/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_area_missing",
+  "of": "hms",
+  "means": "hms_area_invalid",
+  "also": [],
+  "words": "ERROR 42281:  No area is set for subbasin \"Dam watershed\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:28:59.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/area_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:28:59 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/area_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_area_negative",
+  "of": "hms",
+  "means": "hms_area_invalid",
+  "also": [],
+  "words": "ERROR 42282:  Invalid area for subbasin \"Dam watershed\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:17.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/area_negative/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:17 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/area_negative/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_area_zero",
+  "of": "hms",
+  "means": "hms_area_invalid",
+  "also": [],
+  "words": "ERROR 42282:  Invalid area for subbasin \"Dam watershed\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:09.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/area_zero/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:09 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/area_zero/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_baseflow_huge",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:28:01 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/baseflow_huge/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_basin_file_missing",
+  "of": "hms",
+  "means": "hms_file_gone",
+  "also": [],
+  "words": "WARNING 10191:  Could not find any data for basin model \"Design flood\" in project \"openeap\"; basin model list updated.\nWARNING 12313:  Run \"Design flood\" deleted because basin model \"Design flood\" could not be found.\nERROR 12303:  No basin model specified for run \"Design flood\".\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/basin_file_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:32:45 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/basin_file_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_cn_fraction",
+  "of": "hms",
+  "means": "hms_cn_invalid",
+  "also": [],
+  "words": "ERROR 41741:  Invalid curve number for subbasin \"Dam watershed\".\nERROR 41742:  Invalid initial loss for subbasin \"Dam watershed\".\nERROR 40052:  Found \"2\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:06.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/cn_fraction/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:06 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/cn_fraction/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_cn_missing",
+  "of": "hms",
+  "means": "hms_cn_invalid",
+  "also": [],
+  "words": "ERROR 41740:  No curve number is set for subbasin \"Dam watershed\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:29:03.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/cn_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:29:03 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/cn_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_cn_over_100",
+  "of": "hms",
+  "means": "hms_cn_invalid",
+  "also": [],
+  "words": "ERROR 41741:  Invalid curve number for subbasin \"Dam watershed\".\nERROR 41742:  Invalid initial loss for subbasin \"Dam watershed\".\nERROR 40052:  Found \"2\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:26:58.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/cn_over_100/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:26:58 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/cn_over_100/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_cn_zero",
+  "of": "hms",
+  "means": "hms_cn_invalid",
+  "also": [],
+  "words": "ERROR 41741:  Invalid curve number for subbasin \"Dam watershed\".\nERROR 41742:  Invalid initial loss for subbasin \"Dam watershed\".\nERROR 40052:  Found \"2\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:02.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/cn_zero/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:02 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/cn_zero/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_control_file_missing",
+  "of": "hms",
+  "means": "hms_file_gone",
+  "also": [],
+  "words": "WARNING 10193:  Could not find any data for control specifications \"Design flood\" in project \"openeap\"; control specifications list updated.\nWARNING 12315:  Run \"Design flood\" deleted because control specifications \"Design flood\" could not be found.\nERROR 12305:  No control specifications specified for run \"Design flood\".\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/control_file_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:32:52 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/control_file_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_curve_ends_low",
+  "of": "hms",
+  "means": "hms_table_top",
+  "also": [],
+  "words": "ERROR 41346:  Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 06:00.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:28:17.\nWARNING: hms.model.i: Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 06:00.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/curve_ends_low/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\n.ForkJoinWorkerThread.run(Unknown Source)\nDec 23, 2026 7:28:17 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/curve_ends_low/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_curve_goes_down",
+  "of": "hms",
+  "means": "hms_table_falls",
+  "also": [],
+  "words": "ERROR 41553:  Values in elevation-storage or storage-discharge table are not ascending for reservoir \"Scnoname 19032\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:28:05.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/curve_goes_down/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:28:05 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/curve_goes_down/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_curve_not_in_dss",
+  "of": "hms",
+  "means": "hms_table_gone",
+  "also": [],
+  "words": "ERROR 41587:  Elevation-discharge table \"\" for reservoir \"Scnoname 19032\" must contain at least two rows.\nERROR 41585:  Storage-discharge table \"Storage Outflow\" for reservoir \"Scnoname 19032\" must contain at least two rows.\nERROR 41552:  Table length does not match for elevation or storage or discharge data for reservoir \"Scnoname 19032\".\nERROR 40052:  Found \"3\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:30:31.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/curve_not_in_dss/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:30:31 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/curve_not_in_dss/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_curve_one_point",
+  "of": "hms",
+  "means": "hms_table_gone",
+  "also": [],
+  "words": "ERROR 41603:  Could not interpolate elevation-storage curve \"Elevation Storage\" for primary table values for reservoir \"Scnoname 19032\".\nERROR 41593:  Could not load one or more storage tables for reservoir \"Scnoname 19032\" in basin model \"Design flood\".\nERROR 41587:  Elevation-discharge table \"\" for reservoir \"Scnoname 19032\" must contain at least two rows.\nERROR 41585:  Storage-discharge table \"Storage Outflow\" for reservoir \"Scnoname 19032\" must contain at least two rows.\nERROR 41552:  Table length does not match for elevation or storage or discharge data for reservoir \"Scnoname 19032\".\nERROR 40052:  Found \"4\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:28:21.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/curve_one_point/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:28:21 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/curve_one_point/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_dates_backwards",
+  "of": "hms",
+  "means": "hms_window",
+  "also": [],
+  "words": "ERROR 15257:  Simulation end time 01Jan1990, 12:00 is not an even number of intervals after the start time 01Jan2030, 00:00 given the interval of 5 minutes.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:30:35.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/dates_backwards/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:30:35 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/dates_backwards/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_downstream_missing",
+  "of": "hms",
+  "means": "hms_no_results",
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/downstream_missing/openeap_script.py\", line 77, in <module>\n    export(run, t0)\n  File \"C:/Dams/downstream_missing/openeap_script.py\", line 63, in export\n    raise ValueError(\"HEC-HMS wrote no results at \" + path)\nValueError: HEC-HMS wrote no results at //Scnoname 19032/FLOW-COMBINE//5Minute/RUN:Design flood/\n'}}\nDec 23, 2026 7:29:32 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/downstream_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_downstream_unknown",
+  "of": "hms",
+  "means": "hms_link",
+  "also": [],
+  "words": "ERROR 40033:  Cannot create flow link.  Downstream element \"Nowhere\" does not exist.\nERROR 11059:  Invalid link from element \"Dam watershed\" to element \"Nowhere\".\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/downstream_unknown/openeap_script.py\", line 77, in <module>\n    export(run, t0)\n  File \"C:/Dams/downstream_unknown/openeap_script.py\", line 63, in export\n    raise ValueError(\"HEC-HMS wrote no results at \" + path)\nValueError: HEC-HMS wrote no results at //Scnoname 19032/FLOW-COMBINE//5Minute/RUN:Design flood/\n'}}\nDec 23, 2026 7:29:36 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/downstream_unknown/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_end_missing",
+  "of": "hms",
+  "means": "hms_window",
+  "also": [],
+  "words": "ERROR 15257:  Simulation end time 01Jan1970, 00:00 is not an even number of intervals after the start time 01Jan2030, 00:00 given the interval of 5 minutes.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:30:38.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/end_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:30:38 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/end_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_gage_unknown",
+  "of": "hms",
+  "means": "hms_no_rain",
+  "also": [],
+  "words": "WARNING 10351:  Could not connect precipitation gage \"Rain 99\" to data in the time-series manager.\nERROR 20601:  Could not create precipitation subbasin \"Dam watershed\".\nERROR 10000:  Unknown exception or error; restart HEC-HMS to continue working.  Contact HEC for assistance.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/gage_unknown/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nt java.base/java.lang.Thread.run(Unknown Source)\nDec 23, 2026 7:30:09 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/gage_unknown/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_gage_unset",
+  "of": "hms",
+  "means": "hms_no_rain",
+  "also": [],
+  "words": "ERROR 20651:  No hyetograph gage is set for subbasin \"Dam watershed\".\nERROR 20358:  Found \"1\" errors in meteorologic model \"Design storm\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:30:13.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/gage_unset/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:30:13 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/gage_unset/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_impervious_over_100",
+  "of": "hms",
+  "means": "hms_impervious_invalid",
+  "also": [],
+  "words": "ERROR 40900:  Invalid impervious area for subbasin \"Dam watershed\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:37.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/impervious_over_100/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:37 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/impervious_over_100/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_interval_missing",
+  "of": "hms",
+  "means": "hms_window",
+  "also": [],
+  "words": "ERROR 15257:  Simulation end time 03Jan2030, 12:00 is not an even number of intervals after the start time 01Jan2030, 00:00 given the interval of 0 minutes.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:30:46.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/interval_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:30:46 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/interval_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_interval_odd",
+  "of": "hms",
+  "means": "hms_window",
+  "also": [],
+  "words": "ERROR 15257:  Simulation end time 03Jan2030, 12:00 is not an even number of intervals after the start time 01Jan2030, 00:00 given the interval of 7 minutes.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:30:42.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/interval_odd/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:30:42 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/interval_odd/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_lag_hours_as_minutes",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:27:31 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/lag_hours_as_minutes/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_lag_minutes_as_hours",
+  "of": "hms",
+  "means": null,
+  "also": [
+   "hms_step_long"
+  ],
+  "words": "WARNING 41784:  Simulation time interval is greater than 0.29 * lag for subbasin \"Dam watershed\"; reduce simulation time interval.\n{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:27:26 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/lag_minutes_as_hours/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_lag_missing",
+  "of": "hms",
+  "means": "hms_lag_invalid",
+  "also": [],
+  "words": "ERROR 41780:  No lag is set for subbasin \"Dam watershed\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:29:08.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/lag_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:29:08 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/lag_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_lag_negative",
+  "of": "hms",
+  "means": "hms_lag_invalid",
+  "also": [],
+  "words": "ERROR 41781:  Invalid lag for subbasin \"Dam watershed\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:35.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/lag_negative/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:35 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/lag_negative/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_lag_zero",
+  "of": "hms",
+  "means": "hms_lag_invalid",
+  "also": [],
+  "words": "ERROR 41781:  Invalid lag for subbasin \"Dam watershed\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:21.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/lag_zero/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:21 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/lag_zero/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_loop",
+  "of": "hms",
+  "means": "hms_loop",
+  "also": [],
+  "words": "WARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:29:41.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/loop/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:29:41 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/loop/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_loss_none",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:29:13 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/loss_none/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_loss_unknown",
+  "of": "hms",
+  "means": null,
+  "also": [
+   "hms_unknown_word"
+  ],
+  "words": "WARNING 12050:  Unrecognized parameter in basin model \"Design flood\".\n{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:29:23 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/loss_unknown/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_met_file_missing",
+  "of": "hms",
+  "means": "hms_file_gone",
+  "also": [],
+  "words": "WARNING 10192:  Could not find any data for meteorologic model \"Design storm\" in project \"openeap\"; meteorologic model list updated.\nWARNING 12314:  Run \"Design flood\" deleted because meteorologic model \"Design storm\" could not be found.\nERROR 12304:  No meteorologic model specified for run \"Design flood\".\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/met_file_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:32:49 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/met_file_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_met_other_basin",
+  "of": "hms",
+  "means": "hms_met_basin",
+  "also": [],
+  "words": "ERROR 15256:  Meteorologic model \"Design storm\" is not set up to work with basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:30:17.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/met_other_basin/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:30:17 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/met_other_basin/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_metric_basin",
+  "of": "hms",
+  "means": "hms_table_top",
+  "also": [
+   "hms_abstraction_tiny"
+  ],
+  "words": "WARNING 41743:  Initial abstraction ratio for subbasin \"Dam watershed\" is 0.0079.\nWARNING 41743:  Initial abstraction ratio for subbasin \"Pole Branch RM 0.98\" is 0.0079.\nWARNING 41743:  Initial abstraction ratio for subbasin \"Unnamed tributary RM 1.15\" is 0.0079.\nWARNING 41743:  Initial abstraction ratio for subbasin \"Unnamed tributary RM 4.24\" is 0.0079.\nWARNING 41743:  Initial abstraction ratio for subbasin \"Unnamed tributary RM 8.02\" is 0.0079.\nWARNING 41743:  Initial abstraction ratio for subbasin \"Unnamed tributary RM 11.87\" is 0.0079.\nERROR 41345:  Specified condition for reservoir \"Scnoname 19032\" is above maximum table value.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:29:44.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/metric_basin/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:29:44 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/metric_basin/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_metric_met",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:29:49 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/metric_met/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_name_long",
+  "of": "hms",
+  "means": "hms_name_long",
+  "also": [],
+  "words": "WARNING 40030:  Element name \"Reservoir behind the old upper dam of Example Creek near Town\" exceeds the maximum limit of 28 characters; it will be truncated to \"Reservoir behind the old up\".\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/name_long/openeap_script.py\", line 77, in <module>\n    export(run, t0)\n  File \"C:/Dams/name_long/openeap_script.py\", line 63, in export\n    raise ValueError(\"HEC-HMS wrote no results at \" + path)\nValueError: HEC-HMS wrote no results at //Reservoir behind the old upper dam of Example Creek near Town/FLOW-COMBINE//5Minute/RUN:Design flood/\n'}}\nDec 23, 2026 7:28:29 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/name_long/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_name_signs",
+  "of": "hms",
+  "means": "hms_no_results",
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/name_signs/openeap_script.py\", line 77, in <module>\n    export(run, t0)\n  File \"C:/Dams/name_signs/openeap_script.py\", line 61, in export\n    t = dss.get(path, True)\nException: java.lang.Exception: Unable to recognize record //Dam: No. 5 / Creek/FLOW-COMBINE//5Minute/RUN:Design flood/\n'}}\nDec 23, 2026 7:28:33 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/name_signs/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_names_alike",
+  "of": "hms",
+  "means": "hms_name_twice",
+  "also": [],
+  "words": "ERROR 20651:  No hyetograph gage is set for subbasin \"Subbasin-1\".\nERROR 20358:  Found \"1\" errors in meteorologic model \"Design storm\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:28:24.\nWARNING 40031:  Element name \"Dam watershed\" is already in use.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/names_alike/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:28:24 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/names_alike/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_newer_version",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:32:57 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/newer_version/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_outflow_goes_down",
+  "of": "hms",
+  "means": "hms_table_falls",
+  "also": [],
+  "words": "ERROR 41553:  Values in elevation-storage or storage-discharge table are not ascending for reservoir \"Scnoname 19032\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:28:08.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/outflow_goes_down/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:28:08 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/outflow_goes_down/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_outflow_not_from_zero",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nava:218)\nDec 23, 2026 7:28:13 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/outflow_not_from_zero/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_pool_above_curve",
+  "of": "hms",
+  "means": "hms_table_top",
+  "also": [],
+  "words": "ERROR 41345:  Specified condition for reservoir \"Scnoname 19032\" is above maximum table value.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:52.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/pool_above_curve/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:53 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/pool_above_curve/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_pool_below_curve",
+  "of": "hms",
+  "means": "hms_table_bottom",
+  "also": [],
+  "words": "ERROR 41341:  Specified condition for reservoir \"Scnoname 19032\" is below minimum table value.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:49.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/pool_below_curve/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:49 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/pool_below_curve/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_pool_empty",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:27:57 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/pool_empty/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_pool_missing",
+  "of": "hms",
+  "means": "hms_no_start",
+  "also": [],
+  "words": "ERROR 41540:  No initial condition method selected for reservoir \"Scnoname 19032\".\nERROR 40052:  Found \"1\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:30:01.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/pool_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:30:01 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/pool_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_rain_ends_early",
+  "of": "hms",
+  "means": null,
+  "also": [
+   "hms_rain_gaps"
+  ],
+  "words": "WARNING 20657:  Hyetograph gage \"Rain 1\" for subbasin \"Dam watershed\" contains 540 missing or negative precipitation values that were set to zero.\n{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:30:22 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/rain_ends_early/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_rain_file_wrong",
+  "of": "hms",
+  "means": "hms_no_rain",
+  "also": [],
+  "words": "WARNING 10615:  No valid data source for variant \"Undefined\" of gage \"Rain 1\" with type \"Precipitation\".\nWARNING 10613:  Units \"\" are not valid for gage \"Rain 1\" with type \"Precipitation\".\nERROR 20660:  Errors in gage data for subbasin \"Dam watershed\".\nERROR 20358:  Found \"2\" errors in meteorologic model \"Design storm\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:33:23.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/rain_file_wrong/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:33:23 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/rain_file_wrong/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_rain_millimetres",
+  "of": "hms",
+  "means": "hms_table_top",
+  "also": [],
+  "words": "ERROR 41346:  Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 12:00.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:28:42.\nWARNING: Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 12:00.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/rain_millimetres/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nava.lang.Thread.run(Unknown Source)\nDec 23, 2026 7:28:42 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/rain_millimetres/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_rain_missing_value",
+  "of": "hms",
+  "means": null,
+  "also": [
+   "hms_rain_gaps"
+  ],
+  "words": "WARNING 20657:  Hyetograph gage \"Rain 1\" for subbasin \"Dam watershed\" contains 6 missing or negative precipitation values that were set to zero.\n{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:30:27 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/rain_missing_value/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_rain_path_wrong",
+  "of": "hms",
+  "means": "hms_no_rain",
+  "also": [],
+  "words": "WARNING 10613:  Units \"\" are not valid for gage \"Rain 1\" with type \"Precipitation\".\nERROR 20660:  Errors in gage data for subbasin \"Dam watershed\".\nERROR 20358:  Found \"1\" errors in meteorologic model \"Design storm\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:33:19.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/rain_path_wrong/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:33:19 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/rain_path_wrong/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_rain_total_each_step",
+  "of": "hms",
+  "means": "hms_table_top",
+  "also": [],
+  "words": "ERROR 41346:  Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 08:05.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:28:46.\nWARNING: hms.model.i: Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 08:05.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/rain_total_each_step/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nead.run(Unknown Source)\nDec 23, 2026 7:28:46 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/rain_total_each_step/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_rain_zero",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:28:38 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/rain_zero/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_ratio_35",
+  "of": "hms",
+  "means": "hms_table_top",
+  "also": [],
+  "words": "ERROR 41346:  Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 09:00.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:40.\nWARNING: hms.model.i: Computed storage in reservoir \"Scnoname 19032\" exceeded maximum value in storage table at 01Jan2030, 09:00.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/ratio_35/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nva.util.concurrent.ForkJoinWorkerThread.run(Unknown Source)\nDec 23, 2026 7:27:40 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/ratio_35/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_ratio_zero",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:27:45 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/ratio_zero/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_read_only",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:33:05 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/read_only/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_route_none",
+  "of": "hms",
+  "means": "hms_no_results",
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/route_none/openeap_script.py\", line 77, in <module>\n    export(run, t0)\n  File \"C:/Dams/route_none/openeap_script.py\", line 63, in export\n    raise ValueError(\"HEC-HMS wrote no results at \" + path)\nValueError: HEC-HMS wrote no results at //Scnoname 19032/ELEVATION//5Minute/RUN:Design flood/\n'}}\nDec 23, 2026 7:30:05 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/route_none/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_run_unknown",
+  "of": "hms",
+  "means": "hms_internal",
+  "also": [],
+  "words": "ERROR 10000:  Unknown exception or error; restart HEC-HMS to continue working.  Contact HEC for assistance.\n{'error': None, 'runs': {'Another run': 'Traceback (most recent call last):\n  File \"C:/Dams/run_unknown/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Another run\" failed.\n'}}\nDec 23, 2026 7:33:00 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/run_unknown/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_sound",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:26:55 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/sound/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_step_long",
+  "of": "hms",
+  "means": null,
+  "also": [
+   "hms_step_long"
+  ],
+  "words": "WARNING 41784:  Simulation time interval is greater than 0.29 * lag for subbasin \"Pole Branch RM 0.98\"; reduce simulation time interval.\nWARNING 41784:  Simulation time interval is greater than 0.29 * lag for subbasin \"Unnamed tributary RM 8.02\"; reduce simulation time interval.\nWARNING 41784:  Simulation time interval is greater than 0.29 * lag for subbasin \"Unnamed tributary RM 1.15\"; reduce simulation time interval.\nWARNING 41784:  Simulation time interval is greater than 0.29 * lag for subbasin \"Unnamed tributary RM 4.24\"; reduce simulation time interval.\nWARNING 41784:  Simulation time interval is greater than 0.29 * lag for subbasin \"Unnamed tributary RM 11.87\"; reduce simulation time interval.\nWARNING 41784:  Simulation time interval is greater than 0.29 * lag for subbasin \"Dam watershed\"; reduce simulation time interval.\n{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:28:55 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/step_long/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_table_missing",
+  "of": "hms",
+  "means": "hms_table_gone",
+  "also": [],
+  "words": "WARNING 41563:  Could not load storage-discharge table for reservoir \"Scnoname 19032\" in basin model \"Design flood\".\nERROR 41593:  Could not load one or more storage tables for reservoir \"Scnoname 19032\" in basin model \"Design flood\".\nERROR 41587:  Elevation-discharge table \"\" for reservoir \"Scnoname 19032\" must contain at least two rows.\nERROR 41585:  Storage-discharge table \"Not there\" for reservoir \"Scnoname 19032\" must contain at least two rows.\nERROR 41552:  Table length does not match for elevation or storage or discharge data for reservoir \"Scnoname 19032\".\nERROR 40052:  Found \"4\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:29:53.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/table_missing/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:29:53 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/table_missing/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_table_unset",
+  "of": "hms",
+  "means": "hms_table_gone",
+  "also": [],
+  "words": "WARNING 41597:  Elevation-storage table name is not set for reservoir \"Scnoname 19032\".\nWARNING 41565:  Could not load elevation-storage table for reservoir \"Scnoname 19032\" in basin model \"Design flood\".\nERROR 41593:  Could not load one or more storage tables for reservoir \"Scnoname 19032\" in basin model \"Design flood\".\nERROR 41587:  Elevation-discharge table \"\" for reservoir \"Scnoname 19032\" must contain at least two rows.\nERROR 41552:  Table length does not match for elevation or storage or discharge data for reservoir \"Scnoname 19032\".\nERROR 40052:  Found \"3\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:29:57.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/table_unset/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:29:57 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/table_unset/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_transform_none",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:29:18 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/transform_none/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_window_before_rain",
+  "of": "hms",
+  "means": null,
+  "also": [
+   "hms_rain_gaps"
+  ],
+  "words": "WARNING 20657:  Hyetograph gage \"Rain 1\" for subbasin \"Dam watershed\" contains 1052064 missing or negative precipitation values that were set to zero.\nWARNING 20657:  Hyetograph gage \"Rain 2\" for subbasin \"Pole Branch RM 0.98\" contains 1052064 missing or negative precipitation values that were set to zero.\nWARNING 20657:  Hyetograph gage \"Rain 3\" for subbasin \"Unnamed tributary RM 1.15\" contains 1052064 missing or negative precipitation values that were set to zero.\nWARNING 20657:  Hyetograph gage \"Rain 4\" for subbasin \"Unnamed tributary RM 4.24\" contains 1052064 missing or negative precipitation values that were set to zero.\nWARNING 20657:  Hyetograph gage \"Rain 5\" for subbasin \"Unnamed tributary RM 8.02\" contains 1052064 missing or negative precipitation values that were set to zero.\nWARNING 20657:  Hyetograph gage \"Rain 6\" for subbasin \"Unnamed tributary RM 11.87\" contains 1052064 missing or negative precipitation values that were set to zero.\n{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:32:38 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/window_before_rain/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "hms_window_short",
+  "of": "hms",
+  "means": null,
+  "also": [],
+  "words": "{'error': None, 'runs': {'Design flood': 'ok'}}\nDec 23, 2026 7:28:51 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/window_short/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
+ },
+ {
+  "case": "1d_road_table_too_low",
+  "of": "ras",
+  "means": "ras_road_levels",
+  "also": [],
+  "words": "Geometric Preprocessor HEC-RAS 6.6 September 2024\n \n\nERROR  AT  BRIDGE\n\nFor the culvert at Below dam       25763\nfor the HTab Param, the head water maximum elevation is\nlower than minimum flow elevation for the upstream cross section.\n\n\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nHDF_ERROR trying to use HDF output file\nSubroutine RTABLE_CVAR_XS_HTAB\nHDF_ERROR trying to close HDF output file:\nHDF5-DIAG: Error detected in HDF5 (1.8.11) thread 0:\n  #000: ..\\..\\src\\H5D.c line 334 in H5Dopen2(): not found\n    major: Dataset\n    minor: Object not found\nError starting unsteady simulation - Stopping compute process"
+ },
+ {
+  "case": "1d_inflow_beside_a_road",
+  "of": "ras",
+  "means": "ras_inflow_at_road",
+  "also": [],
+  "words": "Boundary at River: River  Reach: Below dam  RS: 18316 to 17754\n      Lateral inflows cannot be within one cross section of an internal boundary (bridge/Culvert/...). . \nBoundary at River: River  Reach: Below dam  RS: 16906 to 16554\n      Lateral inflows cannot be within one cross section of an internal boundary (bridge/Culvert/...). ."
+ },
+ {
+  "case": "2d_weir_profile_short",
+  "of": "ras",
+  "means": "ras_weir_length",
+  "also": [],
+  "words": "SA/2D Connection: 1 W Martintown R\nWeir profile length is: 1435 and the GIS centerline length is: 1437.790. These lengths need to be within 1(ft) (or 0.5% whichever is smaller). Adjust the weir profile stationing or the centerline GIS data."
+ },
+ {
+  "case": "2d_weir_points_twice",
+  "of": "ras",
+  "means": "ras_weir_points",
+  "also": [],
+  "words": "SA/2D Connection: Dam             \n     - Weir data contains duplicate points. At point(s):3, 5"
+ },
+ {
+  "case": "2d_road_ends_in_a_cell_side",
+  "of": "ras",
+  "means": "ras_connection_line",
+  "also": [],
+  "words": "Plan: 'Sunny-day breach' (openeap.p01)\nSimulation started at: 23Dec2026 16:07:32 PM\n\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 6.84 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\n\n\t\nGeometric Preprocessor HEC-RAS 6.6 September 2024\n \n\nFinished Processing Geometry\n\n\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\n \n\nERROR with Connection(s)\n\nThe SA 2D Connection at  3 N Skyline Dr\nhas an error with the connection.\nCheck that the \"From:\" is set correctly.\n \nError starting unsteady simulation - Stopping compute process\n \n\nComputations Summary\n\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t      14\nPreprocessing Geometry\t<1\nUnsteady Flow Computations\t       1\nComplete Process\t      16\n\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Computations\t10420x\nComplete Process\t872x\n"
+ },
+ {
+  "case": "2d_bridge_without_height",
+  "of": "ras",
+  "means": "ras_bridge_2d",
+  "also": [],
+  "words": "Plan: 'Design flood breach' (openeap.p01)\nSimulation started at: 23Dec2026 16:13:48 PM\n\nWriting Plan GIS Data...\nCompleted Writing Plan GIS Data\nWriting Geometry...\nGeometry 'Geometry' association was set to the first valid terrain layer (Terrain)\nComputing 2D Flow Area 'Valley' tables: Property tables do not exist.\n2D Flow Area 'Valley' tables complete 6.85 sec\nCompleted Writing Geometry\nWriting Event Conditions ...\nCompleted Writing Event Condition Data\n\n\t\nGeometric Preprocessor HEC-RAS 6.6 September 2024\n An error occurred while reading 2D bridge\n1 S State Hwy 11\n Review your data at this location for completeness and consistency\n\n\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nHDF5-DIAG: Error detected in HDF5 (1.8.11) thread 0:\nHDF_ERROR with the Geometry\n  #000: ..\\..\\src\\H5G.c line 463 in H5Gopen2(): unable to open group\nThe geometry is missing or incomplete.\nTry saving/fixing the geometry file\nAnd re-running the Geometry Preprocessor.\n    major: Symbol table\n\nHDF_ERROR trying to close HDF output file:\n    minor: Can't open object\n  #001: ..\\..\\src\\H5Gint.c line 320 in H5G__open_name(): group not found\n\n1D Post Process Skipped (simulation is all 2D)\n\nComputations Summary\n\nComputation Task\tTime(hh:mm:ss)\nCompleting Geometry, Flow and Plan\t      10\nPreprocessing Geometry\t<1\nUnsteady Flow Computations\t<1\nComplete Process\t      12\n\nComputation Speed\tSimulation/Runtime\nUnsteady Flow Computations\t80511x\nComplete Process\t4177x\n"
+ },
+ {
+  "case": "1d_letters_in_geometry",
+  "of": "ras",
+  "means": "ras_geometry_broken",
+  "also": [],
+  "words": "Error in Loading Geometry Data.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:20399 | HTab Parameter for starting elevation is lower than the lowest elevation in the cross section main channel. | River: \"River\"   Reach: \"Below dam\"   RS:12399 | HTab Parameter for starting elevation is lower than the lowest elevation in the cross section main channel. | River: \"River\"   Reach: \"Below dam\"   RS:11899 | HTab Parameter for starting elevation is lower than the lowest elevation in the cross section main channel. | Storage Area: Reservoir | Volume Elevation relationship does not have increasing volume. | Volume Elevation relationship do"
+ },
+ {
+  "case": "1d_geometry_cut_short",
+  "of": "ras",
+  "means": "ras_geometry_broken",
+  "also": [],
+  "words": "Error in Loading Geometry Data.\nError writing geometry file (hdf version): C:\\Dams\\Dam\\openeap.g01.hdf\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: River            Reach: Below dam        needs an downstream boundary condition."
+ },
+ {
+  "case": "1d_road_meets_ground",
+  "of": "ras",
+  "means": "ras_points_unordered",
+  "also": [],
+  "words": "Geometric Preprocessor HEC-RAS 6.6 September 2024\nThe GUI sent the station/elevation points out of order.\n at river station 7952     in reach Below dam\n     92.00      92.00\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nHDF_ERROR with the Geometry\nThe geometry is missing or incomplete.\nHDF5-DIAG: Error detected in HDF5 (1.8.11) thread 0:\nTry saving/fixing the geometry file\nAnd re-running the Geometry Preprocessor.\n  #000: ..\\..\\src\\H5G.c line 463 in H5Gopen2(): unable to open group\nHDF_ERROR trying to close HDF output file:\n    major: Symbol table"
+ },
+ {
+  "case": "1d_bridge_without_opening",
+  "of": "ras",
+  "means": "ras_bridge_shut",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:14093    BR Railroad\nBridge does not contain an opening on the upstream side.\nBridge does not contain an opening on the downstream side."
+ },
+ {
+  "case": "1d_output_every_10_seconds_steps_of_8",
+  "of": "ras",
+  "means": "ras_output_uneven",
+  "also": [],
+  "words": "The Hydrograph Output Interval needs to be an even interval of the computation time step."
+ },
+ {
+  "case": "1d_output_every_24_seconds",
+  "of": "ras",
+  "means": "ras_output_not_stored",
+  "also": [],
+  "words": "Writing Results to DSS\nERROR trying to write to DSS file\nSubroutine DSS_WRITE_HYDRO_TO_FILE\nIf the Hydrograph Output Interval is less than one minute\nAnd this is an old DSS 6 file, deleting the DSS file may help.\nIf the DSS file also has input data in it...\nIt may be advisable to keep the DSS input file and\nuse a different DSS file for output.\nUnsteady flow encountered an error.\n00:06:26.663 -----DSS--- ztsStore  Warning: Invalid time interval.\n00:06:26.663 Interval type: -1\n00:06:26.663 Pathname: /River Below dam/29922/STAGE/31DEC2029/24SEC/Sunny-day breach/"
+ },
+ {
+  "case": "2d_gate_below_ground",
+  "of": "ras",
+  "means": "ras_opening_low",
+  "also": [],
+  "words": "Finished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nERROR with Connection(s)\nThe SA 2D Connection at  1 Mill Rd\nhas a gate lower than the cell it is connected to (this is not allowed in HEC-RAS):\ngate Gate #1  gate elev   175.40\ncell             6054  cell elev   176.03\nbetween Face Points     6410      6411\nfor 2D Area Valley\n \nError starting unsteady simulation - Stopping compute process\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nPreprocessing Geometry\t<1\nUnsteady Flow Computations\t<1\nComplete Process\t      11"
+ },
+ {
+  "case": "2d_rating_curve_below_ground",
+  "of": "ras",
+  "means": "ras_opening_low",
+  "also": [],
+  "words": "Finished Processing Geometry\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nERROR with Connection(s)\nThe SA 2D Connection at  1 Mill Rd\nhas a rating curve with a starting flow elevation lower than the cell\n it is connected to (this is not allowed in HEC-RAS):\ncell             6071  cell elev   175.34\nbetween Face Points     6411      6412\nfor 2D Area Valley\n \nError starting unsteady simulation - Stopping compute process\nComputations Summary\nComputation Task\tTime(hh:mm:ss)\nPreprocessing Geometry\t<1\nUnsteady Flow Computations\t<1\nComplete Process\t      11"
+ },
+ {
+  "case": "1d_n_not_from_first_station",
+  "of": "ras",
+  "means": "ras_section_n_starts_late",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:9236\n     - A horizontal Manning's n value needs to be specified on first station.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: River: \"River\"   Reach: \"Below dam\"   RS:9236 | A horizontal Manning's n value needs to be specified on first station."
+ },
+ {
+  "case": "1d_road_below_ground_downstream",
+  "of": "ras",
+  "means": "ras_bridge_shut",
+  "also": [],
+  "words": "River: \"River\"   Reach: \"Below dam\"   RS:23991    BR 48th St SW\nBridge does not contain an opening on the downstream side."
+ },
+ {
+  "case": "2d_rating_curve_without_station",
+  "of": "ras",
+  "means": "ras_structure_station",
+  "also": [],
+  "words": "SA/2D Connection: 1 W Martintown R\n     - The structures station is not specified.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: SA/2D Connection: 1 W Martintown R | The structures station is not specified."
+ },
+ {
+  "case": "1d_old_bridge_option",
+  "of": "ras",
+  "means": "ras_bridge_option",
+  "also": [],
+  "words": "The option to convert energy method bridges to cross sections with lids at runtime has been discontinued (The geometry preprocessor will be rerun in order to create the internal bridge curves)."
+ },
+ {
+  "case": "1d_no_base_plan",
+  "of": "ras",
+  "means": "ras_base_plan",
+  "also": [],
+  "words": "The Unsteady Plan is setup for Floodway Encroachments analysis which requires results from the base plan for comparison. The base plan results file is not available, ensure the base plan has been run before continuing this encroachment analysis."
+ },
+ {
+  "case": "1d_two_programs_one_project",
+  "of": "ras",
+  "means": "ras_results_gone",
+  "also": [],
+  "words": "Overall Volume Accounting Error in Acre Feet:     -2.9490242968\nOverall Volume Accounting Error as percentage:          0.000391\nPlease review \"Computational Log File\" output for volume accounting details\n\nWriting Results to DSS\n\nThe maximum xsec wsel error was     0.027\nBald Eagle Cr.  Lock Haven  19487  at  03JAN1999 03:36:20\n\nThe maximum storage area wsel error was     0.091\n255  at  02JAN1999 19:32:40\n\nFinished Unsteady Flow Simulation\n\nReading Unsteady Data for Post Process...\nSimulation went unstable at: \n(Simulation ended in warmup period)\nNo data for post processing\n\nGenerating Time Series Post Process File ...\nWriting 1D Data: Water-Surface\nWARNING: Warning: Unsteady XS Water-Surface dataset not found.\nWriting 1D Data: Flow\nWARNING: Warning: Unsteady XS Flow dataset not found."
+ },
+ {
+  "case": "2d_profile_ends_before_the_line",
+  "of": "ras",
+  "means": "ras_weir_length",
+  "also": [],
+  "words": "Geometric Preprocessor HEC-RAS 6.6 September 2024\n\nFor the SA Connection Dam\nbetween Reservoir        and Valley\nthere is an error with the model data.\nThere are too many 2D face (or 1D XS) intersections\non the TW side.  Try adjusting the weir length so that\nthe Weir Length is exactly equal to the Centerline Length.\n\n\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nHDF5-DIAG: Error detected in HDF5 (1.8.11) thread 0:\nHDF_ERROR with the Geometry\nThe geometry is missing or incomplete.\n  #000: ..\\..\\src\\H5G.c line 463 in H5Gopen2(): unable to open group\nTry saving/fixing the geometry file\nAnd re-running the Geometry Preprocessor.\n\n    major: Symbol table\nHDF_ERROR trying to close HDF output file:\n    minor: Can't open object\n  #001: ..\\..\\src\\H5Gint.c line 320 in H5G__open_name(): group not found\n    major: Symbol table\n    minor: Object not found\n  #002: ..\\..\\src\\H5Gloc.c line 430 in H5G_loc_find(): can't find object\n    major: Symbol table\n    minor: Object not found\n  #003: ..\\..\\src\\H5Gtraverse.c line 861 in H5G_traverse(): internal path traversal failed\n    major: Symbol table\n    minor: Object not found\n  #004: ..\\..\\src\\H5Gtraverse.c line 641 in H5G_traverse_real(): traversal operator failed"
+ }
+]

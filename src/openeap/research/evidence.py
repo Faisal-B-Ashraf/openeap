@@ -88,7 +88,7 @@ class EvidenceLog(BaseModel):
         if not p.exists():
             e = cls()
         else:
-            e = cls.model_validate_json(p.read_text())
+            e = cls.model_validate_json(p.read_text(encoding="utf-8"))
             e._drop_obsolete()
         e.path = str(p)
         return e

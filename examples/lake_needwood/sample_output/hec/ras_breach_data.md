@@ -21,7 +21,7 @@ Elevations are on the project datum; convert to the RAS terrain datum before ent
 | Trigger | WS Elev = 11.54 ft |
 | Breach Progression | Linear |
 
-Method: froehlich_2008. Screening peak outflow 8,305 cfs at 0.24 hr after breach initiation (use to check the RAS result).
+Method: froehlich_2008. Screening peak outflow 4,611 cfs at 0.24 hr after breach initiation (use to check the RAS result).
 
 ## Scenario: Hydrologic overtopping failure during the SDF
 

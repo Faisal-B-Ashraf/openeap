@@ -129,13 +129,14 @@ def cli_variables_prompt(sheet, explanation: str) -> dict:
     """Show the whole list in the terminal and take the engineer's changes."""
     import click
 
+    from . import road_terminal
     from .cli import _ask, _print_sheet
     from .hec import settings as HV
     from .hec.session import PROGRAMS, ahead_text, find
 
     click.secho(f"\n[your review requested] {PROGRAMS[sheet.program]} variables", fg="cyan", bold=True)
     if sheet.open:  # the rest of the list depends on the answer
-        return {"changes": {v.key: _ask(v, sheet.run) for v in sheet.open}, "run": False}
+        return {"changes": {v.key: road_terminal.choose(v) if road_terminal.is_road(v) and v.choices else _ask(v, sheet.run) for v in sheet.open}, "run": False}
     click.echo(f"  Agent's explanation: {explanation}")
     _print_sheet(sheet)
     changes: dict = {}
@@ -244,12 +245,19 @@ class EAPAgent:
 
     def _hec_sheet(self, program: str):
         from .hec import session
+        from .hec.roads import waiting
+        from .progress import Bar
 
         if "breach" not in self.run_.reports and "hydrology" not in self.run_.reports:
             raise ValueError("run the hydrology stage first")
         if program == "ras" and "breach" not in self.run_.reports:
             raise ValueError("run the breach stage first")
-        return session.sheet(self.run_, program)
+        s = session.sheet(self.run_, program)
+        if program == "ras" and not s.open and waiting(s):  # each road can only be asked about once its bank is measured
+            with Bar(self.stream) as bar:
+                session.measure_roads(self.run_, bar)
+            s = session.sheet(self.run_, program)
+        return s
 
     def tool_hec_variables(self, program: str) -> dict:
         from .hec import session

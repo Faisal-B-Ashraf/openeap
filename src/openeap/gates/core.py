@@ -23,6 +23,8 @@ from typing import Any, Optional
 
 import yaml
 
+from ..plain import read_yaml, to_yaml, write_text
+
 
 class Status(str, Enum):
     PASS = "PASS"
@@ -80,8 +82,10 @@ class GateReport:
 
 
 def range_check(report: GateReport, cid: str, value: float, limits: dict, label: str, units: str = "", ref: str = "") -> Check:
-    """Classify `value` against fail_below / warn_below / warn_above / fail_above."""
-    fb, wb, wa, fa = (limits.get(k) for k in ("fail_below", "warn_below", "warn_above", "fail_above"))
+    """Classify `value` against fail_below / guide_below / warn_below / warn_above / guide_above / fail_above. Outside warn_* it is unusual, outside guide_*
+    it leaves the range of the agency's guide and the engineer has to say why it stands, outside fail_* it can't be."""
+    fb, gb, wb, wa, ga, fa = (limits.get(k) for k in ("fail_below", "guide_below", "warn_below", "warn_above", "guide_above", "fail_above"))
+    guide = limits.get("guide", "the range agencies give")
     exp_lo = wb if wb is not None else fb
     exp_hi = wa if wa is not None else fa
     expected = f"{exp_lo if exp_lo is not None else '-inf'} to {exp_hi if exp_hi is not None else 'inf'} {units}".strip()
@@ -90,6 +94,10 @@ def range_check(report: GateReport, cid: str, value: float, limits: dict, label:
         st, why = Status.FAIL, f"below the hard limit {fb}"
     elif fa is not None and v > fa:
         st, why = Status.FAIL, f"above the hard limit {fa}"
+    elif gb is not None and v < gb:
+        st, why = Status.WARN, f"below {guide} (>= {gb}). Keep it with a reason in the sign-off, or change it"
+    elif ga is not None and v > ga:
+        st, why = Status.WARN, f"above {guide} (<= {ga}). Keep it with a reason in the sign-off, or change it"
     elif wb is not None and v < wb:
         st, why = Status.WARN, f"below the typical range (>= {wb})"
     elif wa is not None and v > wa:
@@ -101,8 +109,8 @@ def range_check(report: GateReport, cid: str, value: float, limits: dict, label:
 
 def load_limits(path: Optional[str | Path] = None) -> dict:
     if path:
-        return yaml.safe_load(Path(path).read_text())
-    return yaml.safe_load(resources.files("openeap.config").joinpath("gate_limits.yaml").read_text())
+        return read_yaml(path)
+    return yaml.safe_load(resources.files("openeap.config").joinpath("gate_limits.yaml").read_text(encoding="utf-8"))
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -122,7 +130,7 @@ class SignoffLog:
         self.path = Path(path) if path else None
         self.records: list[dict] = []
         if self.path and self.path.exists():
-            self.records = yaml.safe_load(self.path.read_text()) or []
+            self.records = read_yaml(self.path) or []
 
     def approved(self, check_id: str, value: Any = None) -> bool:
         """True if the latest decision on `check_id` is an approval of the same value.
@@ -153,5 +161,5 @@ class SignoffLog:
         }
         self.records.append(r)
         if self.path:
-            self.path.write_text(yaml.safe_dump(self.records, sort_keys=False))
+            write_text(self.path, to_yaml(self.records, allow_unicode=True))
         return r

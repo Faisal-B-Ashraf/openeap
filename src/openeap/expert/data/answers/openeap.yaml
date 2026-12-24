@@ -1,0 +1,64 @@
+# About OpenEAP itself. No page of HEC's manuals stands behind these; they follow OpenEAP's own documentation.
+- id: what_is
+  ask: What can you do? | what is OpenEAP | help
+  say: I answer questions about HEC-HMS, HEC-RAS and dam failure floods, explain what a model of yours does and what looks wrong in it, and change a value when you say so, for example "set the time step to 5 seconds". You see every change before it is made, and it goes into the log. I work on your computer. Only when you allow it do I look on the web.
+- id: no_claude
+  ask: Do I need Claude or a paid AI? | which AI does it use | does it work without AI
+  say: No. Everything works without any AI, from the checks and the fixes to these answers. A free open model that runs on your own computer through Ollama can put answers into plain words. Type openeap ai --get to fetch it. Claude is an extra for those who have a key.
+- id: private
+  ask: Does my data leave my computer? | privacy | is my model sent anywhere
+  say: Not for an answer. The manuals, the checks and the free AI model are all on your computer. OpenEAP fetches public data about the dam's place, such as lidar, rainfall and soils, from government servers. When you allow a search on the web, only your question goes out, without the name of the dam.
+- id: assume_roads
+  ask: What did you assume about the roads? | are the roads blocked in my model | roads across the valley
+  say: Every road or railroad bank that can hold the flood back counts as closed until you answer. For each one you can say blocked, open, or enter the culvert, bridge, weir or gate that is there, and where it matters you can run it both ways. The table of roads in the gate report shows the choice for each and marks guesses as assumed.
+- id: road_no_bank
+  ask: Why is my bridge not in the list of roads? | a road is missing in the questions | road without a bank
+  say: Because the lidar shows no bank there that could hold the flood back. OpenEAP follows every road on the map across the valley. Where the ground along it stands less than 3 ft above both sides, the road lies on the valley floor or crosses on a long bridge, and the water passes. The page and the gate report name these crossings, so you can look at them on the map.
+- id: change_value
+  ask: How do I change a value in the model? | edit a variable | use my own number
+  say: Tell me, for example "make the breach 80 ft wide in the design flood". Or go to the page HEC models and change it in the list, or type openeap models project.yaml --set with its name. OpenEAP keeps its own suggestion beside yours, and the report says that a run is out of date until you run it again.
+- id: run_again
+  ask: How do I run the model again? | start HEC-RAS from OpenEAP
+  say: Press Run on the page HEC models, or type openeap models project.yaml --run ras. HEC-HMS is --run hms, both are --run all. Before it starts you see the steps and about how long they take, and a bar while it runs. You can leave the page. Keep the computer on and awake.
+- id: how_long
+  ask: How long will it take? | run time of the model
+  say: HEC-HMS takes seconds. HEC-RAS in 1D takes minutes, in 2D up to an hour or more, depending on the length of the valley, the size of the cells and the time step. The page HEC models shows the time for your model before it starts, measured on your own computer after the first run.
+- id: where_files
+  ask: Where are the HEC-RAS files? | open the model in HEC-RAS myself | output folder
+  say: In the project's folder, under out/hec. The HEC-HMS project is in out/hec/hms, the HEC-RAS project in out/hec/ras, 2D in model and 1D in model_1d. You can open both in HEC's own programs and look at everything. The maps are in out/maps, the report and the plan in out.
+- id: map_dashed
+  ask: What does the dashed line on the map mean? | the model ends here, the flood goes on | why does the flood stop in a straight line
+  say: There the HEC-RAS model ends, and the water goes on past the line. At the lower end of the study the line runs across the valley. Beside the river it stands where a side valley goes on past the 5,000 ft that a 1D model follows it, or past the end of the terrain. The gate report says how deep the water is there and how much of it the dam's failure adds. If homes lie past the line, run the model in 2D, which follows the water up the side valleys, or make the reach longer.
+- id: gates
+  ask: What is the gate report? | what do pass, warn and fail mean | sign-off
+  say: After every stage OpenEAP checks the results against rules and writes down each check. Pass is in order. Warn wants your eyes. Fail has to be mended first. Sign-off is something that only an engineer can decide, such as an assumption. You accept it with your name and a reason, and that goes into the report.
+- id: sources
+  ask: Where do your numbers come from? | data sources
+  say: From official public data. The national dam inventory, USGS lidar and streams, NOAA rainfall, soils from the NRCS, land cover from the USGS, roads from the Census, bridges from the national bridge inventory. Each value in the report names its source. Where data disagree, OpenEAP asks you and doesn't pick in silence.
+- id: trained
+  ask: What was OpenEAP trained on? | is there machine learning in it | what is the trained part
+  say: A small part of the checks learned from thousands of models of real dams that were broken on purpose, one mistake at a time. It backs the written rules, or asks where they are silent. It runs on your computer and needs no AI program. The training record in the manual lists the dams, the mistakes, the scores and where its knowledge ends.
+- id: trust
+  ask: How do I know that the result is right? | can I trust the model
+  say: Look at four things. The checks after the run, which look for some seventy known ways a run can be wrong though it finished. The volume error. The comparison of the breach peak with equations from real failures. And a second run with another cell size, time step or breach. None of them replaces the engineer's own look at the map.
+- id: one_two_choice
+  ask: Did you run 1D or 2D? | switch from 2D to 1D
+  say: The page HEC models shows which one is chosen, and OpenEAP asks you before the first run. Say "switch to 1D" and I change it. Each has a project of its own, so you can run both and compare. The maps use the last one that ran.
+- id: own_ras
+  ask: Can I use my own HEC-RAS model? | check a model that OpenEAP did not make | import results
+  say: Yes. Type openeap check-run with the result file (it ends in .p01.hdf) of any HEC-RAS 6 or 7 run, and OpenEAP looks it over and says what seems wrong and how to mend it. It changes nothing in models that it did not make. The maps can also be made from your own results.
+- id: versions
+  ask: Which HEC-RAS and HEC-HMS version do I need? | supported versions
+  say: HEC-RAS 6.0 or newer on Windows and HEC-HMS 4.4 or newer. Both are free from HEC. Install them yourself and open HEC-RAS once to read and accept its terms. OpenEAP finds them, says which versions it uses and warns of HEC's known faults that touch your model.
+- id: no_hec
+  ask: Can I work without HEC-RAS or HEC-HMS? | HEC is not installed
+  say: Up to the breach, yes. OpenEAP has a storm and reservoir calculation of its own that stands in for HEC-HMS, and it says so in the report. For the flood below the dam it needs results of HEC-RAS, yours or those it runs itself.
+- id: dam_place
+  ask: The dam is in the wrong place on the map | the inventory's coordinates are off
+  say: That happens at 1 dam in 3. The inventory's point is then more than 150 ft from the dam, sometimes half a mile. OpenEAP looks for the dam in the lidar along the stream, and when it lies elsewhere it asks which place to use. You can also enter latitude and longitude yourself. Then run the research again, because streams, soils and roads depend on the place.
+- id: undo
+  ask: Can I undo a change? | go back to the suggested value | reset
+  say: Yes. Every change is in the log with the old value, and each variable still shows OpenEAP's suggestion. In the list press Undo beside it, or type openeap models project.yaml --reset with its name. When a fix did not help, OpenEAP takes it back by itself before it tries the next one.
+- id: scope
+  ask: What can't you do? | limits of OpenEAP | outside your field
+  say: I know dam failure floods, the storms before them, and HEC-HMS and HEC-RAS as far as they serve that. I don't design dams, spillways or bridges, don't judge whether a dam is safe, and don't know sediment, water quality or groundwater beyond what HEC's manuals say. Where I am not sure I tell you and point to the page or to HEC's own forum.

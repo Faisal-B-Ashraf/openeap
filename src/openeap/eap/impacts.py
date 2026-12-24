@@ -34,6 +34,7 @@ from typing import Any, Optional
 import numpy as np
 
 from ..research.downstream import FT_PER_MI, Frame, _stations, project as project_to_line
+from ..shapes import shrunk
 
 REACH_FT = 150.0  # IFC 503.1.1: a fire apparatus access road within 150 ft of all parts of the building
 PAD_FT = 20.0  # the outline stands this far off the buildings, less where a neighbour is closer
@@ -88,7 +89,7 @@ def pulled_back(full, tol_ft: float, river=None):
     them stays closed."""
     import shapely
 
-    core = full.buffer(-tol_ft)
+    core = shrunk(full, tol_ft)
     thin = full.difference(core.buffer(tol_ft + 0.5))
     keep = [g for g in shapely.get_parts(thin) if g.area > 4 * tol_ft**2]  # not the clipped corners
     if river is not None:
@@ -445,11 +446,11 @@ def outline(own: np.ndarray, hit: np.ndarray, others, lot):
             _, d = others.query_nearest(body, max_distance=2 * PAD_FT + 10, return_distance=True)
             if len(d):
                 pad = float(np.clip(d.min() / 2.0 - 1.0, 2.0, PAD_FT))
-        g = body.buffer(GAP_FT / 2 + pad, join_style="mitre", mitre_limit=1.5).buffer(-GAP_FT / 2, join_style="mitre")
+        g = shrunk(body.buffer(GAP_FT / 2 + pad, join_style="mitre", mitre_limit=1.5), GAP_FT / 2, join_style="mitre")
         if pad < PAD_FT:  # joining the cluster must not reach round a neighbour either
             g = g.intersection(body.buffer(PAD_FT))
         if lot is not None:
-            g = shapely.union(shapely.intersection(g, lot.buffer(-LOT_SETBACK_FT)), body.buffer(2.0, join_style="mitre"))
+            g = shapely.union(shapely.intersection(g, shrunk(lot, LOT_SETBACK_FT)), body.buffer(2.0, join_style="mitre"))
         g = shapely.union_all([p for p in shapely.get_parts(g) if p.intersects(body)])
         pieces.append(g)
     return shapely.simplify(shapely.union_all(pieces), 1.0)
