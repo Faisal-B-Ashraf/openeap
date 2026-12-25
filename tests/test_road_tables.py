@@ -221,3 +221,13 @@ def test_the_river_stands_a_little_higher_above_a_blocked_road(banks):  # noqa: 
     i = next(n for n, x in enumerate(out) if x is b.scene.nodes[0].up)
     free, held = (low_water(out, lambda s: 100.0, 0.004, held=h) for h in (None, {i: out[i].low + 5.0}))
     assert held[i] == pytest.approx(out[i].low + 5.0, abs=0.06) and (held[:i + 1] >= free[:i + 1] - 0.3).all() and np.allclose(held[i + 1:], free[i + 1:])
+
+
+def test_road_names_that_hec_ras_takes():
+    """HEC-RAS 6.2: "the connection name has fore slashes(/) in it", and the model does not start."""
+    from types import SimpleNamespace as NS
+
+    names = ["Norbeck Rd / State Hwy 28", "E West Hwy / State Hwy 410", "W Beach Dr NW", "Calle Peñón, Ramal 2", "St. Mary's Rd", "/ I-495", "東"]
+    made = [road_files.link_name(i, NS(road=NS(name=n))) for i, n in enumerate(names, 1)]
+    assert made == ["1 Norbeck Rd - S", "2 E West Hwy - S", "3 W Beach Dr NW", "4 Calle Penon Ra", "5 St. Mary's Rd", "6 - I-495", "7"]
+    assert len(set(made)) == len(names) and not any(set("/,") & set(x) or len(x) > 16 for x in made)

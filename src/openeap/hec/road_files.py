@@ -7,6 +7,8 @@ over freely (the equations of the 2D area push too much across it there), and se
 from __future__ import annotations
 
 import math
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -126,8 +128,9 @@ class Link:
 
 
 def link_name(n: int, way: Way) -> str:
-    """At most 16 letters, none twice."""
-    return f"{n} {way.road.name}"[:16].strip()
+    """At most 16 letters, none twice. HEC-RAS files its results under this name and refuses one with a slash, as in Co Rte 28/7: a hyphen stands for it, and a space for other signs."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", way.road.name) if not unicodedata.combining(c)).replace("/", "-")
+    return " ".join(re.sub(r"[^A-Za-z0-9 .'-]", " ", f"{n} {plain}").split())[:16].strip()
 
 
 def connection(k: Link) -> list[str]:
