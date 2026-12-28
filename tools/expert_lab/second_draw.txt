@@ -1,5 +1,5 @@
 # 62 dams drawn on Dec 24, 2026 by the same rules as the first 288 (other random numbers, none within about 3 miles of one of those). The storm model checks were tested on them once,
-# before anybody had looked at them: they asked about 99.5% of the wrong models and 10.2% of the sound ones. Then the reasons were looked for there, so from that day on they are training dams.
+# before anybody had looked at them: they asked about 99.5% of the wrong models and 10.2% of the unaltered ones. Then the reasons were looked for there, so from that day on they are training dams.
 AR00252
 AR00265
 CO00250

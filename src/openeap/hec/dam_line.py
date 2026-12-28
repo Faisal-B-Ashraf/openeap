@@ -145,6 +145,7 @@ def _best(q: _Search, length: float, most: float = MOST_DEG, side: float = 240.0
 # ------------------------------------------------------------------ the river's way from the dam
 
 NEAR_FT = 100.0  # a stream map this close to the deepest place at the dam's foot is right
+BEGINS_FT = 20.0  # a line that begins farther than this above or below the dam's own line is cut there or drawn on to it
 CELL_FT = 20.0
 JOIN_FT = 200.0  # the river's bed can lie this far beside the mapped line
 MOST_CELLS = 400_000
@@ -156,13 +157,13 @@ class Start:
     offset: float  # along the dam's line from `Axis.at`, + to the left: the deepest place at its foot, in the river's own valley
     river: np.ndarray  # the river's line, from the dam's line down
     away: float = 0.0  # how far from that place the stream map crosses the dam
-    old: tuple[float, float] = (0.0, 0.0)  # the first so many feet of the mapped line were replaced ...
-    new: tuple[float, float] = (0.0, 0.0)  # ... by so many
+    old: tuple[float, float] = (0.0, 0.0)  # the first so many feet of the mapped line were replaced (none where it begins below the dam) ...
+    new: tuple[float, float] = (0.0, 0.0)  # ... by so many (none where it began above the dam); its first number is where the mapped line begins
 
     def station(self, s: float) -> float:
         """A distance down the mapped river as one down this line."""
-        (_, a), (_, b) = self.old, self.new
-        return s if a <= 0 else s * b / a if s < a else s - a + b
+        (_, a), (begins, b) = self.old, self.new
+        return begins + s * (b - begins) / a if s < a else s - a + b
 
 
 def lowest(gr, ax: Axis, length: float, toe: float) -> tuple[np.ndarray, np.ndarray]:
@@ -180,7 +181,8 @@ def river_offset(gr, ax: Axis, length: float, toe: float) -> float:
 
 def start(gr, river: np.ndarray, ax: Axis, length: float, toe: float) -> Start:
     """The deepest place at the foot of the dam that drains to the river, and the river's line from there. Where the stream map crosses the dam somewhere else, the line follows the lowest
-    ground down to where the two meet."""
+    ground down to where the two meet. It begins at the dam in any case, because all distances down the valley count from there: the map's own line can begin some hundred feet below the dam,
+    or above it, where the inventory has its point."""
     ro = river_offset(gr, ax, length, toe)
     sta = np.r_[0.0, np.cumsum(np.hypot(*np.diff(river, axis=0).T))]
     on = lambda s: np.column_stack([np.interp(s, sta, river[:, 0]), np.interp(s, sta, river[:, 1])])  # noqa: E731
@@ -193,18 +195,24 @@ def start(gr, river: np.ndarray, ax: Axis, length: float, toe: float) -> Start:
     s_out = float(fine[out[0]])  # the map's river has left the dam's foot here
     away = lambda t: float(np.hypot(*(p[out[0]:] - (ax.at + toe * ax.down + t * ax.left)).T).min())  # noqa: E731
     gap = away(ro)
-    if gap <= NEAR_FT:
-        return Start(ro, river, gap)
-    got = _way_down(gr, ax, length, toe, on, s_out, min(s_out + 2.0 * gap + 500.0, 0.6 * sta[-1]))
-    if got is None:
-        return Start(ro, river, gap)
-    ro, way, s_in = got
-    gap = away(ro)
-    if gap <= NEAR_FT:
-        return Start(ro, river, gap)
-    line = np.vstack([ax.at + ro * ax.left, way, on(np.r_[np.arange(s_in + 100.0, sta[-1], 100.0), sta[-1]])])
-    had = float(np.hypot(*np.diff(np.vstack([ax.at + ro * ax.left, way, on(np.array([s_in + 100.0]))]), axis=0).T).sum())
-    return Start(ro, line, gap, (0.0, s_in + 100.0), (0.0, had))
+    got = _way_down(gr, ax, length, toe, on, s_out, min(s_out + 2.0 * gap + 500.0, 0.6 * sta[-1])) if gap > NEAR_FT else None
+    if got is not None:
+        ro, way, s_in = got
+        gap = away(ro)
+        if gap > NEAR_FT:
+            first = np.vstack([ax.at + ro * ax.left, way, on(np.array([s_in + 100.0]))])
+            had = float(np.hypot(*np.diff(first, axis=0).T).sum())
+            # from there on through the map's own points: through others the line would cut its bends elsewhere, and all distances down the valley would drift
+            return Start(ro, np.vstack([first, river[sta > s_in + 100.0]]), gap, (0.0, s_in + 100.0), (max(float(past[0]), 0.0), had))
+    if past[0] > BEGINS_FT:
+        beside = float((river[0] - ax.at) @ ax.left)
+        foot = ax.at + (ro if gap > NEAR_FT or abs(ro - beside) <= past[0] else beside) * ax.left  # straight up where the breach is near anyway: no sharp bend along the dam's foot
+        return Start(ro, np.vstack([foot, river]), gap, new=(0.0, float(np.hypot(*(river[0] - foot)))))
+    above = np.flatnonzero(past[:out[0]] <= 0.0)
+    if len(above) and fine[above[-1]] > BEGINS_FT:
+        cut = float(fine[above[-1]])
+        return Start(ro, np.vstack([on(np.array([cut])), river[sta > cut + 1.0]]), gap, old=(0.0, cut))
+    return Start(ro, river, gap)
 
 
 def _way_down(gr, ax: Axis, length: float, toe: float, on, s_out: float, s_in: float) -> Optional[tuple[float, np.ndarray, float]]:

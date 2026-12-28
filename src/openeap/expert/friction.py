@@ -7,6 +7,7 @@ carry less, so that two levels fit one flow. The finite difference solver uses t
 
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 import numpy as np
@@ -25,6 +26,16 @@ def carried(t: np.ndarray, cols: list[str], metric: bool = False) -> Optional[tu
         g = (area > 0) & (wetted > 0) & (n > 0)
         solver[g] += (1.0 if metric else 1.486) / n[g] * area[g] ** (5 / 3) / wetted[g] ** (2 / 3)
     return of["Elevation"], sum(of[f"Conv {side}"] for side in SIDES), solver
+
+
+def from_rest(across: float, on: float, v: float, step: float) -> float:
+    """The head in feet that the water loses right below a structure because the finite volume solver lets it start from rest there. The solver finds the velocity upstream by going back into the structure, where there is
+    none. So it takes the acceleration from the stretch across the structure, and applies it to half of the next stretch too: about 1 + L2 / L1 velocity heads, where one at most is right. With a long time step it goes
+    back further than the structure is long, and loses less. In a made-up channel, 200 ft wide with a weir in it, it lost 14 velocity heads with 22 and 322 ft, 7.5 with 44 and 322 ft, 2 with 22 and 44 ft, and none with
+    the finite difference solver. across, on: L1 and L2 in feet; v: the velocity at the first section below, in ft/s; step: the computation interval in seconds."""
+    if across <= 0 or v <= 0:
+        return 0.0
+    return min(v / across, 1.0 / step if step > 0 else math.inf) * v * (across + on) / 2 / 32.2
 
 
 def fold(z: np.ndarray, k: np.ndarray, top: float) -> tuple[float, float]:

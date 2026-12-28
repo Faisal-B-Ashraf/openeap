@@ -26,12 +26,14 @@ except ImportError:  # optional dependency
 from .eap.build import SECTIONS
 from .gates import Status
 from .pipeline import STAGE_FUNCS, STAGES, Run
+from .plain import Said
+from .research.agent import go_on
 
 DEFAULT_MODEL = "claude-opus-5-5"
 
 SYSTEM_PROMPT = """You are OpenEAP, an assistant to a licensed dam safety engineer preparing a draft
 Emergency Action Plan (EAP) in FEMA P-64 format. You work through fixed stages:
-research -> intake -> hydrology -> breach -> hydraulics -> eap. Each stage ends in a validation gate.
+research -> intake -> hydrology -> breach -> hydraulics -> eap. Each stage ends in a gate of checks.
 The research stage has already collected cited facts (official sources and the web); its gate
 shows where those facts disagree with the project inputs. Walk the engineer through each one.
 
@@ -48,6 +50,9 @@ How you work:
 - Hazard classification, the spillway design flood, which downstream dams count, PMP
   depth, and breach parameter selection are engineering judgments. Present them; the
   engineer decides.
+- Never call a model or a flood good, right or validated because the checks found nothing. They find
+  mistakes that they know. Only an official source can confirm a model: FEMA's published model or flood
+  profile, a stream gauge, high water marks. The line hydraulics.validated says whether one has.
 - Do not state any number you did not get from a tool. When you write EAP narrative with
   write_section, use only values from get_values, and keep the plain language an emergency
   manager needs. write_section rejects text with untraced numbers; fix and resubmit.
@@ -168,7 +173,7 @@ class EAPAgent:
         self.model = model
         self.effort = effort
         if client is None and anthropic is None:
-            raise RuntimeError("The Claude agent needs the optional 'anthropic' package: pip install 'openeap[agent]'")
+            raise Said("The Claude agent needs the optional 'anthropic' package: pip install 'openeap[agent]'")
         self.client = client or anthropic.Anthropic()
         self.max_turns = max_turns
         self.narrative: dict[str, str] = {}
@@ -368,6 +373,8 @@ class EAPAgent:
             resp = self._create(messages)
             if resp.stop_reason == "refusal":
                 return "The model declined this request. No changes were made after this point."
+            if resp.stop_reason == "schema_enforcement_failed":
+                continue  # its calls don't fit their forms: none of it counts, ask again
             for b in resp.content:
                 if b.type == "text" and b.text.strip():
                     printer(b.text)
@@ -375,7 +382,7 @@ class EAPAgent:
             if resp.stop_reason == "pause_turn":
                 continue
             if resp.stop_reason == "max_tokens":
-                messages.append({"role": "user", "content": "Continue."})
+                messages.append({"role": "user", "content": go_on(resp.content)})
                 continue
             uses = [b for b in resp.content if b.type == "tool_use"]
             if not uses:

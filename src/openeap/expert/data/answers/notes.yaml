@@ -10,6 +10,7 @@ wide_plain_1d: The flood dies out on the plain in 1D | most of the peak is gone 
 terrain_metres: The ground is about three times too low | terrain in meters and model in feet
 terrain_holes: There are deep holes in the terrain | spikes in the lidar
 bank_leaks: Water gets through the road bank | the railroad does not hold the water back
+dam_overtopped: Would the lower dam fail as well? | the flood goes over the next dam downstream | second dam on the same stream
 road_holds: The road stops the whole flood | water piles up behind the highway | the map stops at the road
 diffusion: Is it bad that I ran the dam break with diffusion wave?
 run_short: The hydrograph is cut off at the end of the run | the flood has not reached the end when the run stops
@@ -23,6 +24,7 @@ road_table_step: The water level above the bridge jumps | the flow through the r
 fast_flow_1d: The Froude number is above 1 | supercritical flow in my results
 steep_1d: The stream drops very steeply right below the dam | there is a waterfall below my dam | can I use 1D on a steep mountain stream | 1D keeps going unstable where the valley is steep
 no_outlet: The valley fills up like a bathtub | water cannot leave the model
+outlet_shut: The flood does not run out into the sea | the beach at the end of the model holds the water back | the stage boundary lets no water out
 outlet_steep: The water drops at the very end of the model | too shallow at the downstream end
 outlet_flat: The water backs up from the end of the model | deep water at the downstream end for no reason
 river_too_short: The flood is still dangerous where the model ends | do I have to extend the model downstream?

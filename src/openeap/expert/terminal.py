@@ -2,6 +2,7 @@
 
     openeap doctor project.yaml          what is wrong with the HEC runs of a project, and what to do about it
     openeap check-run model.p01.hdf      the same checks on any HEC-RAS result, also of a model that OpenEAP did not make
+    openeap check-run model.hms          the same for a HEC-HMS project
     openeap explain "message"            what an error message of HEC-HMS or HEC-RAS means
 """
 
@@ -11,6 +12,7 @@ import json
 import sys
 import textwrap
 from pathlib import Path
+from typing import Optional
 
 import click
 
@@ -75,10 +77,11 @@ def ask(f):
     return o, "" if o.changes else click.prompt("  Why is it right as it is? The report carries your words")
 
 
-def slips(project: Path, run, program: str, ask_user: bool = True) -> None:
-    """Values on one program's list that look like a slip, right after they were typed and before the program runs."""
+def slips(project: Path, run, program: str, ask_user: bool = True) -> bool:
+    """Values on one program's list that look like a slip, right after they were typed and before the program runs. Returns whether an answer changed one."""
     from . import cards, doctor
 
+    changed = False
     for f in doctor.entered(run):
         if f.kept or program not in f.fixes[0].changes:
             continue
@@ -89,6 +92,8 @@ def slips(project: Path, run, program: str, ask_user: bool = True) -> None:
         o, reason = ask(f)
         if o is not None:
             click.secho("  " + "\n  ".join(cards.answer(project, run, f, o, reason)[0]), fg="cyan")
+            changed = changed or bool(o.changes)
+    return changed
 
 
 def _before_after(run) -> None:
@@ -97,7 +102,7 @@ def _before_after(run) -> None:
     rows = [r for r in doctor.log(run) if r["did"] == "changed" and r.get("after")]
     if rows:
         click.secho("\nWhat the change did", bold=True)
-        _say(doctor.in_words(doctor.compare(rows[-1].get("before") or {}, rows[-1]["after"])))
+        _say(doctor.what_it_did(rows[-1]) or doctor.in_words([]))
 
 
 @click.command("doctor")
@@ -128,9 +133,9 @@ def doctor_command(project, outdir, offline, only_list, as_json, fixes, keeps, g
             raise click.ClickException(why)
         return r
 
-    def again(what: str) -> None:
+    def again(what: str, to_mile: Optional[float]) -> None:
         with Bar(sys.stdout) as bar:
-            HS.run_programs(path, what, bar, out, offline, announce=True)
+            HS.run_programs(path, what, bar, out, offline, announce=True, to_mile=to_mile)
         _before_after(fresh())
 
     try:
@@ -141,19 +146,20 @@ def doctor_command(project, outdir, offline, only_list, as_json, fixes, keeps, g
                                    "findings": [{**cards.card(f), "options": [{"label": o.label, "means": o.means} for o in cards.options(f)]} for f in d["findings"]]}, indent=1, default=str))
             return
         click.secho(cards.headline(d), bold=True)
-        need = ""
-        by_id = {f.id: f for f in d["findings"]}
+        need, mile = "", None
+        named = {doctor.name_of(f): f for f in d["findings"]}
         for item in [*fixes, *keeps]:
             k, _, val = item.partition("=")
-            if k not in by_id:
-                raise click.ClickException(f"'{k}' is not among what was found: {', '.join(by_id) or 'nothing'}")
-            f = by_id[k]
+            of_kind = [k] if k in named else [name for name, f in named.items() if f.id == k]  # the kind alone will do where there is one of it
+            if len(of_kind) != 1:
+                raise click.ClickException(f"There is more than one '{k}'. Say which: {' or '.join(of_kind)}" if of_kind else f"'{k}' is not among what was found: {', '.join(named) or 'nothing'}")
+            f = named[of_kind[0]]
             o = cards.pick(f, "keep" if item in keeps else val or "1")
             if o is None or (item in fixes and not o.changes):
                 raise click.ClickException(f"There is no such way out of '{k}'.")
             said, what = cards.answer(path, fresh(), f, o, val)
             click.secho("\n".join(said), fg="cyan")
-            need = max(need, what, key=["", "ras", "all"].index)
+            need, mile = max(need, what, key=["", "ras", "all"].index), cards.to_mile(o) or mile
         if not fixes and not keeps:
             wait = cards.open_ones(d["findings"])
             for f in d["findings"]:
@@ -164,13 +170,13 @@ def doctor_command(project, outdir, offline, only_list, as_json, fixes, keeps, g
                     if o is not None:
                         said, what = cards.answer(path, fresh(), f, o, reason)
                         click.secho("  " + "\n  ".join(said), fg="cyan")
-                        need = max(need, what, key=["", "ras", "all"].index)
+                        need, mile = max(need, what, key=["", "ras", "all"].index), cards.to_mile(o) or mile
         if need and (go or not (fixes or keeps) and click.confirm("\nRun the programs again with these changes now?", default=True)):
-            again(need)
+            again(need, mile)
             click.echo()
             click.secho(cards.headline(doctor.state(fresh())), bold=True)
         elif need:
-            click.echo(f"Run them again with `openeap models {project} --run {need}`.")
+            click.echo(f"Run them again with `openeap models {project} --run {need}{f' --to-mile {mile:g}' if mile else ''}`.")
         if doctor.log(r):
             click.echo(f"Everything that was changed or kept is in {doctor.folder(r) / doctor.LOG_TEXT}")
     except (HecError, ValueError) as e:
@@ -178,46 +184,35 @@ def doctor_command(project, outdir, offline, only_list, as_json, fixes, keeps, g
 
 
 @click.command("check-run")
-@click.argument("results", type=click.Path(exists=True))
+@click.argument("model", type=click.Path(exists=True))
+@click.option("--run", default="", help="HEC-HMS: the simulation run. Left out, the one that was computed last")
+@click.option("--dam", default="", help="HEC-HMS: the reservoir that is your dam, where the model has several")
 @click.option("--project", type=ProjectFile(exists=True), help="an OpenEAP project of the same dam, to compare with")
-@click.option("--flood", type=click.Choice(["sunny_day", "sdf", "sdf_no_breach"]), help="which flood of the project this run is")
+@click.option("--flood", type=click.Choice(["sunny_day", "sdf", "sdf_no_breach"]), help="HEC-RAS: which flood of the project this run is")
 @click.option("--json", "as_json", is_flag=True)
-def check_run(results, project, flood, as_json):
-    """Look over any HEC-RAS unsteady flow result (the .p##.hdf file next to the project), also of a model that OpenEAP did not make."""
-    from . import cards, doctor, messages
-    from .case import read_ras
-    from .finding import in_order
-    from .fixes import Desk, with_fixes
+def check_run(model, run, dam, project, flood, as_json):
+    """Look over a model that OpenEAP did not make. MODEL is a HEC-RAS unsteady flow result (the .p##.hdf file next to the project) or a HEC-HMS project (.hms). HEC-HMS computes a copy of it, and your files
+    stay as they are."""
+    from ..hec.hms_model import HecError
+    from ..progress import Bar
+    from . import cards
+    from .others import look_over
 
-    hdf = Path(results)
-    if hdf.suffix.lower() != ".hdf":
-        raise click.ClickException("This is not a HEC-RAS result. It is the file that ends in .p01.hdf (or .p02.hdf, ...) in the folder of the HEC-RAS project.")
     try:
-        c = read_ras(hdf)
-    except (OSError, KeyError, ValueError) as e:
-        raise click.ClickException(f"{hdf.name} cannot be read as a HEC-RAS result: {e}") from None
-    if project and flood:
-        from ..hec import session as HS
-        from .context import from_run
-
-        r = HS.open_run(Path(project))
-        if why := HS.prepare(r):
-            raise click.ClickException(why)
-        c.known = from_run(r, flood)
-    found = doctor.seen(c) if c.finished else messages.explain(c.messages, "ras")
-    found = with_fixes(in_order(found), Desk(made_here=False))
+        with Bar(None if as_json else sys.stdout) as bar:
+            seen = look_over(Path(model), run, dam, Path(project) if project else None, flood or "", bar)
+    except (HecError, ValueError) as e:
+        raise click.ClickException(str(e)) from None
     if as_json:
-        click.echo(json.dumps([{**cards.card(f), "options": []} for f in found], indent=1, default=str))
+        click.echo(json.dumps([{**cards.card(f), "options": []} for f in seen.found], indent=1, default=str))
         return
-    n = len(cards.open_ones(found))
-    if any(f.id == "ras_steady_run" for f in found):
-        click.secho("HEC-RAS finished this run. It is a steady flow run, and OpenEAP's checks are for floods that come and go.", bold=True)
-    else:
-        click.secho(("HEC-RAS finished this run. " if c.finished else "HEC-RAS did not finish this run. ") + (f"{n} thing{'s' if n != 1 else ''} to look at." if n else "Nothing looks wrong."), bold=True)
-    for f in found:
+    for x in seen.head:
+        _say(x, 0)
+    click.secho(seen.verdict, bold=True)
+    for f in seen.found:
         show(f)
-    if not c.known and c.finished:
-        click.echo("\nOnly the run itself was looked at. With --project and --flood it is also compared with what is known about the dam.")
+    if seen.more:
+        click.echo(f"\n{seen.more} Add --project project.yaml" + (" and --flood." if seen.program == "HEC-RAS" else "."))
 
 
 @click.command("explain")
@@ -229,6 +224,8 @@ def explain_command(message, program):
     from .fixes import Desk, with_fixes
 
     text = " ".join(message)
+    if not text.strip():
+        raise click.UsageError("Type the message behind the command, between quotes.")
     if len(message) == 1 and len(text) < 500 and Path(text).is_file():
         text = Path(text).read_text(encoding="utf-8", errors="replace")
     for f in with_fixes(messages.explain(text, program), Desk(made_here=False)):

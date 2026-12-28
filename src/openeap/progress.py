@@ -14,9 +14,12 @@ import shutil
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Iterator, Optional
+
+from .plain import write_text
 
 SLOWEST, FASTEST = 8.0, 0.125  # a measured pace outside this is a hiccup, not the computer
 SURE_S = 60.0  # a step this long counts as much as what was known before
@@ -27,7 +30,7 @@ class Step:
     key: str
     label: str
     base_s: float  # on the computer the base times were measured on
-    pace: str = ""  # steps with the same pace are slow or fast together: "hms", "2d", "1d", "web", "maps"
+    pace: str = ""  # steps with the same pace are slow or fast together: "hms", "2d", "1d", "web", "maps", "lookup"
     state: str = "next"  # next | now | done | skipped
     took_s: float = 0.0
 
@@ -87,7 +90,7 @@ def total(steps: Iterable[Step], known: Optional[dict[str, float]] = None) -> st
     low = high = 0.0
     for s in steps:
         t, sure = s.base_s * known.get(s.pace, 1.0), s.pace in known or not s.pace
-        a, b = (0.6, 1.7) if not sure else (0.8, 1.5) if s.pace == "2d" else (0.85, 1.2)  # in 2D the time also depends on how fast the water runs
+        a, b = (0.6, 1.7) if not sure else (0.8, 1.5) if s.pace in ("2d", "lookup") else (0.85, 1.2)  # it also depends on how fast the water runs in 2D, and on how well the dam shows in the lidar
         low, high = low + t * a, high + t * b
     if high < 50:
         return "under a minute"
@@ -99,6 +102,12 @@ def total(steps: Iterable[Step], known: Optional[dict[str, float]] = None) -> st
 
 def clock(t: float) -> str:
     return time.strftime("%I:%M %p", time.localtime(t)).lstrip("0")
+
+
+def when(t: float) -> str:
+    """'at 4:15 PM', and with the day where that is not today."""
+    then = time.localtime(t)
+    return f"at {clock(t)}" if then[:3] == time.localtime()[:3] else f"on {time.strftime('%B', then)} {then.tm_mday} at {clock(t)}"
 
 
 # ------------------------------------------------------------------ how far
@@ -198,6 +207,12 @@ class Progress:
             self.round.update(fraction=min(max(float(fraction), 0.0), 1.0), fraction_at=self.now())
         self._save()
 
+    def there(self) -> None:
+        """What this round would work out is there already. It takes no time, and it says nothing about the pace of the computer."""
+        if self.round is not None:
+            self.round.update(est=0.0, base=0.0)
+            self._save()
+
     def _finish(self, again: bool = False) -> None:
         s, r = next((x for x in self.steps if x.state == "now"), None), self.round
         if s is None or r is None:
@@ -228,7 +243,7 @@ class Progress:
             return
         try:
             home().mkdir(parents=True, exist_ok=True)
-            (home() / "pace.json").write_text(json.dumps({k: round(v, 3) for k, v in {**paces(), **new}.items()}))
+            write_text(home() / "pace.json", json.dumps({k: round(v, 3) for k, v in {**paces(), **new}.items()}))
         except OSError:
             pass  # the next estimate is then only as good as this one
 
@@ -262,6 +277,20 @@ class _Quiet(Progress):
 def of(say: Any) -> Progress:
     """The Progress behind a `say` function; one that shows nothing when it is a plain function."""
     return say if isinstance(say, Progress) else _Quiet()
+
+
+@contextmanager
+def over(steps: Iterable[Step], say: Callable[[str], None]) -> Iterator[Progress]:
+    """`with over(steps, say) as p:` the work, which tells `p` how far it is. The bar of a terminal follows it, and so does the step of a larger work that `say` is the Progress of. It ends as done
+    only when nothing was raised."""
+    p, ok = Progress(steps, say, watch=(lambda v: say.at(v["percent"] / 100)) if isinstance(say, Progress) else None), False
+    if isinstance(say, Bar):
+        say.follow(p)
+    try:
+        yield p
+        ok = True
+    finally:
+        p.end(ok)
 
 
 def read(file: Path) -> Optional[dict[str, Any]]:
@@ -333,4 +362,4 @@ def bar(v: dict[str, Any], width: int = 100) -> str:
     return f"[{'#' * k}{'-' * (n - k)}] {text}"[:max(width, 20)]
 
 
-__all__ = ["Bar", "Progress", "Step", "about", "bar", "look", "of", "paces", "read", "spent", "total", "words"]
+__all__ = ["Bar", "Progress", "Step", "about", "bar", "look", "of", "over", "paces", "read", "spent", "total", "words"]

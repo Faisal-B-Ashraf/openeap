@@ -34,8 +34,9 @@ def test_every_sheet_with_a_section_shows_times_and_depths_and_maps_can_be_made_
     for _ in range(2):  # the second time over the files of the first
         ms = mapset.build_maps(needwood)
     assert not [p for p in ms["problems"] if "failed" in p] and ms["set"]["pdf"].exists() and ms["gis"]
-    sheets = {s.number for s in ms["sheets"] if s.kind == "detail"}
-    assert {n for n, _ in drawn} == sheets and all(rm for _, rm in drawn)
+    miles = [s["river_mile"] for s in XS.collect(needwood.cache["ras"], ["sdf"], None)]
+    sheets = {s.number: any(s.rm_from < m < s.rm_to for m in miles) for s in ms["sheets"] if s.kind == "detail"}  # the example's results end above the last sheet
+    assert {n: bool(rm) for n, rm in drawn} == sheets and len(drawn) == 2 * len(sheets) and sum(sheets.values()) >= 4
     assert "cross_sections" in ms["layers"] and '"cross_sections"' in ms["web"].read_text() and "Cross sections" in ms["qgis"].read_text()
     blocks = build._section_blocks(ms)
     head, body = next(b[1:] for b in blocks if b[0] == "table")
@@ -131,6 +132,7 @@ def test_the_end_of_the_model_is_marked_and_checked(needwood, monkeypatch):
 
     from openeap.eap import sheets as SH
     from openeap.gates import GateReport, Status
+    from openeap.hec import longer
     from openeap.pipeline import _model_end
 
     drawn, tag = [], SH._match_line
@@ -144,12 +146,13 @@ def test_the_end_of_the_model_is_marked_and_checked(needwood, monkeypatch):
     def check(sdf, intact, sunny):
         rep = GateReport(stage="hydraulics")
         one = lambda wse, arr=None: [{"river_mile": 0.0, "peak_wse_ft": 50.0}, {"river_mile": 14.5, "peak_wse_ft": wse, "arrival_hr": arr}]  # noqa: E731
-        _model_end(rep, NS(meta={"run_by": "OpenEAP"}, scenarios={"sdf": one(sdf, 3.0), "sdf_no_breach": one(intact), "sunny_day": one(5.0, sunny)}), 2.0, 15.0)
+        _model_end(rep, NS(meta={"run_by": "OpenEAP"}, scenarios={"sdf": one(sdf, 3.0), "sdf_no_breach": one(intact), "sunny_day": one(5.0, sunny)}), 2.0)
         return rep.checks[0]
 
-    assert check(10.0, 9.0, None).status == Status.PASS
-    far = check(14.1, 9.0, 4.0)
-    assert far.status == Status.WARN and "5.1 ft" in far.message and "sunny-day" in far.message and "reach_mi" in far.message
+    fine, far = check(10.0, 9.0, None), check(14.1, 9.0, 4.0)
+    assert fine.status == Status.PASS and "goes far enough" in fine.message and "adds 1.0 ft to the design flood" in fine.message and longer.RULE in fine.message
+    assert far.status == Status.WARN and far.headline == "The model ends too early" and "still raises the design flood by 5.1 ft and the sunny-day flood still raises the river by 1 ft or more" in far.message
+    assert "Extend the HEC-RAS model further down" in far.message and longer.RULE in far.message and longer.SUNNY_ENDS in far.message
 
     from openeap.hec.large_river import LargeRiver
 
@@ -157,12 +160,23 @@ def test_the_end_of_the_model_is_marked_and_checked(needwood, monkeypatch):
         rep = GateReport(stage="hydraulics")
         one = lambda wse, q, arr=None: [{"river_mile": 0.0, "peak_wse_ft": 50.0, "peak_flow_cfs": q}, {"river_mile": 2.7, "peak_wse_ft": wse, "peak_flow_cfs": q, "arrival_hr": arr}]  # noqa: E731
         runs = {"sdf": one(14.0, 20000.0 + brings, 3.0), "sdf_no_breach": one(9.0, 20000.0), "sunny_day": one(5.0, 4000.0, 4.0)}
-        _model_end(rep, NS(meta={"run_by": "OpenEAP"}, scenarios=runs), 2.0, 15.0, LargeRiver("the Savannah River", 2.51, 2.7, 7127.0, 9265.0, 10400.0))
+        _model_end(rep, NS(meta={"run_by": "OpenEAP"}, scenarios=runs), 2.0, LargeRiver("the Savannah River", 2.51, 2.7, 7127.0, 9265.0, 10400.0))
         return rep.checks[0]
 
     good, bad = at_river(11000.0), at_river(60000.0)
     assert good.status == Status.PASS and "the Savannah River (7,127 sq mi)" in good.message and "11,000 cfs" in good.message
-    assert bad.status == Status.WARN and "Length of river modeled" in bad.message and "60,000 cfs, more than the Savannah River is sure to hold" in bad.message
+    assert bad.status == Status.WARN and "The model was to end here because the stream runs into the Savannah River" in bad.message and "60,000 cfs, more than the Savannah River is sure to hold" in bad.message
+
+
+def test_the_draft_names_the_incremental_rise(needwood, monkeypatch):
+    from openeap.eap import build
+    from openeap.hec import longer
+
+    monkeypatch.setitem(needwood.cache, "maps", {"sections": []})
+    said = " ".join(b[1] for b in build.default_sections(needwood)["maps"] if b[0] == "p")
+    assert "The incremental rise is how much higher the design flood gets because the dam fails" in said and longer.falls(longer.rises(needwood.cache["ras"].scenarios)) in said and longer.RULE in said
+    monkeypatch.setitem(needwood.cache, "maps", {"sections": [], "is_screening": True})
+    assert "The incremental rise is" not in " ".join(str(b[1]) for b in build.default_sections(needwood)["maps"])
 
 
 def test_where_a_limit_is_no_shore_the_map_and_the_checks_say_that_the_flood_goes_on(needwood, monkeypatch):

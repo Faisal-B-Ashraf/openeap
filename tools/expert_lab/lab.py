@@ -1,4 +1,4 @@
-"""Run the lab: every dam as a sound model first, then the same model with one mistake in it. One process per HEC-RAS worker.
+"""Run the lab: every dam as an unaltered model first, then the same model with one mistake in it. One process per HEC-RAS worker.
 
     python lab.py work <worker> <minutes> [pass]     take the next dam that nobody has, run its models, write one small file per run
     python lab.py one <dam> <1d|2d> <worker> [case ...]
@@ -38,6 +38,7 @@ FIRST = bool(os.environ.get("LAB_FIRST"))  # only the three floods with OpenEAP'
 CELLS = 3000  # largest mesh, so that a run takes a minute or so on one core
 OWN_CELLS = 4500  # and of the finer one along the river for the sunny-day flood, where most cells stay dry
 COVER = "out/hec/ras/land_cover.json"  # where OpenEAP keeps the land cover it has looked up
+BY_YEARS = HERE / "storm_by_years.txt"  # design_storm
 LIMIT_S = int(os.environ.get("LAB_LIMIT_S", "900"))
 KEEP = os.environ.get("LAB_KEEP", "1") != "0"  # a small copy of every result, 1 MB in 1D and 5 in 2D, so that it can be measured again (kept.py)
 VARIANTS = 4
@@ -84,6 +85,18 @@ def settings(folder: Path, **ras) -> None:
     (folder / "project.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
 
 
+def design_storm(folder: Path, key: str) -> None:
+    """The dams in storm_by_years.txt get another hazard class and rule, so that their design flood comes from a storm by years. All the others have the PMF or half of it, and what is
+    trained on those alone asks about every unaltered model with a 100-year storm."""
+    import yaml
+
+    for dam, hazard, rule in (x.split() for x in BY_YEARS.read_text().splitlines() if x and not x.startswith("#")):
+        if dam == key:
+            d = yaml.safe_load((folder / "project.yaml").read_text())
+            d["dam"]["hazard_class"], d["hydrology"]["hazard_profile"] = hazard, rule
+            (folder / "project.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
+
+
 class Bench:
     """One dam with one kind of model, ready to run variants of."""
 
@@ -111,7 +124,7 @@ class Bench:
         self.scenes: dict[int, object] = {}
         self.ready()
 
-    # ---- the sound model
+    # ---- the unaltered model
     def ready(self) -> None:
         import world
         from openeap.hec import hms_model, ras_settings
@@ -125,6 +138,7 @@ class Bench:
             shutil.rmtree(f, ignore_errors=True)
             world.make_project(self.pack, f)
             settings(f, method=self.kind, terrain_ft=10, cores=1, roads="blocked")
+            design_storm(f, self.key)
             r = stages(f)
             self._cover(r)
             hms_model.run_model(r, self.say)
@@ -173,7 +187,7 @@ class Bench:
         reach = ras_scene.Reach.of(r)
         v = s.values()
         if self.kind == "2d":
-            per_mile = ras_settings.mesh_sqft(reach, float(v["margin_ft"]), 1.0)
+            per_mile = ras_settings.mesh_sqft(reach, float(v["margin_ft"]), reach.length_mi) / reach.length_mi
             cell = float(np.clip(float(v["cell_ft"]), 60, 150))
             miles = float(np.clip(CELLS * cell**2 / max(per_mile, 1.0), 1.5, 6.0))
             miles = min(miles, float(v["length_mi"]))  # where OpenEAP ends the model: at the last lidar section, or at a large river
@@ -181,14 +195,12 @@ class Bench:
         else:
             miles = min(float(os.environ.get("LAB_MILES", 6.0)), float(v["length_mi"]))
             settings(self.home, length_mi=round(miles, 2))
-        rr = r.cache.get("sdf_routing")
-        if rr is not None:
-            begin = float(max(np.floor(rr.t_hr[int(rr.elev.argmax())]) - 3, 0))
-            settings(self.home, sdf_start_hr=begin, sdf_hours=min(reach.hours("sdf", miles, begin), 24.0))
+        if r.cache.get("sdf_routing") is not None and reach.hours("sdf", miles, reach.flood_start_hr(miles)) > 24.0:
+            settings(self.home, sdf_hours=24.0)
 
     def _scene(self, r) -> None:
         """OpenEAP's own way to the final geometry: a first look at the largest flood, then the mesh or the sections that hold it."""
-        from openeap.hec import ras1d, ras1d_run, ras_model, ras_settings
+        from openeap.hec import ras_model, ras_settings
 
         s = ras_settings.ras(r)
         v = s.values()
@@ -200,29 +212,19 @@ class Bench:
             ras_model._terrain(self.prog, prj, say)
             for pl in plans:
                 pl.cores = 1
-            seen = ras_model._first_look(plans, b, v, prj, self.prog, LIMIT_S, say)
+            seen, storm = ras_model._first_look(s, plans, b, v, prj, self.prog, LIMIT_S, say)
             own, hours = ras_model._sunny_look(s, plans, b, v, prj, self.prog, LIMIT_S, say)
             ground = b.ground.z
             b, plans, prj, notes = ras_model.write_model(r, say, "6.60", self.http, seen=seen, sunny=own)
             if not np.array_equal(b.ground.z, ground, equal_nan=True):  # what is cut open below the breach follows the mesh
                 ras_model._terrain(self.prog, prj, say)
-            extra.update(seen=seen, own=own, hours=hours)
+            extra.update(seen=seen, own=own, hours=hours, storm=storm)
         else:
-            allowed, water = ras1d_run.attempts(v, s), None
-            tries, first = allowed, allowed[0]
-            for more in ras1d_run.FURTHER:
-                b, plans, prj, notes = ras_model.write_model(r, say, "6.60", self.http, water=water, more=more)
-                i, quick, longest = ras_model._largest(plans, v, 3.0)
-                ways = list(dict.fromkeys([(first[0], longest), *tries]))
-                got = ras1d_run.compute(self.prog, prj, i, quick, b, ways, LIMIT_S, say, look=True)
-                tries = ras1d_run.after_look(allowed, ways, (first[0], longest))
-                over, water = ras1d_run.over_the_ends(got, b.scene), ras1d.Water.of(b, got.top)
-                if not over:
-                    break
+            water, more, tries, storm = ras_model._looks_1d(r, s, v, self.prog, self.http, LIMIT_S, say)
             b, plans, prj, notes = ras_model.write_model(r, say, "6.60", self.http, water=water, more=more)
             b.tries = tries
-            extra.update(water=water, more=more)
-        b.notes = list(b.notes) + notes
+            extra.update(water=water, more=more, storm=storm)
+        b.notes = list(notes)  # write_model hands back the notes of the scene with its own
         b.look_s, b.extra = round(time.time() - t0, 1), extra
         bare(b)
         with open(self.home / "scene.pkl.new", "wb") as h:
@@ -340,18 +342,19 @@ class Bench:
             s = ras_settings.ras(r)
         x = self.b.extra
         if self.kind == "1d":
-            b = ras1d.build(r, s, self.http, water=x["water"], more=x["more"])
+            b = ras1d.build(r, s, self.http, water=x["water"], more=x["more"], swung=x.get("swung", ()), calm=x.get("calm", ()), weirs=x.get("weirs", ()))
             b.tries = self.b.tries
         else:
             seen, own, line = x["seen"], x["own"], LineString(self.b.river)
             if own:
-                area, cell, room = own
-                own = (area, cell * float(how.get("cell_ft", self.v["cell_ft"])) / float(self.v["cell_ft"]), room)
+                own = (own[0], own[1] * float(how.get("cell_ft", self.v["cell_ft"])) / float(self.v["cell_ft"]), *own[2:])
             if narrow:
                 slim = lambda sc: line.buffer(max(0.5 * narrow * Polygon(sc.perimeter).area / line.length, 1.5 * sc.cell_ft))  # noqa: E731
-                seen, own = ras_scene.FirstLook(slim(self.b.scene)), own and (slim(self.b.sunny.scene), own[1], 0.0)
+                seen, own = ras_scene.FirstLook(slim(self.b.scene)), own and (slim(self.b.sunny.scene), own[1], 0.0, own[3])
                 s.var("margin_ft").value = 0.0
             b = bare(ras_scene.build(r, s, self.http, seen=seen, sunny=own))
+            if b.sunny is not None:  # OpenEAP asks the larger floods' geometry for it. Here each flood is a project of its own
+                b.sunny.cover = b.cover
         b.extra, b.values = x, s.values()
         if self.kind == "1d":
             road_tables.size(b.scene, list(self.plans(b).values()))  # as ras_model.write_model does
@@ -384,8 +387,8 @@ class Bench:
         for pl in got:
             pl.cores, pl.tables = 1, False
             pl.geometry = 1  # every run is a HEC-RAS project of its own here
-            if pl.sid == "sunny_day" and self.kind == "2d" and self.b.extra.get("hours"):
-                ras_model.lengthen(pl, max(self.b.extra["hours"], pl.hours))
+            if more := self.b.extra.get("hours" if pl.sid == "sunny_day" else "storm"):  # what the first looks said
+                ras_model.lengthen(pl, max(more, pl.hours))
             if self.kind == "1d" and getattr(self.b, "tries", None):
                 pl.one = replace(pl.one, solver=self.b.tries[0][0])
                 pl.interval = ras_model._interval(self.b.tries[0][1])
@@ -401,7 +404,7 @@ class Bench:
         b.how = how
         d, off = self.run.project.dam, b.datum
         v = dict(self.v, peak_cfs=float(self.run.record.get(f"breach.{sid}.peak_outflow_cfs") or self.run.record.get("sdf.peak_outflow_cfs") or 0.0))
-        return F.Model(self.kind, b, pl, v, d.crest + off, pl.breach.bottom_elev if pl.breach else d.streambed_elev_ft + off, self.routed)
+        return F.Model(self.kind, b, pl, v, d.crest + off, pl.breach.bottom_elev if pl.breach else d.streambed_elev_ft + off, self.routed, pool_at=lambda hours: self.pool_at(hours) + off)
 
     def routed(self, dt: float, n: int) -> np.ndarray:
         """What HEC-HMS lets out of the dam during the storm runs."""
@@ -410,10 +413,19 @@ class Bench:
         h, _ = hms_model.current(self.run)
         return np.interp(float(self.v["sdf_start_hr"]) + np.arange(n) * dt / 60.0, h.t_hr, h.outflow)
 
+    def pool_at(self, hours: float) -> float:
+        """The pool that HEC-HMS has so many hours into the storm runs, on the project's elevations."""
+        from openeap.hec import hms_model
+
+        h, _ = hms_model.current(self.run)
+        return float(np.interp(float(self.v["sdf_start_hr"]) + hours, h.t_hr, h.elev))
+
     def case(self, name: str, keep: bool = False) -> dict:
         """name: <flood>.<variant>[.<mistake>], e.g. sunny_day.2.n_low. Runs it and writes runs/<dam>_<kind>/<name>.npz and .json."""
         import faults as F
         import kept
+        if os.environ.get("LAB_LATE"):
+            import late_faults  # noqa: F401  (adds its mistakes to F.FAULTS)
         from openeap.expert.case import read_ras
         from openeap.hec import ras1d_run, ras_files, ras_model, ras_run, road_tables
         from openeap.hec.hms_model import HecError
@@ -450,6 +462,7 @@ class Bench:
             prj = ras_files.write(b.scene, [m.pl], job, "6.60", cover=mapped)
             if m.text is not None:
                 m.text(job)
+            self._road_tables(prj)
             if self.kind == "2d":
                 if own:
                     shutil.rmtree(self.home / "Terrain_x", ignore_errors=True)
@@ -461,17 +474,26 @@ class Bench:
                 self._layer(b, m.pl, prj)
             note["built_s"] = round(time.time() - t0, 1)
             t1, hdf = time.time(), prj.with_suffix(".p01.hdf")
-            ways = [tuple(x) for x in self.b.tries] if self.kind == "1d" and not wrong else []
+            ways, swung = [tuple(x) for x in self.b.tries] if self.kind == "1d" and not wrong else [], []
+            closest = float(self.v["xs_closest_ft"]) if ways and var == "0" and len(self.b.extra.get("swung", ())) < ras1d_run.CLOSER else 0.0
+            still = bool(ways) and var == "0" and not self.b.extra.get("calm")
+            weirs = set(self.b.extra.get("weirs", ()))
+            if weirs:  # no other solver only to keep them
+                ways = [x for x in ways if x[0] == ways[0][0]]
 
             def go(longer: bool = False) -> None:
                 try:
                     if ways:  # as OpenEAP does: with more time for a river that has not settled, larger tables for a road, another way of computing
-                        ras1d_run.compute(self.prog, prj, 1, m.pl, b, ways, LIMIT_S, self.say, longer=longer)
+                        ras1d_run.compute(self.prog, prj, 1, m.pl, b, ways, LIMIT_S, self.say, longer=longer, closest_ft=closest, still=still,
+                                          weirs=bool(ways) and var == "0" and not self.b.extra.get("decks"))
                     else:
                         ras_run.compute(self.prog, prj, 1, LIMIT_S, self.say)
                     note["ok"] = True
                 except HecError as e:
                     note["ok"], note["error"] = False, str(e)[:3000]
+                except (ras1d_run.Swings, ras1d_run.Held) as e:
+                    note["ok"] = False
+                    swung.append(e)
 
             go(longer=True)
             while note["ok"] and not wrong and self._goes_on(b, m.pl, hdf):  # as OpenEAP does: until the flood is through
@@ -480,16 +502,18 @@ class Bench:
                 ras_files.write_plan(b.scene, m.pl, 1, prj, "6.60", flows=True)
                 go()
             if note["ok"] and m.pl.breach and note["fault"] != "breach_never":
-                c = read_ras(hdf)
-                if c.dam.get("bottom_width_ft") is None and "pool" in c.series:  # as OpenEAP does: the breach starts where HEC-RAS's own pool peaks
-                    old, m.pl.breach.trigger_elev = m.pl.breach.trigger_elev, round(float(c.series["pool"].max()) - 0.05, 2)
+                if read_ras(hdf).dam.get("bottom_width_ft") is None:  # as OpenEAP does: the breach starts where HEC-RAS's own water at the dam peaks
+                    old, m.pl.breach.trigger_elev = m.pl.breach.trigger_elev, round(self._finished(b, m.pl, hdf).highest - 0.05, 2)
                     note["trigger_down_ft"] = round(old - m.pl.breach.trigger_elev, 2)
                     ras_files.write_plan(b.scene, m.pl, 1, prj, "6.60")
                     go()
             if ways:
                 note.update(way=list(ways[0]), settles_hr=m.pl.one.warmup_hr, tables=[k.most for k in b.scene.nodes])
             note["ran_s"] = round(time.time() - t1, 1)
-            again = bool(note["ok"]) and self.kind == "2d" and var == "0" and not wrong and self._wider(sid, hdf, b)
+            if note["ok"] and not wrong:
+                self._road_tables(prj, keep=True)
+            lost = bool(weirs) and var == "0" and not wrong and not swung and (not note["ok"] or any(k > 1.0 for k, _ in ras1d_run.errors(self._finished(b, m.pl, hdf), b.scene)))
+            again = self._closer(sid, swung[0]) if swung else self._decks(sid) if lost else bool(note["ok"]) and self.kind == "2d" and var == "0" and not wrong and self._wider(sid, hdf, b)
             if hdf.exists() and not again:
                 try:
                     c, names = kept.measured(hdf)
@@ -512,6 +536,19 @@ class Bench:
         note["said"] = [x for x in self.heard if "still computing" not in x][:20]  # what had to be run again, and why
         (self.out / f"{name}.json").write_text(json.dumps(note, default=_plain))
         return note
+
+    def _road_tables(self, prj: Path, keep: bool = False) -> None:
+        """HEC-RAS works out its tables for every geometry file that is new to it, up to 4 minutes with several closed roads. Runs of a dam with the same geometry, letter by letter, get them from the
+        first one, as in a project folder with several plans. The highest water and all flows stay the same to the last digit."""
+        from openeap.hec import kept_tables
+
+        files = kept_tables.files(prj, 1)
+        at = self.home / "tables" / kept_tables.mark(prj)
+        if self.kind != "1d" or (at / files[1].name).exists() == keep:
+            return
+        at.mkdir(parents=True, exist_ok=True)
+        for f in files:  # with their times: HEC-RAS goes by that of the text file
+            shutil.copy2(*((f, at / f.name) if keep else (at / f.name, f)))
 
     def _wider(self, sid: str, hdf: Path, b) -> bool:
         """As OpenEAP does when a flood has reached the edge of its mesh: the mesh laid out once more around where that flood stood. The other runs on the old mesh are made again too."""
@@ -546,8 +583,43 @@ class Bench:
         os.replace(self.home / "scene.pkl.new", self.home / "scene.pkl")
         return True
 
+    def _closer(self, sid: str, e) -> bool:
+        """As OpenEAP does when the flow swings between two cross sections (e: ras1d_run.Swings): more of them there, or no flow in the ground beside the stream that switches on and off. And where HEC-RAS holds
+        too much water above blocked roads (ras1d_run.Held): weirs across the river. The runs with the old model are made again."""
+        from openeap.hec import ras1d_run
+
+        old = self.b
+        if isinstance(e, ras1d_run.Held):
+            self.say(f"The {sid} flood stands too high above {e}: a weir across the river there")
+            old.extra["weirs"] = {*old.extra.get("weirs", ()), *(k.way.road.key for k, _ in e.roads)}
+            return self._anew()
+        for places, name, cure in ((e.rims, "calm", "ground beside the stream stays still there"), ([e.where] if e.where else [], "swung", "cross sections closer together there")):
+            for lo, hi in places:
+                self.say(f"The {sid} flood swings {max(lo, 0.0) / 5280:.1f} to {hi / 5280:.1f} miles below the dam: {cure}")
+            if places:
+                old.extra.setdefault(name, []).extend(places)
+        return self._anew()
+
+    def _decks(self, sid: str) -> bool:
+        """As OpenEAP does when HEC-RAS does not get through with weirs across the river: closed bridges again."""
+        self.say(f"HEC-RAS does not get through the {sid} flood with roads as weirs: closed bridges again")
+        self.b.extra.update(weirs=set(), decks=True)
+        return self._anew()
+
+    def _anew(self) -> bool:
+        """The model once more with what its runs have shown. All cases so far are made again."""
+        old, new = self.b, self._built({})
+        new.notes, new.look_s = old.notes + [q for q in new.notes if q not in old.notes], old.look_s
+        for f in self.out.rglob("*.*.*"):
+            f.unlink()
+        self.b, self.scenes = new, {0: new}
+        with open(self.home / "scene.pkl.new", "wb") as h:
+            pickle.dump(new, h, protocol=5)
+        os.replace(self.home / "scene.pkl.new", self.home / "scene.pkl")
+        return True
+
     def _like_twin(self, m, sid: str, var: str) -> None:
-        """The solver, the interval and the hours to settle that the sound model came to."""
+        """The solver, the interval and the hours to settle that the unaltered model came to."""
         from openeap.hec import ras_model
 
         way, hours = self._twin(sid, var, "way"), self._twin(sid, var, "settles_hr")
@@ -556,13 +628,19 @@ class Bench:
         if hours and m.pl.one.warmup_hr:
             m.pl.one = replace(m.pl.one, warmup_hr=hours)
 
-    def _goes_on(self, b, pl, hdf: Path) -> bool:
-        from openeap.hec import ras1d_run, ras_model, ras_read
+    def _finished(self, b, pl, hdf: Path):
+        """A finished run as OpenEAP reads it."""
+        from openeap.hec import ras1d_run, ras_read
 
-        return ras_model.goes_on(pl, ras_read.read(hdf, pl.sid) if self.kind == "2d" else ras1d_run.read(hdf, pl.sid, b.scene, pl.breach.trigger_elev if pl.breach else None))
+        return ras_read.read(hdf, pl.sid) if self.kind == "2d" else ras1d_run.read(hdf, pl.sid, b.scene, pl.breach.trigger_elev if pl.breach else None)
+
+    def _goes_on(self, b, pl, hdf: Path) -> bool:
+        from openeap.hec import ras_model
+
+        return ras_model.goes_on(pl, self._finished(b, pl, hdf))
 
     def _twin(self, sid: str, var: str, key: str):
-        """What the sound model needed (hours for the river to settle, length of the run), for its twins with a mistake."""
+        """What the unaltered model needed (hours for the river to settle, length of the run), for its twins with a mistake."""
         f = self.out / f"{sid}.{var}.json"
         return json.loads(f.read_text()).get(key) if f.exists() else None
 
@@ -586,7 +664,7 @@ class Bench:
         return b
 
     def cases(self, passes: int = 1) -> list[str]:
-        """The dam's list. First the three floods with OpenEAP's own values. Then with every pass the sound runs of one more variant and PER_PASS mistakes, each in a variant whose sound
+        """The dam's list. First the three floods with OpenEAP's own values. Then with every pass the unaltered runs of one more variant and PER_PASS mistakes, each in a variant whose sound
         run is there, so that every mistake has its twin."""
         import faults as F
 
@@ -658,10 +736,12 @@ def _plain(x):
 
 def dams() -> list[str]:
     """The dams in a fixed random order; those that the lidar does not show clearly, and those that are no embankments, are left out. LAB_LAST: a file with the dams that come after all the
-    others, in its order."""
+    others, in its order. LAB_ONLY: no other dams than these, LAB_NOT: not these (when a round goes on with newer code, the dams begun with the older one)."""
     last = {k: i for i, k in enumerate(Path(os.environ["LAB_LAST"]).read_text().split())} if os.environ.get("LAB_LAST") else {}
     skip = set((LAB / "leave_out.txt").read_text().split()) if (LAB / "leave_out.txt").exists() else set()
-    keys = sorted(p.name for p in PACKS.iterdir() if (p / "terrain.npz").exists() and p.name not in skip)
+    skip |= set(os.environ.get("LAB_NOT", "").split())
+    only = set(os.environ.get("LAB_ONLY", "").split())
+    keys = sorted(p.name for p in PACKS.iterdir() if (p / "terrain.npz").exists() and p.name not in skip and (not only or p.name in only))
     return sorted(keys, key=lambda k: (last.get(k, -1), seed("order", k)))
 
 

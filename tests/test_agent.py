@@ -71,6 +71,21 @@ def test_refusal_is_handled(example):
     assert "declined" in ag.run(printer=lambda s: None)
 
 
+def test_a_call_that_was_cut_off_or_does_not_fit_its_form_never_runs(example):
+    run = Run(Project.load(example / "project.yaml"), example / "out", offline=True)
+    fm = FakeMessages([NS(stop_reason="max_tokens", content=[text("Now the text."), tool_use(1, "write_section", {"section_id": "purpose"})]),
+                       NS(stop_reason="schema_enforcement_failed", content=[tool_use(2, "write_section", {"section": 1})]),
+                       NS(stop_reason="max_tokens", content=[text("A long")]),
+                       NS(stop_reason="end_turn", content=[text("Done.")])])
+    ag = EAPAgent(run, lambda *a: {}, client=NS(beta=NS(messages=fm)))
+    ag.dispatch = lambda *a: 1 / 0
+    assert ag.run(printer=lambda s: None) == "Done." and len(fm.calls) == 4
+    answer = fm.calls[1]["messages"][-1]["content"]
+    assert [(x["type"], x["tool_use_id"], x["is_error"]) for x in answer] == [("tool_result", "t1", True)] and "did not run" in answer[0]["content"]
+    assert fm.calls[2]["messages"] == fm.calls[1]["messages"]  # nothing of the one that did not fit goes back
+    assert fm.calls[3]["messages"][-1]["content"] == "Continue."
+
+
 def test_tool_names_unique():
     names = [t["name"] for t in TOOLS]
     assert len(names) == len(set(names))

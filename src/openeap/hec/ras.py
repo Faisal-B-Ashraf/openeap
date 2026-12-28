@@ -15,8 +15,9 @@ from pathlib import Path
 
 import numpy as np
 
-from ..plain import read_rows, read_text, read_yaml, write_text
-from . import road_report
+from ..breach import NAMES
+from ..plain import Unreadable, number, read_rows, read_text, read_typed, write_text
+from . import other_dams_results, road_report
 
 
 def write_setup(run, outdir: Path) -> list[Path]:
@@ -89,7 +90,7 @@ def write_setup(run, outdir: Path) -> list[Path]:
             f"| Final Bottom Elevation | {run.project.breach_bottom:g} ft |",
             f"| Left Side Slope | {z} |",
             f"| Right Side Slope | {z} |",
-            "| Breach Weir Coef | 2.6 (overtopping) / 3.0 (piping), adjust per RAS manual |",
+            f"| Breach Weir Coef | {'3.1 (the RAS manual gives 3.1 to 3.3 for concrete arch dams)' if d.dam_type == 'concrete_arch' else '2.6 (overtopping) / 3.0 (piping), adjust per RAS manual'} |",
             f"| Full Formation Time | {rec.get(f'breach.{sid}.selected_tf_hr')} hr |",
             f"| Failure Mode | {'Overtop' if mode == 'overtopping' else 'Piping'} |",
         ]
@@ -102,7 +103,7 @@ def write_setup(run, outdir: Path) -> list[Path]:
             f"| Trigger | WS Elev = {rec.get(f'breach.{sid}.failure_pool_elev_ft')} ft |",
             "| Breach Progression | Linear |",
             "",
-            f"Method: {m}. Screening peak outflow {rec.get(f'breach.{sid}.peak_outflow_cfs'):,} cfs "
+            f"Method: {NAMES.get(m, m)}. Screening peak outflow {rec.get(f'breach.{sid}.peak_outflow_cfs'):,} cfs "
             f"at {rec.get(f'breach.{sid}.time_to_peak_hr')} hr after breach initiation (use to check the RAS result).",
             "",
         ]
@@ -149,9 +150,10 @@ def write_setup(run, outdir: Path) -> list[Path]:
             "Hydrograph at the first cross section below its confluence (time 0 = start of the design storm, the same",
             "clock as ras_sdf_inflow.csv): columns of ras_side_stream_inflows.csv. One storm covers the dam's watershed and",
             "the side streams, so for a PMF-based design flood each stream gets the HMR-51 depth for the combined drainage",
-            "area at its confluence (the Storm column); a frequency-based storm keeps the dam's Atlas 14 point depth.",
+            "area at its confluence (the Storm column), or the dam's own PMP where the maps of HMR-51 do not reach, as in",
+            "the West; a frequency-based storm keeps the dam's point depth.",
             "The dam's own inflow keeps the PMP for its drainage area alone (the most severe storm for the dam), so the",
-            "dam's depth is higher than its side streams'. The hydrographs already carry the design-flood ratio.",
+            "dam's depth is no lower than its side streams'. The hydrographs already carry the design-flood ratio.",
             "",
             "Run the design flood twice with the same side-stream inflows, with and without the breach. Below a large side",
             "stream its own flood can be bigger than the breach flood; the difference between the two runs (depth and",
@@ -186,7 +188,7 @@ def write_setup(run, outdir: Path) -> list[Path]:
                   "properties": {"name": s.name, "kind": s.kind, "river_mile": s.river_mile, "count": s.count,
                                  "population": s.population, "note": s.note}} for s in locs]
         p = outdir / "ras_downstream_locations.geojson"
-        p.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, indent=1))
+        write_text(p, json.dumps({"type": "FeatureCollection", "features": feats}, indent=1))
         files.append(p)
     ev = run.evidence()
     fl = ev.get("downstream.screening_flood") if ev is not None else []
@@ -195,7 +197,7 @@ def write_setup(run, outdir: Path) -> list[Path]:
 
         f = fl[-1]
         p = outdir / "screening_corridor.geojson"
-        p.write_text(json.dumps({"type": "FeatureCollection", "features": [{
+        write_text(p, json.dumps({"type": "FeatureCollection", "features": [{
             "type": "Feature", "geometry": corridor_polygon(f.value),
             "properties": {"what": "OpenEAP screening corridor (not an inundation map)", "q_cfs": f.value["q_cfs"],
                            "method": f.method}}]}, indent=1))
@@ -212,6 +214,7 @@ def _place(c: dict) -> str:
 def _cascade_plan(d, dams: list[dict]) -> list[str]:
     """What to add to the plans for the dams the engineer said fail too."""
     lines = ["", "## Cascade failure", "",
+             "The HEC-RAS model that OpenEAP builds has these dams in it already. What follows is for a model of your own.", "",
              "These dams fail too, by the engineer's decision (cascade_dams in project.yaml). Put each one in the model as an",
              "inline structure (1D) or a 2D area connection with its own breach data (ras_breach_data.md), in both breach",
              "plans. The dam-intact plan has no breach at any dam.", "",
@@ -243,7 +246,7 @@ def _cascade_breach_data(c: dict) -> list[str]:
             "| Breach Weir Coef | 2.6 (overtopping), adjust per RAS manual |",
             f"| Full Formation Time | {c['tf_hr']:g} hr |", "| Failure Mode | Overtop |",
             f"| Trigger | WS Elev = its streambed + {c['height_ft']:g} ft (top of dam) |", "| Breach Progression | Linear |", "",
-            f"Method: {c['method']} ({c['reference']}){'; ' + c['notes'] if c['notes'] else ''}. Height {c['height_ft']:g} ft, storage "
+            f"Method: {NAMES.get(c['method'], c['method'])} ({c['reference']}){'; ' + c['notes'] if c['notes'] else ''}. Height {c['height_ft']:g} ft, storage "
             f"{c['storage_acft']:,} ac-ft at the top of dam" + (f", {c['normal_storage_acft']:,.0f} ac-ft at normal pool"
                                                               if c.get("normal_storage_acft") else "")
             + (f", spillway {c['max_discharge_cfs']:,.0f} cfs" if c.get("max_discharge_cfs") else "")
@@ -263,32 +266,53 @@ class RasResults:
     inundation: dict[str, dict] = field(default_factory=dict)
     goes_on: dict[str, list[dict]] = field(default_factory=dict)  # where a limit is no shore: the model ends there and the flood goes on (GeoJSON lines)
     roads: list[dict] = field(default_factory=list)  # what stood at each road, and what the flood did there: see road_report.py
+    other_dams: list[dict] = field(default_factory=list)  # what each other dam on the stream did: see other_dams_results.py
 
 
-def _f(v):
-    if v is None or str(v).strip() == "":
-        return None
-    return float(v)
+def _rows(path: Path, words: tuple[str, ...], needs: tuple[str, ...]) -> list[dict]:
+    """The rows of a table of results, as numbers but for the columns that hold words. Unreadable, with the place, where a user's own table has something else."""
+    out = []
+    for n, row in enumerate(read_rows(path), 2):
+        gone = [k for k in needs if k not in row]
+        if gone:
+            raise Unreadable(f"{path.name} has no column {' and none '.join(gone)}. docs/ras_results_format.md lists the columns.")
+        r = {}
+        if None in row:
+            raise Unreadable(f"{path.name}, line {n} has more cells than the first line has names.")
+        for k, v in row.items():
+            try:
+                r[k] = v if k in words else None if str(v or "").strip().lower() in ("", "nan") else number(v)
+            except ValueError as e:
+                raise Unreadable(f"{path.name}, line {n}, column {k}: {e}.") from None
+        out.append(r)
+    return out
+
+
+def profiles(rdir: Path) -> dict[str, list[dict]]:
+    """What each flood does at the cross sections down the river: {scenario: rows}. Unreadable without the file."""
+    path, out = Path(rdir) / "profiles.csv", {}
+    if not path.exists():
+        raise Unreadable(f"There is no profiles.csv in {rdir}.")
+    for r in _rows(path, ("scenario", "xs"), ("scenario", "river_mile", "peak_flow_cfs", "peak_wse_ft", "max_depth_ft", "arrival_hr", "peak_hr")):
+        out.setdefault(r["scenario"], []).append(r)
+    return out
 
 
 def load_results(rdir: Path) -> RasResults:
+    """Unreadable where a file that belongs to them is missing or holds something else."""
     rdir = Path(rdir)
-    meta = read_yaml(rdir / "model.yaml") if (rdir / "model.yaml").exists() else {}
-    R = RasResults(meta or {})
-    for row in read_rows(rdir / "profiles.csv"):
-        r = {k: (_f(v) if k not in ("scenario", "xs") else v) for k, v in row.items()}
-        R.scenarios.setdefault(row["scenario"], []).append(r)
+    R = RasResults((read_typed(rdir / "model.yaml") if (rdir / "model.yaml").exists() else {}) or {})
+    R.scenarios.update(profiles(rdir))
     sp = rdir / "structures.csv"
     if sp.exists():
-        for row in read_rows(sp):
-            R.structures.append({k: (_f(v) if k not in ("scenario", "structure") else v) for k, v in row.items()})
+        R.structures = _rows(sp, ("scenario", "structure", "over"), ("scenario", "structure", "max_depth_ft", "arrival_hr"))
     for hp in rdir.glob("hydrograph_*.csv"):
         sid = hp.stem.removeprefix("hydrograph_")
-        rows = read_rows(hp)
-        R.hydrographs[sid] = (np.array([float(r["time_hr"]) for r in rows]), np.array([float(r["flow_cfs"]) for r in rows]))
+        rows = [r for r in _rows(hp, (), ("time_hr", "flow_cfs")) if r["time_hr"] is not None and r["flow_cfs"] is not None]
+        R.hydrographs[sid] = (np.array([r["time_hr"] for r in rows]), np.array([r["flow_cfs"] for r in rows]))
     for gp in rdir.glob("inundation_*.geojson"):
         R.inundation[gp.stem.removeprefix("inundation_")] = json.loads(gp.read_text(encoding="utf-8"))
     for gp in rdir.glob("goes_on_*.geojson"):
         R.goes_on[gp.stem.removeprefix("goes_on_")] = json.loads(gp.read_text(encoding="utf-8"))["features"]
-    R.roads = road_report.read(rdir)
+    R.roads, R.other_dams = road_report.read(rdir), other_dams_results.read(rdir)
     return R

@@ -30,6 +30,10 @@ URL = "https://www.weather.gov/media/owp/hdsc_documents/PMP/HMR51.pdf"
 WEST_LIMIT = -105.0
 
 
+WEST = ("A PMP study of the state comes first. Without one, HMR-57 covers the Northwest, HMR-59 California, HMR-49 the Colorado River and the Great Basin, and "
+        "HMR-55A the land between the Continental Divide and the 103rd meridian (https://www.weather.gov/owp/hdsc_pmp)")
+
+
 class OutsideHMR51(ValueError):
     """The dam or its drainage area is outside what HMR-51 covers."""
 
@@ -98,8 +102,7 @@ def at_point(lat: float, lon: float) -> tuple[dict[float, float], int, float]:
     """Depths on the six 24-hr maps at a point, the 'beyond' bit mask, and the stippled share (0 to 1, bilinear
     weight of the surrounding grid points that are stippled: 0.5 or more is inside, less is at the edge)."""
     if lon < WEST_LIMIT:
-        raise OutsideHMR51(f"{lon:.3f} is west of the 105th meridian: HMR-51 does not apply. Use HMR-55A, HMR-57, "
-                           "HMR-59 or the state's PMP study.")
+        raise OutsideHMR51(f"the dam stands at a longitude of {lon:.3f}, west of the 105th meridian, where the maps of HMR-51 end. {WEST}")
     lons, lats, depth, beyond, stip = _grid()
     if not (lons[0] <= lon <= lons[-1] and lats[0] <= lat <= lats[-1]):
         raise OutsideHMR51(f"({lat:.3f}, {lon:.3f}) is outside the HMR-51 maps")

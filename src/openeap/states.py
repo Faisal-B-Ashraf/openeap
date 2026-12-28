@@ -19,6 +19,7 @@ NAMES = {
     "VI": "U.S. Virgin Islands", "AS": "American Samoa", "MP": "Northern Mariana Islands",
 }
 _BY_NAME = {v.lower(): k for k, v in NAMES.items()}
+BEYOND = ("AK", "HI", "PR", "GU", "VI", "AS", "MP")  # not on NHDPlus, the stream map: https://www.epa.gov/waterdata/nhdplus-national-data
 
 
 def code(state: Optional[str]) -> Optional[str]:
@@ -35,3 +36,13 @@ def name(state: Optional[str]) -> Optional[str]:
     """Full name for a state given by code or name."""
     c = code(state)
     return NAMES.get(c) if c else None
+
+
+def beyond(state: Optional[str]) -> str:
+    """What OpenEAP can't do for a dam outside the 48 contiguous states, or nothing for the others."""
+    c = code(state)
+    if c not in BEYOND:
+        return ""
+    return (f"This dam is in {'the ' if c in ('VI', 'MP') else ''}{NAMES[c]}. The stream map that OpenEAP follows (NHDPlus) covers the 48 contiguous states only, so OpenEAP finds neither the river "
+            "below the dam nor its watershed, and it can't build the HEC-RAS model. HEC-HMS, the calculations and the EAP work with the numbers that you give. A HEC-RAS model of your own can be "
+            "looked over on the page \"Check a model made elsewhere\". No dam outside the 48 states has been tried with OpenEAP.")

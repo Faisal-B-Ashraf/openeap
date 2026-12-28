@@ -29,7 +29,7 @@
   proof: xu.{0,20}zhang
 - id: regress_limits
   ask: Can I use Froehlich for a concrete dam? | breach equations for concrete or masonry dams
-  say: No. These equations were made from failures of earthen and rockfill dams. A concrete gravity dam loses one or more of its blocks, a concrete arch goes almost whole and almost at once. Take the block widths from the drawings, with side slopes of zero.
+  say: No. These equations were made from failures of earthen and rockfill dams. A concrete gravity dam loses one or more of its blocks, a concrete arch goes almost whole and almost at once. Take the block widths from the drawings, with side slopes of zero. Where you don't know them, half the length of the dam is the usual upper end.
   proof: (concrete).{0,600}(regression|equations|not (apply|appropriate|applicable))
 - id: concrete
   ask: How fast does a concrete dam fail? | breach of a concrete arch or gravity dam
@@ -90,8 +90,8 @@
   say: Add up the water under the flood curve. It cannot be more than what stood in the lake above the bottom of the breach, plus what flowed in during the run. When it is more, look at the storage curve and at the volume error. OpenEAP makes this check on every run.
   proof: (volume).{0,400}(hydrograph|reservoir|breach)
 - id: sunny_pool
-  ask: Which water level does the lake have when it fails on a sunny day? | sunny day failure pool elevation
-  say: The normal pool, that is the level at which the lake stands most of the year, usually the crest of the main spillway. Some states want the lake full to the emergency spillway. No storm falls, the river has its mean flow, and people below have no warning from the weather.
+  ask: Which water level does the lake have when it fails on a sunny day? | from which level does the sunny-day failure start | sunny day failure pool elevation
+  say: The normal pool, that is the level at which the lake stands most of the year, usually the crest of the main spillway. FEMA takes it as the default. A dam that holds back floods is nearly empty then, yet after a storm its lake can stay full for days, so some agencies take the crest of the emergency spillway. The flood from there can be many times larger. OpenEAP asks which of the two to take where it matters. No storm falls, the river has its mean flow, and people below have no warning from the weather.
   proof: (sunny day|normal pool|fair weather)
 - id: flood_failure
   ask: When does the dam fail in the design flood? | breach at the highest pool

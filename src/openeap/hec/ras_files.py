@@ -15,6 +15,8 @@ from typing import Iterable, Optional, Sequence
 
 import numpy as np
 
+from ..plain import take_away
+
 AREA = "Valley"
 POOL = "Reservoir"
 DAM = "Dam"
@@ -22,13 +24,22 @@ OUTLET = "Outlet"
 NAME = "openeap"
 WRITES = (1, 2, 3, 4, 5, 6, 10, 15, 20, 30, 60, 120, 180, 240, 300, 360, 600, 720, 900, 1200, 1800, 3600, 7200)  # seconds between two values of a hydrograph. With any other
 # HEC-RAS computes the run and stops at its end ("Invalid time interval"): it keeps hydrographs in HEC-DSS, which has only these
+MOST_DOUBLINGS = 3
 MOST_BEFORE_DOUBLE = 100  # HEC-RAS 6.6 takes a larger count as 1, without a word: it doubled at the first steps with 101, 110, 120 and 1,000, and as asked with 99 and 100
+TABLES_EVERY = "1HOUR"  # 1D: so often HEC-RAS works out the profiles and tables for its own windows after a run, and at the highest water. HEC's manual warns of short intervals: with one a minute they took
+# 12 of the 49 minutes that three floods needed on a laptop (150 cross sections, 14 roads)
 # How far off the reservoir's level may be at the end of a step, in 2D. HEC-RAS takes the step as solved once the level moves by less than that, and lets the water into the valley all the same. A small
 # reservoir falls 0.01 ft in a step of 2 seconds: with 0.02 ft (HEC's default is 0.05) the valley got 3.0% more water than the reservoir lost at a dam in Nebraska, with 0.0001 ft 0.1%, in the same time
 SA_TOL_FT = 0.0001
 INTERVALS = [(1, "1MIN"), (2, "2MIN"), (3, "3MIN"), (4, "4MIN"), (5, "5MIN"), (6, "6MIN"), (10, "10MIN"), (12, "12MIN"), (15, "15MIN"),
              (20, "20MIN"), (30, "30MIN"), (60, "1HOUR"), (120, "2HOUR"), (180, "3HOUR"), (240, "4HOUR"), (360, "6HOUR"),
              (720, "12HOUR"), (1440, "1DAY")]
+
+
+def minutes(interval: str) -> int:
+    """HEC-RAS's word for an interval between two maps, in minutes."""
+    return next(m for m, word in INTERVALS if word == interval)
+
 
 
 @dataclass
@@ -47,6 +58,7 @@ class Outflow:
     name: str
     line: np.ndarray
     slope: float  # of the ground there, for normal depth
+    level: Optional[float] = None  # where the sea stands against it
 
 
 @dataclass
@@ -74,6 +86,10 @@ class Scene:
     laminar_depth: float = 0.2
     links: list = field(default_factory=list)  # roads with a structure of their own inside the area: road_files.Link
     more_out: list[Outflow] = field(default_factory=list)
+    fills: list[Inflow] = field(default_factory=list)  # inside the area: the water of other dams' reservoirs, before the flood (other_dams.fill)
+    river: Optional[np.ndarray] = None  # its line through the area, going down
+    outlet_level: Optional[float] = None  # the water level that stays at the way out, like the sea's; None: normal depth on outlet_slope
+    dam_side: object = None  # the ground on the reservoir's side of the dam, a shape: the flood stands against its edge and does not go on there
 
 
 @dataclass
@@ -130,7 +146,7 @@ class Plan:
     volume_tol: float = 0.01
     max_iterations: int = 20
     eddy_viscosity: Optional[float] = None
-    submergence_exponent: float = 3.0  # HEC's 2D manual advises 3 where a weir stands deep in water: with 1 the flow through an emptied breach swings
+    submergence_exponent: float = 3.0  # HEC's 2D manual advises 3 where a weir stands deep in water: with 1 the flow through an emptied breach swings. In 1D 2 is enough
     link_iterations: int = 0  # repeats of a step until the breach flow and the water on both sides of it agree
     link_flow_tol_pct: float = 2.0
     warmup_hr: float = 0.0
@@ -140,6 +156,7 @@ class Plan:
     start_flow_cfs: float = 0.0  # 1D: what the river below the dam carries when the run starts
     tables: bool = True  # 1D: HEC-RAS's own profiles and tables after the run. OpenEAP does not read them, and a first look goes without
     sa_tol: float = SA_TOL_FT  # 2D: how far off the reservoir's level may be. In 1D the reservoir is solved together with the river
+    others: list[tuple[object, Breach]] = field(default_factory=list)  # other dams that fail too: the connection's name in 2D, (river, reach, river station) in 1D, and the breach of each
 
 
 # ------------------------------------------------------------------ fixed-width numbers
@@ -208,6 +225,12 @@ def written_every(step: float, want: float) -> str:
     return f"{s}SEC" if s < 60 else ras_interval(s // 60)
 
 
+def doublings(step: float, every: float) -> int:
+    """How often HEC-RAS may double an interval that it adjusts itself, 3 times at most. It has to land on every map, so the longest one must fit into the time between them. Where it does not, HEC-RAS takes
+    an interval of its own without a word, down to half of the one in the plan (HEC-RAS 2D User's Manual, Variable Time Step): with maps every 2 minutes 2.5 seconds instead of 4, and 3.75 instead of 6."""
+    return next((k for k in range(MOST_DOUBLINGS, -1, -1) if abs(every / (step * 2**k) - round(every / (step * 2**k))) < 1e-6), MOST_DOUBLINGS)
+
+
 def ras_interval(minutes: int) -> str:
     for m, s in INTERVALS:
         if m == minutes:
@@ -220,6 +243,9 @@ def _location(connection: str = "", area: str = "", bc: str = "") -> str:
 
 
 # ------------------------------------------------------------------ files
+
+
+BY_COVER = "2D Multiple Face Mann n=-1"  # stands in a geometry whose Manning's n comes from the land cover: n changes along a face, so a narrow stream keeps its own
 
 
 def geometry(sc: Scene, version: str, cover: bool = False) -> str:
@@ -242,7 +268,7 @@ def geometry(sc: Scene, version: str, cover: bool = False) -> str:
             f"2D Cell Volume Filter Tolerance={sc.volume_tol:g}", f"2D Cell Minimum Area Fraction={sc.area_fraction:g}",
             f"2D Face Profile Filter Tolerance={sc.profile_tol:g}", f"2D Face Area Elevation Profile Filter Tolerance={sc.face_area_tol:g}",
             f"2D Face Area Elevation Conveyance Ratio={sc.conveyance_ratio:g}", f"2D Face Area Laminar Depth={sc.laminar_depth:g}",
-            *(["2D Multiple Face Mann n=-1"] if cover else []), ""]  # n changes along a face: a narrow stream keeps its own
+            *([BY_COVER] if cover else []), ""]
     out += [f"Storage Area={_name(POOL)},{qx:.4f},{qy:.4f}", f"Storage Area Surface Line= {len(Q)} "]
     out += [fit(x, 16) + fit(y, 16) + " " * 16 for x, y in Q]
     out += ["Storage Area Type= 1 ", "Storage Area Area=", "Storage Area Min Elev=", f"Storage Area Vol Elev= {len(sc.elev_volume)} "]
@@ -260,7 +286,7 @@ def geometry(sc: Scene, version: str, cover: bool = False) -> str:
     out += ["Conn Outlet Rating Curve= 0 ,False,,", ""]
     for k in sc.links:
         out += road_files.connection(k)
-    for nm, line in [(OUTLET, sc.outlet_line)] + [(i.name, i.line) for i in [*sc.more_out, *sc.inflows]]:
+    for nm, line in [(OUTLET, sc.outlet_line)] + [(i.name, i.line) for i in [*sc.more_out, *sc.inflows, *sc.fills]]:
         a, b, c = line[0], line[len(line) // 2] if len(line) > 2 else line.mean(axis=0), line[-1]
         out += [f"BC Line Name={_name(nm, 32)}", f"BC Line Storage Area={_name(AREA)}", f"BC Line Start Position= {a[0]:.4f} , {a[1]:.4f} ",
                 f"BC Line Middle Position= {b[0]:.4f} , {b[1]:.4f} ", f"BC Line End Position= {c[0]:.4f} , {c[1]:.4f} ",
@@ -271,25 +297,51 @@ def geometry(sc: Scene, version: str, cover: bool = False) -> str:
     return "\n".join(out) + "\n"
 
 
+DSS = ["DSS Path=", "Use DSS=False", "Use Fixed Start Time=False", "Fixed Start Date/Time=,", "Is Critical Boundary=False", "Critical Boundary Flow="]
+
+
+def way_out(slope: float, level: Optional[float], hours: float) -> list[str]:
+    """What sets the water at the lower end of the model: normal depth on a slope, or a level that stays through the whole run."""
+    if level is None:
+        return [f"Friction Slope={slope:g},0"]
+    q = np.full(int(np.ceil(hours)) + 2, round(level, 2))
+    return ["Interval=1HOUR", f"Stage Hydrograph= {len(q)} ", *table(q), *DSS]
+
+
 def flow(sc: Scene, pl: Plan, version: str) -> str:
     from . import road_files
 
     out = [f"Flow Title={pl.title[:80]}", f"Program Version={version}", "Use Restart= 0 ",
+           *([f"Initial Storage Elev={_name(AREA)},{sc.outlet_level:.2f}"] if sc.outlet_level is not None else []),  # the ground that the tide reaches is under water from the start
            f"Initial Storage Elev={_name(POOL)},{pl.pool_start_elev:.2f}"]
-    dss = ["DSS Path=", "Use DSS=False", "Use Fixed Start Time=False", "Fixed Start Date/Time=,", "Is Critical Boundary=False",
-           "Critical Boundary Flow="]
+    dss = DSS
     dt, q = pl.pool_inflow
     out += [_location(area=POOL), f"Interval={ras_interval(dt)}", f"Lateral Inflow Hydrograph= {len(q)} ", *table(q), *dss]
-    slope = {i.name: i.slope for i in sc.inflows}
+    slope = {i.name: i.slope for i in [*sc.inflows, *sc.fills]}
     for nm, (dt, q) in pl.side_inflows.items():
         out += [_location(area=AREA, bc=nm), f"Interval={ras_interval(dt)}", f"Flow Hydrograph= {len(q)} ", *table(q),
                 "Stage Hydrograph TW Check=0", f"Flow Hydrograph Slope= {slope[nm]:g} ", *dss]
-    for nm, s in [(OUTLET, sc.outlet_slope)] + [(o.name, o.slope) for o in sc.more_out]:
-        out += [_location(area=AREA, bc=nm), f"Friction Slope={s:g},0"]
+    for nm, s, level in [(OUTLET, sc.outlet_slope, sc.outlet_level)] + [(o.name, o.slope, o.level) for o in sc.more_out]:
+        out += [_location(area=AREA, bc=nm), *way_out(s, level, pl.hours)]
     for k in sc.links:
         if k.way.parts.get("kind") == "gate":
             out += road_files.gate_flow(_location(k.name), k.way, pl.hours)
     return "\n".join(out) + "\n"
+
+
+def _breach(where, b: Breach) -> list[str]:
+    """The lines of one breach. where: the name of a 2D connection, or the river, reach and river station of an inline structure."""
+    steps = [(0, 0), (1, 1)] if b.progression == "linear" else [(x, 0.5 * (1 - np.cos(np.pi * x))) for x in np.linspace(0, 1, 21)]
+    unset = "3.402823E+38"  # HEC-RAS's own "not set" value
+    at = f"{'':16},{'':16},{'':8},True,{_name(where)}" if isinstance(where, str) else f"{_name(where[0])},{_name(where[1])},{_name(where[2], 8)},True,"
+    return [f"Breach Loc={at}", "Breach Method= 0 ",
+            f"Breach Geom={b.center_sta:g},{b.bottom_width_ft:g},{b.bottom_elev:g},{b.left_slope:g},{b.right_slope:g},{b.piping},"
+            f"{b.piping_coef:g},{b.piping_elev:g},{b.formation_hr:g},{b.weir_coef:g}",
+            f"Breach Start=True,{b.trigger_elev:g},,,False,,,0", f"Breach Progression= {len(steps)} ", *pairs(steps, 5, 8),
+            "Simplified Physical Breach Downcutting= 2 ", *pairs([(0, 0), (1, 1)], 5, 8), "Simplified Physical Breach Widening= 2 ",
+            *pairs([(0, 0), (1, 1)], 5, 8), f"Starting Notch Depth= {unset} ", f"Initial Piping Diameter= {unset} ",
+            "Mass Wasting Options= 0 ", f"Mass Wasting Width= {unset} ", f"Mass Wasting Duration= {unset} ",
+            f"Mass Wasting Final Bottom Elevation= {unset} ", "Breach Use User Defined Growth Ratio=0", "Breach User Defined Growth Ratio=1"]
 
 
 def plan(pl: Plan, number: int, version: str) -> str:
@@ -330,9 +382,10 @@ def plan(pl: Plan, number: int, version: str) -> str:
     if pl.courant:
         out += ["Computation Time Step Use Courant=-1", "Computation Time Step Use Time Series=0",
                 f"Computation Time Step Max Courant={pl.courant[0]:g}", f"Computation Time Step Min Courant={pl.courant[1]:g}",
-                f"Computation Time Step Count To Double={min(pl.double_after, MOST_BEFORE_DOUBLE)}", "Computation Time Step Max Doubling=3", "Computation Time Step Max Halving=4",
+                f"Computation Time Step Count To Double={min(pl.double_after, MOST_BEFORE_DOUBLE)}",
+                f"Computation Time Step Max Doubling={doublings(seconds_of(pl.interval), seconds_of(pl.mapping_interval))}", "Computation Time Step Max Halving=4",
                 "Computation Time Step Residence Courant=0"]
-    out += [f"Output Interval={written_every(seconds_of(pl.interval), pl.hydrograph_s)}", f"Instantaneous Interval={pl.mapping_interval}", f"Mapping Interval={pl.mapping_interval}",
+    out += [f"Output Interval={written_every(seconds_of(pl.interval), pl.hydrograph_s)}", f"Instantaneous Interval={TABLES_EVERY if one else pl.mapping_interval}", f"Mapping Interval={pl.mapping_interval}",
             "Run HTab= 1 ", "Run UNet= 1 ", "Run Sediment= 0 ", f"Run PostProcess= {int(pl.tables)} ", "Run WQNet= 0 ", "Run RASMapper= 0 ", f"UNET Theta= {th:g} ",
             f"UNET Theta Warmup= {th:g} ", f"UNET ZTol= {zt:g} ", f"UNET ZSATol= {zs:g} ", "UNET QTol=", f"UNET MxIter= {its} ", "UNET Max Iter WO Improvement= 0 ",
             f"UNET MaxInSteps= {settle} ", f"UNET DtIC= {seconds_of(pl.interval) / 3600 if warm else 0:.8g} ", "UNET DtMin= 0 ", "UNET MaxCRTS= 20 ", "UNET WFStab= 2 ", f"UNET SFStab= {one.structure_factor if one else 1:g} ",
@@ -344,18 +397,9 @@ def plan(pl: Plan, number: int, version: str) -> str:
             "HDF Write Warmup=0", "HDF Write Time Slices=0", f"HDF Flush={0 if one else 1}", "HDF Face Node Velocities=0", "HDF Compression= 1 ",
             "HDF Chunk Size= 1 ", "HDF Spatial Parts= 1 ", "HDF Use Max Rows=0", "HDF Fixed Rows= 1 ", *([] if one else ["HDF Additional Output Variable=Face Flow"])]
     if pl.breach:
-        b = pl.breach
-        steps = [(0, 0), (1, 1)] if b.progression == "linear" else [(x, 0.5 * (1 - np.cos(np.pi * x))) for x in np.linspace(0, 1, 21)]
-        unset = "3.402823E+38"  # HEC-RAS's own "not set" value
-        where = f"{_name(one.dam_at[0])},{_name(one.dam_at[1])},{_name(one.dam_at[2], 8)},True," if one else f"{'':16},{'':16},{'':8},True,{_name(DAM)}"
-        out += [f"Breach Loc={where}", "Breach Method= 0 ",
-                f"Breach Geom={b.center_sta:g},{b.bottom_width_ft:g},{b.bottom_elev:g},{b.left_slope:g},{b.right_slope:g},{b.piping},"
-                f"{b.piping_coef:g},{b.piping_elev:g},{b.formation_hr:g},{b.weir_coef:g}",
-                f"Breach Start=True,{b.trigger_elev:g},,,False,,,0", f"Breach Progression= {len(steps)} ", *pairs(steps, 5, 8),
-                "Simplified Physical Breach Downcutting= 2 ", *pairs([(0, 0), (1, 1)], 5, 8), "Simplified Physical Breach Widening= 2 ",
-                *pairs([(0, 0), (1, 1)], 5, 8), f"Starting Notch Depth= {unset} ", f"Initial Piping Diameter= {unset} ",
-                "Mass Wasting Options= 0 ", f"Mass Wasting Width= {unset} ", f"Mass Wasting Duration= {unset} ",
-                f"Mass Wasting Final Bottom Elevation= {unset} ", "Breach Use User Defined Growth Ratio=0", "Breach User Defined Growth Ratio=1"]
+        out += _breach(one.dam_at if one else DAM, pl.breach)
+    for where, b in pl.others:
+        out += _breach(where, b)
     out += ["Calibration Method= 0 ", "Calibration Iterations= 20 ", "Calibration Max Change=0.05", "Calibration Tolerance=0.2",
             "Calibration Maximum=1.5", "Calibration Minimum=0.5", "Calibration Optimization Method= 1 ", "Calibration Window=,,,"]
     return "\n".join(out) + "\n"
@@ -371,8 +415,8 @@ def project(title: str, plans: int, geometries: int = 1) -> str:
     return "\n".join(out) + "\n"
 
 
-def mapper(titles: list[str], cover: bool = False) -> str:
-    """titles: of the geometry files."""
+def mapper(titles: list[str] | dict[int, str], cover: bool = False) -> str:
+    """titles: of the geometry files, from the first one on or by their number."""
     from xml.sax.saxutils import quoteattr
 
     layers = """  <MapLayers Checked="True" Expanded="True">
@@ -383,7 +427,7 @@ def mapper(titles: list[str], cover: bool = False) -> str:
     shapes = "\n".join(f"""    <Layer Name={quoteattr(t[:60])} Type="RASGeometry" Checked="{i == 1}" Filename=".\\{NAME}.g{i:02d}.hdf">
       <Layer Type="RASStorageArea" Checked="True" />
       <Layer Type="RASD2FlowArea" Checked="True" />
-    </Layer>""" for i, t in enumerate(titles, 1))
+    </Layer>""" for i, t in (titles.items() if isinstance(titles, dict) else enumerate(titles, 1)))
     return f"""<RASMapper>
   <Version>2.0.0</Version>
   <RASProjectionFilename Filename=".\\Terrain\\Projection.prj" />
@@ -413,15 +457,19 @@ def write_plan(sc, pl: Plan, number: int, prj: Path, version: str, flows: bool =
         put(prj.with_suffix(f".u{number:02d}"), flow(sc, pl, version) if isinstance(sc, Scene) else ras1d_files.flow(sc, pl, version))
 
 
-def write(sc, plans: list[Plan], out: Path, version: str = "6.20", cover: bool = False, second: Optional[Scene] = None) -> Path:
-    """All text files of the project, with the line ends HEC-RAS expects. second: the scene of the plans with geometry 2. Returns the .prj file."""
+def write(sc, plans: list[Plan], out: Path, version: str = "6.20", cover: bool = False, second: Optional[Scene] = None, look: bool = False) -> Path:
+    """All text files of the project, with the line ends HEC-RAS expects. second: the scene of the plans with geometry 2; look: a 1D model for a first look. Returns the .prj file."""
     from . import ras1d_files
 
     out.mkdir(parents=True, exist_ok=True)
     prj = out / f"{NAME}.prj"
-    put(prj.with_suffix(".g01"), geometry(sc, version, cover) if isinstance(sc, Scene) else ras1d_files.geometry(sc, version))
+    put(prj.with_suffix(".g01"), geometry(sc, version, cover) if isinstance(sc, Scene) else ras1d_files.geometry(sc, version, look))
     if second is not None:
         put(prj.with_suffix(".g02"), geometry(second, version, cover))
+    if not isinstance(sc, Scene):  # those that floods of the model before this one had for themselves, see falls.py
+        for old in out.glob(f"{NAME}.g[0-9][0-9]*"):
+            if not old.name.startswith(f"{NAME}.g01"):
+                take_away(old)
     for i, pl in enumerate(plans, 1):
         write_plan(sc if pl.geometry == 1 else second, pl, i, prj, version, flows=True)
     titles = [q.title for q in (sc, second) if q is not None]

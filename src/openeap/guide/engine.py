@@ -24,14 +24,19 @@ The web UI, the terminal `openeap setup` and the optional AI helper all drive th
 
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
-from ..intake import spillway_follows_pool
-from ..plain import read_yaml, to_yaml, write_text
+from ..data import atlas14
+from ..intake import place_spillway, spillway_source
+from ..plain import number, to_yaml, write_text
+from ..project import read_project
+from ..states import name as state_name
 from .catalog import Catalog, Requirement, load_catalog
 
 _MISSING = object()
@@ -40,7 +45,7 @@ AUTO = "filled in automatically"
 OFFICIAL_ORIGINS = ("official_api", "derived")  # facts from official services (not the web agent or a document)
 STAGE_ORDER = ["research", "intake", "hydrology", "breach", "hydraulics", "eap"]
 ICONS = {"done": "✅", "assumed": "🟡", "will_compute": "🧮", "will_fetch": "🌐", "confirm": "❔", "conflict": "⚠️",
-         "suggested": "💡", "missing": "❌", "not_needed": "➖"}
+         "suggested": "💡", "missing": "❌", "optional": "⚪", "not_needed": "➖"}
 
 
 def today() -> str:
@@ -93,7 +98,7 @@ class Draft:
     # -- creation -------------------------------------------------------------
     @classmethod
     def load(cls, path: str | Path) -> "Draft":
-        return cls(read_yaml(path) or {}, path)
+        return cls(read_project(path), path)
 
     @classmethod
     def new(cls, path: str | Path, name: str, latitude: Optional[float] = None, longitude: Optional[float] = None) -> "Draft":
@@ -127,13 +132,13 @@ class Draft:
                 d.sources[f"dam.{k}"] = src
         words = nid.describe(inv)
         if "dam_type" in data["dam"] and words.get("dam type"):
-            d.sources["dam.dam_type"] = (f"nid: National Inventory of Dams {nid_id}, dam type {words['dam type']} "
-                                         f"(NID code table d_dam_type) ({today()})")
+            d.sources["dam.dam_type"] = f"nid: National Inventory of Dams {nid_id}, dam type {words['dam type']} ({today()})"
         data["hydrology"].pop("hazard_profile", None)  # applied (and recorded) as a default by autofill
         if data["dam"].get("outlets"):
-            d.sources["dam.outlets"] = "default: " + data["dam"]["outlets"][0]["source"] + " (screening only)"
-        d.sources["dam.streambed_elev_ft"] = "default: local datum with streambed = 0 ft"
-        d.sources["project.name"] = "named after the dam in the NID record"
+            d.sources["dam.outlets"] = "default: back-calculated"
+            spillway_source(d.data)
+        d.sources["dam.streambed_elev_ft"] = "default: local datum with the streambed at 0 ft"
+        d.sources["project.name"] = f"named after the dam{'' if data['dam'].get('name') else chr(39) + 's number'} in the NID record"
         d.data["project"]["notes"] = notes
         return d
 
@@ -151,11 +156,17 @@ class Draft:
         return None if v is _MISSING else v
 
     def record(self, path: str, value: Any, source: str) -> None:
+        was = pool_too_high(self) if path == "dam.outlets" else None
         if value is None:
             del_dotted(self.data, path)
         else:
             set_dotted(self.data, path, value)
         self.sources[path] = source
+        if path == "dam.outlets":
+            self.sources.pop("dam.outlets#reviewed", None)  # what was decided about the spillways before
+        now = pool_too_high(self) if path == "dam.outlets" else None
+        if now and (was is None or now.value < was.value - 0.05):  # whoever decided on the normal pool did not know of this spillway
+            self.sources.pop("dam.normal_pool_elev_ft#reviewed", None)
 
     def save(self, path: Optional[str | Path] = None) -> Path:
         p = Path(path or self.path)
@@ -234,13 +245,19 @@ class ItemState:
 
     @property
     def icon(self) -> str:
-        return ICONS[self.status]
+        return ICONS["optional" if self.status == "missing" and self.need == "optional" else self.status]  # a red cross only where something is really wanting
 
 
 def _effective_need(req: Requirement, draft: Draft) -> str:
     for p, allowed in req.need_if.items():
         if _need_value(draft, p) not in allowed:
             return "not_needed"
+    if req.path == "hydrology.sdf_peak_cfs":  # asked where one storm over the whole watershed is too simple, and welcome everywhere
+        from ..hydrology import ONE_STORM_SQMI
+
+        return req.need if (draft.get("dam.drainage_area_sqmi") or 0.0) > ONE_STORM_SQMI else "optional"
+    if req.path in ("hydrology.pmp_24hr_in", "hydrology.pmp_source") and draft.get("hydrology.sdf_peak_cfs") and _need_value(draft, "rain.atlas14"):
+        return "optional"  # the study has the flood, and the table of rain depths can give it its shape
     return req.need
 
 
@@ -269,16 +286,41 @@ class _DamView:
         return self._d.get(f"dam.{name}")
 
 
+_BY_LIDAR = ("normal_storage_acft", "max_storage_acft", "surface_area_acres", "crest_length_ft")  # what the lidar tells of the reservoir and the dam where no record does
+
+
+class _OnRecord(_DamView):
+    """The same without the numbers that the lidar has filled in because no record gives them. A volume at normal pool of 0 that names no source is one of those: earlier versions wrote it where the inventory
+    has none."""
+
+    def __getattr__(self, name):
+        value = super().__getattr__(name)
+        if name not in _BY_LIDAR or value is None:
+            return value
+        src = self._d.sources.get(f"dam.{name}", "")
+        return None if _is_auto(src) and "3DEP" in src or not src and not value else value
+
+
 def _need_value(draft: Draft, path: str):
     if path == "sdf.kind":  # PMF-based or frequency-based design flood
         req = design_flood(draft)
         return req.kind if req is not None else "pmf_fraction"  # unknown yet: keep asking as if PMF-based
+    if path == "rain.atlas14":  # is there a table to make the design storm of
+        return bool(draft.get("hydrology.atlas14_csv")) or atlas14.missing(draft.get("dam.state")) is None
     return draft.get(path)
 
 
 def _fact_suggestions(req: Requirement, draft: Draft, ev) -> list[Suggestion]:
+    if req.path == "dam.outlets":
+        return _measured_spillway(req, draft, ev)
     if ev is None or not req.facts:
-        return []
+        return _where_no_record(req, draft, ev)
+    if req.path == "dam.stage_storage":
+        return _measured_volumes(req, draft, ev)
+    if req.path == "dam.normal_pool_elev_ft" and _doubtful_pool(draft, ev):
+        return _either_pool(req, draft, ev)
+    if req.path == "datum_offset_ft" and (by := _tied_by_the_lake(draft, ev)):
+        return by
     out = []
     offset = draft.get(req.fact_offset) if req.fact_offset else None
     if req.fact_offset and offset is None:
@@ -297,7 +339,140 @@ def _fact_suggestions(req: Requirement, draft: Draft, ev) -> list[Suggestion]:
             else:
                 continue
             out.append(Suggestion(req.path, v, f.source, f.url, f.quote or "", f.method, f.origin))
-    return out
+    return out or _where_no_record(req, draft, ev)
+
+
+def _where_no_record(req: Requirement, draft: Draft, ev) -> list[Suggestion]:
+    """A volume of the reservoir, the lake's area or the dam's length that no record gives: from the lidar, which is filled in, or a rough guess, which is only offered."""
+    name, dam = req.path.partition(".")[2], _OnRecord(draft)
+    if req.path != f"dam.{name}" or name not in _BY_LIDAR or getattr(dam, name) is not None:
+        return []
+    from .. import volumes
+    from ..research import place as PL
+    from ..research import reservoir as RS
+
+    if name == "crest_length_ft":
+        v = PL.known(ev) or {}
+        if not v.get("length_ft"):
+            return []
+        f = ev.get(PL.FACT)[0]
+        return [Suggestion(req.path, v["length_ft"], f"{f.source}, along the crest of the dam from end to end", f.url, "", f.method, f.origin) if v["length_clear"] else
+                Suggestion(req.path, v["length_ft"], "OpenEAP, a rough guess from the lidar, which does not show the crest clearly from end to end,", origin="computed")]
+    round_ = lambda v: float(f"{v:.3g}")  # noqa: E731
+    got, normal, top = RS.gap(ev, dam, draft.get("datum_offset_ft"), name), dam.normal_storage_acft, dam.max_storage_acft
+    if got is not None and (name == "max_storage_acft" and got[0] < (normal or 0.0) or name == "normal_storage_acft" and top and got[0] > top):
+        got = None  # it can't go together with the other volume on record, which the rough guess goes by
+    if got is not None:
+        f = ev.get(RS.FACT)[0]
+        return [Suggestion(req.path, round_(got[0]), f"{f.source}, {got[1]}", f.url, "", f.method, f.origin)]
+    seen = RS.pool(ev, dam)
+    guess = volumes.from_the_other(dam, name, seen[0] if seen and not seen[1] else None)
+    return [Suggestion(req.path, round_(guess[0]), f"OpenEAP, {guess[1]},", origin="computed")] if guess else []
+
+
+def _measured_volumes(req: Requirement, draft: Draft, ev) -> list[Suggestion]:
+    """The storage table that the lidar gives above the lake, on the project's datum. It follows the normal pool, the datum and the volume on record as they stand now."""
+    from ..research import reservoir as RS
+
+    got = RS.of(ev, _OnRecord(draft), draft.get("datum_offset_ft"))
+    if got is None:
+        return []
+    f = ev.get(RS.FACT)[0]
+    return [Suggestion(req.path, got[0], RS.source(f, got[1]), f.url, "", f.method, f.origin)]
+
+
+def _tied_by_the_lake(draft: Draft, ev) -> list[Suggestion]:
+    """The offset to NAVD88 where the crest that the lidar shows can't be the top of the dam. It follows the normal pool as somebody has given it, or as the volumes on record have it."""
+    from ..research import reservoir as RS
+
+    view = _OnRecord(draft)
+    if _is_auto(draft.sources.get("dam.normal_pool_elev_ft", "")):
+        view = SimpleNamespace(**{**(draft.data.get("dam") or {}), "normal_pool_elev_ft": None})
+    off, by = RS.tie(ev, view) or (None, "")
+    f = next(iter(ev.get("reservoir.water_surface_navd88_ft")), None)
+    return [Suggestion("datum_offset_ft", off, f"{f.source}: {by}", f.url, "", f.method, "derived")] if by and f is not None else []
+
+
+def _doubtful_pool(draft: Draft, ev) -> str:
+    """What speaks against the water's level on the lidar's flight day as the normal pool, and the level that the record points to, or "". """
+    from ..research import reservoir as RS
+
+    return RS.doubt(ev, _OnRecord(draft))
+
+
+def _kept_low(ev) -> str:
+    """What speaks for the lower of the two levels."""
+    from ..research import reservoir as RS
+
+    if RS.for_floods(ev):
+        return " The inventory names flood control among the purposes of this dam. If the reservoir is kept low for that, the level of the lake in the lidar is the right one."
+    return " If the reservoir is kept low on purpose, to hold back floods, the level of the lake in the lidar is the right one."
+
+
+def _lower_way(draft: Draft, ev):
+    """The way out in the lidar that lies below the normal pool on record, and what that means (reservoir.lower_way), or None."""
+    from ..research import reservoir as RS
+
+    return RS.lower_way(ev, _OnRecord(draft), draft.get("datum_offset_ft"))
+
+
+def _either_pool(req: Requirement, draft: Draft, ev) -> list[Suggestion]:
+    """The level that the dam's record points to, that of the lowest way out in the lidar where it lies lower, and that of the lake in the lidar. None is filled in: until somebody decides, the calculation takes the
+    first."""
+    from ..research import reservoir as RS
+
+    if draft.get(req.path) is not None and not _is_auto(draft.sources.get(req.path, "")):
+        return []  # somebody has decided
+    f = ev.get(req.facts[0])[0]
+    view = _OnRecord(draft)
+    known = " and ".join(["the lake's area"] * bool(view.surface_area_acres) + ["the volumes"])
+    how = ("OpenEAP, the crest of the project's lowest spillway without gates" if RS.by_crest(ev, view) else
+           f"OpenEAP, worked out from {known} on record, on the ground that the lidar shows above the lake" if RS.low_day(ev, view) else
+           "OpenEAP, worked out from the volumes on record, with storage growing with the third power of the depth")
+    out = [Suggestion(req.path, round(RS.by_record(ev, view), 1), how, origin="computed")]
+    if (low := _lower_way(draft, ev)) and not low[0].lake:
+        w = low[0]
+        out.append(Suggestion(req.path, w.crest_ft, f"{ev.get(RS.FACT)[0].source}, the lowest way out of the reservoir", w.link, "", f"{w.where[0].upper()}{w.where[1:]}", "measured"))
+    return [*out, Suggestion(req.path, round(float(f.value), 2), f"{f.source}, the lake on the day of the flight", f.url, f.quote or "", f.method, "measured")]
+
+
+def _way_out(draft: Draft, ev):
+    """The lowest way out of the reservoir in the lidar (spillway.Way), or None."""
+    from ..spillway import way
+
+    return way(ev, _OnRecord(draft), draft.get("datum_offset_ft"))
+
+
+def pool_too_high(draft: Draft):
+    """The question that a normal pool above the crest of an open spillway brings (volumes.Doubt), or None."""
+    from .. import volumes
+
+    return next((q for q in volumes.look(_DamView(draft)) if q.id == "intake.pool_and_spillway"), None)
+
+
+def _with_that_spillway(draft: Draft, outlets: list[dict]) -> str:
+    """What the setup says beside a spillway it offers where the normal pool that the project has can't stand behind it."""
+    pool = draft.get("dam.normal_pool_elev_ft")
+    if pool is None or not (q := pool_too_high(Draft({**draft.data, "dam": {**draft.data["dam"], "outlets": outlets}}, draft.path))):
+        return ""
+    return (f" The normal pool stands at {_fmt(pool)} ft in the project, {pool - q.value:.1f} ft above it. An open spillway can't hold the lake there. So take this one only if water can really run out at that level: "
+            "OpenEAP then asks for the normal pool once more.")
+
+
+def _measured_spillway(req: Requirement, draft: Draft, ev) -> list[Suggestion]:
+    """The channel that the lidar shows, where the record has no discharge at all, or one so small that it can't be all that the reservoir lets out. It is offered, never filled in: whether water
+    may run there is for somebody to see who knows the dam."""
+    w, have = _way_out(draft, ev), draft.get(req.path) or []
+    if w is None or have and not draft.sources.get(req.path, "").startswith("default:"):
+        return []
+    from .. import spillway as SP
+    from ..research import reservoir as RS
+
+    if have and w.passes_cfs <= SP.LIKE * SP.passes(have, w.top_ft):
+        return []
+    f = ev.get(RS.FACT)[0]
+    rows = [*({k: v for k, v in o.items() if k != "kind"} for o in have), w.row("Auxiliary spillway" if have else "Spillway")]
+    return [Suggestion(req.path, rows, f"{f.source}: {w.says()}", w.link, "", f"With the water at the top of the dam it lets out about {w.passes_cfs:,.0f} cfs.{w.doubt}", "measured")]
 
 
 def _is_auto(src: str) -> bool:
@@ -305,6 +480,12 @@ def _is_auto(src: str) -> bool:
 
 
 def _agrees(req: Requirement, a: Any, b: Any) -> bool:
+    if req.path == "dam.stage_storage" and a and b:
+        from ..research import reservoir as RS
+
+        level = min(max(e for e, _ in a), max(e for e, _ in b))  # the highest that both reach
+        x, y = RS.at(a, level), RS.at(b, level)
+        return x > 0 and y > 0 and 1 / RS.APART <= x / y <= RS.APART
     if isinstance(a, list) or isinstance(b, list):
         return sorted(map(str, a or [])) == sorted(map(str, b or []))
     try:
@@ -316,29 +497,51 @@ def _agrees(req: Requirement, a: Any, b: Any) -> bool:
     return abs(a - b) <= (req.tolerance if req.tolerance is not None else 1e-6)
 
 
+def _is_default(value: Any, default: Any) -> bool:
+    """Whether this is the number a new project file is given, to the digit. A number near it is somebody's own."""
+    try:
+        return float(value) == float(default)
+    except (TypeError, ValueError):
+        return value == default
+
+
 def assess_item(req: Requirement, draft: Draft, ev=None) -> ItemState:
     need = _effective_need(req, draft)
     value = draft.get(req.path, keep_empty_list=req.kind == "textlist")  # an empty list of dams means "none"
     src = draft.sources.get(req.path, "")
     fb = req.fallback
     if need == "not_needed":
-        return ItemState(req, "not_needed", value, src, need, "Not needed for this dam.")
+        why = f"NOAA Atlas 14 does not cover {state_name(draft.get('dam.state'))}." if req.path == "hydrology.atlas14_csv" else "Not needed for this dam."
+        return ItemState(req, "not_needed", value, src, need, why)
     if req.path == "mapping.parcels_file" and value is None:
         return _parcels_state(req, draft, ev, src, need)
     sugg = _fact_suggestions(req, draft, ev)
 
+    channel = f"The lidar shows {sugg[0].source.partition(': ')[2]}. {sugg[0].note} Look at it on the aerial photo:" if req.path == "dam.outlets" and sugg else ""
     if value is not None:
+        if channel and not draft.sources.get(req.path + "#reviewed"):
+            return ItemState(req, "conflict", value, src, need, f"The discharge on record is what a pipe or a small weir lets out. {channel} is it a spillway of this dam? Without it the design flood stands "
+                             f"higher behind the dam.{_with_that_spillway(draft, sugg[0].value)}", sugg)
         if src.startswith("default:"):
             return ItemState(req, "assumed", value, src, need,
                              f"OpenEAP filled this in ({src[8:].strip()}). Replace it if you have better data.", sugg)
-        if req.path in ("dam.normal_pool_elev_ft", "dam.max_storage_acft") and not draft.sources.get(req.path + "#reviewed"):
+        if req.path in ("dam.normal_pool_elev_ft", "dam.max_storage_acft", "dam.outlets") and not draft.sources.get(req.path + "#reviewed"):
             from .. import volumes  # two numbers on the dam's record that cannot both be true
 
             q = next((q for q in volumes.look(_DamView(draft)) if q.path == req.path), None)
+            if q is not None and req.path == "dam.outlets":
+                return ItemState(req, "conflict", value, src, need, q.says, [Suggestion(req.path, q.value, f"OpenEAP: {q.basis}", origin="computed")] if q.value else [])
             if q is not None:
                 other = [s for s in sugg if _agrees(req, s.value, value)]
                 return ItemState(req, "conflict", value, src, need, f"{q.says} The other numbers give {_fmt(q.value)}. Which one is right?",
                                  [Suggestion(req.path, q.value, f"OpenEAP, {q.basis}", origin="computed"), *other])
+        if req.path == "dam.drainage_area_sqmi" and ev is not None and not draft.sources.get(req.path + "#reviewed"):
+            from ..research import record_area
+
+            acres = ev.first(record_area.ACRES)
+            if record_area.still(acres, value):
+                return ItemState(req, "conflict", value, src, need, f"{record_area.said(acres)} Which one is right?",
+                                 [Suggestion(req.path, acres["sqmi"], f"OpenEAP, {acres['record']:,.10g} acres in square miles", origin="computed"), *(s for s in sugg if not _agrees(req, s.value, acres["sqmi"]))])
         off = [s for s in sugg if not _agrees(req, s.value, value)]
         if off and req.kind == "list":  # the engineer's own list stands; research's list stays in the evidence log
             off = []
@@ -352,18 +555,22 @@ def assess_item(req: Requirement, draft: Draft, ev=None) -> ItemState:
             return ItemState(req, "assumed", value, src, need, src[8:].strip(), sugg)
         return ItemState(req, "done", value, src, need, src, sugg)
 
-    if src.startswith("assumed:") and not (sugg and _is_auto(src)):
+    blocker = _compute_blocker(req, draft) if fb.kind == "compute" else ""
+    if src.startswith("assumed:") and not blocker and not (sugg and _is_auto(src)):
         return ItemState(req, "assumed", None, src, need, _explain(req, draft, ev, src[8:].strip()), sugg)
+    if sugg and req.path == "dam.normal_pool_elev_ft" and (doubt := _doubtful_pool(draft, ev)):
+        low, way = _kept_low(ev) if sugg[-1].value < sugg[0].value else "", _lower_way(draft, ev)
+        return ItemState(req, "suggested", None, src, need, f"{doubt} OpenEAP takes that level until you decide.{f' {way[1]}' if way else ''}{low} Which one is right?", sugg)
     if sugg:
         s = sugg[0]
-        return ItemState(req, "suggested", None, src, need, f"{s.source} gives {_fmt(s.value)}. Use it?", sugg)
+        ask = f"No record gives the spillway. {channel} is it the spillway?{_with_that_spillway(draft, s.value)}" if channel else f"{s.source} gives {_fmt(s.value)}. Use it?"
+        return ItemState(req, "suggested", None, src, need, ask, sugg)
     if fb.kind == "compute":
         lacking = [p for p in fb.requires if draft.get(p) is None]
-        blocker = _compute_blocker(req, draft) if not lacking else ""
-        if not lacking and not blocker:
-            return ItemState(req, "will_compute", None, src, need, _preview(req, draft) or fb.text, sugg)
         if blocker:
             return ItemState(req, "missing", None, src, need, _explain(req, draft, ev, blocker), sugg)
+        if not lacking:
+            return ItemState(req, "will_compute", None, src, need, _preview(req, draft) or fb.text, sugg)
         names = " and ".join(_label(p).lower() for p in lacking)
         usgs = (" Look up official sources measures both from USGS data."
                 if set(lacking) <= {"hydrology.hydraulic_length_ft", "hydrology.watershed_slope_pct"} else "")
@@ -423,7 +630,7 @@ def _label(path: str) -> str:
 def _preview(req: Requirement, draft: Draft) -> str:
     """Show the computed value where it is cheap to compute, so 'will compute' is not a black box."""
     if req.path == "hydrology.lag_hr":
-        from ..hydrology import scs_lag_hr
+        from ..hydrology import lag_cn, scs_lag_hr
 
         L, S = draft.get("hydrology.hydraulic_length_ft"), draft.get("hydrology.watershed_slope_pct")
         cn = draft.get("hydrology.curve_number") or 75.0
@@ -432,7 +639,8 @@ def _preview(req: Requirement, draft: Draft) -> str:
         except (TypeError, ValueError, ZeroDivisionError):
             return ""
         return (f"OpenEAP computes {lag:.2f} hr ({lag * 60:.0f} min) with the SCS lag equation from the hydraulic length "
-                f"({_fmt(float(L))} ft), land slope ({_fmt(float(S))}%) and CN {_fmt(float(cn))} (NRCS NEH 630 Ch. 15).")
+                f"({_fmt(float(L))} ft), land slope ({_fmt(float(S))}%) and CN {_fmt(lag_cn(float(cn)))} (NRCS NEH 630 Ch. 15"
+                + (f"; the equation is not to be used with one like {_fmt(float(cn))}" if lag_cn(float(cn)) != float(cn) else "") + ").")
     if req.path in ("hydrology.pmp_24hr_in", "hydrology.pmp_source"):
         est = _hmr51(draft)
         if est is None:
@@ -459,8 +667,16 @@ def _hmr51(draft: Draft):
         return None
 
 
+def stand_in(q: ItemState, draft: Draft) -> str:
+    """What OpenEAP does for an input that nobody gives. '' where nothing can stand in for it, as for the PMP of a dam in the West, which is on no map that OpenEAP reads."""
+    fb = q.req.fallback
+    return "" if fb.kind == "none" or fb.kind == "compute" and _compute_blocker(q.req, draft) else fb.text
+
+
 def _compute_blocker(req: Requirement, draft: Draft) -> str:
-    """Why OpenEAP cannot compute this input for this dam, or '' if it can."""
+    """Why OpenEAP cannot compute this input for this dam, or '' if it can or if what it takes is still missing."""
+    if any(draft.get(p) is None for p in req.fallback.requires):
+        return ""
     if req.path == "hydrology.pmp_24hr_in":
         from .. import pmp
 
@@ -472,8 +688,7 @@ def _compute_blocker(req: Requirement, draft: Draft) -> str:
     if req.path == "hydrology.pmp_source":
         if draft.get("hydrology.pmp_24hr_in") is not None:
             return "You entered the PMP depth, so say where it comes from (report, figure, area reduction)."
-        if all(draft.get(k) is not None for k in ("dam.latitude", "dam.longitude", "dam.drainage_area_sqmi")) and \
-                _compute_blocker(load_catalog().get("hydrology.pmp_24hr_in"), draft):
+        if _compute_blocker(load_catalog().get("hydrology.pmp_24hr_in"), draft):
             return "Give the report and figure the PMP depth comes from."
     return ""
 
@@ -487,13 +702,20 @@ def _explain(req: Requirement, draft: Draft, ev, text: str) -> str:
                     "NAVD88 tie could not be made automatically. Enter the offset from record drawings if you have them.")
         if chk is None:
             return f"{text} Look up official sources (or refresh research) to tie the datum through the lidar crest."
+    if req.path == "hydrology.storm_depth_in" and (flood := design_flood(draft)) is not None:
+        there = atlas14.missing(draft.get("dam.state"))
+        return (f"{text} The design flood rule asks for the {flood.label}: enter the rain that this storm brings within 24 hours."
+                + (f" {atlas14.ELSEWHERE[there]}." if there else ""))
+    if req.path == "hydrology.sdf_peak_cfs" and (flood := design_flood(draft)) is not None:
+        sqmi = float(draft.get("dam.drainage_area_sqmi") or 0.0)
+        return f"{text} " + (f"The watershed of this dam has {sqmi:,.0f} square miles. " if sqmi >= 1 else "") + f"Enter the peak of {flood.peak_of}."
     if req.path == "hydrology.pmp_24hr_in":
         lon = draft.get("dam.longitude")
-        report = ("HMR-55A, 57 or 59 (west of the 105th meridian)" if lon is not None and float(lon) < -105 else
-                  "the HMR-51 printed maps")
+        report = "that report" if lon is not None and float(lon) < -105 else "the HMR-51 printed maps or the state's PMP study"  # text has named it in the West
+        check = "" if atlas14.missing(draft.get("dam.state")) else "; the hydrology gate checks it against the 1000-year rainfall"
         return (f"{text} No official service publishes PMP depths as data yet (NOAA's modernized PMP is not expected "
-                f"before 2027). Read the 24-hour PMP for this dam from {report} or the state's PMP study, and put the "
-                f"report and figure in the source box; the hydrology gate checks it against the 1000-year rainfall.")
+                f"before 2027). Read the 24-hour PMP for this dam from {report}, and put the report and figure in the source box{check}."
+                + (" Where a study gives the peak of this dam's design flood, enter that peak instead, and no PMP is needed." if _need_value(draft, "rain.atlas14") else ""))
     return text
 
 
@@ -516,12 +738,24 @@ def autofill(draft: Draft, catalog: Optional[Catalog] = None, ev=None) -> list[s
     cat = catalog or load_catalog()
     ev = ev if ev is not None else draft.evidence()
     changes: list[str] = []
+    for _ in range(3):  # what gets its source in one pass can give way to a better value in the next: after this a second call changes nothing
+        before = copy.deepcopy(draft.data)
+        changes += _fill(draft, cat, ev)
+        if draft.data == before:
+            break
+    return changes
+
+
+def _fill(draft: Draft, cat: Catalog, ev) -> list[str]:
+    changes: list[str] = []
     for req in cat.items:
         if _effective_need(req, draft) == "not_needed":
             continue
         path, fb = req.path, req.fallback
         value = draft.get(path, keep_empty_list=req.kind == "textlist")
         src = draft.sources.get(path, "")
+        if path == "dam.normal_storage_acft" and not src and _OnRecord(draft).normal_storage_acft is None:
+            value = None
         replaceable = (value is None and (not src or _is_auto(src))) or (
             value is not None and (src.startswith("default:") or _is_auto(src)))
         sugg = _fact_suggestions(req, draft, ev)
@@ -557,18 +791,42 @@ def autofill(draft: Draft, catalog: Optional[Catalog] = None, ev=None) -> list[s
                     draft.record(path, fv, f"assumed: {ftext} ({AUTO} {today()})")
                     if fv != fb.value:
                         changes.append(f"{req.label}: {_fmt(fv)} ({ftext})")
-                elif fv is not None and _agrees(req, value, fv):
+                elif fv is not None and _is_default(value, fv):
                     draft.sources[path] = f"assumed: {ftext} ({AUTO} {today()})"  # a template default, now documented
-                elif fb.value is not None and _agrees(req, value, fb.value) and fv != fb.value:
+                elif fb.value is not None and _is_default(value, fb.value) and fv != fb.value:
                     draft.record(path, fv, f"assumed: {ftext} ({AUTO} {today()})")  # template default, but the state has a rule
                     changes.append(f"{req.label}: {_fmt(fv)} ({ftext})")
             elif src.startswith("assumed:") and _is_auto(src) and value != fv:  # follows the dam's state
                 draft.record(path, fv, f"assumed: {ftext} ({AUTO} {today()})")
                 changes.append(f"{req.label}: {_fmt(fv)} ({ftext})")
-    moved = spillway_follows_pool(draft.data.get("dam") or {})
+    moved = place_spillway(draft.data.get("dam") or {}, _way_out(draft, ev))
     if moved:
         changes.append(moved)
+    spillway_source(draft.data)
     return changes
+
+
+def follow(draft: Draft, ev=None) -> list[str]:
+    """What was filled in from an older look-up follows a new one that was made outside of the setup. The setup page would do it the next time it opens, and HEC results made in between would then count as out of date.
+    A project without such values was made by hand, and nothing is filled in there."""
+    if not any(_is_auto(x) for x in draft.sources.values()):
+        return []
+    before = copy.deepcopy(draft.data)
+    filled = autofill(draft, ev=ev)
+    if draft.data != before:
+        draft.save()
+    return filled
+
+
+def settle_area(draft: Draft, ev) -> str:
+    """After a research run: a drainage area that the inventory has in acres goes into the project in square miles when the watershed that the research measured bears it out. Returns a line for the page when something changed."""
+    from ..research import record_area
+
+    acres, src = ev.first(record_area.ACRES), draft.sources.get(record_area.PATH, "")
+    if not record_area.still(acres, draft.get(record_area.PATH)) or not acres["fits"] or not src.startswith("nid:") or draft.sources.get(record_area.PATH + "#reviewed"):
+        return ""
+    draft.record(record_area.PATH, acres["sqmi"], f"{src}, where it stands as {acres['record']:,.10g}. OpenEAP reads that as acres ({today()})")
+    return f"Drainage area: {record_area.number(acres['sqmi'])} sq mi. The inventory's {acres['record']:,.10g} are acres: {record_area.number(acres['measured_sqmi'])} sq mi drain to the dam by {acres['by']}"
 
 
 def _fallback(req: Requirement, draft: Draft) -> tuple[Any, str]:
@@ -586,7 +844,7 @@ def _fallback(req: Requirement, draft: Draft) -> tuple[Any, str]:
 
 
 def assess(draft: Draft, catalog: Optional[Catalog] = None) -> list[ItemState]:
-    from . import place
+    from . import place, sunny_day
 
     cat = catalog or load_catalog()
     ev = draft.evidence()
@@ -595,6 +853,8 @@ def assess(draft: Draft, catalog: Optional[Catalog] = None) -> list[ItemState]:
         out.append(assess_item(r, draft, ev))
         if r.path == "dam.longitude":
             out += place.question(draft, ev)
+        if r.path == "breach.piping_pool_elev_ft":
+            out += sunny_day.question(draft)
         if r.path == "downstream_dams_reviewed":
             out += cascade_questions(draft, ev)
     return out
@@ -610,6 +870,7 @@ class _CascadeView:
 
     def __init__(self, draft: Draft):
         self.cascade_dams = draft.data.get("cascade_dams") or {}
+        self.dam = SimpleNamespace(**{k: draft.get(f"dam.{k}") for k in ("latitude", "longitude", "height_ft", "max_storage_acft", "normal_storage_acft", "nid_max_discharge_cfs")})
 
 
 def cascade_questions(draft: Draft, ev) -> list[ItemState]:
@@ -653,19 +914,21 @@ def cascade_questions(draft: Draft, ev) -> list[ItemState]:
 
 def answer_pick(draft: Draft, req: Requirement, pick: int, note: Optional[str] = None) -> None:
     """Record the answer to a question with buttons: the number of the button, from 0."""
-    from . import place
+    from . import place, sunny_day
 
-    if req.path == place.PATH:
-        place.answer(draft, pick, note)
+    own = {place.PATH: place, sunny_day.PATH: sunny_day}.get(req.path)
+    if own is not None:
+        own.answer(draft, pick, note)
     else:
         answer_cascade(draft, req, pick == 0, note)
 
 
 def note_of(draft: Draft, req: Requirement) -> str:
     """The reason given with an earlier answer."""
-    from . import place
+    from . import place, sunny_day
 
-    return place.note(draft) if req.path == place.PATH else cascade_note(draft, req)
+    own = {place.PATH: place, sunny_day.PATH: sunny_day}.get(req.path)
+    return own.note(draft) if own is not None else cascade_note(draft, req)
 
 
 def answer_cascade(draft: Draft, req: Requirement, include: bool, note: Optional[str] = None) -> None:
@@ -697,11 +960,26 @@ def typed_source(source: str) -> str:
 
 
 def flood_is_stale(draft: Draft) -> bool:
-    """Whether the flood corridor has to be computed again for the cascade answers given so far. Waits until every
-    question is answered or skipped by the caller."""
+    """Whether the flood corridor has to be computed again for the cascade answers given so far, or for the first time because the dam's height and volume are known now.
+    Waits until every question is answered or skipped by the caller."""
     from .. import cascade as C
+    from ..research.collect import LOCATIONS_STEP, NO_VOLUME
 
-    return C.stale(_CascadeView(draft), draft.evidence())
+    ev = draft.evidence()
+    known = draft.get("dam.height_ft") and (draft.get("dam.max_storage_acft") or draft.get("dam.normal_storage_acft"))
+    return C.stale(_CascadeView(draft), ev) or bool(known and ev is not None and ev.failed().get(LOCATIONS_STEP) == NO_VOLUME)
+
+
+def titled(label: str) -> str:
+    """A label with what follows on the same line."""
+    return label if label.endswith("?") else f"{label}:"
+
+
+def flood_waits(states: list[ItemState], skipped=()) -> bool:
+    """Whether a question is still open whose answer changes the flood corridor: where the dam is, or what another dam does."""
+    from .place import PATH
+
+    return any(s.ask and (s.req.path == PATH or s.req.path.startswith("cascade_dams.")) and s.req.path not in skipped for s in states)
 
 
 def next_question(states: list[ItemState], skipped: tuple[str, ...] = ()) -> Optional[ItemState]:
@@ -752,6 +1030,11 @@ class Trail:
         self.at = None
 
 
+def in_units(req: Requirement) -> str:
+    """" in ft", or " in inches", for "in in" reads like a slip."""
+    return f" in {'inches' if req.units == 'in' else req.units}" if req.units else ""
+
+
 def readiness(states: list[ItemState]) -> dict[str, list[ItemState]]:
     """Blocking items for each stage (a stage needs its own inputs and those of earlier stages)."""
     out: dict[str, list[ItemState]] = {}
@@ -772,9 +1055,16 @@ def _fmt(v: Any) -> str:
     if isinstance(v, bool):
         return "yes" if v else "no"
     if isinstance(v, float):
-        return f"{v:,.2f}".rstrip("0").rstrip(".")
+        return f"{v:.3g}" if 0.0001 <= abs(v) < 1 else f"{v:,.2f}".rstrip("0").rstrip(".")  # a watershed of 0.086 square miles is not one of 0.09
     if isinstance(v, list) and not v:
         return "none"
+    if isinstance(v, list) and all(isinstance(x, (list, tuple)) and len(x) == 2 and all(isinstance(y, (int, float)) for y in x) for x in v):
+        from ..research.reservoir import words
+
+        return f"a table of {words(v)}"
+    if isinstance(v, list) and all(isinstance(x, dict) and {"crest_elev_ft", "length_ft"} <= x.keys() for x in v):
+        size = lambda x: f"which lets out {x['flow_at_top_cfs']:,.0f} cfs with the water at the top of the dam," if x.get("flow_at_top_cfs") else f"{_fmt(x['length_ft'])} ft long"  # noqa: E731
+        return "; ".join(f"{x.get('name') or 'spillway'}, {size(x)} with its crest at {_fmt(x['crest_elev_ft'])} ft" for x in v)
     if isinstance(v, list):
         return ", ".join(map(str, v)) if all(not isinstance(x, (dict, list)) for x in v) else f"{len(v)} rows"
     return str(v)
@@ -804,9 +1094,9 @@ def coerce(req: Requirement, raw: Any) -> Any:
         raise ValueError("Answer yes or no.")
     if k in ("number", "integer"):
         try:
-            v = float(str(raw).replace(",", "").strip())
-        except ValueError:
-            raise ValueError(f"{req.label} must be a number{' in ' + req.units if req.units else ''}.") from None
+            v = number(raw)
+        except ValueError as e:
+            raise ValueError(f"{req.label} must be a number{in_units(req)}. {e}.") from None
         if req.range and not (req.range[0] <= v <= req.range[1]):
             raise ValueError(f"{req.label} = {v:g} is outside the plausible range {req.range[0]:g} to {req.range[1]:g} {req.units}.")
         return int(round(v)) if k == "integer" else v
@@ -827,6 +1117,12 @@ def coerce(req: Requirement, raw: Any) -> Any:
     if k in ("table", "list"):
         if not isinstance(raw, list) or not raw:
             raise ValueError(f"{req.label}: expected at least one row.")
+        for i, x in enumerate(raw if req.path == "dam.outlets" else ()):
+            who = x.get("name") or f"row {i + 1}"
+            if x.get("crest_elev_ft") is None:
+                raise ValueError(f"{who} needs the level of its crest.")
+            if x.get("length_ft") is None and x.get("flow_at_top_cfs") is None:
+                raise ValueError(f"{who} needs its length, or for a pipe or gates the flow that it lets out with the water at the top of the dam.")
         return raw
     s = str(raw).strip()
     if not s:
@@ -842,9 +1138,23 @@ def set_value(draft: Draft, req: Requirement, raw: Any, source: str = "user: ent
     if req.kind == "pick":
         answer_pick(draft, req, req.choices.index(v))
         return v
+    if req.path == "dam.outlets":
+        v = by_flow(draft, v)
     draft.record(req.path, v, source)
     _mark_reviewed(draft, req, "set by the engineer")
     return v
+
+
+def by_flow(draft: Draft, outlets: list[dict]) -> list[dict]:
+    """The rows with the length of a weir for each pipe and each gate whose flow at the top of the dam is given."""
+    from ..project import weir_length
+
+    top = draft.get("dam.crest_elev_ft")
+    top = float(top) if top is not None else float(draft.get("dam.streambed_elev_ft") or 0.0) + float(draft.get("dam.height_ft") or 0.0)
+    for x in outlets:
+        if x.get("flow_at_top_cfs") is not None and x["crest_elev_ft"] >= top > 0:
+            raise ValueError(f"The crest of {x.get('name') or 'the spillway'} ({x['crest_elev_ft']:,.1f} ft) lies at the top of the dam ({top:,.1f} ft) or above it, so nothing can run out there.")
+    return [x if x.get("flow_at_top_cfs") is None else {**x, "length_ft": weir_length(x["flow_at_top_cfs"], x.get("coefficient") or 3.0, top - x["crest_elev_ft"])} for x in outlets]
 
 
 def accept_suggestion(draft: Draft, req: Requirement, s: Suggestion) -> Any:
@@ -873,6 +1183,9 @@ def accept_fallback(draft: Draft, req: Requirement) -> None:
     fb = req.fallback
     if fb.kind == "none":
         raise ValueError(f"{req.label} has no stand-in. {fb.text}".strip())
+    blocker = _compute_blocker(req, draft) if fb.kind == "compute" else ""
+    if blocker:
+        raise ValueError(f"{req.label} has no stand-in here. {blocker}")
     text = f"assumed: {fb.text} (accepted {today()})"
     if fb.kind in ("default", "assume") and fb.value is not None:
         draft.record(req.path, fb.value, text)

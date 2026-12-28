@@ -14,7 +14,7 @@ import shapely
 from shapely.geometry import LineString, Point
 
 G = 32.174
-BESIDE_FT = 500.0  # how far above and below a bank its water levels are read in a 2D model
+BESIDE_FT = 200.0  # how far above and below a bank its water levels are read in a 2D model: past its foot, and so near that a steep valley hardly falls on the way
 
 
 @dataclass
@@ -25,6 +25,16 @@ class Bank:
     z: np.ndarray
     sta_above: np.ndarray
     z_above: np.ndarray
+
+
+def opening_at(sta: np.ndarray, z: np.ndarray, c: float, over: float) -> float:
+    """Where the opening in a bank stands, in the section along its top. It can be beside the place where the mapped stream meets the bank (c), because it is cut on the shortest way from the low ground above
+    the bank to the low ground below it. At the railroad below Lake Needwood it is 165 ft away: the channel stood on top of the bank there, and the opening passed half of what it can."""
+    low = float(z.min())
+    if float(np.interp(c, sta, z)) < over - 0.5 * (over - low):
+        return c
+    down = sta[z <= low + 0.1 * (over - low)]
+    return float(down[np.argmin(np.abs(down - c))])
 
 
 def _even(sta, z, step: float = 2.0) -> tuple[np.ndarray, np.ndarray]:

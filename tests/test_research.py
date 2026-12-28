@@ -1,6 +1,7 @@
 """Research stage: terrain analysis, official-source collection (fake HTTP), the research gate,
 the research agent's provenance rules (fake client), FEMA validation and apply-research."""
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -14,15 +15,17 @@ from click.testing import CliRunner
 from openeap import net
 from openeap.cli import main
 from openeap.gates import Status
-from openeap.hec import ground
-from openeap.pipeline import Run, stage_research
+from openeap.hec import ground, ras_scene
+from openeap.pipeline import Run, stage_intake, stage_research
 import openeap.project as P
 from openeap.project import Project
+from openeap.research import flow_length, reservoir
 from openeap.research import sources as S
+from openeap.research import tides
 from openeap.research.agent import ResearchAgent
 from openeap.research.collect import collect, derive_proposals
 from openeap.research.evidence import EvidenceLog
-from openeap.research.terrain import analyze_crest
+from openeap.research.terrain import analyze_crest, foot, like_the_dam
 
 LON, LAT = -77.0, 39.0
 M_LON = 111_320 * math.cos(math.radians(LAT))
@@ -34,15 +37,11 @@ def local_ft(lon, lat):
 
 def dem_ft(lon, lat):
     """Valley draining south. Dam crest (elev 350) along y = 0 between |x| < 250 ft with a 2 ft low spot
-    at x = +60; reservoir flat at 330 upstream (y > 60); streambed 300 downstream; valley walls rise."""
-    x, y = local_ft(lon, lat)
-    walls = 300 + 0.25 * max(abs(x) - 150, 0)
-    if abs(y) <= 30:
-        crest = 350 - (2.0 if 40 <= x <= 80 else 0.0)
-        return max(crest, walls)
-    if y > 30:
-        return max(330.0, walls) if y > 60 else max(330 + (60 - y) / 30 * 20, walls)
-    return max(300.0 + 0.002 * (-y), walls) if y < -60 else max(300 + (y + 60) / 30 * 50, walls)
+    at x = +60; reservoir flat at 330 upstream (y > 60) for 3,000 ft; streambed 300 downstream; valley walls rise. Takes one place or many at once."""
+    x, y = local_ft(np.asarray(lon), np.asarray(lat))
+    crest = np.where((x >= 40) & (x <= 80), 348.0, 350.0)
+    along = np.select([np.abs(y) <= 30, y > 60, y > 30, y < -60], [crest, np.maximum(330.0, 330 + 0.02 * (y - 3000)), 330 + (60 - y) / 30 * 20, 300.0 - 0.002 * y], 300 + (y + 60) / 30 * 50)
+    return np.maximum(along, 300 + 0.25 * np.maximum(np.abs(x) - 150, 0))
 
 
 def sampler(points):
@@ -57,7 +56,7 @@ def dem_tif(x0, y0, x1, y1, w, h, epsg, dem=dem_ft) -> bytes:
 
     dx, dy = (x1 - x0) / w, (y1 - y0) / h
     X, Y = np.meshgrid(x0 + dx * (np.arange(w) + 0.5), y1 - dy * (np.arange(h) + 0.5))
-    z = np.array([dem(*q) for q in zip(*Transformer.from_crs(epsg, 4326, always_xy=True).transform(X.ravel(), Y.ravel()))]).reshape(h, w) * 0.3048
+    z = dem(*Transformer.from_crs(epsg, 4326, always_xy=True).transform(X.ravel(), Y.ravel())).reshape(h, w) * 0.3048
     with MemoryFile() as m:
         with m.open(driver="GTiff", height=h, width=w, count=1, dtype="float32", crs=f"EPSG:{epsg}", transform=from_bounds(x0, y0, x1, y1, w, h)) as f:
             f.write(z.astype("float32"), 1)
@@ -88,6 +87,51 @@ def test_crest_analysis_on_synthetic_dam():
     assert 30 <= abs(ca.crest_low_offset_ft) <= 90
 
 
+def test_a_bank_much_higher_or_lower_than_the_dam_on_record_is_something_else():
+    """Where no line of the dam is clear, the profile at the inventory's point showed a hill 59 ft high for a dam of 23 ft (PA00560), and a road of 6 ft for one of 46 (SC02778)."""
+    ca = analyze_crest(sampler, LON, LAT, (0.0, -1.0), 400.0)
+    assert ca.resolved and ca.crest_above_toe_ft == pytest.approx(50, abs=1)
+    assert all(like_the_dam(ca, x) is ca for x in (None, 0.0, 30.0, 50.0, 140.0))
+    for high in (20.0, 180.0):
+        no = like_the_dam(ca, high)
+        assert not no.resolved and f"the dam is {high:.0f} ft high" in no.problems[0]
+
+
+@pytest.mark.parametrize("falls, pit, berm, lowest", [(0.0, 0.0, 0.0, 50), (0.1, 0.0, 0.0, 83), (0.0, 14.0, 0.0, 64), (0.1, 0.0, 25.0, 80)])
+def test_the_foot_of_the_dam_is_not_the_lowest_ground_further_down(falls, pit, berm, lowest):
+    """At a dam in Colorado (CO01020) the creek falls steeply. The lowest ground within 600 ft lies 121 ft under the crest of a dam of 78 ft, and OpenEAP said that the dam has to be at least that high."""
+    def ground(points):
+        d = -np.array([local_ft(x, y)[1] for x, y in points])  # down the valley from a crest 20 ft wide at 350 ft, over a face of 1 to 3 with a level step halfway
+        face = 350.0 - np.interp(d - 10.0, [0.0, 75.0, 75.0 + berm, 150.0 + berm], [0.0, 25.0, 25.0, 50.0])
+        z = np.where(d > 160.0 + berm, 300.0 - falls * (d - 160.0 - berm), face) - np.where((d > 280) & (d < 330), pit, 0.0)
+        return list(np.where(d < -10.0, np.maximum(350.0 + (d + 10.0) / 3.0, 320.0), z))
+
+    ca = analyze_crest(ground, LON, LAT, (0.0, -1.0), 400.0, step_ft=12.5, near_ft=75.0)
+    assert ca.resolved and ca.crest_above_toe_ft == pytest.approx(lowest, abs=1.5)
+    high, down = foot(ca, 50.0)
+    assert high == pytest.approx(51, abs=1.5) and down == pytest.approx(150 + berm, abs=20) and foot(ca, None) is not None
+
+
+def test_a_hillside_has_no_foot_of_a_dam():
+    ca = analyze_crest(lambda points: [350.0 - 0.08 * abs(local_ft(x, y)[1]) for x, y in points], LON, LAT, (0.0, -1.0), 400.0, step_ft=12.5, near_ft=75.0)
+    assert ca.crest_above_toe_ft == pytest.approx(40, abs=1) and foot(ca, 40.0) is None
+
+
+@pytest.mark.parametrize("above_foot, status, says", [
+    (52.0, Status.PASS, "The ground goes on falling below the dam, whose foot lies 52.0 ft under the crest"), (70.0, Status.WARN, "70.0 ft above the foot of the dam, more than the project's 50 ft dam height. The height must be at least that"),
+    (None, Status.WARN, "84.0 ft above the lowest surface within 600 ft downstream, more than the project's 50 ft dam height. Either the dam is higher than that, or the stream falls steeply right below it")])
+def test_the_height_on_record_is_held_against_the_foot_of_the_dam(researched, above_foot, status, says):
+    run, ev = researched
+    assert ev.first("dam.crest_above_foot_ft") == pytest.approx(50, abs=1.5)
+    ev.facts = [f for f in ev.facts if f.key not in ("dam.crest_above_toe_ft", "dam.crest_above_foot_ft")]
+    for key, value in (("dam.crest_above_toe_ft", 84.0), ("dam.crest_above_foot_ft", above_foot)):
+        if value is not None:
+            ev.add(key=key, value=value, units="ft", source="USGS 3DEP lidar (bare earth)", url="https://elevation.nationalmap.gov", origin="derived")
+    run.cache["evidence"] = ev
+    c = {c.id: c for c in stage_research(run).checks}["research.height_lower_bound"]
+    assert c.status is status and says in c.message, c.message
+
+
 def test_crest_analysis_rejects_a_hillside_and_flags_tailwater():
     """NID point off the dam: the profile only rises. Lidar must say it did not find the dam."""
     def hill(points):
@@ -116,6 +160,8 @@ class FakeHttp(S.Http):
             return {"features": [{"properties": {"nhdplus_comid": 123}, "geometry": {"type": "LineString", "coordinates": self.flow[:3]}},
                                  {"properties": {"nhdplus_comid": 124}, "geometry": {"type": "LineString", "coordinates": self.flow[2:]}}]}
         if url.startswith("https://api.water.usgs.gov/fabric/pygeoapi/collections/nhdflowline_network/items"):
+            if "bbox" in params:  # what lies around a place: the creek alone
+                return {"features": [{**f, "geometry": g["geometry"]} for f, g in zip(self.nhd("comid IN (123,124)"), self.get_json("/navigation/DM/flowlines")["features"])] if params["offset"] == 0 else []}
             assert params["filter-lang"] == "cql-text" and params["f"] == "json"
             return {"features": self.nhd(params["filter"]) if params["offset"] == 0 else []}
         if "/navigation/DM/ref_dams" in url:
@@ -123,7 +169,8 @@ class FakeHttp(S.Http):
                 {"properties": {"name": "Test Dam", "identifier": "1"}, "geometry": {"type": "Point", "coordinates": [LON, LAT]}},
                 {"properties": {"name": "Lower Dam", "identifier": "2", "uri": "u"}, "geometry": {"type": "Point", "coordinates": [LON, LAT - 0.03]}}]}
         if "/navigation/UM/flowlines" in url:
-            return {"features": [{"properties": {"nhdplus_comid": 122}, "geometry": {"type": "LineString", "coordinates": [[LON, LAT + 0.03], [LON, LAT + 0.001]]}}]}
+            return {"features": [{"properties": {"nhdplus_comid": 123}, "geometry": {"type": "LineString", "coordinates": [[LON, LAT + 0.001], [LON, LAT]]}},
+                                 {"properties": {"nhdplus_comid": 122}, "geometry": {"type": "LineString", "coordinates": [[LON, LAT + 0.03], [LON, LAT + 0.001]]}}]}
         if "/navigation/UM/ref_dams" in url:
             return {"features": [{"properties": {"name": "Upper Dam", "identifier": "3"}, "geometry": {"type": "Point", "coordinates": [LON, LAT + 0.05]}}]}
         if "/nwissite" in url:
@@ -214,6 +261,8 @@ class FakeHttp(S.Http):
             assert cql == "comid IN (123,124)", cql
             return [{"properties": {"comid": 123, "hydroseq": 1000, "dnhydroseq": 999, "totdasqkm": 30.0, "gnis_name": "Test Creek"}},
                     {"properties": {"comid": 124, "hydroseq": 999, "dnhydroseq": 998, "totdasqkm": 1300.0, "gnis_name": "Big River"}}]
+        if cql.startswith("hydroseq IN"):  # what the last piece runs into: nothing on the map, and so no shore
+            return []
         assert cql == "dnhydroseq IN (1000,999)", cql
         return [line(456, "Mill Brook", 5.18, 1000, LAT - 0.015, QE_MA=3.2),  # 2.0 sq mi, joins about 1 mi below the dam
                 line(457, "Upper Inlet", 3.0, 1000, LAT + 0.0008),  # joins above the dam: a reservoir inflow, not listed
@@ -268,7 +317,7 @@ class FakeHttp(S.Http):
 
 def make_project(tmp_path, **dam):
     d = dict(nid_id="XX00001", name="Test Dam", latitude=LAT, longitude=LON, river="Test Creek", year_completed=1960,
-             hazard_class="High", height_ft=50, crest_length_ft=400, normal_storage_acft=300, max_storage_acft=3000,
+             hazard_class="High", height_ft=50, crest_length_ft=400, normal_storage_acft=310, max_storage_acft=3000,
              surface_area_acres=50, drainage_area_sqmi=5.0, normal_pool_elev_ft=30.0)
     d.update(dam)
     data = {"project": {"name": "t"}, "dam": d, "downstream": [{"name": "Town", "latitude": LAT - 0.03, "longitude": LON}]}
@@ -328,8 +377,9 @@ def test_collect_records_cited_facts(researched):
     assert [x["xs"] for x in xs] == ["B", "A"] and xs[0]["river_mile"] < xs[1]["river_mile"]
     area = [f.value for f in ev.get("dam.drainage_area_sqmi") if f.origin == "derived"][0]
     assert area == pytest.approx(5.0, rel=0.05)
-    # the NHDPlus channel (0.029 deg) plus its extension north to the basin divide (0.0323 - 0.03 deg)
-    assert ev.first("hydrology.hydraulic_length_ft") == pytest.approx((0.029 + 0.0023) * 111_320 / 0.3048, rel=0.02)
+    [far] = ev.get("hydrology.hydraulic_length_ft")  # over the lidar's ground in the basin. The map's own: the NHDPlus channel (0.03 deg) plus its extension north to the basin divide (0.0323 - 0.03 deg)
+    assert far.source.startswith("USGS 3DEP lidar") and flow_length.usual(far.value, area)
+    assert float(far.note.split("it would be ")[1].split(" ft")[0].replace(",", "")) == pytest.approx((0.03 + 0.0023) * 111_320 / 0.3048, rel=0.02)
     assert ev.first("hydrology.watershed_slope_pct") > 0
     assert ev.first("hydrology.curve_number") == 77.0  # forest on a B/D soil (dual group as D): TR-55 woods, good, D
     assert ev.first("watershed.land_cover_pct") == {"Deciduous forest": 100.0} and ev.first("watershed.soil_group_pct") == {"D": 100.0}
@@ -345,6 +395,58 @@ def test_collect_records_cited_facts(researched):
     assert "curve_number" not in side["Unnamed tributary"]
     ids = {p.field for p in ev.proposals}
     assert {"datum_offset_ft", "dam.normal_pool_elev_ft", "downstream_dams_reviewed"} <= ids
+
+
+@pytest.mark.parametrize("low, tidal, level", [(326.0, 0, 330.0), (340.0, 0, None), (326.0, 1, None)])  # a lake at the level of the river's end; one that stands higher; a river that the tide comes up
+def test_the_level_of_a_great_lake_is_looked_up_where_the_river_ends_in_it(tmp_path, monkeypatch, low, tidal, level):
+    fake_nid(monkeypatch)
+    http, p = FakeHttp(), make_project(tmp_path)
+    monkeypatch.setattr(tides, "GREAT_LAKES", (tides.Lake("Lake Test", (LON - 1, LAT - 1, LON + 1, LAT + 1), low, low + 4.0),))
+    monkeypatch.setattr(tides, "high_tide", lambda *a: {"high_tide_ft": 3.5, "highest_ft": None, "station": "1", "name": "Harbor", "miles": 1.0, "url": "https://tidesandcurrents.noaa.gov", "epoch": ""})
+    rows, last = http.nhd, lambda f: f["properties"]["comid"] == 124
+    http.nhd = lambda cql: [{"properties": {**f["properties"], "lengthkm": 2.0, "pathlength": 0.0 if last(f) else 2.0, "terminalfl": int(last(f)), "tidal": tidal * last(f)}} for f in rows(cql)] if cql.startswith("comid IN") else rows(cql)
+    ev = Run(p, tmp_path / "out", offline=True).evidence()
+    collect(p, ev, http, printer=lambda s: None)
+    end, on = ev.first("downstream.river_end"), ev.first("downstream.overland")
+    assert not [m for m in ev.log if "failed" in m], ev.log
+    if low == 340.0:  # no lake at the river's end: the flood goes on over land, here into low ground
+        assert end["river_mile"] == on["holds"]["river_mile"] > on["stretches"][0]["from_mile"] and not ev.get("downstream.lake_level_navd88_ft")[0].note.startswith("Lake Test")
+        return
+    assert end["in_reach"] and on is None
+    assert ev.first("downstream.lake_level_navd88_ft") == level and (ev.first("downstream.high_tide_navd88_ft") is not None) == bool(tidal)
+    if level:
+        f = ev.get("downstream.lake_level_navd88_ft")[0]
+        assert f.cited and f.note.startswith("Lake Test: its low water datum is 326 ft, and the lidar shows 328.")
+
+
+def test_the_tide_is_looked_up_where_the_stream_comes_out_into_open_tidal_water(tmp_path, monkeypatch):
+    fake_nid(monkeypatch)
+    asked, p = [], make_project(tmp_path)
+
+    def high_tide(http, lon, lat):
+        asked.append([lon, lat])
+        return {"high_tide_ft": 290.0, "low_tide_ft": 286.0, "highest_ft": None, "highest_on": "", "station": "1", "name": "Harbor", "miles": 1.0, "url": "https://tidesandcurrents.noaa.gov", "epoch": ""}
+
+    monkeypatch.setattr(tides, "high_tide", high_tide)
+    http = FakeHttp(lambda x, y: np.where((np.asarray(y) < LAT - 0.014) & (np.abs(local_ft(np.asarray(x), LAT)[0]) < 3500), 285.0, dem_ft(x, y)))  # the valley opens to a river 7,000 ft wide about a mile below the dam
+    rows, last = http.nhd, lambda f: f["properties"]["comid"] == 124
+    http.nhd = lambda cql: [{"properties": {**f["properties"], "lengthkm": 2.0, "pathlength": 40.0 if last(f) else 42.0, "terminalfl": 0, "tidal": int(last(f))}} for f in rows(cql)] if cql.startswith("comid IN") else rows(cql)
+
+    def look():
+        ev = Run(p, tmp_path / "out", offline=True).evidence()
+        collect(p, ev, http, printer=lambda s: None)
+        assert not [m for m in ev.log if "failed" in m], ev.log
+        ev.save()
+        return ev, ev.first("downstream.open_water"), ev.get("downstream.high_tide_navd88_ft")
+
+    ev, got, (tide,) = look()
+    assert not ev.first("downstream.river_end")["in_reach"] and got["name"] == "Big River" and got["river_mile"] == pytest.approx(0.97, abs=0.03) and got["widths"][3][1] == pytest.approx(7000, abs=100)
+    assert asked[-1] == got["at"] != asked[0] and tide.value == 290.0 and "1 mi from where the stream comes out into open tidal water" in tide.note
+    assert ev.get("downstream.open_water")[0].note.startswith(f"the stream comes out into the tidal Big River {got['river_mile']:g} mi below the dam")
+    assert got["widths"][0][0] in [x["river_mile"] for x in ev.first("downstream.screening_flood")["sections"]]
+    http.dem = dem_ft  # the same again, with another lidar map that shows a narrow valley: what the first look had found goes
+    ev, got, (tide,) = look()
+    assert got is None and asked[-1] == asked[0] and "1 mi from the end of the river's mapped line" in tide.note
 
 
 def test_a_side_channel_does_not_bring_the_rivers_water_twice():
@@ -368,7 +470,6 @@ def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     # 300 ft valley floor with 1:4 walls, n 0.08, slope 0.0005: about 47 ft deep and 690 ft wide below the dam
     assert secs[0]["depth_ft"] == pytest.approx(47, abs=1.5) and secs[0]["left_ft"] == pytest.approx(342, abs=10)
     # the 3,000 ac-ft breach hydrograph (42 min base) is routed down the valley: the peak falls by more than half
-    q = [x["q_cfs"] for x in secs]
     rt = flood["routing"]
     assert set(rt) == {"froehlich_1995a", "macdonald_1984", "usbr_1982"} and rt["usbr_1982"]["base_time_min"] == pytest.approx(41.8, abs=0.5)
     qb = [x["breach_cfs"] for x in secs]
@@ -405,7 +506,7 @@ def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     assert locs["Test Railway rail crossing"]["kind"] == "railroad crossing"
     assert not any("I-99" in n for n in locs)  # a bridge over a road, not the creek
     assert "B4" not in mill["note"] and not any(n.startswith(("BROOK RD", "OLD MILL WAY")) for n in locs)  # other streams
-    assert "at the dam" in locs["Dam Rd crossing"]["note"]
+    assert "at the dam" in locs["Dam Rd crossing"]["note"] and "crest or toe road; closes in an emergency" in locs["Dam Rd crossing"]["note"]
     assert not any("Unnamed road" in n for n in locs)  # driveways are not listed
     school = locs["Valley Elementary"]
     assert school["kind"] == "school" and "1 School Rd" in school["note"]
@@ -440,6 +541,11 @@ def test_downstream_locations_fill_the_project_and_go_to_hec_ras(researched):
     from openeap.pipeline import stage_intake
     c = next(c for c in stage_intake(r).checks if c.id == "intake.downstream_structures")
     assert c.status == Status.SIGNOFF and "screening" in c.message
+    assert c.value["number of locations"] == len(p.downstream)
+    p.downstream[0].name = "Another one"  # as many as before: the approval is for these places
+    assert next(x for x in stage_intake(r).checks if x.id == c.id).value["list of locations"] != c.value["list of locations"]
+    p.downstream[0].name = d.get("downstream")[0]["name"]
+    assert next(x for x in stage_intake(r).checks if x.id == c.id).value == c.value
     files = [f.name for f in ras.write_setup(r, r.outdir / "hec")]
     assert "ras_downstream_locations.geojson" in files and "screening_corridor.geojson" in files
     pts = json.loads((r.outdir / "hec" / "ras_downstream_locations.geojson").read_text())
@@ -488,7 +594,7 @@ def test_side_streams_get_the_design_storm_and_the_receiving_river_is_flagged(re
     rep = stage_hydrology(run)
     by = {c.id: c for c in rep.checks}
     assert by["hydrology.side_streams"].status == Status.SIGNOFF and "Largest: Middle Creek" in by["hydrology.side_streams"].message
-    assert by["hydrology.receiving_river.459"].status == Status.WARN and "Big River" in by["hydrology.receiving_river.459"].message
+    assert by["hydrology.receiving_river.459"].status == Status.WARN and by["hydrology.receiving_river.459"].message.startswith("The dam's stream joins the Big River (483 sq mi, larger than the stream it receives) at RM ")
     assert "Unnamed tributary" in by["hydrology.side_streams_not_modeled"].message
     rows = {r["name"]: r for r in run.record.get("side_streams")}
     mill, mid = rows["Mill Brook"], rows["Middle Creek"]
@@ -546,17 +652,30 @@ def test_research_gate_findings(researched):
     assert by["research.normal_pool"].status == Status.WARN  # project 20 ft vs lidar ~30 ft
     assert by["research.height_lower_bound"].status == Status.PASS  # crest 50 ft above the toe, height 50 ft
     assert "research.lidar_crest" not in by
-    assert by["research.crest_low_point"].status == Status.WARN  # 2 ft low spot
+    out = ev.first("reservoir.shape")["way_out"]
+    assert out["ft"] == pytest.approx(348, abs=0.5) and abs(out["along_ft"]) < 90  # the low spot in the crest, 2 ft deep and 40 ft wide
     assert by["research.upstream_dams"].status == Status.INFO  # screened one by one: test_cascade.py
     assert by["research.downstream_dams"].status == Status.WARN
     assert by["research.fema_study"].status == Status.PASS
     assert by["research.storage_survey"].status == Status.WARN  # 1960 dam, no survey
     assert by["research.update.dam.normal_pool_elev_ft"].status == Status.SIGNOFF
+    assert "Proposed project update: Normal pool elevation (project datum): " in by["research.update.dam.normal_pool_elev_ft"].message  # as guided setup calls it, not dam.normal_pool_elev_ft
     assert not rep.is_open(run.signoffs)
 
 
+def test_what_official_data_filled_in_is_asked_about_once_and_in_words(researched):
+    run, ev = researched
+    was = next(x for x in ev.proposals if x.field == "datum_offset_ft")
+    run.project.datum_offset_ft = was.value
+    run.project.input_sources["datum_offset_ft"] = "research: USGS 3DEP lidar, https://epqs.nationalmap.gov/v1/docs (filled in automatically on 2026-12-25)"
+    by = {c.id: c for c in stage_research(run).checks}
+    c = by["research.auto.datum_offset_ft"]
+    assert "research.update.datum_offset_ft" not in by and "research.update.dam.normal_pool_elev_ft" in by
+    assert c.message.startswith("Offset from the project datum to NAVD88: ") and "filled in from official data (USGS 3DEP lidar)" in c.message and c.reference == "https://epqs.nationalmap.gov/v1/docs"
+
+
 def test_normal_pool_derived_from_storage_is_checked(tmp_path, monkeypatch):
-    """No normal pool in project.yaml: research compares the pool implied by the storage curve with lidar."""
+    """No normal pool in project.yaml: research compares the pool that the volumes point to with the lidar."""
     fake_nid(monkeypatch)
     p = make_project(tmp_path, normal_pool_elev_ft=None)
     run = Run(p, tmp_path / "out", offline=True)
@@ -565,7 +684,7 @@ def test_normal_pool_derived_from_storage_is_checked(tmp_path, monkeypatch):
     derive_proposals(p, ev)
     assert p.dam.normal_pool_elev_ft is None  # proposals never change the project in place
     prop = next(x for x in ev.proposals if x.field == "dam.normal_pool_elev_ft")
-    assert "implied by the storage curve" in prop.reason
+    assert "that the volumes on record point to" in prop.reason
     rep = stage_research(run)
     c = next(c for c in rep.checks if c.id == "research.normal_pool")
     assert c.status == Status.WARN
@@ -634,9 +753,30 @@ def test_untrusted_certificate_retries_with_the_os_trust_store(monkeypatch):
 def test_rerun_clears_failed_step(researched):
     run, ev = researched
     ev.note("FEMA flood zone at downstream locations failed: SSLError: EOF")
-    assert any(c.id == "research.gaps" for c in stage_research(run).checks)
+    gap = next(c for c in stage_research(run).checks if c.id == "research.gaps")
+    assert gap.message == "Not found in the research: FEMA flood zone at downstream locations. SSLError: EOF. What that means: FEMA's flood zones at the places below the dam are missing."
+    assert gap.headline == "Not found in the research: FEMA flood zone at downstream locations"
     ev.note("FEMA flood zone at downstream locations ok")
     assert not any(c.id == "research.gaps" for c in stage_research(run).checks)
+
+
+def test_the_research_of_an_older_openeap_is_brought_up_to_date(researched, monkeypatch):
+    """The page looks everything up again by itself. On the command line a project from an older version went on with what that one had found, without a word."""
+    from openeap.guide import engine, lookup, terminal
+    from openeap.research.collect import COLLECTOR_VERSION
+
+    run, ev = researched
+    told, asked, again = lambda: [c.id for c in stage_research(run).checks if c.id == "research.older"], [], []
+    project = Path(run.project.root) / "project.yaml"
+    monkeypatch.setattr(lookup, "run_research", lambda draft, **k: again.append(draft.path))
+    monkeypatch.setattr(engine, "next_question", lambda *a: None)  # none of the other questions
+    for version, old in ((COLLECTOR_VERSION - 1, True), (COLLECTOR_VERSION, False)):
+        ev.collector = version
+        ev.save()
+        assert bool(told()) == old
+        asked.clear(), again.clear()
+        terminal.run_terminal(project, prompt_fn=lambda *a, **k: "", confirm_fn=lambda text, **k: asked.append(text) or "looked this dam up" in text)
+        assert bool(again) == old == any("An older OpenEAP looked this dam up" in x for x in asked)
 
 
 def test_uncited_fact_fails(tmp_path):
@@ -659,6 +799,120 @@ def test_apply_research_applies_only_approved(researched):
     data = yaml.safe_load(open(proj))
     assert data["datum_offset_ft"] == pytest.approx(300, abs=1.5)
     assert data["dam"]["normal_pool_elev_ft"] == 20.0  # not approved, unchanged
+    assert data["input_sources"]["datum_offset_ft"].startswith("research: USGS 3DEP lidar (bare earth), https://")
+
+
+@pytest.mark.parametrize("normal, measured", [(0.1, True), (310.0, False)])
+def test_a_dam_that_holds_back_floods_and_no_lake_is_measured_too(researched, monkeypatch, normal, measured):
+    """A dry dam in Nebraska (NE09348) has 0.1 acre-feet on record for its normal pool and 4,465 at its top. The lidar shows no lake there, and none is missing."""
+    from openeap.research import collect as C
+
+    run, ev = researched
+    run.project.dam.normal_storage_acft = normal
+    monkeypatch.setattr(C.PL, "dam_at", lambda *a: {"crest_ft": 350.0, "water_ft": None})
+    monkeypatch.setattr(C.RS, "look", lambda *a: {"measured": True, "rows": [], "water_ft": 300.0, "crest_ft": 350.0})
+    monkeypatch.setattr(C.RS, "said", lambda v: "")
+    collect(run.project, ev, FakeHttp(), printer=lambda s: None, only=("Reservoir's volume by level (USGS 3DEP lidar)",))
+    assert (ev.first("reservoir.shape") is not None) == measured
+    assert measured or "shows no lake behind the dam, and the record has one" in ev.failed()["Reservoir's volume by level (USGS 3DEP lidar)"]
+
+
+def test_the_volume_of_the_reservoir_comes_from_the_lidar(researched):
+    """The lake stands at 330 ft, the top of the dam at 350, and the valley ends 1,000 ft above the lake's end."""
+    run, ev = researched
+    v = ev.first("reservoir.shape")
+    assert v["rows"][0][0] == 330.0 and v["rows"][12][0] == pytest.approx(350, abs=0.5)
+    wide, long = 2 * (150 + 30 / 0.25), 2940.0  # the lake
+    top = 2 * (150 + 50 / 0.25)
+    room = ((wide + top) / 2 * 20 * long + top * 20 * 1000 / 2 * 0.93) / 43560  # the wedge above its end narrows a little
+    assert v["rows"][12][2] == pytest.approx(room, rel=0.05)
+    proj = run.project.root + "/project.yaml"
+    rep = stage_intake(run)
+    c = next(c for c in rep.checks if c.id == "intake.volume_at_top")
+    assert c.status == Status.WARN and "The flood is computed with a curve through the volumes on the dam's record, which has 3,000" in c.message, c.message
+    assert reservoir.to_check_with(run)[1:] == (3000.0, "record")  # a model is held against what the project computes with: the gate has asked which of the two is right
+    c = next(c for c in stage_research(run).checks if c.id == "research.update.dam.stage_storage")
+    run.project.dam.stage_storage = [[0.0, 0.0], [20.0, 310.0], [50.0, 3000.0]]  # the setup has filled in a table since, or somebody has entered one
+    assert "research.update.dam.stage_storage" not in {c.id for c in stage_research(run).checks}
+    run.project.dam.stage_storage = None
+    run.signoffs.record(c.id, "approve", "Test PE", value=c.value)
+    res = CliRunner().invoke(main, ["apply-research", proj])
+    assert res.exit_code == 0 and "Stage-storage table" in res.output and "acre-feet at" in res.output, res.output
+    run = Run(Project.load(proj), Path(run.outdir), offline=True)
+    full = 310 + 10 * v["rows"][0][1] + v["rows"][12][2]  # the record's 310 belong to the normal pool, which stands 10 ft below the lake of that day in this project
+    assert run.measured_volumes and run.reservoir().elev_storage(50.0) == pytest.approx(full, rel=0.01)
+    assert reservoir.to_check_with(run)[1:] == (pytest.approx(full, rel=0.01), "lidar")
+    assert run.reservoir().fit_note.startswith("stage-storage table from the ground above the lake in the USGS 3DEP lidar; below the lake: the 310 acre-feet on record")
+    assert "research.update.dam.stage_storage" not in {c.id for c in stage_research(run).checks}  # it stands in the project now
+    rep = stage_intake(run)
+    c = next(c for c in rep.checks if c.id == "intake.volume_at_top")
+    assert "The dam's record has 3,000" in c.message and "The flood is computed with the lidar's volumes" in c.message, c.message
+    assert run.record.values["reservoir.storage_at_top_acft"]["value"] == pytest.approx(full, rel=0.01)
+    from openeap.eap.build import _held, _lake
+    from openeap.research.reservoir import acres
+    from openeap.eap.words import source_rows
+
+    assert _held(run, 50.0, "max_storage_acft") == f"{full:,.0f} ac-ft, as the flood is computed; 3,000 ac-ft on record"
+    assert _held(run, 20.0, "normal_storage_acft") == "310 ac-ft"  # at the normal pool
+    dry = NS(reservoir=run.reservoir, project=NS(input_sources={}, dam=NS(normal_storage_acft=0.0)))
+    assert _held(dry, 20.0, "normal_storage_acft") == "310 ac-ft, as the flood is computed; none on record"
+    assert _lake(run) == f"{v['rows'][0][1]:,.3g} acres in the lidar; 50 acres on record"  # the normal pool of this project stands lower than the lake did that day
+    assert run.record.values["reservoir.mean_depth_normal_ft"]["value"] == pytest.approx(310 / v["rows"][0][1], abs=0.01)
+    d = run.project.dam.model_copy(update={"normal_pool_elev_ft": 40.0})  # and here it stands halfway up from the lake to the top of the dam
+    assert acres(ev, d, None) == pytest.approx((v["rows"][0][1] + v["rows"][12][1]) / 2, rel=0.05) and acres(None, d, None) is None
+    row = next(r for r in source_rows(ev.facts) if r[0] == "Reservoir: water behind the dam by level, from the lidar")
+    assert row[1].startswith(f"{v['rows'][12][2]:,.0f} acre-feet between the lake at 330.0 ft and the top of the dam at 350.0 ft NAVD88") and "[" not in row[1]
+
+
+def test_a_volume_on_record_that_has_no_room_in_the_lake_is_asked_about_once(researched):
+    """At a dam in Texas 235 of the 349 acre-feet on record fit into the lake that the lidar shows. The sign-off for the lidar's table said so, and then a gate warned that this table disagrees with the record."""
+    run, ev = researched
+    d, run.project.datum_offset_ft = run.project.dam, 300.0
+    d.normal_pool_elev_ft = ev.first("reservoir.shape")["rows"][0][0] - 300.0  # the lake of the day of the flight
+    d.normal_storage_acft, d.max_storage_acft = 9000.0, 12000.0
+    rows, below = reservoir.of(ev, d, 300.0)
+    assert "of the 9,000 acre-feet on record for normal pool only" in below
+    d.stage_storage = [[float(a), float(b)] for a, b in rows]
+    one = lambda: next(c for c in stage_intake(Run(run.project, Path(run.outdir), offline=True)).checks if c.id == "intake.normal_pool_storage")  # noqa: E731
+    run.project.input_sources["dam.stage_storage"] = "user: from the dam's papers"
+    c = one()
+    assert c.status == Status.WARN and "is needed before routing" in c.message, c.message
+    run.project.input_sources["dam.stage_storage"] = f"research: USGS 3DEP lidar (bare earth) above the lake; below the lake: {below}"
+    c = one()
+    assert c.status == Status.INFO and "the sign-off for that curve says why" in c.message, c.message
+
+
+def test_the_lidar_service_is_asked_for_its_newest_survey(tmp_path, monkeypatch):
+    """By itself it answers cells of 11 to 34 ft from flights up to about 2012, also where there is newer lidar. The lakes at dams in Ohio, Missouri and West Virginia lie 1.5 to 3.8 ft apart in the two."""
+    from shapely.geometry import box
+
+    asked = []
+
+    class Service:
+        knows = True
+
+        def get_bytes(self, url, params=None):
+            asked.append("LowPS" in params.get("mosaicRule", ""))
+            if asked[-1] and not self.knows:
+                return b'{"error":{"code":400,"message":"Unable to complete operation."}}'
+            x0, y0, x1, y1 = (float(v) for v in params["bbox"].split(","))
+            return dem_tif(x0, y0, x1, y1, *(int(v) for v in params["size"].split(",")), params["bboxSR"], lambda lon, lat: np.full(len(lon), 100.0))
+
+    service = Service()
+    for epsg, x, y, step, rule in ((2248, 1.2e6, 5.0e5, 3.0, False), (2248, 1.2e6, 5.0e5, 10.0, False), (2248, 1.2e6, 5.0e5, 12.0, True), (2248, 1.2e6, 5.0e5, 33.0, True), (2285, 1.2e6, 3.0e5, 9.0, False), (2285, 1.2e6, 3.0e5, 10.0, True)):
+        asked.clear()  # in Maryland, and in the north of Washington, where the service's map draws the same cell larger
+        assert ground.fetch(box(x, y, x + 600, y + 600), epsg, step, service).z == pytest.approx(100.0, abs=0.01) and asked == [rule], (epsg, step)
+    service.knows = False  # the service may change one day
+    asked.clear()
+    area = box(1.2e6, 5.0e5, 1.2e6 + 600, 5.0e5 + 600)
+    assert ground.fetch(area, 2248, 12.0, service).z == pytest.approx(100.0, abs=0.01) and asked == [True, False]
+    monkeypatch.setattr(ras_scene, "folder", lambda run: tmp_path)  # what an older OpenEAP has downloaded for the same place counts only where it had the newest survey
+    for step, again in ((10.0, False), (15.0, True)):
+        was = hashlib.sha256(json.dumps([[1200000, 500000, 1200600, 500600], step, 2248]).encode()).hexdigest()[:12]
+        (tmp_path / "ground").mkdir(exist_ok=True)
+        ground.Ground(np.full((60, 60), 50.0, "float32"), 1.2e6, 5.0e5 + 600, step, 2248).save(tmp_path / "ground" / f"lidar_{was}.tif")
+        assert np.nanmedian(ras_scene._lidar(None, area, 2248, step, service, print).z) == pytest.approx(100.0 if again else 50.0, abs=0.01)
+        assert np.nanmedian(ras_scene._lidar(None, area, 2248, step, ras_scene.NO_FETCH, print).z) == pytest.approx(100.0 if again else 50.0, abs=0.01)  # and from the disk
 
 
 def test_fema_validation(researched, tmp_path):
@@ -669,24 +923,40 @@ def test_fema_validation(researched, tmp_path):
     run, ev = researched
     run.project.datum_offset_ft = 300.0
     xs = ev.first("fema.lettered_xs")
-    rows = [{"river_mile": rm, "peak_wse_ft": 12.0 - 7.0 * rm / xs[-1]["river_mile"] * 1.0} for rm in np.linspace(0, xs[-1]["river_mile"] + 0.1, 6)]
-    # build a profile that hits the FEMA WSELs exactly (312 at B, 305 at A)
+    # a profile that hits the FEMA WSELs exactly (312 at B, 305 at A)
     b, a = xs[0], xs[1]
-    for r in rows:
-        r["peak_wse_ft"] = float(np.interp(r["river_mile"], [b["river_mile"], a["river_mile"]], [12.0, 5.0],
-                                           left=12.0 + 0.1, right=5.0 - 0.1))
+    rows = [{"river_mile": mile, "peak_wse_ft": level} for mile, level in ((0.0, 12.1), (b["river_mile"], 12.0), (a["river_mile"], 5.0), (a["river_mile"] + 0.1, 4.9))]
     R = RasResults({}, {"q100_no_breach": rows})
     rep = GateReport("hydraulics")
-    _fema_validation(run, rep, R)
-    assert rep.checks[-1].status == Status.PASS, rep.checks[-1].message
-    for r in rows:
-        r["peak_wse_ft"] += 4.0
+    off = _fema_validation(run, rep, R)
+    assert rep.checks[-1].status == Status.PASS and off == pytest.approx(0.0, abs=0.01), rep.checks[-1].message
+    for more, status in ((0.4, Status.PASS), (0.6, Status.WARN), (4.0, Status.FAIL)):  # half a foot is a match
+        up = RasResults({}, {"q100_no_breach": [{**r, "peak_wse_ft": r["peak_wse_ft"] + more} for r in rows]})
+        rep = GateReport("hydraulics")
+        assert _fema_validation(run, rep, up) == pytest.approx(more, abs=0.01) and rep.checks[-1].status == status, more
     rep = GateReport("hydraulics")
-    _fema_validation(run, rep, R)
-    assert rep.checks[-1].status == Status.FAIL
+    assert _fema_validation(run, rep, RasResults({}, {})) is None and rep.checks[-1].status == Status.WARN and "q100_no_breach" in rep.checks[-1].message
+
+
+@pytest.mark.parametrize("off, status, by, says", [
+    (None, "INFO", "OpenEAP", "not validated: no official source has confirmed them"),
+    (None, "INFO", "", "not validated: nothing in this project shows"),
+    (0.6, "INFO", "OpenEAP", "not validated: the model and the levels that FEMA has published differ by up to 0.6 ft, and 0.5 ft would count as a match"),
+    (4.0, "INFO", "", "differ by up to 4.0 ft"),
+    (0.5, "PASS", "OpenEAP", "agree within 0.5 ft. That is a flood without a failure of the dam. The size and the time of the breach are estimates by formula, and no official source confirms the flood that comes from them"),
+])
+def test_only_an_official_source_validates_a_flood(off, status, by, says):
+    """OpenEAP's own checks passing says only that they found none of the mistakes that they know."""
+    from openeap.gates import GateReport, load_limits
+    from openeap.hec.ras import RasResults
+    from openeap.pipeline import _validated
+
     rep = GateReport("hydraulics")
-    _fema_validation(run, rep, RasResults({}, {}))
-    assert rep.checks[-1].status == Status.WARN and "q100_no_breach" in rep.checks[-1].message
+    rep.add("expert.checks", "hydraulics", Status.PASS, "nothing is open")
+    said = _validated(rep, RasResults({"run_by": by} if by else {}, {}), off, load_limits()["fema_validation"]["wsel_diff_warn_ft"])
+    line = rep.checks[-1]
+    assert (line.id, line.status, line.message) == ("hydraulics.validated", Status[status], said) and says in said
+    assert ("not validated" in said) == (status == "INFO") == ("high water marks" in said)
 
 
 class FakeMessages:

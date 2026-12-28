@@ -30,21 +30,30 @@ def axis(length=600.0):
     return ras_scene.Axis(np.array([0.0, 0.0]), np.array([1.0, 0.0]), np.array([0.0, -1.0]), 0.0, 1.0)
 
 
-def test_a_river_that_turns_back_past_the_dam_keeps_its_valley():
-    """Below the dam the river runs south, then east, then north past the line of the dam: its valley there belongs to the 2D area."""
-    turns = [(0, 0), (0, -1500), (6000, -1500), (6000, 6000)]
-    river = np.array([(q.x, q.y) for q in shapely.line_interpolate_point(shapely.LineString(turns), np.arange(0, 15000, 100.0))])
-    behind = ras_scene._behind(axis(), river, 600.0, 100.0, 100.0, 9000.0, 500.0)
-    assert behind.contains(shapely.Point(0, 500)) and behind.contains(shapely.Point(900, 0)) and behind.contains(shapely.Point(-3000, 400))
-    assert not any(behind.contains(shapely.Point(6000, y)) for y in (-50, 0, 500, 1000, 3000, 6000))
+def test_only_the_ground_near_the_dam_counts_as_the_reservoirs_side():
+    """The line of the dam's foot once went on to both sides through everything. In Iowa it cut off an arm of a lake a mile beside the dam, in Rhode Island the marsh behind a beach, in New York a valley with 39 ft of water."""
     straight = np.column_stack([np.zeros(150), -np.arange(0, 15000, 100.0)])
-    assert ras_scene._behind(axis(), straight, 600.0, 100.0, 100.0, 9000.0, 500.0).covers(shapely.box(-8000, 0, 8000, 1000))
+    behind = ras_scene._behind(axis(), straight, 600.0, 0.0, 100.0, 100.0, 500.0)
+    assert behind.covers(shapely.box(-950, -99, 950, 2000)) and not behind.intersects(shapely.box(1100, -5000, 9000, 9000)) and not behind.intersects(shapely.box(-9000, -5000, -1100, 9000))
+    wider = ras_scene._behind(axis(), straight, 600.0, 400.0, 100.0, 100.0, 500.0)  # the dam's line in the model is longer by its spillways
+    assert wider.covers(shapely.box(-1350, -99, 1350, 2000)) and not wider.intersects(shapely.box(1500, -5000, 9000, 9000))
+
+
+def test_a_river_that_turns_back_past_the_dam_keeps_its_valley():
+    """Below the dam the river runs south, then east, then north past the end of the dam: the ground nearer to it than to the dam belongs to the 2D area."""
+    turns = [(0, 0), (0, -1500), (900, -1500), (900, 6000)]
+    river = np.array([(q.x, q.y) for q in shapely.line_interpolate_point(shapely.LineString(turns), np.arange(0, 9900, 100.0))])
+    behind = ras_scene._behind(axis(), river, 600.0, 0.0, 100.0, 100.0, 500.0)
+    assert behind.contains(shapely.Point(0, 500)) and behind.contains(shapely.Point(500, 0)) and behind.contains(shapely.Point(-900, 400))
+    assert not any(behind.contains(shapely.Point(900, y)) for y in (-50, 0, 500, 1000, 3000, 6000))
 
 
 def test_a_storage_curve_never_stands_still():
     ev = ras_scene.rising([(100.0, 0.0), (100.5, 0.0), (101.0, 0.0), (101.5, 0.01), (102.0, 0.3), (103.0, 0.3), (104.0, 9.0)])
     v = [s for _, s in ev]
     assert v[0] == 0 and all(b > a for a, b in zip(v, v[1:])) and v[-1] == 9.0 and v[4] == 0.3
+    # the normal pool at 24.308 ft and the spillway's crest at 24.31, both rounded for HEC-RAS
+    assert ras_scene.rising([(24.0, 86.76), (24.31, 89.0), (24.31, 89.01), (24.41, 89.74)]) == [(24.0, 86.76), (24.31, 89.0), (24.41, 89.74)]
 
 
 def test_the_foot_of_the_dam_is_where_its_face_ends_in_the_lidar():

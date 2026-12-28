@@ -4,7 +4,6 @@ import subprocess
 import sys
 import types
 
-import numpy as np
 import pytest
 import yaml
 

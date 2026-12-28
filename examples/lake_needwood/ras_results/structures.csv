@@ -1,13 +1,13 @@
 structure,scenario,river_mile,max_depth_ft,arrival_hr,peak_hr
-Road crossing A,sunny_day,1.0,0.11,0.167,0.457
-Residential area B,sunny_day,2.2,0.0,0.367,0.717
-Road crossing C,sunny_day,3.4,0.0,0.567,0.977
-Park facility D,sunny_day,4.6,0.0,0.767,1.237
-Road crossing A,sdf,1.0,17.84,0.111,1.004
-Residential area B,sdf,2.2,16.69,0.244,1.178
-Road crossing C,sdf,3.4,15.6,0.378,1.351
-Park facility D,sdf,4.6,14.57,0.511,1.524
-Road crossing A,sdf_no_breach,1.0,7.57,0.25,6.325
-Residential area B,sdf_no_breach,2.2,7.38,0.55,6.715
-Road crossing C,sdf_no_breach,3.4,7.2,0.85,7.105
-Park facility D,sdf_no_breach,4.6,7.02,1.15,7.495
+Road crossing A,sunny_day,1.0,3.82,0.167,0.457
+Residential area B,sunny_day,2.2,3.09,0.367,0.717
+Road crossing C,sunny_day,3.4,2.44,0.567,0.977
+Park facility D,sunny_day,4.6,1.84,0.767,1.237
+Road crossing A,sdf,1.0,20.43,0.111,1.014
+Residential area B,sdf,2.2,19.15,0.244,1.188
+Road crossing C,sdf,3.4,17.93,0.378,1.361
+Park facility D,sdf,4.6,16.78,0.511,1.534
+Road crossing A,sdf_no_breach,1.0,6.81,0.25,6.325
+Residential area B,sdf_no_breach,2.2,6.64,0.55,6.715
+Road crossing C,sdf_no_breach,3.4,6.47,0.85,7.105
+Park facility D,sdf_no_breach,4.6,6.3,1.15,7.495

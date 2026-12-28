@@ -1,0 +1,2 @@
+# Windows reads a command file only with its own line ends, also out of a ZIP file
+*.bat -text

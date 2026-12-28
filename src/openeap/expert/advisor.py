@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional
 
+from ..hec.settings import bare, coerce, said
 from . import sums
 from .finding import SEVERITIES, problems
 from .known import Answer, known, note
@@ -133,8 +134,7 @@ def _variables(question: str, sheets: dict[str, Any]) -> list[tuple[float, str, 
 def _variable(program: str, v) -> Source:
     room = f" Allowed: {v.low:g} to {v.high:g}." if v.low is not None and v.high is not None else ""
     pick = " Choices: " + "; ".join(f"{k} = {x}" for k, x in list(v.choices.items())[:8]) + "." if v.choices else ""
-    unit = f" {v.units}" if v.units else ""
-    text = f"Now {v.shown}{unit}" + (f", OpenEAP suggests {v.shown_suggestion}{unit}" if v.changed else "") + f". {v.why}{room}{pick}"
+    text = f"Now {said(v, v.value)}" + (f", OpenEAP suggests {said(v, v.suggested)}" if v.changed and not v.unsaid else "") + f". {v.why}{room}{pick}"
     return Source("variable", f"{v.label} [{program}:{v.key}]", _cut(text, 90), v.link, f"{program}:{v.key}")
 
 
@@ -224,14 +224,12 @@ def asked_changes(question: str, sheets: dict[str, Any]) -> tuple[list[list[Chan
         if new:
             out.append(new)
         elif fit:
-            already.append(f"{fit[0][2].label} is at {fit[0][2].shown}{' ' + fit[0][2].units if fit[0][2].units else ''} already.")
+            already.append(f"{fit[0][2].label} is at {said(fit[0][2], fit[0][2].value)} already.")
     return out, " ".join(already)
 
 
 def _fits(part: str, whole: str, sheets: dict[str, Any]) -> list[tuple[float, str, Any, Any]]:
     """The variables that a sentence can mean, with the value it gives them: the best one, and those that fit nearly as well."""
-    from ..hec.settings import coerce
-
     out = []
     for hit, program, v in _variables(part, sheets):
         to = _value(part, v)
@@ -294,15 +292,13 @@ def _nearest(v, x: float) -> Any:
 
 def proposed(program: str, v, to: Any) -> Optional[Change]:
     """The change if the list takes that value, else None."""
-    from ..hec.settings import coerce, show
-
     try:
         x = coerce(v, to)
     except ValueError:
         return None
     if x == v.value or v.kind == "note":
         return None
-    return Change(program, v.key, v.label, v.shown, x, show(v, x) + (f" {v.units}" if v.units else ""))
+    return Change(program, v.key, v.label, bare(v, v.value), x, said(v, x))
 
 
 # ------------------------------------------------------------------ the model's part
@@ -313,6 +309,7 @@ Rules:
 - Use only the sources. If they do not answer the question, say in one sentence what is missing and set "sure" to "no". Never guess.
 - Begin with the answer itself. At most {LONGEST - 40} words, short plain sentences, no headings.
 - Every number you write must stand in a source or in the question, with its unit. Do no arithmetic: sums are done for you.
+- Never call a model or a flood right, good or validated because the checks found nothing. Only an official source, such as FEMA's published model, a stream gauge or high water marks, can confirm it.
 - "sources" holds the numbers of the sources you used, the most important first.
 - You cannot change or run anything, so never say that you did."""
 ASKED = """

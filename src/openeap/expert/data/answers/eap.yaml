@@ -9,8 +9,12 @@
   proof: fair weather \(sunny day\) breach|sunny day breach
 - id: how_far
   ask: How far downstream do I have to go? | where can the study end | downstream limit of the model
-  say: Until the failure no longer matters. For the sunny-day failure that is where the water stays within the channel, reaches a large lake or the sea, or meets no more homes. For the design flood it is where the failure raises the water by 2 ft or less, and by 1 ft or less near towns or where nobody could be warned in time. Your state can be stricter. OpenEAP looks at both and tells you when the model ends too early.
+  say: Until the failure no longer matters. For the sunny-day failure that is where the water stays within the channel, reaches a large lake or the sea, or meets no more homes. For the design flood it is where the failure raises the water by 2 ft or less, and by 1 ft or less near towns or where nobody could be warned in time. Your state can be stricter. OpenEAP looks at both, and where the model ends too early it offers a longer run with the new length filled in.
   proof: 2 feet or less
+- id: incremental_rise
+  ask: What is the incremental rise? | difference between the flood with and without the failure | the 2 ft rule | the 1 ft rule
+  say: How much higher the design flood gets at a place because the dam fails. It is the highest water with the failure, less that of the same flood with the dam intact. It shrinks down the river, and FEMA lets a study end where it is 2 ft or less, or 1 ft or less near towns and where people could not be warned in time. OpenEAP shows it along the river on the page Run and review, in the stage Hydraulics, and says there which of the two numbers it goes by.
+  proof: incremental rise
 - id: hazard
   ask: What do high, significant and low hazard mean? | hazard class of a dam | hazard potential
   say: They say what a failure would do, not how likely it is. High means that people would probably die. Significant means no deaths expected, but damage to property, roads or the environment. Low means little damage beyond the owner's own land. New York calls them C, B and A. The class decides the design flood and whether a plan is required.

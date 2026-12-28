@@ -1,6 +1,6 @@
-"""Break a sound model so that HEC-RAS refuses it or stops, and keep word for word what HEC-RAS says. The messages teach messages.py.
+"""Break an unaltered model so that HEC-RAS refuses it or stops, and keep word for word what HEC-RAS says. The messages teach messages.py.
 
-    python loud.py <worker> 2d|1d [case ...]        needs <lab>/jobs/loud_2d and loud_1d: the files of one sound run of each kind
+    python loud.py <worker> 2d|1d [case ...]        needs <lab>/jobs/loud_2d and loud_1d: the files of one unaltered run of each kind
 
 Each case changes the model's text files the way a person, an editor or another program would.
 """

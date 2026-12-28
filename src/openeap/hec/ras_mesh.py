@@ -1,4 +1,4 @@
-"""The 2D mesh: cell centers on a regular grid inside the flow area and in pairs along road banks, checked by the rules HEC-RAS applies.
+"""The 2D mesh: cell centers on a regular grid inside the flow area, in pairs along road banks and further apart right below a breach, checked by the rules HEC-RAS applies.
 
 HEC-RAS turns the centers into cells (Voronoi polygons cut at the perimeter) and refuses a mesh where a cell is in two
 pieces, holds no center or has more than eight sides. The same construction is made here first and mended, so that the
@@ -7,7 +7,9 @@ model computes without anyone repairing a mesh by hand.
 
 from __future__ import annotations
 
-from typing import Optional
+import math
+from itertools import product
+from typing import NamedTuple, Optional
 
 import numpy as np
 import shapely
@@ -17,6 +19,19 @@ from ..shapes import shrunk
 
 MAX_SIDES = 8
 SHORT = 0.05  # of a cell: HEC-RAS makes one point of the two ends of a face shorter than this ("Min Face Length Ratio")
+# Right below a breach. Sizes are tried around the first one until HEC-RAS can take the cells and they reach as far as they should: a cell reaches about SPAN times its size beyond the breach.
+SPAN, SIZES = 1.45, (1.0, 0.94, 1.06, 0.88, 1.13, 0.82, 1.2, 0.76, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2)
+AHEAD, ROUND = (0.75, 0.85, 0.65), (1.0, 0.92, 1.08)  # the large centers' distance from the dam, and the room around them, both in sizes
+LARGEST, MOST, RING, FINER = 2.4, 6.0, (0.7, 0.78, 0.64), 1.65  # in ordinary cells: the largest among these, and the largest with rings of smaller ones around it. The first ring's spacing in sizes, and the way down
+NEAR = 0.05
+
+
+class Mouth(NamedTuple):
+    """Where a breach pours into the mesh: its middle at the foot of the dam, the direction downstream, its width, and how far beyond it the cells that it pours into should reach."""
+    at: np.ndarray
+    down: np.ndarray
+    wide: float
+    long: float
 
 
 def smooth(poly: Polygon, cell: float) -> Polygon:
@@ -75,8 +90,83 @@ def cells_of(poly: Polygon, pts: np.ndarray, edge_only: float = 0.0, faces: list
     return order, shapely.intersection(geoms, poly)
 
 
-def build(poly: Polygon, cell: float, banks: list[tuple[np.ndarray, int]] = ()) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """(perimeter corners, cell centers, what is still wrong). The area is smoothed to the cell size first. banks: the crests that faces lie on."""
+def mouth_cells(area: Polygon, cell: float, geoms: np.ndarray, mouth: Mouth) -> list[int]:
+    """The cells that a breach pours into: those right at the foot of the dam, over the breach's bottom."""
+    left, inside = np.array([-mouth.down[1], mouth.down[0]]), []
+    for b in np.linspace(-0.45, 0.45, 9) * mouth.wide:
+        p = mouth.at + b * left
+        way = shapely.get_coordinates(area.intersection(LineString([p - 2.0 * cell * mouth.down, p + 6.0 * cell * mouth.down])))
+        if len(way):
+            inside.append(way[np.argmin(way @ mouth.down)] + 0.01 * cell * mouth.down)
+    return sorted(set(shapely.STRtree(geoms).query(shapely.points(np.array(inside).reshape(-1, 2)), predicate="intersects")[1].tolist()))
+
+
+def reach(area: Polygon, cell: float, geoms: np.ndarray, mouth: Mouth) -> float:
+    """How far the cells that a breach pours into reach beyond it, downstream and to both sides: half of the edge over which the water leaves them, less the breach's own width."""
+    edge = shapely.union_all(geoms[mouth_cells(area, cell, geoms, mouth)]).boundary
+    return max((edge.length - edge.intersection(area.exterior.buffer(0.01 * cell)).length - mouth.wide) / 2, 0.0)
+
+
+def rings(core: Polygon, apart: float, cell: float) -> tuple[np.ndarray, Polygon]:
+    """(centers on curves around the large cells below a breach, closer together from one curve to the next until they stand nearly as close as the others, the ground that the others leave to all of them),
+    in feet from the foot of the dam and from the breach's middle. Without them a cell more than LARGEST times as large as the others has too many neighbors."""
+    new = [np.empty((0, 2))]
+    while apart > 1.35 * cell:
+        edge = shapely.line_merge(core.exterior.intersection(shapely.box(0.45 * apart, -1e6, 1e6, 1e6)))
+        edge = max(getattr(edge, "geoms", [edge]), key=lambda g: g.length)
+        ring = shapely.line_interpolate_point(edge, np.linspace(0.0, 1.0, max(round(edge.length / apart), 2) + 1), normalized=True)
+        new.append(shapely.get_coordinates(ring))
+        core = Polygon(core.union(shapely.multipoints(ring).buffer(0.9 * apart)).exterior)
+        apart /= FINER
+    return np.vstack(new), core
+
+
+def widened(area: Polygon, cell: float, pts: np.ndarray, faces: list, mouth: Mouth) -> np.ndarray:
+    """The centers with larger cells right below a breach, in place of those that stand there, so that the cells that it pours into reach as far as they should. All are whole and have at most eight sides.
+
+    HEC-RAS takes the water that holds a breach back from the cells that it pours into, and the breach's flow enters them without its speed. In ordinary cells the water piles up there, up to 9 ft above the
+    cells around, and too little gets out; in much larger ones the level further down the valley counts, and too much does. HEC's guide ("Modeling Weirs in 2D Areas") advises a cell that reaches further
+    into the tailwater. No cell gets smaller than the others, and banks with faces on them keep all their centers."""
+    left = np.array([-mouth.down[1], mouth.down[0]])
+    a, b = (pts - mouth.at) @ mouth.down, (pts - mouth.at) @ left
+    miss = lambda geoms: abs(math.log(max(reach(area, cell, geoms, mouth), 0.05 * cell) / mouth.long))  # noqa: E731
+    best, off, tries = pts, miss(cells_of(area, pts[np.hypot(a, b) <= mouth.wide / 2 + 14 * cell])[1]), 0
+    on_bank = shapely.distance(shapely.points(pts), shapely.multilinestrings(faces)) < cell if faces else np.zeros(len(pts), bool)
+    inside, half, first = shrunk(area, 0.35 * cell), mouth.wide / 2 + 0.1 * cell, min(mouth.long / SPAN, MOST * cell)
+    for size, ahead, room, ring in product(dict.fromkeys(float(np.clip(f * first, cell, MOST * cell)) for f in SIZES), AHEAD, ROUND, RING):
+        graded = size > LARGEST * cell
+        if not graded and ring != RING[0]:
+            continue
+        if off < NEAR or off < 2 * NEAR and tries > 40 or off < abs(math.log(size / first)) - 0.15:  # near enough, or this size is further off than what is found
+            break
+        tries += 1
+        n = 1 + max(0, math.ceil((half - 0.6 * size) / (0.75 * size)))
+        last = 0.75 * size * (n - 1)  # how far to the side the outermost one stands
+        mid = np.column_stack([np.full(n, ahead * size), np.linspace(-last, last, n)])
+        side = max(half - last, 0.4 * size)  # as far beyond it the breach's bottom goes. A cell beside it at the foot of the dam stands far enough away to leave it that much of the foot
+        core = shapely.union_all([(LineString(mid) if n > 1 else Point(mid[0])).buffer(room * size), *(Point(0.0, y).buffer(math.hypot(side, ahead * size)) for y in (-last - side, last + side))])
+        more, core = rings(Polygon(core.exterior), ring * size, cell) if graded else (np.empty((0, 2)), Polygon(core.exterior))
+        out = shapely.contains_xy(core, a, b)
+        mid, more = (mouth.at + q[:, :1] * mouth.down + q[:, 1:] * left for q in (mid, more))
+        if (out & on_bank).any() or not shapely.contains_xy(area, mid[:, 0], mid[:, 1]).all():
+            continue
+        more = more[shapely.contains_xy(inside, more[:, 0], more[:, 1])]
+        far = np.hypot(*core.bounds[2:]) + 4 * cell
+        new = np.vstack([mid, more, pts[(np.hypot(a, b) <= far + 5 * cell) & ~out]])
+        try:
+            order, geoms = cells_of(area, new)
+        except shapely.errors.GEOSException:  # two of the cells touch in one point, or nearly so
+            continue
+        here = np.hypot(*(new[order] - mouth.at).T) <= far  # the others lack a neighbor in this part of the mesh
+        if any(g.geom_type != "Polygon" or sides(g, area) > MAX_SIDES for g in geoms[here]):
+            continue
+        if miss(geoms) < off:
+            best, off = np.vstack([pts[~out], mid, more]), miss(geoms)
+    return best
+
+
+def build(poly: Polygon, cell: float, banks: list[tuple[np.ndarray, int]] = (), mouth: Optional[Mouth] = None) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """(perimeter corners, cell centers, what is still wrong). The area is smoothed to the cell size first. banks: the crests that faces lie on. mouth: where a breach needs larger cells."""
     area = smooth(poly, cell)
     shapely.prepare(area)
     pts = grid(area, cell)
@@ -102,6 +192,8 @@ def build(poly: Polygon, cell: float, banks: list[tuple[np.ndarray, int]] = ()) 
         keep = np.ones(len(pts), bool)
         keep[drop] = False
         pts = np.vstack([pts[keep], np.array(add).reshape(-1, 2)])
+    if mouth is not None:
+        pts = widened(area, cell, pts, faces, mouth)
     return np.array(area.exterior.coords)[:-1], pts, problems
 
 

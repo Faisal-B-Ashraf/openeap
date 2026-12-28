@@ -11,7 +11,7 @@
 | Subbasin | Transform Method | SCS Unit Hydrograph, Standard (PRF 484) |
 | Subbasin | Lag Time | 120.0 min |
 | Reservoir | Method | Outflow Structures, or Outflow Curve: Elevation-Storage-Discharge (table below) |
-| Reservoir | Initial Condition | Elevation 11.54 ft |
+| Reservoir | Initial Condition | Elevation 28.63 ft |
 | Reservoir | Dam Top | Elevation 65 ft, length 426 ft, coefficient 2.6 |
 
 ## Meteorologic model
@@ -26,7 +26,7 @@ Time interval 5 minutes; duration at least 48 hours.
 ## Expected results (OpenEAP screening)
 
 - Peak inflow: 42,655 cfs
-- Peak outflow: 39,631 cfs
-- Peak pool: 67.82 ft (dam crest 65 ft)
+- Peak outflow: 34,109 cfs
+- Peak pool: 66.86 ft (dam crest 65 ft)
 
 Differences larger than about 10% in peak outflow usually mean a different lag, storage curve, or outlet rating.

@@ -1,5 +1,5 @@
 """Georeference an HMR-51 PMP figure page (LCC-like: straight converging meridians, concentric parallels)."""
-import numpy as np, json, sys
+import numpy as np
 
 def fit(top, bot, ytop, ybot, left, right, xleft, xright):
     # top/bot: {lon: x}; left/right: {lat: y}

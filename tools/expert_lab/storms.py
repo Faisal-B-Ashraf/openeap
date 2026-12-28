@@ -21,7 +21,7 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -32,7 +32,10 @@ LAB = Path(os.environ.get("OPENEAP_LAB", "/home/user/lab"))
 sys.path[:0] = [str(HERE)]
 os.environ.setdefault("OPENEAP_HMS", str(LAB / "dl/hms413/x/HEC-HMS-4.13"))
 WORLDS, OUT = LAB / "worlds7", LAB / "storms"
-VARIANTS = 6  # sound runs per dam, the first as OpenEAP suggests it
+# Unaltered runs per dam and the design flood rule behind each: None is the dam's own (the PMF or half of it), a number the storm that comes once in so many years, which dams
+# of a lower hazard class have to pass. The first run of each half is as OpenEAP suggests it.
+RULES = (None, None, None, None, None, 100, 100, 100, 500, 1000)
+VARIANTS = len(RULES)
 ACFT = 3600.0 / 43560.0  # cfs over an hour in acre-feet
 
 
@@ -150,6 +153,7 @@ class Dam:
     pool: float
     crest_ft: float
     soil: str
+    rain: object = None  # NOAA Atlas 14's table for the place
 
 
 def load(key: str) -> Dam:
@@ -160,9 +164,11 @@ def load(key: str) -> Dam:
 
     r = lab.stages(WORLDS / key)
     d = r.project.dam
-    k = storm.known(r)
-    return Dam(key, hms_model.plan(r, settings.hms(r)), k, d.crest - d.streambed_elev_ft, d.crest, d.streambed_elev_ft, min((o.crest_elev_ft for o in d.outlets), default=d.crest), float(d.normal_pool_elev_ft),
-               d.crest_length_ft, max((k.get("soils") or {"C": 1}).items(), key=lambda t: t[1])[0])
+    k, p = storm.known(r), hms_model.plan(r, settings.hms(r))
+    sill, pool = min((o.crest_elev_ft for o in d.outlets), default=d.crest), float(d.normal_pool_elev_ft)
+    if pool > sill + 0.5:
+        raise ValueError(f"the lidar's water stands {pool - sill:.1f} ft above the spillway on record. OpenEAP asks which of the two is right before it makes a model")
+    return Dam(key, p, k, d.crest - d.streambed_elev_ft, d.crest, d.streambed_elev_ft, sill, pool, d.crest_length_ft, max((k.get("soils") or {"C": 1}).items(), key=lambda t: t[1])[0], r.ddf())
 
 
 def rate_of(soil: str) -> tuple[float, float]:
@@ -197,6 +203,37 @@ def burst(rain: np.ndarray, k: float) -> np.ndarray:
 # ------------------------------------------------------------------ harmless differences
 
 
+def weather(d: Dam, p: dict, rule: Optional[int], rng) -> tuple[Dam, dict]:
+    """Another design flood rule or another storm, as the next state or the next engineer would have it: (the dam with what is known about it then, what was done).
+    Without rng the storm that OpenEAP suggests for this rule."""
+    from openeap.hydrology import balanced_storm, scs_storm
+
+    s, dt = p["subbasins"][0], p["dt_min"] / 60.0
+    if rng is None and rule is None:
+        return d, {}
+    day = d.rain.depth(rule, 24.0) if rule else float(np.sum(s["rain"]))
+    ari = rule or max(d.rain.aris)
+    kind = "own" if rng is None else either(rng, "own", "own", "own", "nrcs", "nrcs", "nrcs", "long", *(["short"] if rule else []))
+    did = {"rule": rule, "storm": kind}
+    hours, k = 24.0, dict(d.known)
+    if kind == "nrcs":
+        did["type"] = either(rng, "I", "IA", "II", "III")
+        rain = scs_storm(day, dt, did["type"]).incr_in
+    else:
+        hours = did["hours"] = {"own": 24.0, "short": 0.0, "long": 0.0}[kind] or either(rng, *((6.0, 12.0) if kind == "short" else (48.0, 72.0)))
+        at = did["peak_at"] = round(float(rng.uniform(0.25, 0.75)), 2) if rng is not None and rng.random() < 0.35 else 0.5
+        rain = balanced_storm(d.rain, ari, dt, hours, at).incr_in * (day / d.rain.depth(ari, 24.0))
+    k.update(need_in=day, need_hr=24.0)
+    if kind == "short" or kind == "long" and rule and rng.random() < 0.5:  # the project says how long the storm lasts, and the table gives its depth
+        k.update(need_in=float(np.sum(rain)), need_hr=hours)
+    if rule:
+        s["ratio"] = did["ratio"] = 1.5 if rng is not None and rule == 100 and rng.random() < 0.2 else 1.0
+        k.update(need_ratio=s["ratio"], need=f"{rule}-year, 24-hour storm" if s["ratio"] == 1.0 else f"150% of the {rule}-year flood (24-hour storm)")
+    s["rain"] = [round(float(x), 6) for x in rain]
+    p["duration_hr"] = max(p["duration_hr"], float(math.ceil(hours + 6 * s["lag_hr"])))
+    return replace(d, known=k), did
+
+
 def vary(d: Dam, p: dict, rng) -> dict:
     """What two careful engineers would choose differently."""
     s, did = p["subbasins"][0], {}
@@ -226,19 +263,21 @@ def vary(d: Dam, p: dict, rng) -> dict:
     s["rain"] = [round(float(v), 6) for v in burst(np.asarray(s["rain"], float), x) * k]
     s["baseflow"] = did["base"] = round(float(d.known.get("mean_cfs") or s["area"]) * either(rng, 0.0, 0.5, 1.0, 3.0), 2)
     k, z = did["storage"], did["coef"] = round(log_between(rng, 0.9, 1.12), 3), round(log_between(rng, 0.85, 1.1), 3)
-    low = did["low_outlet"] = round(float(rng.uniform(0.005, 0.05)), 3) if rng.random() < 0.3 else 0.0  # a pipe near the bottom, as a share of what passes at the top of the dam
-    full = float(np.interp(d.crest, p["reservoir"]["elev"], p["reservoir"]["outflow"]))
+    flood = float(runoff(s, p["dt_min"] / 60.0, int(round(p["duration_hr"] * 60 / p["dt_min"]))).max())
+    full = min(flood, float(np.interp(d.crest, p["reservoir"]["elev"], p["reservoir"]["outflow"])))
+    low = did["low_outlet"] = round(float(rng.uniform(0.005, 0.05)), 3) if rng.random() < 0.3 else 0.0  # an open pipe near the bottom, as a share of the flood, or of what passes at the top of the dam where that is less
     first = did["table_from"] = round(float(rng.uniform(0.1, 0.9)), 2) if rng.random() < 0.3 else 0.0  # surveys often begin at the lowest pool, not at the streambed
     R = p["reservoir"]
-    if rng.random() < 0.35:  # the pool of another season, or the spillway's crest
-        R["start_elev"] = did["start"] = round(d.spillway if rng.random() < 0.4 and abs(d.spillway - d.pool) < 0.1 * d.height else d.pool + float(rng.uniform(-0.04, 0.03)) * d.height, 2)
+    if rng.random() < 0.35:  # the pool of another season, or the spillway's crest. Not so far above it that the reservoir runs off before the flood comes
+        start = d.spillway if d.spillway < d.crest and rng.random() < 0.4 and abs(d.spillway - d.pool) < 0.1 * d.height else d.pool + float(rng.uniform(-0.04, 0.03)) * d.height
+        R["start_elev"] = did["start"] = round(min(start, max(float(np.interp(0.05 * flood, R["outflow"], R["elev"])), d.pool)), 2)
 
     def other(e, v, o):
         keep = e >= min(d.bed + first * (d.pool - d.bed), R["start_elev"] - 0.5) - 1e-6
         o = o * z + low * full * np.sqrt(np.clip((e - d.bed) / d.height, 0, None))
         return e[keep], (v * k)[keep], o[keep]
     tables(p, other)
-    p["duration_hr"] = did["hours"] = max(p["duration_hr"], float(math.ceil(24 + 6 * s["lag_hr"]))) + either(rng, 0, 0, 12, 24)
+    p["duration_hr"] = did["hours"] = max(p["duration_hr"], float(math.ceil(len(s["rain"]) * p["dt_min"] / 60 + 6 * s["lag_hr"]))) + either(rng, 0, 0, 12, 24)
     best = s["lag_hr"] / 6 * 60
     p_dt = max([m for m in (1, 2, 3, 5, 6, 10, 15) if m <= max(best, 1)] or [1])
     if rng.random() < 0.4:
@@ -570,29 +609,35 @@ def make(key: str) -> str:
         return f"{key} FAILED: {type(e).__name__}: {e}"
     rows, twins = [{"known": d.known}], {}
 
-    def add(case, fault_, did, varied, p, r, twin):
+    def add(case, fault_, did, varied, p, r, twin, at):
         rows.append({"dam": key, "case": case, "variant": int(case.split(".")[0]), "fault": fault_, "did": did, "varied": varied, "loud": r is None, "plan": slim(p),
-                     "signs": storm.signs(p, r["t"], r["inflow"], r["outflow"], r["elev"], r["storage"], d.pool, d.known) if r else {},
+                     "knows": {k: x for k, x in at.known.items() if x != d.known.get(k)},
+                     "signs": storm.signs(p, r["t"], r["inflow"], r["outflow"], r["elev"], r["storage"], d.pool, at.known) if r else {},
                      "peaks": [round(float(r[k].max()), 3) for k in ("inflow", "outflow", "elev")] if r else None, "effect": effect(r, twin, d.height) if r and twin else None})
 
-    for i in range(VARIANTS):
+    halves = [[i for i, x in enumerate(RULES) if (x is None) == own] for own in (True, False)]
+    for i, rule in enumerate(RULES):
+        plain = i in (halves[0][0], halves[1][0])
         rng = np.random.default_rng(seed(key, "storm", i))
         p = deepcopy(d.plan)
-        did = vary(d, p, rng) if i else {}
+        at, did = weather(d, p, rule, None if plain else rng)
+        if not plain:
+            did.update(vary(at, p, rng))
         r = results(p)
-        twins[i] = (p, r, did)
-        add(f"{i}", "", {}, did, p, r, None)
+        twins[i] = (p, r, did, at)
+        add(f"{i}", "", {}, did, p, r, None, at)
     for name, (_, change) in FAULTS.items():
-        rng = np.random.default_rng(seed(key, "storm", name))
-        for i in rng.permutation(VARIANTS):
-            p, twin, varied = twins[int(i)]
-            if twin is None:
-                continue
-            p = deepcopy(p)
-            did = change(d, p, rng)
-            if did is not None:
-                add(f"{int(i)}.{name}", name, did, varied, p, results(p), twin)
-                break
+        for half, those in enumerate(halves):  # every mistake once under each kind of rule
+            rng = np.random.default_rng(seed(key, "storm", name, half))
+            for i in rng.permutation(those):
+                p, twin, varied, at = twins[int(i)]
+                if twin is None:
+                    continue
+                p = deepcopy(p)
+                did = change(at, p, rng)
+                if did is not None:
+                    add(f"{int(i)}.{name}", name, did, varied, p, results(p), twin, at)
+                    break
     f.write_text(json.dumps(rows))
     return f"{key}: {len(rows) - 1} runs, {sum(r['loud'] for r in rows[1:])} that HEC-HMS would refuse"
 
@@ -614,7 +659,7 @@ def every() -> list[dict]:
     out = []
     for f in sorted(OUT.glob("*.json")):
         first, *rows = json.loads(f.read_text())
-        out += [{**r, "known": first["known"]} for r in rows]
+        out += [{**r, "known": {**first["known"], **r.get("knows", {})}} for r in rows]
     return out
 
 
@@ -690,7 +735,7 @@ def score() -> None:
     R = every()
     good, bad = [r for r in R if not r["fault"]], [r for r in R if r["fault"]]
     said = {id(r): [(f.id, f.severity) for f in storm.examine(r["signs"], known=r["known"])] if not r["loud"] else [] for r in R}
-    print(f"{len(good)} sound runs, {sum(1 for r in good if not r['loud'] and not any(s != 'note' for _, s in said[id(r)]))} without a question, {sum(r['loud'] for r in good)} that HEC-HMS would refuse")
+    print(f"{len(good)} unaltered runs, {sum(1 for r in good if not r['loud'] and not any(s != 'note' for _, s in said[id(r)]))} without a question, {sum(r['loud'] for r in good)} that HEC-HMS would refuse")
     count: dict[str, int] = {}
     for r in good:
         for i, s in said[id(r)]:
@@ -735,7 +780,7 @@ def together(which: str = "set_aside") -> None:
             if not asks(both):
                 missed[r["fault"]] = missed.get(r["fault"], 0) + 1
     n = {"sound": sum(not r["fault"] for r in R), "wrong": sum(bool(r["fault"]) for r in R)}
-    print(f"{len({r['dam'] for r in R})} dams, {n['sound']} sound runs, {n['wrong']} with a mistake that changes the flood")
+    print(f"{len({r['dam'] for r in R})} dams, {n['sound']} unaltered runs, {n['wrong']} with a mistake that changes the flood")
     for k, (a, b, c) in count.items():
         print(f"  asked about of the {k} ones: the checks {a / n[k]:.2%}, the trained part {b / n[k]:.2%}, both {c / n[k]:.2%}")
     print(f"  right cause: the checks {named / max(count['wrong'][0], 1):.1%}, the trained part as its first guess {first / max(count['wrong'][1], 1):.1%}; missed by both: {missed}")

@@ -5,14 +5,27 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ["3.10", "3.12", "3.13"]
+        python: ["3.10", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - run: pytest -q -n auto
       - name: Worked example (offline)
         working-directory: examples/lake_needwood
         run: openeap run project.yaml --offline --through eap
+  windows:  # where OpenEAP is used, because HEC-RAS runs there
+    runs-on: windows-latest
+    continue-on-error: true  # so far the tests ran under Windows' Python on Linux only: it tells, and stops nothing, until it has passed here once
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: The start file sets up its own environment
+        shell: cmd
+        run: call "Start OpenEAP.bat" --version
+      - run: pip install -e ".[dev]"
+      - run: pytest -q -n auto

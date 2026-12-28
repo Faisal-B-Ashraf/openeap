@@ -311,6 +311,23 @@ def _tighten(sheets: list[Sheet], fr: Frame, pts: np.ndarray, st: Settings) -> N
                 break
 
 
+A_MILE = "most zoomed-in scale that holds a mile of river"
+
+
+def _moved_pages(sheets: list[Sheet], fr: Frame, river: np.ndarray, along: np.ndarray, st: Settings) -> None:
+    """The river miles of the pages that were moved, and the reason for a page that holds hardly any river since. river: points down the river, along: how far below the dam each of them is, ft."""
+    for o in sheets:
+        x0, y0, x1, y1 = _frame_box(o, fr)
+        on = np.nonzero((river[:, 0] >= x0) & (river[:, 0] <= x1) & (river[:, 1] >= y0) & (river[:, 1] <= y1))[0]
+        if not o.moved or not len(on):
+            continue
+        run = max(np.split(on, np.nonzero(np.diff(on) > 1)[0] + 1), key=len)  # not the far side of a bend
+        a, b = (max(float(along[k]), 0.0) for k in (run[0], run[-1]))
+        o.rm_from, o.rm_to = round(a / 5280.0, 2), round(b / 5280.0, 2)
+        if o.why == A_MILE and b - a < 0.9 * st.min_cover_ft:
+            o.why = "moved to the part of the flood that only this sheet shows"
+
+
 def _access_sheets(hom: np.ndarray, rm: np.ndarray, sheets: list[Sheet], fr: Frame, st: Settings) -> list[Sheet]:
     """Sheets for the homes that lose their road but stand outside every sheet of the flood, neighbourhood by
     neighbourhood. A home or two on their own stay on the index and in the table."""
@@ -525,7 +542,7 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
                 for sc, b, n, m in opts:
                     if b - a >= need:
                         if not busy(n, m):
-                            pick, why = (sc, b, n, m), ("most zoomed-in scale that holds a mile of river"
+                            pick, why = (sc, b, n, m), (A_MILE
                                                      if need >= st.min_cover_ft - 1.0 else
                                                      "most zoomed-in scale that holds the rest of the flood")
                         else:  # busy: zoom in until the labels fit, holding at least 1,000 ft of river; a finer
@@ -616,13 +633,7 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         banned += bad
     _absorb(sheets, fr, P, lab, hom, st)
     _tighten(sheets, fr, P, st)
-    for o in sheets:  # the river miles of a page that moved
-        x0, y0, x1, y1 = _frame_box(o, fr)
-        r = P[: len(rs)]
-        on = np.nonzero((r[:, 0] >= x0) & (r[:, 0] <= x1) & (r[:, 1] >= y0) & (r[:, 1] <= y1))[0]
-        if o.moved and len(on):
-            run = max(np.split(on, np.nonzero(np.diff(on) > 1)[0] + 1), key=len)  # not the far side of a bend
-            o.rm_from, o.rm_to = (round(max(float(rs[k]) - s_dam, 0) / 5280.0, 2) for k in (run[0], run[-1]))
+    _moved_pages(sheets, fr, P[: len(rs)], rs - s_dam, st)
     if len(hom):
         sheets += _access_sheets(hom, (hs - s_dam) / 5280.0, sheets, fr, st)
 
@@ -678,6 +689,7 @@ class Layers:
     buildings: list[dict] = field(default_factory=list)  # lon, lat, occ, impacted
     parcels: Optional[dict] = None  # GeoJSON FeatureCollection
     screening: bool = False  # True: the flood is the screening corridor, not HEC-RAS results
+    confirmed: bool = True  # False: no official study has confirmed OpenEAP's own model
     synthetic: bool = False
     printed: list[str] = field(default_factory=list)  # limits drawn on the sheets, largest first
     limit_style: dict[str, dict] = field(default_factory=dict)  # limit id -> color, style
@@ -919,7 +931,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                 if dep is not None and dep <= REACHED_FT:
                     txt += f"\n{lab} not reached"
                 else:
-                    txt += f"\n{lab} {hmm(r.get('arrival_hr'))}" + (f", {dep:.1f} ft" if dep is not None else "")
+                    txt += f"\n{lab} {hmm(r.get('arrival_hr'))}" + (f", {dep:.1f} ft" + (" over the ground" if r.get("over") == "ground" else "") if dep is not None else "")
         lines = txt.split("\n")
         tw, th = max(len(t) for t in lines) * char_w * sheet.scale, len(lines) * line_h * sheet.scale
         spot = None
@@ -1395,7 +1407,7 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
                      {"color": "#b71c1c", "weight": "bold"}))
     else:
         rows.append(("Limits: HEC-RAS maximum depth over 0.1 ft. Times from the start of the breach, to 5 min. "
-                     "Limits and times are approximate. Road crossings within the limits are assumed impassable. "
+                     f"{'Limits and times are approximate' if layers.confirmed else 'Both are approximate and not validated'}. Road crossings within the limits are assumed impassable. "
                      "Field verify structures.", 6.5, {}))
     if layers.cascade_line:
         rows.insert(2, (layers.cascade_line, 7.5, {"weight": "bold"}))

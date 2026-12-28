@@ -26,7 +26,9 @@ WORDS = {"FLOW-COMBINE": "inflow", "FLOW": "outflow", "ELEVATION": "water levels
 
 
 def _tell(template: str, m: re.Match) -> str:
-    return template.format(**{k: WORDS.get(t := re.sub(r"\s+", " ", v or "").strip(" ."), t) for k, v in m.groupdict().items()})
+    """The words of a pattern filled into its sentence: {what} as HEC wrote it, {What} with a capital letter."""
+    d = {k: WORDS.get(t := re.sub(r"\s+", " ", v or "").strip(" ."), t) for k, v in m.groupdict().items()}
+    return re.sub(r" {2,}", " ", template.format(**d, **{k.capitalize(): v[:1].upper() + v[1:] for k, v in d.items()}))
 
 
 def read(text: str, of: str = "ras", run: str = "") -> list[Finding]:
@@ -34,10 +36,14 @@ def read(text: str, of: str = "ras", run: str = "") -> list[Finding]:
     text = (text or "").replace("\r\n", "\n")
     found: dict[str, Finding] = {}
     told: dict[str, list[str]] = {}
-    for p, pattern, way in _known():
+    taken: list[tuple[int, int]] = []
+    for p, pattern, way in sorted(_known(), key=lambda x: bool(x[2].get("general"))):  # "X is not set for Y" comes last: a message with a page of its own has more to say
         if p.of != of or way.get("else") and p.id in found:
             continue
         for m in pattern.finditer(text):
+            if way.get("general") and any(a < m.end() and m.start() < b for a, b in taken):
+                continue
+            taken.append(m.span())
             words = re.sub(r"\s+", " ", m[0]).strip()
             f = found.get(p.id)
             if f is None:
@@ -50,6 +56,9 @@ def read(text: str, of: str = "ras", run: str = "") -> list[Finding]:
                 told[p.id].append(t)
             if len(f.evidence) < 6 and words[:400] not in f.evidence:
                 f.evidence.append(words[:400])
+            for part, hint in (way.get("hints") or {}).items():
+                if re.search(part, m["what"], re.I) and hint not in f.evidence:
+                    f.evidence.append(hint)
             f.numbers.update({k: float(v.replace(",", "")) for k, v in m.groupdict().items() if v and re.fullmatch(r"-?[\d,]*\.?\d+", v)})
     for k, t in told.items():
         found[k].says = " ".join(t[:3]) + (f" And {len(t) - 3} more like it." if len(t) > 3 else "")
@@ -150,6 +159,8 @@ def unknown(text: str, of: str = "ras", run: str = "") -> Finding:
 def explain(text: str, of: str = "ras", run: str = "") -> list[Finding]:
     """read(), or a known message that it comes close to, or the unknown one when nothing in it stops the program for a known reason."""
     found = read(text, of, run)
+    if any(not any(pattern.search(ln) for p, pattern, _ in _known() if p.of == of) for ln in re.findall(r"ERROR \d{4,5}:.*", text or "")):  # HEC-HMS names a mistake that nobody has written down yet
+        found = [f for f in found if "*" not in problems()[f.id].after]
     if any(f.severity == "stops" or f.id == "ras_steady_run" for f in found):  # a steady flow run that has finished is fine as it is
         return found
     close = [f for f in alike(text, of, run) if f.id not in {g.id for g in found}]

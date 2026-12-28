@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import math
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
+
+from ..plain import whole
 
 URL = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
 TILE_PX = 2000
@@ -14,6 +18,11 @@ NODATA = -9999.0
 FT = 0.3048
 SOURCE_FT = 34.0  # the national elevation data has a value every third of an arc second
 SHORE_FT = 30.0  # around a hole in the data the ground is higher than this. Around the sea it is not
+# The service holds several surveys of the same ground. It answers with the coarsest one whose cells are no wider than 0.8 times those that it is asked for, whatever their age. For cells of 11 to 34 ft that
+# is the series of a ninth of an arc second, from flights up to about 2012, also where there is a newer one at 1 m. At dams in Ohio, Missouri and West Virginia the lakes of the two lie 1.5 to 3.8 ft apart. So this series
+# is left out where it would come first. On finer cells it only stands in where there is nothing better
+OLD_M, AS_WIDE = 3.4358, 0.8  # the size of its cells on the service's own map (Web Mercator)
+NOT_THE_OLD = json.dumps({"mosaicMethod": "esriMosaicAttribute", "sortField": "Best", "sortValue": "0", "ascending": True, "where": "LowPS < 3.4 OR LowPS > 3.5"})
 
 
 class Ground:
@@ -21,6 +30,7 @@ class Ground:
 
     def __init__(self, z: np.ndarray, x0: float, y1: float, step: float, epsg: int):
         self.z, self.x0, self.y1, self.step, self.epsg = z, x0, y1, step, epsg
+        self.said = ""  # what the engineer should know about where it comes from
 
     def at(self, xy) -> np.ndarray:
         """Elevation at points (nearest grid value; NaN outside or where there is no lidar)."""
@@ -48,14 +58,19 @@ class Ground:
 
         return from_origin(self.x0, self.y1, self.step, self.step)
 
-    def save(self, path: Path) -> Path:
+    def save(self, path: Path, small: bool = False) -> Path:
+        """small: packed to about a third, for the files that only OpenEAP reads. It takes a few seconds more."""
         import rasterio
 
         path.parent.mkdir(parents=True, exist_ok=True)
         z = np.where(np.isnan(self.z), NODATA, self.z).astype("float32")
-        with rasterio.open(path, "w", driver="GTiff", height=z.shape[0], width=z.shape[1], count=1, dtype="float32", nodata=NODATA,
-                           crs=f"EPSG:{self.epsg}", transform=self.transform, tiled=True, blockxsize=256, blockysize=256) as f:
-            f.write(z, 1)
+
+        def write(file: Path) -> None:
+            with rasterio.open(file, "w", driver="GTiff", height=z.shape[0], width=z.shape[1], count=1, dtype="float32", nodata=NODATA,
+                               crs=f"EPSG:{self.epsg}", transform=self.transform, tiled=True, blockxsize=256, blockysize=256, **({"compress": "deflate", "predictor": 3, "zlevel": 1} if small else {})) as f:
+                f.write(z, 1)
+
+        whole(path, write)
         return path
 
     @classmethod
@@ -114,10 +129,11 @@ def fetch(area, epsg: int, step: float, http, say: Callable[[str], None] = lambd
             if near.intersects(box(*b)):
                 tiles.append((r, c, h, w, b))
     say(f"Downloading USGS 3DEP lidar at {step:g} ft for the terrain ({len(tiles)} tile{'s' if len(tiles) != 1 else ''})")
+    old = old_first(area.bounds, epsg, step)
 
     def one(t):
         r, c, h, w, b = t
-        z[r:r + h, c:c + w] = _tile(http, b, w, h, epsg)
+        z[r:r + h, c:c + w] = _tile(http, b, w, h, epsg, old)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(one, tiles))
@@ -126,8 +142,8 @@ def fetch(area, epsg: int, step: float, http, say: Callable[[str], None] = lambd
     return Ground(mend(z, step, say), float(x0), float(y1), step, epsg)
 
 
-def from_file(path: Path, area, epsg: int, step: float) -> Ground:
-    """The engineer's own terrain (feet, NAVD88) over the area, moved to the model's projection."""
+def from_file(path: Path, area, epsg: int, step: float, lowest: bool = False) -> Ground:
+    """The engineer's own terrain (feet, NAVD88) over the area, moved to the model's projection. lowest: the lowest ground in each cell of the grid, and not the one in its middle."""
     import rasterio
     from rasterio.transform import from_origin
     from rasterio.vrt import WarpedVRT
@@ -139,7 +155,7 @@ def from_file(path: Path, area, epsg: int, step: float) -> Ground:
         if f.crs is None:
             raise ValueError(f"{path.name} has no map projection in it")
         with WarpedVRT(f, crs=f"EPSG:{epsg}", transform=from_origin(x0, y1, step, step), width=nc, height=nr, nodata=NODATA,
-                       resampling=rasterio.enums.Resampling.bilinear) as v:
+                       resampling=rasterio.enums.Resampling.min if lowest else rasterio.enums.Resampling.bilinear) as v:
             z = v.read(1).astype("float32")
     z[(z <= -1000) | ~np.isfinite(z)] = np.nan
     if np.isnan(z).all():
@@ -147,12 +163,22 @@ def from_file(path: Path, area, epsg: int, step: float) -> Ground:
     return Ground(z, x0, y1, step, epsg)
 
 
-def _tile(http, b, w: int, h: int, epsg: int) -> np.ndarray:
+def old_first(b, epsg: int, step: float) -> bool:
+    """Whether the service would answer with its old series here, for cells of this size."""
+    from pyproj import Transformer
+
+    lat = Transformer.from_crs(epsg, 4326, always_xy=True).transform((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)[1]
+    return AS_WIDE * step * FT / math.cos(math.radians(lat)) > 0.97 * OLD_M
+
+
+def _tile(http, b, w: int, h: int, epsg: int, old: bool) -> np.ndarray:
     from rasterio.io import MemoryFile
 
-    raw = http.get_bytes(URL, {"bbox": ",".join(f"{v:.3f}" for v in b), "bboxSR": epsg, "imageSR": epsg, "size": f"{w},{h}",
-                               "format": "tiff", "pixelType": "F32", "noData": NODATA, "interpolation": "RSP_BilinearInterpolation",
-                               "f": "image"})
+    ask = {"bbox": ",".join(f"{v:.3f}" for v in b), "bboxSR": epsg, "imageSR": epsg, "size": f"{w},{h}",
+           "format": "tiff", "pixelType": "F32", "noData": NODATA, "interpolation": "RSP_BilinearInterpolation", "f": "image"}
+    raw = http.get_bytes(URL, {**ask, "mosaicRule": NOT_THE_OLD}) if old else b""
+    if raw[:2] not in (b"II", b"MM"):  # no TIFF: the service no longer knows this rule
+        raw = http.get_bytes(URL, ask)
     with MemoryFile(raw) as m, m.open() as f:
         a = f.read(1).astype("float32")
     a[(a <= -1000) | ~np.isfinite(a)] = np.nan

@@ -48,8 +48,37 @@ class Program:
             return f"{self.name} {self.version} is too old for OpenEAP to run: it needs {least} or later. Get it from {self.url}"
         if self.windows_only and sys.platform != "win32":
             return f"{self.name} runs on Windows only. Run OpenEAP on a Windows computer with it installed ({self.url})."
+        not_this = ", but not HEC-RAS 2025, which is another program" if self.name == "HEC-RAS" else ""
         return (f"{self.name} is not installed on this computer. OpenEAP runs it for you, so install it first (free, {least} or "
-                f"later): {self.url}. If it is in an unusual folder, set {self.env} to that folder.")
+                f"later{not_this}): {self.url}. If it is in an unusual folder, set {self.env} to that folder.")
+
+
+def fast_cores() -> tuple[int, int]:
+    """(how many of the processor's cores are fast ones, a bit for each logical processor that belongs to them), as Windows tells it. The second is 0 when all cores are alike, both where nothing is known.
+
+    Many processors have slow cores beside the fast ones. HEC-RAS splits every step of a 2D run evenly among all cores and waits for the last one. HEC-RAS 6.7 keeps to the fast ones by itself, and HEC
+    says of the older ones that Windows may place them on slow cores, where they never should run (User's Manual 7.0, Parallelization CPU Affinity)."""
+    if sys.platform != "win32":
+        return 0, 0
+    import ctypes
+
+    ask, size = ctypes.windll.kernel32.GetLogicalProcessorInformationEx, ctypes.c_ulong(0)
+    ask(0, None, ctypes.byref(size))  # 0: one record for each core. The first call tells how long they are
+    told = ctypes.create_string_buffer(max(size.value, 1))
+    return _fastest(told.raw[: size.value]) if ask(0, told, ctypes.byref(size)) else (0, 0)
+
+
+def _fastest(told: bytes) -> tuple[int, int]:
+    """Reads SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX: what a record is about (4 bytes), its length (4), flags (1), the core's class (1), 20 not used, number of groups (2), then the core's logical processors
+    (8, a bit for each) and their group (2)."""
+    number = lambda at, n: int.from_bytes(told[at:at + n], "little")  # noqa: E731
+    cores, at = [], 0
+    while at + 42 <= len(told) and number(at + 4, 4):
+        cores.append((told[at + 9], number(at + 32, 8), number(at + 40, 2)))
+        at += number(at + 4, 4)
+    fast = [c for c in cores if c[0] == max(cores)[0]]
+    alike = len(fast) == len(cores) or any(group for _, _, group in cores)
+    return len(fast), 0 if alike else sum(bits for _, bits, _ in fast)
 
 
 def version_key(v: str) -> tuple[int, ...]:

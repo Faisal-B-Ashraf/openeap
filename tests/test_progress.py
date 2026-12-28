@@ -3,6 +3,7 @@
 import io
 import json
 import re
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -116,6 +117,49 @@ def test_hec_ras_tells_how_far_it_is(tmp_path):
     assert ras_run.how_far(hdf, hours) == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize("hours, done, stopped", [(5.9, None, ""), (5.9, 0.01, ""), (6.1, 0.4, ""), (23.0, 0.97, ""), (6.1, None, "in 366 minutes and was stopped."), (6.1, 0.0, "in 366 minutes and was stopped."),
+                                                  (6.1, 0.2, "computed 20% of the flood, and at that pace all of it would take 30 hours."), (12.0, 0.45, "take 27 hours.")])
+def test_a_slow_flood_that_moves_on_is_not_stopped(hours, done, stopped):
+    from openeap.expert import messages
+    from openeap.hec import ras_run
+
+    says = ras_run.too_long(hours * 3600, 6 * 3600, done, hours * 3600)
+    assert says.endswith(stopped) and bool(says) == bool(stopped)
+    # its file is not read any more from 95% on. A flood that never comes to its end is stopped all the same
+    assert not ras_run.too_long(10 * 3600, 6 * 3600, 0.96, 9.6 * 3600) and ras_run.too_long(13.1 * 3600, 6 * 3600, 0.96, 9.6 * 3600)
+    if done == 0.2:
+        found = messages.explain(f"{says} Larger cells or a longer computation interval make it faster.", "ras")[0]
+        assert found.id == "ras_too_long" and found.says == "OpenEAP stopped HEC-RAS after 366 minutes. It was at 20% of the flood. At that pace all of it would take 30 hours."
+
+
+@pytest.mark.parametrize("flush, share, ends, says", [
+    (1, lambda h: h / 14, 14.0, ""), (0, lambda h: h / 14, 14.0, ""), (1, lambda h: None if int(h * 100) % 3 else h / 14, 14.0, ""),  # its file can't be read while HEC-RAS writes it
+    (1, lambda h: h / 40, 40.0, "in 360 minutes and was stopped. It had computed 15% of the flood, and at that pace all of it would take 40 hours."), (0, lambda h: None, 9.0, "in 360 minutes and was stopped."),
+    (1, lambda h: None, 9.0, "has stood still at the very start for 30 minutes"), (1, lambda h: min(h / 9, 0.5), 99.0, "has stood still at 50% of the run for 30 minutes"),
+    (1, lambda h: min(h / 9, 0.97), 99.0, "has stood still at 95% of the run for 165 minutes"), (0, lambda h: min(h / 9, 0.97), 99.0, "in 705 minutes and was stopped.")])
+def test_hec_ras_is_watched_while_it_computes(tmp_path, monkeypatch, flush, share, ends, says):
+    from openeap.hec import ras_run
+    from openeap.hec.hms_model import HecError
+
+    clock, heard, stopped, t0 = Clock(), [], [], Clock.t
+    hours = lambda: (clock.t - t0) / 3600  # noqa: E731
+    p = SimpleNamespace(pid=1, poll=lambda: 0 if stopped or hours() >= ends else None)
+    quiet = SimpleNamespace(terms=lambda say: False, stopped=lambda: "", ever=False)
+    for name, stand_in in dict(sys=SimpleNamespace(platform="win32"), subprocess=SimpleNamespace(Popen=lambda *a, **k: p), time=SimpleNamespace(time=clock, sleep=lambda s: setattr(clock, "t", clock.t + s)), ends_with_us=lambda p: None,
+                               how_far=lambda hdf, h: share(hours()), verdict=lambda hdf: "", _stop=stopped.append, _env=lambda root: {"PATH": ""}, _wmic=lambda folder: None, _numbers_read_right=lambda: None, _fits=lambda folder: None,
+                               _line_ends=lambda prj: None, _to_fast_cores=lambda p, plan: None, _minimize=lambda pid: None, _Windows=lambda pid, notes: quiet).items():
+        monkeypatch.setattr(ras_run, name, stand_in)
+    (tmp_path / "x.p01").write_bytes(b"Simulation Date=01JAN2000,1800,02JAN2000,0700\r\nHDF Flush=%d\r\n" % flush)
+    run = lambda: ras_run.compute(SimpleNamespace(folder=tmp_path), tmp_path / "x.prj", 1, 6 * 3600, heard.append)  # noqa: E731
+    if not says:
+        assert run().name == "x.p01.hdf" and not stopped
+        assert [s for s in heard if "lets it go on" in s] == ["HEC-RAS has computed this flood for 6 hours and is at 43%. It moves on, so OpenEAP lets it go on. At this pace it needs 8 hours more"]
+        return
+    with pytest.raises(HecError, match=re.escape(says)):
+        run()
+    assert stopped == [p]
+
+
 def test_words_for_times():
     assert [PG.about(x) for x in (10, 70, 400, 1500, 4000, 7300)] == ["under a minute", "about 1 minute", "about 7 minutes", "about 25 minutes", "about 1 hour 5 minutes",
                                                                       "about 2 hours"]
@@ -153,7 +197,7 @@ def test_every_step_of_a_hec_ras_run_is_announced_and_happens(dam, fake, method)
     session.edit(dam.path, dam.hms_run(dam()), "ras", {"method": method})
     run = dam.hms_run(dam())
     text = session.ahead_text(run, "ras")
-    assert text.startswith("Now the modeling: HEC-RAS. It takes about ") and "on this computer." in text and "sunny-day breach" in text and "awake" in text
+    assert text.startswith("Now the modeling: HEC-RAS. It takes about ") and "on this computer." in text and "sunny-day breach" in text and "falling asleep" in text
     said = []
     with session.timed(run, "ras", said.append) as p:
         ras_model.run_model(run, p, PROG, http=object())
@@ -162,7 +206,7 @@ def test_every_step_of_a_hec_ras_run_is_announced_and_happens(dam, fake, method)
     assert v["percent"] == 100 and v["left_s"] == 0
     # the sizes are those of the model as it was built
     b, pl = fake["built"], fake["plans"][-1]
-    assert next(s for s in p.steps if s.key == pl.sid).base_s == pytest.approx(timing.plan_s(b, pl))
+    assert next(s for s in p.steps if s.key == pl.sid).base_s == pytest.approx(timing.plan_s(b, pl))  # the last run, on a geometry that HEC-RAS knows
 
 
 def test_more_cells_and_longer_runs_take_longer_and_1d_is_the_quick_one(dam):  # noqa: F811
@@ -173,9 +217,9 @@ def test_more_cells_and_longer_runs_take_longer_and_1d_is_the_quick_one(dam):  #
     session.edit(dam.path, run, "ras", {"cell_ft": 10, "step_s": 0.5})
     again = dam.hms_run(dam())
     assert sum(s.base_s for s in timing.steps(again, "ras")) > 2 * base and session.ahead(again, "ras") == fine
-    # Lake Needwood as measured: 22,190 cells and 177 sections at 4 s, 13 hours
+    # Lake Needwood as measured: 22,190 cells and 152 sections at 4 s, 13 hours
     assert timing.compute_s("2d", "sdf", 22190, 13, 4) == pytest.approx(932, rel=0.1) and timing.compute_s("2d", "sunny_day", 22190, 21, 4) == pytest.approx(103, rel=0.1)
-    assert timing.compute_s("1d", "sdf", 177, 13, 4) == pytest.approx(138, rel=0.1)
+    assert timing.compute_s("1d", "sdf", 152, 13, 4) == pytest.approx(81, rel=0.1)
 
 
 def test_the_terminal_says_how_long_before_it_asks(dam, monkeypatch):  # noqa: F811
@@ -187,6 +231,104 @@ def test_the_terminal_says_how_long_before_it_asks(dam, monkeypatch):  # noqa: F
     assert r.exit_code == 0, r.output
     assert "Now the modeling: HEC-HMS. It takes under a minute on this computer." in r.output
     assert r.output.index("Now the modeling: HEC-RAS") < r.output.index("Run HEC-RAS now?")
+
+
+def test_the_look_up_of_the_sources_says_which_step_runs(researched):  # noqa: F811
+    """It takes minutes since it reads the lidar, and the page only said that something runs."""
+    import inspect
+
+    from openeap.guide import engine, lookup
+    from openeap.research import collect as C
+    from test_research import FakeHttp
+
+    written = re.findall(r'^ {4,8}step\(("[^"]+"|\w+)[,)]', inspect.getsource(C.collect), re.M)
+    assert [json.loads(w) if w[0] == '"' else getattr(C, w) for w in written] == list(C.STEPS)  # a new step needs its time there
+    assert PG.total(lookup.ahead(), {}) == "about 1 to 4 minutes" and PG.total(lookup.ahead(C.FLOOD_STEPS), {}) == "about 1 minute"
+
+    class Watched(PG.Bar):
+        def follow(self, p):
+            self.progress, p.watch = p, lambda v: seen.append((v["percent"], v["label"]))
+
+    run, _ = researched
+    for only in (None, C.FLOOD_STEPS):
+        bar, seen = Watched(), []
+        lookup.run_research(engine.Draft.load(run.project.root + "/project.yaml"), FakeHttp(), printer=bar, only=only)
+        assert [s.label for s in bar.progress.steps] == [s.label for s in lookup.ahead(only)]  # not the time of steps that nobody asked for
+        labels = list(dict.fromkeys(label for _, label in seen if label))
+        assert labels == [s.label for s in lookup.ahead(only) if s.label in labels] and labels[-1] == lookup.AFTER and C.LOCATIONS_STEP in labels
+        assert [p for p, _ in seen] == sorted(p for p, _ in seen) and seen[-1][0] == 100
+        assert [x[4:].split(":")[0] for x in bar.lines if x[:3] in ("  ✓", "  ✗")] == labels[:-1]
+
+
+def test_a_look_up_goes_on_while_another_page_is_open(researched, monkeypatch):  # noqa: F811
+    """A click on another page left it running unseen. Back on the setup page there was the button to look the dam up, as if nothing had been started, and in the end it wrote over what had been answered meanwhile."""
+    pytest.importorskip("streamlit")
+    import threading
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    from openeap.guide import engine, lookup
+    from openeap.research import collect as C
+    from test_research import FakeHttp
+
+    path, collect, go = Path(researched[0].project.root) / "project.yaml", C.collect, threading.Event()
+    monkeypatch.setattr(C, "collect", lambda p, ev, http, **k: go.wait(60) and collect(p, ev, FakeHttp(), **k))
+    monkeypatch.setenv("OPENEAP_PROJECT", str(path))
+    monkeypatch.setenv("OPENEAP_OFFLINE", "1")
+    (path.parent / "research" / "facts.json").unlink()  # a project that nothing was looked up for yet
+    at = AppTest.from_file(str(Path(PG.__file__).with_name("webui.py")), default_timeout=90).run()
+    assert not at.exception and any(m.value.startswith("**Look the dam up first.**") and m.value.endswith("That takes about 1 to 4 minutes.") for m in at.markdown)
+
+    first = lookup.start(path, "Looking the dam up", "The dam is looked up.", "The dam was not looked up")
+    assert lookup.start(path, "", "", "") is first is lookup.job(path) and first.runs()  # no second one beside it
+    at.sidebar.radio[0].set_value("2. HEC models").run()
+    assert not at.exception and first.runs()
+    d = engine.Draft.load(path)
+    d.record("project.prepared_by", "Somebody", "user: typed meanwhile")
+    d.save()
+    threading.Timer(1.0, go.set).start()
+    at.sidebar.radio[0].set_value("1. Guided setup").run()  # shows how far it is, and then what it found
+    assert not at.exception and lookup.job(path) is None
+    said = [i.value for i in at.info]  # the page starts anew when it fills in what was found, and what the look-up said stays
+    assert said[0] == "The dam is looked up. All 20 steps found what they look for." and said[1].startswith("Filled in automatically")
+    assert any(". Looking everything up again takes " in c.value for c in at.caption)
+    assert engine.Draft.load(path).get("project.prepared_by") == "Somebody"
+
+    monkeypatch.setattr(C, "collect", lambda *a, **k: 1 / 0)
+    next(b for b in at.button if b.label == "Refresh research").click().run()
+    assert not at.exception and any(w.value.startswith("The dam was not looked up (") and w.value.endswith("The button below tries it again.") for w in at.warning)
+
+
+def test_openeap_looks_further_down_the_river_when_it_is_asked_to(researched, monkeypatch):  # noqa: F811
+    """The gate said "set reach_mi in project.yaml", and nothing on the pages did that."""
+    pytest.importorskip("streamlit")
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    from openeap.guide import engine, lookup
+    from openeap.research import collect as C
+
+    path, began, far = Path(researched[0].project.root) / "project.yaml", [], []
+    now = researched[0].project.reach_mi
+    monkeypatch.setenv("OPENEAP_PROJECT", str(path))
+    monkeypatch.setenv("OPENEAP_OFFLINE", "1")
+    monkeypatch.setattr(lookup, "start", lambda path, doing, *a: began.append((engine.Draft.load(path).get("reach_mi"), doing)))
+    at = AppTest.from_file(str(Path(PG.__file__).with_name("webui.py")), default_timeout=90).run()
+    button = lambda: next(b for b in at.button if b.label == "Look the dam up again, this far")  # noqa: E731
+    assert not at.exception and f"How far down the river to look ({now:g} miles)" in [x.label for x in at.expander] and button().disabled
+    next(x for x in at.number_input if x.label == "Miles of river below the dam").set_value(25.0).run()
+    button().click().run()
+    assert not at.exception and began == [(25.0, "Looking 25 miles down the river")]
+
+    monkeypatch.setattr(C, "collect", lambda p, ev, *a, **k: far.append(p.reach_mi))
+    r = CliRunner().invoke(main, ["research", str(path), "--miles", "30"])
+    assert r.exit_code == 0 and far == [30.0] and engine.Draft.load(path).get("reach_mi") == 30.0, r.output
+    d = engine.Draft.load(path)
+    d.data["dam"].pop("height_ft")  # a project that is not complete yet
+    lookup.run_research(d, object(), printer=str)
+    assert far == [30.0, 30.0]
 
 
 def test_the_app_shows_the_steps_before_and_the_bar_during_a_run(dam, tmp_path, monkeypatch):  # noqa: F811
@@ -215,9 +357,9 @@ def test_the_app_shows_the_steps_before_and_the_bar_during_a_run(dam, tmp_path, 
     p = PG.Progress(timing.steps(dam.hms_run(dam()), "ras"), file=out / "hec" / session.PROGRESS)
     p.start("ground")
     p.start("look")
-    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    sleeper, began = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]), time.time()
     try:
-        (job / "job.json").write_text(json.dumps({"pid": sleeper.pid, "what": "ras", "started": time.time()}))
+        (job / "job.json").write_text(json.dumps({"pid": sleeper.pid, "what": "ras", "started": began}))
         (job / "log.txt").write_text("a line from the run\n")
         monkeypatch.setitem(session._started, str(job.resolve()), sleeper)
         at.run()
@@ -226,3 +368,8 @@ def test_the_app_shows_the_steps_before_and_the_bar_during_a_run(dam, tmp_path, 
         assert "**HEC-RAS is running**, step 2 of 8: First look with large cells" in text and "✅ Ground of the valley" in text and "What happens when" not in text
     finally:
         sleeper.kill()
+    # when it is over, the box says what came out, without how long it would take and how far it was
+    (job / "log.txt").write_text(session.ahead_text(dam.hms_run(dam()), "ras") + "\n[1/8] Ground of the valley (1 minute). Just started.\nHEC-RAS: the design flood\nThe runs finished\nDone.\n", encoding="utf-8")
+    (job / "done.json").write_text(json.dumps({"ok": True, "ended": began + 600}))
+    at.run()
+    assert not at.exception and [x.strip() for x in next(s.value for s in at.success if "finished in" in s.value).splitlines()] == ["HEC-RAS finished in 10.0 min.", "HEC-RAS: the design flood", "The runs finished"]

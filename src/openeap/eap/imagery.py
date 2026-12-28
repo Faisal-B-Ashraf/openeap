@@ -19,6 +19,9 @@ from typing import Callable, Optional
 import numpy as np
 import yaml
 
+from .. import net
+from ..plain import write_bytes
+
 CONFIG = Path(__file__).resolve().parents[1] / "config" / "imagery.yaml"
 
 
@@ -134,12 +137,12 @@ def fetch(bbox: tuple, w: int, h: int, state: Optional[str] = None, cache_dir: O
                     data = getter(url, params)
                 if path:
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(data)
+                    write_bytes(path, data)
             rgb, nodata = _decode(data)
             if nodata.all() or float(rgb[~nodata].std()) < 1.0:
                 raise ValueError("blank image (outside the service's coverage?)")
         except Exception as e:  # noqa: BLE001 - try the next source
-            problems.append(f"{src.name}: {type(e).__name__}: {str(e)[:160]}")
+            problems.append(f"{src.name}: {net.in_words(e)}"[:300])
             continue
         if out is None:
             out, need = rgb, nodata

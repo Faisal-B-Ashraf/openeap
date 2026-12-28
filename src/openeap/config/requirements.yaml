@@ -90,13 +90,14 @@ items:
     group: Dam
     label: Dam type
     kind: choice
-    choices: [earthen, rockfill, concrete_gravity, concrete_arch, other]
+    choices: [earthen, rockfill, concrete_gravity, concrete_arch, masonry, buttress, timber_crib, other]
     need: recommended
     used_by: [breach]
-    why: The breach equations in OpenEAP apply to embankment (earthen or rockfill) dams.
-    get: NID "dam type" (read automatically when you start from the NID record) or the record drawings.
+    why: How the dam fails. Banks of earth and rock wash out over minutes to hours, dams of concrete, masonry and timber lose blocks or go as a whole within minutes.
+    get: >-
+      NID "dam type" (read automatically when you start from the NID record) or the record drawings. Where a part of the dam is concrete and the rest earth, choose the part that would let out more water.
     facts: [dam.dam_type]
-    fallback: {kind: default, value: earthen, text: "Treated as an earthen embankment. Only right for an embankment dam; for a concrete or masonry dam the breach stage needs a structure-specific failure analysis."}
+    fallback: {kind: default, value: earthen, text: "Treated as an earthen embankment, as most dams are. Wrong for a dam of concrete, masonry or timber, which fails faster."}
 
   - path: dam.construction
     group: Dam
@@ -104,6 +105,7 @@ items:
     kind: choice
     choices: [engineered, non_engineered]
     need: optional
+    need_if: {dam.dam_type: [earthen, rockfill, null]}
     used_by: [breach]
     why: Selects the breach-parameter ranges the breach gate checks against (Wahl 1998; Froehlich 2008 data).
     get: Record drawings or the state file. Most regulated dams are engineered.
@@ -146,7 +148,7 @@ items:
     need: required
     used_by: [hydrology]
     why: Overtopping flow over the embankment is a weir of this length.
-    get: NID "dam length", record drawings, or measure the crest on aerial imagery.
+    get: NID "dam length", record drawings, or measure the crest on aerial imagery. Where the inventory has none, research measures it along the crest in the lidar.
     facts: [dam.crest_length_ft]
     tolerance_pct: 10
     fallback: {kind: none}
@@ -160,7 +162,7 @@ items:
     used_by: [hydrology, breach]
     why: All project elevations (spillway crest, normal pool) are measured on the same datum as this.
     get: Record drawings. Leave 0 to measure everything from the streambed.
-    fallback: {kind: default, value: 0.0, text: "A local datum with streambed = 0 ft; elevations are heights above the streambed."}
+    fallback: {kind: default, value: 0.0, text: "A local datum with the streambed at 0 ft; elevations are heights above the streambed."}
 
   - path: datum_offset_ft
     group: Dam
@@ -185,7 +187,7 @@ items:
     need: required
     used_by: [hydrology, breach]
     why: Starting storage for routing and the sunny-day breach volume.
-    get: NID "normal storage", record drawings or a reservoir survey.
+    get: NID "normal storage", record drawings or a reservoir survey. 0 for a dam that usually stands dry. Where no record gives it, research measures it in the lidar.
     facts: [dam.normal_storage_acft]
     tolerance_pct: 5
     fallback: {kind: none}
@@ -199,7 +201,7 @@ items:
     need: required
     used_by: [hydrology, breach]
     why: The volume released in an overtopping breach; drives the peak breach outflow.
-    get: NID "max storage", record drawings or a reservoir survey.
+    get: NID "max storage", record drawings or a reservoir survey. Where no record gives it, research measures it in the lidar.
     facts: [dam.max_storage_acft]
     tolerance_pct: 5
     fallback: {kind: none}
@@ -210,13 +212,13 @@ items:
     kind: number
     units: acres
     range: [0.1, 5000000]
-    need: required
+    need: recommended
     used_by: [hydrology]
     why: Shapes the storage curve when no survey table is given, and checks storage against depth.
-    get: NID "surface area", or measure the pool on aerial imagery.
+    get: NID "surface area", or measure the pool on aerial imagery. Where no record gives it, research measures it in the lidar.
     facts: [dam.surface_area_acres]
     tolerance_pct: 5
-    fallback: {kind: none}
+    fallback: {kind: assume, text: "Nobody knows the lake's area, so OpenEAP goes by the volumes alone."}
 
   - path: dam.normal_pool_elev_ft
     group: Reservoir
@@ -229,7 +231,7 @@ items:
     get: Record drawings (principal spillway crest), owner's operating records, or the lidar pool on the flight date (research).
     facts: [reservoir.water_surface_project_datum_ft]
     tolerance: 1.0
-    fallback: {kind: compute, text: "Taken from the storage curve at the normal storage.", flagged_by: research.normal_pool}
+    fallback: {kind: compute, text: "Worked out from the volumes at normal pool and at the top of the dam.", flagged_by: intake.normal_pool_assumed}
 
   - path: dam.stage_storage
     group: Reservoir
@@ -239,7 +241,8 @@ items:
     need: recommended
     used_by: [hydrology, breach]
     why: Routing the design flood and the breach both depend on how storage changes with elevation.
-    get: Record drawings, a bathymetric survey, the state dam safety file. An elevation-area table works too; OpenEAP integrates it.
+    get: Record drawings, a bathymetric survey, the state dam safety file. An elevation-area table works too; OpenEAP integrates it. Research measures the part above the lake in the lidar.
+    facts: [reservoir.shape]
     files: [stage_storage]
     fallback: {kind: compute, text: "Power-law curve through the normal pool and the top of dam (screening only).", flagged_by: intake.stage_storage}
 
@@ -248,11 +251,13 @@ items:
     group: Spillways and outlets
     label: Spillways (name, crest elevation, length, weir coefficient)
     kind: list
-    columns: [name, crest_elev_ft, length_ft, coefficient]
+    columns: [name, crest_elev_ft, length_ft, coefficient, flow_at_top_cfs]
     need: required
     used_by: [hydrology]
     why: Spillway capacity decides whether the design flood overtops the dam, which sets the breach scenario.
-    get: Record drawings or the spillway rating in the state file.
+    get: >-
+      Record drawings or the spillway rating in the state file. OpenEAP takes each spillway as an open weir. So give for a pipe, also one behind a riser, the flow with the water at the top of the dam
+      instead of a length: a pipe that runs full lets out a small part of what a weir as long as its inlet does. The same for gates, with the level that they hold as the crest (mostly the normal pool, not their sill).
     files: [outlets]
     fallback: {kind: none, text: "Starting from the NID record back-calculates a screening spillway from the NID max discharge and spillway width."}
 
@@ -308,7 +313,7 @@ items:
     need: optional
     used_by: [hydrology]
     why: With the land slope and CN, gives the watershed lag time (SCS lag equation).
-    get: Longest flow path to the divide on a topographic map; research measures the NHDPlus upstream mainstem and extends it from the channel head to the basin divide.
+    get: Longest flow path to the divide on a topographic map; research follows the longest way of water over the lidar's ground, inside the watershed of the dam.
     facts: [hydrology.hydraulic_length_ft]
     tolerance_pct: 10
     fallback: {kind: assume, text: Not used; lag time must be entered.}
@@ -332,7 +337,7 @@ items:
     label: Watershed lag time
     kind: number
     units: hr
-    range: [0.05, 48]
+    range: [0.05, 200]
     need: recommended
     used_by: [hydrology]
     why: Sets how fast the flood arrives at the reservoir (SCS unit hydrograph).
@@ -348,8 +353,22 @@ items:
     used_by: [hydrology]
     why: The 100-yr and 1000-yr rainfall used for the design storm and to check the PMP.
     get: NOAA PFDS (hdsc.nws.noaa.gov), "precipitation depth" CSV for the dam location.
+    need_if: {rain.atlas14: [true]}
     files: [atlas14]
     fallback: {kind: fetch, text: Downloaded from NOAA PFDS for the dam location on the first run.}
+
+  - path: hydrology.storm_depth_in
+    group: Watershed and rainfall
+    label: Rain of the design storm within 24 hours
+    kind: number
+    units: in
+    range: [0.3, 60]
+    need: required
+    need_if: {sdf.kind: [ari], rain.atlas14: [false]}
+    used_by: [hydrology]
+    why: NOAA Atlas 14, where OpenEAP reads the rain of a storm with a given chance, does not cover Oregon and Washington.
+    get: The state's own maps of 24-hour rain, or its dam safety office.
+    fallback: {kind: none}
 
   - path: hydrology.pmp_24hr_in
     group: Watershed and rainfall
@@ -363,7 +382,8 @@ items:
     why: The PMF, or the fraction of it that the design flood rule sets for this dam's class and size, is the design flood.
     get: >-
       OpenEAP reads it from the HMR-51 24-hour maps (east of the 105th meridian) at the dam for its drainage area.
-      Enter it only if a state or site-specific PMP study governs, or in the West (HMR-55A/57/59).
+      Enter it only if a state or site-specific PMP study governs, or in the West: HMR-57 covers the Northwest, HMR-59 California, HMR-49 the
+      Colorado River and the Great Basin, HMR-55A the land between the Continental Divide and the 103rd meridian (weather.gov/owp/hdsc_pmp).
     fallback: {kind: compute, requires: [dam.latitude, dam.longitude, dam.drainage_area_sqmi],
                text: "Read from the HMR-51 24-hour maps at the dam for the drainage area, with a sign-off."}
 
@@ -377,6 +397,23 @@ items:
     why: The hydrology gate asks the PE to confirm the PMP source.
     get: Report, figure and duration-area reduction used.
     fallback: {kind: compute, text: "Cited automatically with the HMR-51 figures OpenEAP reads."}
+
+  - path: hydrology.sdf_peak_cfs
+    group: Watershed and rainfall
+    label: Peak of the design flood into the reservoir, from a study
+    kind: number
+    units: cfs
+    range: [1, 5000000]
+    need: recommended
+    used_by: [hydrology]
+    why: >-
+      OpenEAP computes the design flood as one storm that falls evenly over the whole watershed. The NRCS suggests no more than 20 square miles for that. On larger rivers the
+      peak can be far off, and it is often too high where lakes, other dams or flat land hold the water back.
+    get: >-
+      Look in the dam's own spillway or design flood study, or ask the state's dam safety office for it. The county's flood insurance study (msc.fema.gov) lists the 100-year and the
+      500-year flow of larger rivers, and USGS StreamStats (streamstats.usgs.gov/ss) gives them at any place on a stream. OpenEAP keeps the shape of its own flood and brings
+      all of its flows to this peak.
+    fallback: {kind: none, text: "Without it OpenEAP's own flood stands, and you confirm its peak when you run the project."}
 
   - path: hydrology.hazard_profile
     group: Watershed and rainfall
@@ -417,14 +454,14 @@ items:
 
   - path: breach.piping_pool_elev_ft
     group: Breach
-    label: Pool elevation at a sunny-day (piping) failure
+    label: Pool elevation at a sunny-day failure
     kind: number
     units: ft
     need: optional
     used_by: [breach]
-    why: The pool when a sunny-day failure starts.
-    get: Usually normal pool.
-    fallback: {kind: compute, text: Uses the normal pool.}
+    why: The level of the reservoir when the dam fails on a day without a storm. It sets the size of the sunny-day flood.
+    get: Only where the plan needs another level than the normal pool or the crest of the spillway, for example the top of the dam or a level that the state asks for. FEMA P-946 lists the levels that agencies take in Table 6-1.
+    fallback: {kind: compute, text: "Uses the normal pool, FEMA's default. Where the crest of the spillway would give a much larger flood, OpenEAP asks which of the two to take."}
 
   # ------------------------------------------------------------------ Downstream
   - path: downstream
@@ -449,7 +486,7 @@ items:
     why: A breach can cascade into a downstream dam; the research gate compares your list with USGS NLDI.
     get: Research lists the dams on the downstream mainstem.
     facts: [watershed.downstream_dams]
-    fallback: {kind: assume, text: Taken as none; the research gate reports any dams USGS NLDI finds.}
+    fallback: {kind: assume, text: Left open. OpenEAP looks for them and asks about every one that it finds.}
 
   - path: mapping.parcels_file
     group: Downstream

@@ -3,6 +3,8 @@
 from pathlib import Path
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from openeap.hec import ras1d_files
 from openeap.hec.ras_files import AREA, DAM, OUTLET, POOL
@@ -91,6 +93,14 @@ def write_1d(hdf: Path, built, pl) -> Path:
     return hdf
 
 
+def other_dam(k, breach, t: np.ndarray, wave: np.ndarray, q_dam: np.ndarray) -> tuple[np.ndarray, float]:
+    """(flow, the two water levels at another dam and the flow over its top, the hour at which its breach begins or nan). The flood brings its pond up from 2 ft under its top to 1.5 ft over it."""
+    top = k.way.road.level + k.off
+    above = top - 2.0 + 3.5 * wave / max(wave.max(), 1e-9)
+    there = np.flatnonzero(above >= breach.trigger_elev) if breach is not None else []
+    return np.column_stack([q_dam.max() * (0.05 + wave), above, np.full(len(t), top - 20.0), np.zeros(len(t))]), t[there[0]] if len(there) else np.nan
+
+
 def write(hdf: Path, built, pl, geometry: Path = None) -> Path:
     import h5py
 
@@ -137,8 +147,13 @@ def write(hdf: Path, built, pl, geometry: Path = None) -> Path:
     a, b = faces.T
     at, down = np.minimum(row[a], row[b]), np.sign(row[b] - row[a])
     wet = np.nan_to_num(wse.max(axis=0) - low) > 0.1
-    both = wet[a] & wet[b] & (down != 0)
-    down = down * (both | (np.bincount(at, both) == 0)[at])  # between wet cells, the same through each at one distance from the dam; past a dry road through every face
+    both, up = wet[a] & wet[b], np.where(row[a] < row[b], a, b)
+    part = connected_components(coo_matrix((np.ones(both.sum()), (a[both], b[both])), shape=(len(allc), len(allc))), directed=False)[1]
+    flood = wet & (part == part[np.where(wet, np.hypot(*(allc - river[0]).T), np.inf).argmin()])  # hangs together with the water at the foot of the dam
+    suits = np.select([down == 0, flood[a] & flood[b], flood[up], both], [0, 4, 3, 2], 1)
+    best = np.zeros(at.max() + 1, int)
+    np.maximum.at(best, at, suits)
+    down = down * (suits == best[at])  # the same through each face at one distance from the dam: inside the flood, else out of it over a dry road, else between wet cells, else through every face
     att = np.exp(-s[a] / 60000)
     q[:] = q_dam[:, None] * (down * att / np.maximum(np.bincount(at, np.abs(down))[at], 1))[None, :]
     hdf.unlink(missing_ok=True)
@@ -166,6 +181,12 @@ def write(hdf: Path, built, pl, geometry: Path = None) -> Path:
                      open_ * b.left_slope, open_ * b.right_slope]
             br = con.create_dataset("Breaching Variables", data=np.column_stack([np.zeros((len(t), 2)), *grown, np.where(t > t0, q_dam, np.nan), np.zeros((len(t), 3))]))
             br.attrs["Breach at Time (Days)"] = t0 / 24
+        others = dict(pl.others)
+        for k in (k for k in sc.links if k.way.road.kind == "dam"):
+            v, _ = other_dam(k, others.get(k.name), t, wave(t, np.array([k.way.road.s]))[:, 0] if pl.sid != "sdf_no_breach" else 0 * t, q_dam)
+            g = ser.create_group(f"2D Flow Areas/{AREA}/2D Hyd Conn/{k.name}")  # its breach shows only in the levels: HEC-RAS 6.6 writes "Breaching Variables" for the first breach of a model
+            g["Structure Variables"] = v[:, [0, 3, 1, 2]]  # HEC-RAS 6.6 writes other columns first in 2D than in 1D
+            g["Structure Variables"].attrs["Variable_Unit"] = np.array([[b"Total Flow", b"cfs"], [b"Weir Flow", b"cfs"], [b"Stage HW", b"ft"], [b"Stage TW", b"ft"]])
         st = ser.create_group("Storage Areas")
         st["Water Surface"] = pool[:, None]
         st.attrs["Name"] = POOL

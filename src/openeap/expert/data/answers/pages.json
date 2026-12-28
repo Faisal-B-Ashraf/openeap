@@ -207,7 +207,7 @@
 ],
 "2d.weir_2d": [
 [
-"HEC-RAS Guides and Tutorials, Modeling Weirs in 2D Areas (Adding an Internal Structure to a 2D Area > Selecting a 2D Overflow Computation Method)",
+"HEC-RAS Guides and Tutorials, Modeling Weirs in 2D Areas (Summary of Recommendations)",
 "https://www.hec.usace.army.mil/confluence/spaces/HGT/pages/292094261/.Modeling+Weirs+in+2D+Areas+v7.0"
 ],
 [
@@ -749,6 +749,12 @@
 "https://www.ferc.gov/media/inundation-mapping-flood-risks-associated-dam-incidents-and-failures-fema-p-946#6.2.1"
 ]
 ],
+"eap.incremental_rise": [
+[
+"FEMA P-946, 8.1.2 Hydrologic Dam Breach Failures",
+"https://www.ferc.gov/media/inundation-mapping-flood-risks-associated-dam-incidents-and-failures-fema-p-946#8.1.2"
+]
+],
 "eap.hazard": [
 [
 "FEMA P-946, 2.4.1 EAP Statistics",
@@ -991,8 +997,8 @@
 "https://www.hec.usace.army.mil/confluence/spaces/HMSUM/pages/361169630/.Selecting+a+Transform+Method+v4.14"
 ],
 [
-"HEC-HMS Technical Reference Manual, Glossary (L)",
-"https://www.hec.usace.army.mil/confluence/spaces/HMSTRM/pages/19695601/Glossary"
+"HEC-HMS Technical Reference Manual, User-Specified S-Graph (Basic Concepts and Equations)",
+"https://www.hec.usace.army.mil/confluence/spaces/HMSTRM/pages/150733849/User-Specified+S-Graph"
 ]
 ],
 "hms.tc": [
@@ -1396,18 +1402,51 @@
 "openeap.no_claude": [],
 "openeap.private": [],
 "openeap.assume_roads": [],
+"openeap.around_road": [],
 "openeap.road_no_bank": [],
 "openeap.change_value": [],
 "openeap.run_again": [],
+"openeap.cut_off": [],
 "openeap.how_long": [],
 "openeap.where_files": [],
+"openeap.share_project": [],
+"openeap.changed_model": [],
+"openeap.map_dashed": [],
 "openeap.gates": [],
 "openeap.sources": [],
 "openeap.trained": [],
 "openeap.trust": [],
 "openeap.one_two_choice": [],
+"openeap.one_two_differ": [],
+"openeap.add_dam": [],
+"openeap.reservoir_volume": [],
+"openeap.large_river": [],
+"openeap.two_pools": [],
+"openeap.same_reservoir": [],
+"openeap.other_ways_out": [],
+"openeap.spillway_level": [],
+"openeap.pipe_or_gates": [],
+"openeap.no_service": [],
+"openeap.concrete_dam": [],
 "openeap.own_ras": [],
+"openeap.own_terrain": [],
+"openeap.own_hms": [],
+"openeap.install": [],
+"openeap.several_dams": [],
+"openeap.new_version": [],
+"openeap.approval_gone": [],
+"openeap.selftest": [],
+"openeap.far_states": [],
+"openeap.river_end": [],
+"openeap.stream_ends": [],
+"openeap.own_stream": [],
+"openeap.watershed_area": [],
+"openeap.area_acres": [],
+"openeap.lacks_numbers": [],
+"openeap.other_stream": [],
+"openeap.oregon": [],
 "openeap.versions": [],
+"openeap.no_wmic": [],
 "openeap.no_hec": [],
 "openeap.dam_place": [],
 "openeap.undo": [],
@@ -1455,6 +1494,22 @@
 ],
 [
 "HEC-RAS User's Manual, Model Accuracy, Stability, and Sensitivity (Model Stability > Computational Time Step)",
+"https://www.hec.usace.army.mil/confluence/spaces/RASUM/pages/328995956/.Model+Accuracy+Stability+and+Sensitivity+v6.7_Beta5"
+]
+],
+"ras.step_own": [
+[
+"HEC-RAS User's Manual, Unsteady Flow Simulation Options",
+"https://www.hec.usace.army.mil/confluence/spaces/RASUM/pages/183111873/.Unsteady+Flow+Simulation+Options+v6.5"
+],
+[
+"HEC-RAS 2D User's Manual, Variable Time Step Capabilities (Courant Number Method)",
+"https://www.hec.usace.army.mil/confluence/spaces/R2DUM/pages/54658949/.Variable+Time+Step+Capabilities+v6.0"
+]
+],
+"ras.storm_start": [
+[
+"HEC-RAS User's Manual, Model Accuracy, Stability, and Sensitivity (Model Stability > Initial Conditions and Low Flow)",
 "https://www.hec.usace.army.mil/confluence/spaces/RASUM/pages/328995956/.Model+Accuracy+Stability+and+Sensitivity+v6.7_Beta5"
 ]
 ],
@@ -1522,8 +1577,8 @@
 "https://www.hec.usace.army.mil/confluence/spaces/RAS1DTechRef/pages/43816738/Initial+Conditions+and+Low+Flow"
 ],
 [
-"HEC-RAS User's Manual, Model Accuracy, Stability, and Sensitivity (Model Stability > Initial Conditions and Low Flow)",
-"https://www.hec.usace.army.mil/confluence/spaces/RASUM/pages/328995956/.Model+Accuracy+Stability+and+Sensitivity+v6.7_Beta5"
+"HEC-RAS User's Manual, Model Stability",
+"https://www.hec.usace.army.mil/confluence/spaces/RASUM/pages/146343386/.Model+Stability+v6.4"
 ]
 ],
 "ras.pilot": [
@@ -1594,6 +1649,12 @@
 [
 "HEC-RAS User's Manual, 2D Unsteady Flow Floodway Encroachment Analysis (Downstream Boundary Conditions > Rating Curve)",
 "https://www.hec.usace.army.mil/confluence/spaces/RASUM/pages/308224261/.2D+Unsteady+Flow+Floodway+Encroachment+Analysis+v6.7_Beta4"
+]
+],
+"ras.tide": [
+[
+"HEC-RAS Hydraulic Reference Manual, Downstream Boundary Conditions",
+"https://www.hec.usace.army.mil/confluence/spaces/RAS1DTechRef/pages/99552443/.Downstream+Boundary+Conditions+v6.1"
 ]
 ],
 "ras.lateral": [
@@ -1726,6 +1787,12 @@
 [
 "HEC-RAS Applications Guide, Beaver Creek - Single Bridge - Example 2 (River System Schematic > Bridge Geometry Data)",
 "https://www.hec.usace.army.mil/confluence/spaces/RASAppGuide/pages/80527675/.Beaver+Creek+-+Single+Bridge+-+Example+2+v6"
+]
+],
+"ras.submergence_exponent": [
+[
+"HEC-RAS User's Manual, Unsteady Flow Simulation Options",
+"https://www.hec.usace.army.mil/confluence/spaces/RASUM/pages/183111873/.Unsteady+Flow+Simulation+Options+v6.5"
 ]
 ],
 "ras.culvert_control": [
@@ -2082,12 +2149,12 @@
 ],
 "ras.calibrate": [
 [
-"HEC-RAS User's Manual, Observed Hydrologic Data",
-"https://www.hec.usace.army.mil/confluence/spaces/RASUM/pages/154864202/.Observed+Hydrologic+Data+v6.0"
-],
-[
 "HEC-RAS Applications Guide, Manning’s n Calibration - Example 24",
 "https://www.hec.usace.army.mil/confluence/spaces/RASAppGuide/pages/80525981/.Manning%E2%80%99s+n+Calibration+-+Example+24+v6"
+],
+[
+"HEC-RAS User's Manual, Observed Hydrologic Data",
+"https://www.hec.usace.army.mil/confluence/spaces/RASUM/pages/154864202/.Observed+Hydrologic+Data+v6.0"
 ]
 ],
 "ras.sensitivity": [

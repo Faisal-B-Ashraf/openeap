@@ -3,8 +3,9 @@ at the same time, scaled by the same ratio (PMF fraction or percentage of the fr
 
 One storm covers the dam's watershed and the side stream together, so for a PMF-based rule the side stream gets
 the HMR-51 depth for the combined area at its confluence (smaller than the dam's own, since PMP falls with
-area), read at the confluence. A frequency-based storm keeps the Atlas 14 point depth (no areal reduction:
-conservative up to the 100 sq mi limit). The hydrology stage (HEC-RAS lateral inflows) and the research
+area), read at the confluence, and the dam's own PMP where the maps of HMR-51 do not reach, as in the West. A
+frequency-based storm keeps the Atlas 14 point depth (no areal reduction: conservative up to the 100 sq mi
+limit). The hydrology stage (HEC-RAS lateral inflows) and the research
 stage's flood-day screening corridor both use this, so one stream has one number.
 """
 
@@ -16,6 +17,21 @@ import numpy as np
 
 from . import pmp as pmp_maps
 from .hydrology import Hyetograph, runoff_hydrograph, scs_excess, scs_lag_hr, scs_unit_hydrograph
+
+
+NO_MAP = "the dam's PMP depth (HMR-51 does not cover the confluence)"
+
+
+def rain_in_words(rows: list[dict], pmf: bool) -> str:
+    """Which rain the side streams got, for the engineer who has to approve it."""
+    if not pmf:
+        return "each gets the dam's point depth (no areal reduction, conservative)"
+    got = [r["storm_basis"] for r in rows if r.get("storm_basis")]
+    if bare := got.count(NO_MAP):
+        if bare == len(got):
+            return "each gets the dam's own PMP depth (one storm over the dam's watershed and the stream brings less, but the maps of HMR-51, which tell by how much, do not reach here: conservative)"
+    return ("each gets the HMR-51 PMP for the combined area at its confluence (one storm over the dam's watershed and the stream, so less than the dam's own depth)"
+            + (f", and {bare} of them, where those maps do not reach, the dam's own depth" if bare else ""))
 
 
 def coincident_inflows(streams: list[dict], dam, storm_incr_in, storm_label: str, rain_in: float, ratio: float,
@@ -37,7 +53,7 @@ def coincident_inflows(streams: list[dict], dam, storm_incr_in, storm_label: str
         total = float(rain_in)
         if not pmf:
             return (Hyetograph(dt, base, storm_label), total, None,
-                    "the dam's Atlas 14 storm, point depth (no areal reduction)")
+                    "the dam's storm, point depth (no areal reduction)")
         above = t.get("mainstem_area_above_sqmi") or dam.drainage_area_sqmi
         area = float(above) + float(t["drainage_area_sqmi"])
         lon, lat = (t.get("mouth") or [dam.longitude, dam.latitude])[:2]
@@ -47,7 +63,7 @@ def coincident_inflows(streams: list[dict], dam, storm_incr_in, storm_label: str
             p_here = None
         if p_dam is None or p_here is None:
             return (Hyetograph(dt, base, storm_label), total, area,
-                    "the dam's PMP depth (HMR-51 does not cover the confluence)")
+                    NO_MAP)
         f = p_here / p_dam
         return (Hyetograph(dt, base * f, f"PMP {total * f:.1f} in for {area:,.0f} sq mi at the confluence"),
                 total * f, area, f"HMR-51 at the confluence for {area:,.0f} sq mi (dam's watershed and this stream)")

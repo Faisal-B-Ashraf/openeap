@@ -47,15 +47,19 @@ def own_flow(stream: dict) -> float:
     return 0.0 if stream.get("receiving_river") else float(stream.get("mean_flow_cfs") or 0.0)
 
 
+def left(x: dict) -> float:
+    """What is left of the breach flood on paper at a section of the screening flood, with the dams on the way that fail too."""
+    return float(x["breach_cfs"] if x.get("breach_cfs") is not None else x["q_cfs"]) + float(x.get("cascade_cfs") or 0.0)
+
+
 def find(sections: Sequence[dict], streams: Sequence[dict]) -> Optional[LargeRiver]:
     """The first river below the dam that is too large for OpenEAP to give it a storm and has room for what is left of the breach flood. sections: of the screening flood."""
     at = [float(x["river_mile"]) for x in sections]
-    left = [float(x["breach_cfs"] if x.get("breach_cfs") is not None else x["q_cfs"]) for x in sections]
     for t in sorted(streams, key=lambda t: float(t.get("river_mile") or 0.0)):
         mile, mean, sqmi = (float(t.get(k) or 0.0) for k in ("river_mile", "mean_flow_cfs", "drainage_area_sqmi"))
         if not t.get("receiving_river") or sqmi < MAX_STORM_SQMI or not len(at) > 2 or not at[0] < mile <= at[-1]:
             continue
-        there = float(np.interp(mile, at, left))
+        there = float(np.interp(mile, at, [left(x) for x in sections]))
         if there <= ROOM * mean:
             return LargeRiver(the(t.get("name")), mile, max(next(m for m in at if m >= mile), at[1]), sqmi, mean, there)
     return None

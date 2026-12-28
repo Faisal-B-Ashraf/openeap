@@ -15,9 +15,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from ..plain import number
+
 FILE_KINDS = {
     "stage_storage": "Stage-storage or stage-area table (CSV or Excel): elevation plus storage and/or surface area",
-    "outlets": "Spillway table (CSV or Excel): name, crest elevation, length, weir coefficient",
+    "outlets": "Spillway table (CSV or Excel): name, crest elevation, length, weir coefficient, and for a pipe or gates the flow at the top of the dam in place of the length",
     "downstream": "Downstream locations (CSV or Excel): name, type, latitude, longitude, river mile",
     "contacts": "Notification contacts (CSV or Excel): role, organization, name, phone, levels, notifies",
     "atlas14": "NOAA Atlas 14 precipitation-depth CSV from PFDS",
@@ -87,7 +89,7 @@ def _isnum(s: Any) -> bool:
 
 def _num(s: Any) -> Optional[float]:
     try:
-        return float(str(s).replace(",", "").strip())
+        return number(s)
     except ValueError:
         return None
 
@@ -157,6 +159,9 @@ def parse_stage_storage(rows: list[dict[str, str]], dam: Optional[dict] = None) 
         if e is not None and (s is not None or a is not None):
             pts.append((e * fe, s, a))
     pts.sort()
+    odd = [r[h] for r in rows for h in (he, hsto, har) if h and _num(r.get(h)) is None and re.fullmatch(r"[-+\s\d.,']*\d[-+\s\d.,']*", r.get(h, ""))]
+    if odd:
+        res.problems.append((f"{len(odd)} numbers in the table can't be read, the first one is '{odd[0]}'" if len(odd) > 1 else f"A number in the table can't be read: '{odd[0]}'") + ". Write numbers with a decimal point (0.5 or 1,250.5).")
     if len(pts) < 3:
         res.problems.append("Fewer than 3 usable rows.")
         return res
@@ -219,18 +224,23 @@ def parse_outlets(rows) -> FileResult:
         "crest_elev_ft": (("crest", "elev", "invert", "sill"), ()),
         "length_ft": (("length", "width", "lengthft"), ()),
         "coefficient": (("coef", "cw", "cd"), ()),
-    }, ("crest_elev_ft", "length_ft"))
+        "flow_at_top_cfs": (("flow", "discharge", "capacity"), ()),
+    }, ("crest_elev_ft",))
+    if not missing and not {"length_ft", "flow_at_top_cfs"} & set(cols):
+        missing = ["length_ft"]
     if missing:
         res.problems.append(f"Missing column(s): {', '.join(missing)}.")
         return res
     out = []
     for i, it in enumerate(items):
-        c, L = _num(it.get("crest_elev_ft")), _num(it.get("length_ft"))
-        if c is None or L is None:
+        c, L, q = _num(it.get("crest_elev_ft")), _num(it.get("length_ft")), _num(it.get("flow_at_top_cfs"))
+        if c is None or L is None and not q:
             continue
         coef = _num(it.get("coefficient"))
-        out.append({"name": it.get("name") or f"Spillway {i + 1}", "crest_elev_ft": c, "length_ft": L,
-                    "coefficient": coef if coef else 3.0, "source": "file"})
+        out.append({"name": it.get("name") or f"Spillway {i + 1}", "crest_elev_ft": c, **({"length_ft": L} if L is not None else {}),
+                    "coefficient": coef if coef else 3.0, **({"flow_at_top_cfs": q} if L is None else {}), "source": "file"})
+        if L is None:
+            res.notes.append(f"{out[-1]['name']}: no length, so its {q:,.0f} cfs are taken as the flow with the water at the top of the dam.")
         if not coef:
             res.notes.append(f"{out[-1]['name']}: no weir coefficient given; using C = 3.0 (broad-crested, English units).")
     res.value = out or None
@@ -304,7 +314,7 @@ def parse_contacts(rows) -> FileResult:
 # =============================================================================
 
 
-def save_atlas14(data: bytes, filename: str, root: Path) -> FileResult:
+def save_atlas14(data: bytes, filename: str, root: Path, dam: Optional[dict] = None) -> FileResult:
     from ..data import atlas14
 
     res = FileResult("atlas14")
@@ -313,6 +323,10 @@ def save_atlas14(data: bytes, filename: str, root: Path) -> FileResult:
         d24 = ddf.depth(100, 24)
     except Exception as e:
         res.problems.append(f"Not a NOAA Atlas 14 precipitation-depth CSV ({type(e).__name__}: {e}).")
+        return res
+    lat, lon, area = ((dam or {}).get(k) for k in ("latitude", "longitude", "drainage_area_sqmi"))
+    if off := ddf.elsewhere(lat, lon, area):
+        res.problems.append(f"This table is for a point {off:,.0f} miles from the dam, at {ddf.place[0]:g}, {ddf.place[1]:g}. Enter {lat:g} and {lon:g} as the place on NOAA's page ({atlas14.PAGE}) and save the table again.")
         return res
     dest = root / "inputs" / Path(filename).name
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -426,7 +440,7 @@ def save_parcels(data: bytes, filename: str, root: Path, dam: Optional[dict] = N
 
 def read_file(kind: str, data: bytes, filename: str, root: Path, dam: Optional[dict] = None) -> FileResult:
     if kind == "atlas14":
-        return save_atlas14(data, filename, root)
+        return save_atlas14(data, filename, root, dam)
     if kind == "ras_results":
         return save_ras_results(data, filename, root)
     if kind == "parcels":

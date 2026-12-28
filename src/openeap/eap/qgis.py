@@ -4,10 +4,13 @@ so the maps folder can be moved or zipped. The same GeoJSON layers open in ArcGI
 
 from __future__ import annotations
 
+import json
+import math
 import uuid
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
+from ..plain import write_text
 from .impacts import STATUS_LABEL
 
 IMAGERY = ("type=xyz&url=https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/"
@@ -52,9 +55,9 @@ LAYER_CLASS = {"fill": "SimpleFill", "line": "SimpleLine", "marker": "SimpleMark
 
 
 def _crs(epsg: int) -> str:
-    from pyproj import CRS
-
     import warnings
+
+    from pyproj import CRS
 
     c = CRS.from_epsg(epsg)
     with warnings.catch_warnings():
@@ -106,6 +109,19 @@ def _limit_style(sid: str) -> tuple:
             {"color": f"{rgb},20", "outline_color": f"{rgb},255", "outline_width": "0.8", "outline_style": pen}, None)
 
 
+def _canvas(layers: dict[str, Path], dam) -> str:
+    """What QGIS shows when it opens the project: the dam and the floods, in the web Mercator meters of the project."""
+    from .webmap import frame
+
+    (south, west), (north, east) = frame({k: json.loads(p.read_text(encoding="utf-8")) for k, p in layers.items() if k.startswith("flood_") or k == "flow_path"}, dam)
+    x = [6378137.0 * math.radians(a) for a in (west, east)]
+    y = [6378137.0 * math.asinh(math.tan(math.radians(a))) for a in (south, north)]
+    room = 0.05 * max(x[1] - x[0], y[1] - y[0])
+    ends = zip(("xmin", "ymin", "xmax", "ymax"), (x[0] - room, y[0] - room, x[1] + room, y[1] + room))
+    return (f'<mapcanvas name="theMapCanvas" annotationsVisible="1"><units>meters</units><extent>{"".join(f"<{k}>{v:.1f}</{k}>" for k, v in ends)}</extent><rotation>0</rotation>'
+            f"<destinationsrs>{_crs(3857)}</destinationsrs></mapcanvas>\n")
+
+
 def write(path: Path, layers: dict[str, Path], dam) -> Path:
     floods = sorted(k for k in layers if k.startswith("flood_") and k != "flood_screening")
     order = ["dam", "other_dams", "locations", "access_check", "structures", "properties", "buildings", "sheets", "roads_cut_off",
@@ -135,8 +151,10 @@ def write(path: Path, layers: dict[str, Path], dam) -> Path:
            f"<homePath path=\"\"/><title>{escape(dam.name)} EAP maps (OpenEAP)</title>\n"
            f"<projectCrs>{_crs(3857)}</projectCrs>\n"
            "<layer-tree-group><customproperties/>" + "".join(tree) + "</layer-tree-group>\n"
+           + _canvas(layers, dam) +
            "<projectlayers>" + "".join(maplayers) + "</projectlayers>\n"
-           '<properties><Paths><Absolute type="bool">false</Absolute></Paths></properties>\n'
+           '<properties><Paths><Absolute type="bool">false</Absolute></Paths>'
+           '<SpatialRefSys><ProjectionsEnabled type="int">1</ProjectionsEnabled></SpatialRefSys></properties>\n'  # else QGIS passes over projectCrs: layers in degrees, imagery in meters
            "</qgis>\n")
-    path.write_text(xml, encoding="utf-8")
+    write_text(path, xml)
     return path

@@ -68,10 +68,39 @@ def test_the_river_starts_at_the_deepest_place_and_follows_the_valley_floor():
     assert go.station(end) == pytest.approx(sta[-1], abs=5.0) and go.station(0.0) == 0.0 and go.station(a) == pytest.approx(b)
 
 
+def test_a_winding_river_keeps_its_miles_below_the_new_piece():
+    """At a dam above Lake Erie the line was drawn through other points of the mapped river than before. It cut the bends elsewhere, came out 117 ft shorter than the list of places said, and the last of them,
+    at the shore of the lake, fell off the results."""
+    was = river(450.0, 1500.0)
+    was[:, 0] += np.where(was[:, 1] < -1600.0, 80.0 * np.sin(was[:, 1] / 60.0), 0.0)
+    go = dam_line.start(valley(), was, find(valley(), 450.0), LENGTH, 116.0)
+    length = lambda q: float(np.hypot(*np.diff(q, axis=0).T).sum())  # noqa: E731
+    assert go.away > 250.0 and go.station(length(was)) == pytest.approx(length(go.river), abs=0.1)
+    assert np.array_equal(go.river[-10:], was[-10:])
+
+
 def test_a_stream_map_that_is_right_stays():
     g, was = valley(), river(40.0, 1000.0)
     go = dam_line.start(g, was, find(g, 40.0), LENGTH, 116.0)
     assert go.river is was and go.new[1] == 0.0 and go.station(1234.0) == 1234.0
+
+
+@pytest.mark.parametrize("begins", [250.0, -375.0, 30.0])
+def test_the_rivers_line_begins_at_the_dam_wherever_the_maps_line_does(begins):
+    """Below a dam in Nebraska the stream map begins 250 ft down the valley, so a road 285 ft below the dam's foot counted as 36 ft below it. In Pennsylvania the inventory's point lies 375 ft above
+    the dam."""
+    g, whole = valley(), river(40.0, 1000.0)
+    y = -np.r_[begins, np.arange(100.0 * np.floor(begins / 100.0 + 1.0), 3900.0, 100.0)]
+    was = np.column_stack([np.interp(-y, -whole[:, 1], whole[:, 0]), y])
+    ax = find(g, 40.0)
+    go = dam_line.start(g, was, ax, LENGTH, 116.0)
+    assert abs((go.river[0] - ax.at) @ ax.down) < 11.0
+    length = lambda q: float(np.hypot(*np.diff(q, axis=0).T).sum())  # noqa: E731
+    assert length(go.river) == pytest.approx(length(whole), abs=100.0) and go.station(length(was)) == pytest.approx(length(go.river), abs=1.0)
+    assert np.allclose(go.river[-1], was[-1]) and (np.diff(go.river[:, 1]) < 0).all()
+    # 1,000 ft down the valley is 1,000 ft down the line, and nothing above the dam has a place on it
+    s = np.interp(1000.0, -was[:, 1], np.r_[0.0, np.cumsum(np.hypot(*np.diff(was, axis=0).T))])
+    assert go.station(float(s)) == pytest.approx(1000.0, abs=100.0) and go.station(0.0) == pytest.approx(max(begins, 0.0), abs=100.0)
 
 
 def test_the_breach_stays_in_the_rivers_own_valley():

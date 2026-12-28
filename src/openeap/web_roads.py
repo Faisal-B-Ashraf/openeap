@@ -23,7 +23,7 @@ OPEN = "roads_open"  # the page stays until the engineer says to go on, also whe
 def page(path: Path, run, s: HV.Sheet, flash: Callable[..., None], row: Callable[..., None], bar_in: Callable) -> bool:
     """The roads one by one, while one has no answer yet or the engineer came back to them. row: shows one variable, see webui.variable_row. True when shown."""
     if roads.waiting(s):
-        _measure(run, flash, bar_in)
+        _measure(run, s, flash, bar_in)
         return True
     each = roads.one_by_one(s)
     left = {v.key for v in s.open}
@@ -48,13 +48,14 @@ def page(path: Path, run, s: HV.Sheet, flash: Callable[..., None], row: Callable
     return True
 
 
-def _measure(run, flash, bar_in) -> None:
+def _measure(run, s: HV.Sheet, flash, bar_in) -> None:
     from openeap.hec.timing import road_steps
 
-    st.subheader("The roads below the dam, one by one")
+    wait, each = s.var("roads_wait"), s.values().get("roads") == "each"
+    st.subheader("The roads below the dam, one by one" if each else wait.label)
     step, = road_steps(run)
-    st.write(f"OpenEAP first measures the bank of each road in the lidar, so that it only asks about the ones that can hold the flood back. That takes {about(step.base_s)}.")
-    if st.button("Measure the roads", type="primary", key="roads-measure"):
+    st.write(("OpenEAP first measures the bank of each road in the lidar, so that it only asks about the ones that can hold the flood back." if each else wait.why) + f" That takes {about(step.base_s)}.")
+    if st.button("Measure the roads" if each else "Look in the lidar", type="primary", key="roads-measure"):
         shown = st.empty()
         try:
             HS.measure_roads(run, lambda t: None, watch=bar_in(shown))

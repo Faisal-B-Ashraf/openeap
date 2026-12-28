@@ -1,7 +1,7 @@
 """Turn the lab's runs into one table: the signs of every run (also as one sees them who knows nothing about the dam), the mistake in it, how much that changed the answer against its sound twin, and what the checks say.
 
     python table.py                      write <lab>/table.npz from every finished run in <lab>/runs (RUNS=<another folder there>)
-    python table.py show <sign> [...]    how the signs of sound runs and of each mistake spread
+    python table.py show <sign> [...]    how the signs of unaltered runs and of each mistake spread
 
 WORKERS=2 reads two dams at a time.
 """
@@ -45,30 +45,44 @@ def known_of(folder: Path) -> dict[str, dict]:
     from openeap.expert.context import FLOODS, known
 
     d = json.loads((folder / "known.json").read_text())
+    if d["hms"] and not d["hms"].get("begins"):
+        d["hms"]["begins"] = "2030-01-01T00:00:00"  # every storm of the lab. The first runs did not write it down, and a run that begins late showed only by the list then
     river = river_of(d)
     return {f: known(f, d["project"], d["record"], float(d["datum"]), d["storage"], d["hms"], d["values"], d["suggested"], d["sections"], d["side_streams"], d["crossings"], d["mean_flow"], foot_ft=d.get("foot_ft"), river=river) for f in FLOODS}
 
 
+TRICKLE = 0.02  # of the flood's peak. Below a closed road there may be nothing left but the river's own water, and half of that is no mistake
+
+
 def effect(a, b) -> float:
-    """The largest change of an answer that a plan rests on: peak at the dam, peak and depth on the way down, time until the water comes. As a share, 1 = doubled or halved."""
+    """The largest change of an answer that a plan rests on: peak at the dam, peak and depth on the way down, time until the sunny-day flood comes. As a share, 1 = doubled or halved."""
     out = []
     ratio = lambda x, y: abs(math.log(max(x, 1e-6) / max(y, 1e-6))) / math.log(2) if x == x and y == y and (x > 0 or y > 0) else math.nan  # noqa: E731
     qa, qb = (np.asarray(c.series.get("dam_flow", []), float) for c in (a, b))
     if len(qa) and len(qb):
         out.append(ratio(float(np.nanmax(qa)), float(np.nanmax(qb))))
-    for key in ("path_top", "path_q", "path_arrival"):
+
+    def both(key: str, where: str):
+        """The values of both runs at the same nineteen places down the valley, and the places."""
         x, y = (np.asarray(c.along.get(key, []), float) for c in (a, b))
-        s, t = (np.asarray(c.along.get("path_s", []), float) for c in (a, b))
+        s, t = (np.asarray(c.s if where == "s" else c.along.get(where, []), float) for c in (a, b))
         if len(x) < 3 or len(y) < 3 or len(s) != len(x) or len(t) != len(y):
-            continue
+            return None
         z = np.linspace(0.05, 0.95, 19) * min(s[-1], t[-1])
-        x, y = np.interp(z, s, x), np.interp(z, t, y)
-        if key == "path_top":
-            bed = np.interp(z, t, np.asarray(b.along["path_bed"], float))
-            out.append(float(np.nanpercentile(np.abs(x - y) / np.maximum(y - bed, 1.0), 90)))
-        else:
-            ok = np.isfinite(x) & np.isfinite(y) & (np.maximum(x, y) > 0)
-            out.append(float(np.nanpercentile([ratio(p, q) for p, q in zip(x[ok], y[ok])], 90)) if ok.sum() > 3 else math.nan)
+        return np.interp(z, s, x), np.interp(z, t, y), z, t
+
+    if (got := both("path_top", "path_s")) is not None:
+        x, y, z, t = got
+        bed = np.interp(z, t, np.asarray(b.along["path_bed"], float))
+        out.append(float(np.nanpercentile(np.abs(x - y) / np.maximum(y - bed, 1.0), 90)))
+    if (got := both("q_peak", "s")) is not None:
+        x, y = got[:2]
+        there = np.maximum(x, y) > TRICKLE * max(np.nanmax(x), np.nanmax(y))
+        out.append(float(np.nanpercentile([ratio(p, q) for p, q in zip(x[there], y[there])], 90)) if there.sum() > 3 else math.nan)
+        if b.known.get("flood") == "sunny_day" and (got := both("t_peak", "s")) is not None:  # a storm has a peak of its own, and which of the two is the higher one can turn on a trifle
+            x, y = (np.maximum(v[there], 0.1) for v in got[:2])
+            seen = 2.0 * max(float(np.median(np.diff(c.t))) for c in (a, b))  # no run tells the hour of its peak better than its outputs stand apart
+            out.append(float(np.nanpercentile([ratio(p, q) if abs(p - q) > seen else 0.0 for p, q in zip(x, y)], 90)) if there.sum() > 3 else math.nan)
     out = [x for x in out if x == x]
     return max(out) if out else math.nan
 

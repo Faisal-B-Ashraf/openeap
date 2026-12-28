@@ -17,7 +17,7 @@ over each one (coincident inflows) and writes HEC-RAS lateral inflow hydrographs
 from __future__ import annotations
 
 import math
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from . import sources as S
 
@@ -26,17 +26,19 @@ COLLECTION = "nhdflowline_network"
 ITEMS = f"{FABRIC}/collections/{COLLECTION}/items"
 PAGE = 500
 SQKM_TO_SQMI = 0.386102
+KM_PER_MI = 1.609344
 MIN_SQMI = 0.1  # smaller side streams are listed, not modeled
 MAX_STORM_SQMI = 100.0  # larger ones get no storm: their flow is set by the engineer
 MAX_MODELED = 12
+COAST = "Coastline"  # the map draws the shores of the sea and of the Great Lakes as if they were rivers
 
 
-def nhd_flowlines(http: S.Http, cql: str, geometry: bool = True) -> list[dict]:
-    """NHDPlus V2 flowlines matching a CQL filter, every page. A misspelt field matches nothing (no error),
+def nhd_flowlines(http: S.Http, cql: str = "", geometry: bool = True, box: Optional[tuple[float, float, float, float]] = None) -> list[dict]:
+    """NHDPlus V2 flowlines matching a CQL filter, or touching a box (west, south, east, north), every page. A misspelt field matches nothing (no error),
     so callers check that what must exist came back."""
     out, offset = [], 0
     while True:
-        params = {"f": "json", "filter": cql, "filter-lang": "cql-text", "limit": PAGE, "offset": offset}
+        params = {"f": "json", **({"filter": cql, "filter-lang": "cql-text"} if cql else {}), **({"bbox": ",".join(f"{v:.5f}" for v in box)} if box else {}), "limit": PAGE, "offset": offset}
         if not geometry:
             params["skipGeometry"] = "true"
         feats = http.get_json(ITEMS, params).get("features", [])
@@ -56,6 +58,11 @@ def _lonlat(p) -> tuple[float, float]:
     return (b, a) if a > 0 and b < 0 else (a, b)
 
 
+def name_of(p: dict[str, Any]) -> str:
+    """The stream's name on the map, or "". A name has a number in the national list of names. What has none is a remark somebody left there ("Area has been channelized")."""
+    return str(p.get("gnis_name") or "").strip() if "gnis_id" not in p or str(p["gnis_id"] or "").strip() else ""
+
+
 def _lines(f: dict) -> list[list[tuple[float, float]]]:
     g = f.get("geometry") or {}
     parts = [g.get("coordinates") or []] if g.get("type") == "LineString" else (g.get("coordinates") or [])
@@ -64,6 +71,27 @@ def _lines(f: dict) -> list[list[tuple[float, float]]]:
 
 def _in_list(ids) -> str:
     return ",".join(str(int(i)) for i in ids)
+
+
+def shore(http: S.Http, field: str, numbers: Sequence[int]) -> set[int]:
+    """Those of these pieces of the map that are a shore, by their comid. field: what the numbers are, comid or hydroseq."""
+    return {int(p["comid"]) for p in map(_props, nhd_flowlines(http, f"{field} IN ({_in_list(numbers)})", geometry=False)) if p.get("ftype") == COAST} if numbers else set()
+
+
+def at_the_shore(http: S.Http, river: list[dict]) -> bool:
+    """Does the map go on along a shore from the end of this river? Then it runs into the sea, or into one of the Great Lakes. river: the attributes of its pieces."""
+    return bool(shore(http, "hydroseq", [p["dnhydroseq"] for p in river if int(p.get("terminalfl") or 0) == 1 and int(p.get("dnhydroseq") or 0)]))
+
+
+def downstream(http: S.Http, comid: int, km: float) -> tuple[list[dict], list[dict]]:
+    """The pieces of the downstream mainstem from this one on, the way USGS NLDI gives them, and apart from them those of the shore. From a river's mouth the map goes on along the shore, as if that were the river."""
+    number = lambda f: int(f["properties"].get("nhdplus_comid") or 0)  # noqa: E731
+    every = sorted(S.nldi_navigate(http, comid, "DM", "flowlines", km), key=lambda f: 0 if number(f) == int(comid) else 1)
+    try:
+        coast = shore(http, "comid", [number(f) for f in every if number(f)])
+    except Exception:  # noqa: BLE001 - the side streams ask the same service later, and say so when it fails
+        coast = set()
+    return [f for f in every if number(f) not in coast], [f for f in every if number(f) in coast]
 
 
 def _own_areas(joining: list[dict], by_hs: dict[int, dict], above: dict[int, dict]) -> dict[int, float]:
@@ -83,9 +111,27 @@ def _own_areas(joining: list[dict], by_hs: dict[int, dict], above: dict[int, dic
     return out
 
 
+def river_end(main: list[dict], line: list[tuple[float, float]], dam_lon: float, dam_lat: float) -> Optional[dict[str, Any]]:
+    """Where the mapped river ends and from where on the tide comes up it, in miles below the dam. None where it goes on beyond the reach and no tide comes in. main: the attributes of the
+    mainstem's flowlines. NHDPlus gives for each how far its lower end is from the end of the river (pathlength, km), whether it is the last one (terminalfl) and whether the tide reaches it (tidal)."""
+    rows = [p for p in main if p.get("pathlength") is not None and p.get("lengthkm") is not None and float(p["pathlength"]) >= 0]  # -9999: a piece of the coast
+    ends, tidal = (any(int(p.get(k) or 0) == 1 for p in rows) for k in ("terminalfl", "tidal"))
+    if not line or not (ends or tidal):
+        return None
+    left = min(float(p["pathlength"]) for p in rows)  # from the end of the line to the end of the river
+    mapped = S.length_below(line, dam_lon, dam_lat)
+    up = max((float(p["pathlength"]) + float(p["lengthkm"]) - left for p in rows if int(p.get("tidal") or 0) == 1), default=0.0)
+    return {"river_mile": round(mapped + left / KM_PER_MI, 2), "in_reach": ends, "tidal_from_mile": round(max(mapped - up / KM_PER_MI, 0.0), 2) if tidal else None}
+
+
 def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple[float, float]],
-                      dam_lon: float, dam_lat: float) -> dict[str, Any]:
-    """Side streams joining the downstream mainstem below the dam, with confluence river miles."""
+                      dam_lon: float, dam_lat: float, last: Optional[list[int]] = None, met: Sequence[dict] = ()) -> dict[str, Any]:
+    """Side streams joining the downstream mainstem below the dam, with confluence river miles, and where the river ends (shore: whether in the sea or in one of the Great Lakes). Where the flood goes over land from one mapped stream to the next (overland.py), last has the pieces of the
+    last one, the only one that tells where the way ends, and met its stretches over land, or along the dam's own stream (own_stream.py; sqmi: what drains to that). The map cuts a stream only at its confluences, so the
+    flood comes to the next one somewhere in the middle of a piece: all that joins at the upper end of that piece comes down it to this place."""
+    if not mainstem_comids and (own := next((x for x in met if x.get("into") == "shore"), None)):  # nothing of the map below the dam
+        end = {"river_mile": round(S.length_below(line, dam_lon, dam_lat), 2), "in_reach": True, "tidal_from_mile": None}
+        return {"side_streams": [], "reach_end_area_sqmi": own["sqmi"], "mainstem_names": [], "river_end": end, "shore": True}
     if not mainstem_comids:
         raise ValueError("needs the NHDPlus downstream mainstem")
     main = [_props(f) for f in nhd_flowlines(http, f"comid IN ({_in_list(mainstem_comids)})", geometry=False)]
@@ -95,9 +141,17 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
     by_hs = {int(p["hydroseq"]): p for p in main if p.get("hydroseq") is not None}
     above = {int(p["dnhydroseq"]): p for p in main if p.get("dnhydroseq") is not None}  # mainstem segment just upstream
     main_ids = {int(p["comid"]) for p in main}
+    for x in met:
+        q = next((p for p in main if x.get("sqmi") and int(p["comid"]) == int(x["comid"])), None)
+        if q is not None and q.get("hydroseq") is not None:
+            above[int(q["hydroseq"])] = {"totdasqkm": x["sqmi"] / SQKM_TO_SQMI}
     cand = nhd_flowlines(http, f"dnhydroseq IN ({_in_list(by_hs)})")
     own = _own_areas([p for p in map(_props, cand) if int(p["comid"]) not in main_ids and int(p.get("divergence") or 0) != 2], by_hs, above)
-    rm_dam = S.miles_along(line, dam_lon, dam_lat)[0] if line else 0.0
+    by_id, comes_down = {int(p["comid"]): p for p in main}, {int(x["comid"]): x for x in met if x.get("upper")}
+    there = [by_id[int(c)] for c in mainstem_comids if int(c) in by_id]
+    for p, q in zip(there, there[1:]):  # over land from the one stream to the next
+        if q.get("hydroseq") is not None:
+            above.setdefault(int(q["hydroseq"]), p)
     out = []
     for f in cand:
         p = _props(f)
@@ -108,8 +162,11 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
         if not parts:
             continue
         mouth = parts[-1][-1]  # NHD flowlines are digitized downstream: the last vertex is the mouth
-        rm, off_ft = S.miles_along(line, *mouth) if line else (0.0, 0.0)
-        rm -= rm_dam
+        piece = comes_down.get(int((by_hs.get(int(p["dnhydroseq"])) or p)["comid"]))
+        if piece:
+            rm, mouth = piece["to_mile"], piece["upper"][-1]
+        else:
+            rm = S.miles_below(line, dam_lon, dam_lat, *mouth)[0] if line else 0.0
         if rm <= 0.02:  # joins at or above the dam (reservoir inflow)
             continue
         da = float(p.get("totdasqkm") or 0.0) * SQKM_TO_SQMI
@@ -123,7 +180,7 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
                 continue
             qma, da = float(qma) * mine / da if qma is not None else None, mine
         out.append({
-            "name": (p.get("gnis_name") or "").strip() or "Unnamed tributary",
+            "name": name_of(p) or "Unnamed tributary",
             "comid": cid,
             "river_mile": round(rm, 2),
             "mouth": [round(mouth[0], 6), round(mouth[1], 6)],
@@ -132,12 +189,13 @@ def find_side_streams(http: S.Http, mainstem_comids: list[int], line: list[tuple
             "receiving_river": bool(main_da is not None and da > main_da),
             "mean_flow_cfs": round(float(qma), 1) if qma is not None else None,
             **({"side_channel": True} if again else {}),
+            **({"then": piece["upper"]} if piece else {}),  # its water's way on from the end of its own line
         })
     out.sort(key=lambda t: t["river_mile"])
-    last = max(main, key=lambda p: float(p.get("totdasqkm") or 0.0))
-    end_da = float(last.get("totdasqkm") or 0.0) * SQKM_TO_SQMI
-    names = sorted({(p.get("gnis_name") or "").strip() for p in main} - {""})
-    return {"side_streams": out, "reach_end_area_sqmi": round(end_da, 2), "mainstem_names": names}
+    end_da = max(float(p.get("totdasqkm") or 0.0) for p in main) * SQKM_TO_SQMI
+    names = sorted({name_of(p) for p in main} - {""})
+    lowest = main if last is None else [p for p in main if int(p["comid"]) in last]
+    return {"side_streams": out, "reach_end_area_sqmi": round(end_da, 2), "mainstem_names": names, "river_end": river_end(lowest, line, dam_lon, dam_lat), "shore": at_the_shore(http, lowest)}
 
 
 def path_to_mouth(http: S.Http, comid: int, km: float = 8.0) -> list[tuple[float, float]]:
@@ -158,16 +216,19 @@ def path_to_mouth(http: S.Http, comid: int, km: float = 8.0) -> list[tuple[float
 
 def basin_inputs(http: S.Http, comid: int, n_points: int = 120) -> dict[str, Any]:
     """Drainage area, hydraulic length, land slope and curve number for one side stream (same methods as the dam's)."""
+    from . import flow_length as FL
+
+    geom = S.nldi_basin(http, comid)["features"][0]["geometry"]
+    fx = FL.of(http, comid, geom)
+    return {"basin_area_sqmi": round(S.geodesic_area_sqmi(geom), 2), "hydraulic_length_ft": fx["total_ft"] or None, "length_by": fx["by"], "channel_length_ft": fx["channel_ft"], "divide_extension_ft": fx["extension_ft"],
+            **land_inputs(http, geom, n_points)}
+
+
+def land_inputs(http: S.Http, geom: dict, n_points: int = 120) -> dict[str, Any]:
+    """Land slope and curve number of a watershed."""
     from . import landcover as LC
 
-    b = S.nldi_basin(http, comid)
-    geom = b["features"][0]["geometry"]
-    out: dict[str, Any] = {"basin_area_sqmi": round(S.geodesic_area_sqmi(geom), 2)}
-    fl = S.nldi_navigate(http, comid, "UM", "flowlines", 1000.0)
-    fx = S.flow_length_ft(fl, geom)
-    out["hydraulic_length_ft"] = fx["total_ft"] or None
-    out["channel_length_ft"] = fx["channel_ft"]
-    out["divide_extension_ft"] = fx["extension_ft"]
+    out: dict[str, Any] = {}
     pts = S.grid_in_polygon(geom, n_points)
     z = S.dep_sampler(http)
     dd = 30.0

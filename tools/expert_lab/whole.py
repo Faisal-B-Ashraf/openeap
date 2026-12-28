@@ -3,7 +3,7 @@ the troubleshooter: a wrong value on OpenEAP's variable lists, both programs run
 
     python whole.py <dam> 1d|2d <worker> <program:key=value> [...]        e.g. whole.py SC01151 1d ras4 ras:sunny_day_formation_hr=0.02 hms:hydrology.lag_hr=20
 
-Every mistake starts from the sound project. The project stays in <lab>/jobs/whole/<dam>_<kind>.
+Every mistake starts from the unaltered project. The project stays in <lab>/jobs/whole/<dam>_<kind>.
 """
 
 from __future__ import annotations

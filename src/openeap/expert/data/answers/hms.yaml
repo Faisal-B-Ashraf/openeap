@@ -41,7 +41,7 @@
   proof: (clark).{0,900}(snyder)
 - id: lag
   ask: What is the lag time? | how long until the flood peaks after the rain | basin lag
-  say: The time from the middle of the rain that runs off to the peak of the flow. It is about 0.6 of the time of concentration. A short lag gives a high, early peak. HEC-HMS wants it in minutes. OpenEAP works it out from the longest flow path, the slope of the land and the curve number, and I can do it here if you give me the three.
+  say: The time from the middle of the rain that runs off to the peak of the flow. It is about 0.6 of the time of concentration. A short lag gives a high, early peak. HEC-HMS wants it in minutes. OpenEAP works it out from the longest flow path, the slope of the land and the curve number, and I can do it here if you give me the three. The equation holds for curve numbers from 50 to 95, so a smaller one counts as 50 in it.
   proof: lag.{0,100}(centroid|center of mass)
 - id: tc
   ask: How do I get the time of concentration? | time for water to travel from the farthest point

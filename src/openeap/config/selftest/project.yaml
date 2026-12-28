@@ -1,0 +1,51 @@
+# The project of `openeap selftest`: a small flood-control dam in Tennessee, with public data (National Inventory of Dams, USGS 3DEP, NHDPlus,
+# Census roads) and round assumptions for the rest. It is there to try the HEC programs of a computer. It is no study of this dam.
+
+project:
+  name: OpenEAP self-test
+  prepared_by: openeap selftest
+  demo: true
+
+dam:
+  nid_id: TN08505
+  name: 'Hurricane Creek #3A'
+  latitude: 36.103204
+  longitude: -87.608703
+  state: TN
+  county: Humphreys
+  river: Yellow Bank Creek
+  year_completed: 1982
+  hazard_class: High
+  dam_type: earthen
+  construction: engineered
+  height_ft: 51.0
+  crest_length_ft: 772.0
+  streambed_elev_ft: 0.0
+  normal_pool_elev_ft: 32.6
+  normal_storage_acft: 203.0
+  max_storage_acft: 707.0
+  surface_area_acres: 17.9
+  drainage_area_sqmi: 1.25
+  nid_max_discharge_cfs: 4040.0
+  outlets:
+    - name: Spillway
+      crest_elev_ft: 32.6
+      length_ft: 17.1
+      coefficient: 3.0
+      source: from the largest discharge in the National Inventory of Dams at the top of the dam (assumed)
+
+hydrology:
+  atlas14_csv: inputs/atlas14.csv  # a round storm table, not that of the place
+  curve_number: 60
+  lag_hr: 2.2  # what the length and the slope of the watershed give, so that the self-test asks nothing
+  hazard_profile: fema_p94
+  starting_pool: normal
+
+breach:
+  failure_modes: [overtopping, piping]
+
+datum_offset_ft: 648.7
+downstream_dams_reviewed: []
+
+models:
+  ras: {method: 1d, roads: blocked, length_mi: 1.1, terrain_file: inputs/ground.tif, n_by: one}

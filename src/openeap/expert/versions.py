@@ -86,7 +86,8 @@ def expected(kind: str, v: Optional[dict] = None) -> set[str]:
         kinds = {str(x) for k, x in v.items() if k.startswith("road_") and k.endswith("_kind") and v.get(k[:-5]) in ("structure", "both")}
         out |= {"bridge_2d"} if "bridge" in kinds else set()
         out |= {"gate_2d", "energy_headwater"} if "gate" in kinds else set()
-        out |= {"culvert_2d"} if kinds - {"bridge", "gate", "curve", "opening"} else set()
+        out |= {"culvert_2d", "energy_headwater"} if kinds - {"bridge", "gate", "curve", "opening"} else set()
+        out |= {"overflow_2d_equation"} if v.get("over_roads") != "weir" else set()  # over the roads that the flood drowns
     return out
 
 

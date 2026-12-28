@@ -61,6 +61,45 @@ def test_every_breach_fits_on_its_dam():
     assert not br.ensemble(br.BreachInputs("overtopping", 50, 50, 10_000, 1000))["objects"][0].fitted
 
 
+def test_a_dam_that_does_not_wash_away():
+    e = br.rigid("blocks", 30, 400)
+    assert (e.bavg_ft, e.bottom_width_ft, e.z, e.tf_hr) == (200, 200, 0, 0.1)
+    arch = br.rigid("arch", 100, 300)  # as long as its crest at the top, narrower below like the valley
+    assert arch.bavg_ft == pytest.approx(240) and arch.bavg_ft + arch.z * 100 == pytest.approx(300) and arch.bottom_width_ft == pytest.approx(180)
+    assert br.rigid("crib", 15, 200).bavg_ft == 60 and br.rigid("crib", 15, 40).bavg_ft == 40
+    assert [x.bavg_ft for _, x in br.milder("blocks", e)] == [100, 200] and [x.tf_hr for _, x in br.milder("blocks", e)] == [0.1, 0.3] and br.milder("arch", arch) == []
+    assert [br.rigid_kind(k) for k in ("Masonry", "Timber Crib", "timber crib", "concrete_arch", "Multi-Arch", "Earth", "rockfill", "Other", "", None)] == ["blocks", "crib", "crib", "arch", "arch", None, None, None, None, None]
+
+
+def test_a_wall_opens_down_to_its_foot_before_it_widens():
+    """A masonry dam in Tennessee: half of its 369 ft goes in 6 minutes, and the 233 acre-feet behind it run out while the breach is still widening. HEC-RAS has it down at the streambed after a sixth of
+    that time. With the bottom sinking until the end, as in a bank of earth, OpenEAP's own peak would come out a quarter larger."""
+    import numpy as np
+
+    from openeap.expert.signs import level_pool
+    from openeap.hydrology import Reservoir
+    from openeap.project import Dam
+
+    res = Reservoir(Dam(name="T", latitude=36, longitude=-84, hazard_class="High", drainage_area_sqmi=10, height_ft=50, crest_length_ft=369, normal_storage_acft=233, max_storage_acft=1086,
+                        surface_area_acres=21.4, normal_pool_elev_ft=29.9))
+    e, z = br.rigid("blocks", 50, 369), np.linspace(0, 60, 300)
+    bank, wall = (br.simulate_breach(e, res, 29.9, 0.0, 29.9, dt_s=3.0, wall=w) for w in (False, True))
+    as_in_hec_ras, hours = level_pool(np.array([[x, res.elev_storage(x)] for x in z]), 29.9, 0.0, 184.5, 0.0, 0.1, 3.1)
+    assert wall.peak_cfs == pytest.approx(as_in_hec_ras, rel=0.02) and wall.time_to_peak_hr == pytest.approx(hours, abs=0.003) and bank.peak_cfs > 1.2 * wall.peak_cfs
+    assert wall.volume_acft == pytest.approx(bank.volume_acft, rel=0.02)
+    # a breach that is deeper than wide has its full width before it is down
+    narrow = br.simulate_breach(br.rigid("blocks", 50, 60), res, 29.9, 0.0, 29.9, dt_s=3.0, wall=True)
+    assert narrow.peak_cfs == pytest.approx(level_pool(np.array([[x, res.elev_storage(x)] for x in z]), 29.9, 0.0, 30.0, 0.0, 0.1, 3.1)[0], rel=0.02)
+
+
+def test_the_weather_services_simplified_peak():
+    # Colorado's Guidelines for Dam Breach Analysis (2010), Section 7.2.1: Q = 3.1 B H^1.5 (g / (g + T sqrt(H)))^3, g = 23.4 A / B
+    b, h, t, a = 200.0, 30.0, 0.1, 60.0
+    g = 23.4 * a / b
+    assert br.smpdbk_peak_cfs(b, t, h, a) == pytest.approx(3.1 * b * h**1.5 * (g / (g + t * h**0.5)) ** 3)
+    assert br.smpdbk_peak_cfs(b, 0.0, h, a) == pytest.approx(3.1 * b * h**1.5)  # gone at once: the weir under the full pool
+
+
 def test_dams_beyond_the_formulas_data():
     assert "4.1 acre-ft" in br.beyond_data(br.BreachInputs("piping", 20, 25, 4.1, 400), "froehlich_2008")
     assert "8 ft high" in br.beyond_data(br.BreachInputs("piping", 7, 8, 40, 400), "froehlich_2008")

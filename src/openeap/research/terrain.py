@@ -16,7 +16,7 @@ dam (e.g. the NID point is off the crest and the profile is a hillside). Screeni
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Optional
 
 import numpy as np
@@ -79,6 +79,39 @@ def solid(v: np.ndarray, step_ft: float) -> np.ndarray:
     off = np.abs(np.arange(len(v))[:, None] - zero[None, :]).min(axis=1) * step_ft
     good = v[(off > 350.0) & ~np.isnan(v)]
     return np.where((off <= 350.0) & (v < good.min() - 10.0), np.nan, v) if len(good) and good.min() > 30.0 else v
+
+
+# The crest over its foot in the lidar, as a share of the dam's height on record: 0.45 to 1.6 at 211 of 213 dams that show clearly (tailwater hides the foot of some, and quarries lie below others).
+# At 10 of 60 that don't, the profile at the inventory's point is outside of these limits: a hill 59 ft high for a dam of 23 ft, or a road of 6 ft for one of 46
+LIKE_THE_DAM = (0.3, 2.0)
+AHEAD_FT = 50.0  # what counts as "from there on" where the foot of a dam's face is looked for
+
+
+def like_the_dam(ca: CrestAnalysis, height_ft: Optional[float]) -> CrestAnalysis:
+    """The same, or not resolved where that bank is much higher or much lower than the dam on record."""
+    if not (ca.resolved and height_ft) or LIKE_THE_DAM[0] * height_ft <= ca.crest_above_toe_ft <= max(LIKE_THE_DAM[1] * height_ft, height_ft + 15.0):
+        return ca
+    return replace(ca, resolved=False, problems=[f"the 'crest' stands {ca.crest_above_toe_ft:.0f} ft above the ground or water downstream, and the dam is {height_ft:.0f} ft high"])
+
+
+def foot(ca: CrestAnalysis, height_ft: Optional[float]) -> Optional[tuple[float, float]]:
+    """How far the crest stands over the ground where the dam's downstream face ends, and how far down the valley that is, both in ft. None where the profile shows no such face.
+    The face ends where the ground falls less than half as steeply from there on, from half the height on record down. The lowest ground further down says nothing about the dam: a stream can fall steeply below it, or run in a
+    pit. At 22 of 238 dams it lay more than 5 ft deeper than the dam on record is high, and this foot does at 7 of them."""
+    line = np.array([(s, z) for s, z in ca.valley_profile if z == z])
+    high = float(height_ft or 0.0)
+    top = np.flatnonzero(np.abs(line[:, 1] - ca.crest_elev_ft) < 1e-6)
+    if not len(top) or len(line) - top[0] < 4:
+        return None
+    d, z = line[top[0]:, 0] - line[top[0], 0], line[top[0]:, 1]
+    at = lambda x: np.interp(x, d, z)  # noqa: E731
+    g = np.arange(0.0, min(d[-1] - AHEAD_FT, 4.0 * high + 100.0 if high else math.inf) + 0.1, 12.5)
+    steepest = np.maximum.accumulate((at(np.maximum(g - 25.0, 0.0)) - at(g)) / 25.0)
+    ends = np.flatnonzero((z[0] - at(g) >= max(0.5 * high, 4.0)) & ((at(g) - at(g + AHEAD_FT)) / AHEAD_FT < 0.5 * steepest))
+    if not len(ends):
+        return None
+    k = g[ends[0]]
+    return float(z[0] - at(np.arange(k, k + 25.1, 12.5)).min()), float(k)
 
 
 def analyze_crest(z: Sampler, lon: float, lat: float, flow: tuple[float, float], crest_length_ft: float,

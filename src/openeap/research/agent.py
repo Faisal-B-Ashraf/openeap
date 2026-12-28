@@ -23,6 +23,7 @@ try:
 except ImportError:  # optional dependency
     anthropic = None
 
+from ..plain import Said
 from .collect import collect, derive_proposals
 from .evidence import EvidenceLog
 
@@ -99,6 +100,12 @@ TOOLS = [
 ALLOWED_FIELDS = re.compile(r"^(dam\.[a-z_]+|hydrology\.[a-z_0-9]+|datum_offset_ft|downstream_dams_reviewed)$")
 
 
+def go_on(content: list) -> Any:
+    """What to answer when a response was cut off at its length limit. Each call in it wants a result, or the next request is refused."""
+    return [{"type": "tool_result", "tool_use_id": b.id, "content": "The answer was cut off at its length limit, so this call did not run. Go on in smaller steps.", "is_error": True}
+            for b in content if getattr(b, "type", None) == "tool_use"] or "Continue."
+
+
 def _norm(t: str) -> str:
     return re.sub(r"\s+", " ", t).strip().lower()
 
@@ -107,7 +114,7 @@ class ResearchAgent:
     def __init__(self, run, client=None, model: str = DEFAULT_MODEL, effort: str = "high", max_turns: int = 60,
                  http=None):
         if client is None and anthropic is None:
-            raise RuntimeError("The research agent needs the optional 'anthropic' package: pip install 'openeap[agent]'")
+            raise Said("The research agent needs the optional 'anthropic' package: pip install 'openeap[agent]'")
         self.run_ = run
         self.client = client or anthropic.Anthropic()
         self.model, self.effort, self.max_turns = model, effort, max_turns
@@ -146,7 +153,7 @@ class ResearchAgent:
         self.ev.save()
         self.official_urls = {f.url for f in self.ev.facts}
         summ = {f.key: (f.value if not isinstance(f.value, list) or len(f.value) <= 12 else f"{len(f.value)} items")
-                for f in self.ev.facts if f.key != "watershed.downstream_flowline" and f.key != "dam.crest_profile"}
+                for f in self.ev.facts if f.key not in ("watershed.downstream_flowline", "downstream.overland", "dam.own_stream", "dam.watershed", "dam.crest_profile")}
         return {"steps": lines, "facts": summ, "proposals": [p.model_dump() for p in self.ev.proposals]}
 
     def tool_list_facts(self, prefix: str) -> list[dict]:
@@ -199,6 +206,8 @@ class ResearchAgent:
             )
             if resp.stop_reason == "refusal":
                 return "The model declined to continue. Facts recorded so far are kept."
+            if resp.stop_reason == "schema_enforcement_failed":
+                continue  # its calls don't fit their forms: none of it counts, ask again
             self._observe(resp.content)
             for b in resp.content:
                 if getattr(b, "type", None) == "text" and b.text.strip():
@@ -209,7 +218,7 @@ class ResearchAgent:
             if resp.stop_reason in ("pause_turn",):
                 continue
             if resp.stop_reason == "max_tokens":
-                messages.append({"role": "user", "content": "Continue."})
+                messages.append({"role": "user", "content": go_on(resp.content)})
                 continue
             uses = [b for b in resp.content if getattr(b, "type", None) == "tool_use"]
             if not uses:

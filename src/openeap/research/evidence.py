@@ -11,6 +11,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from ..plain import write_text
+
 Origin = Literal["official_api", "web", "derived", "user"]
 
 
@@ -61,6 +63,17 @@ class EvidenceLog(BaseModel):
     def note(self, msg: str) -> None:
         self.log.append(f"{now()} {msg}")
 
+    def failed(self) -> dict[str, str]:
+        """The steps of the research whose latest attempt found nothing, and why. A step that has found something since is not among them."""
+        latest: dict[str, str] = {}
+        for m in self.log:
+            msg = m.split(" ", 1)[-1]
+            for tag in (" failed: ", " ok"):
+                if tag in msg and (tag == " failed: " or msg.endswith(tag)):
+                    latest[msg.split(tag)[0]] = msg
+                    break
+        return dict(m.split(" failed: ", 1) for m in latest.values() if " failed: " in m)
+
     def get(self, key: str) -> list[Fact]:
         return [f for f in self.facts if f.key == key]
 
@@ -78,7 +91,7 @@ class EvidenceLog(BaseModel):
     def save(self, path: Optional[str | Path] = None) -> Path:
         p = Path(path or self.path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(self.model_dump(), indent=2, default=str))
+        write_text(p, json.dumps(self.model_dump(), indent=2, default=str))
         self.path = str(p)
         return p
 
@@ -88,7 +101,11 @@ class EvidenceLog(BaseModel):
         if not p.exists():
             e = cls()
         else:
-            e = cls.model_validate_json(p.read_text(encoding="utf-8"))
+            try:
+                e = cls.model_validate_json(p.read_text(encoding="utf-8"))
+            except ValueError:  # an older OpenEAP was stopped while it wrote it. Put aside, and the research runs again
+                p.replace(p.with_name(p.name + ".damaged"))
+                e = cls()
             e._drop_obsolete()
         e.path = str(p)
         return e

@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 
 from .. import cascade as C
 from ..data import nid as nid_api
+from ..plain import Said
 from . import sources as S
 from .downstream import over_mainstem
 
@@ -33,8 +34,10 @@ def _xy(rec: dict) -> Optional[tuple[float, float]]:
 
 
 def _base(nid_id: Any) -> str:
-    """The dam an NID ID belongs to: saddle dams and dikes carry the main dam's ID with a suffix (MD00046S001)."""
-    return str(nid_id or "")[:7]
+    """The dam an NID ID belongs to: saddle dams and dikes carry the main dam's ID with a suffix (MD00046S001). Virginia's IDs have a digit more than the others: VA059001 and VA059002 are two dams."""
+    i = str(nid_id or "").strip().upper()
+    main = re.match(r"[A-Z]{2}\d+", i)
+    return main.group() if main else i
 
 
 def _storage(rec: dict) -> float:
@@ -66,7 +69,10 @@ def _fill(rows: list[dict]) -> list[dict]:
     """The full NID record of each sizeable dam; the small ones keep their short row."""
     big = sorted((r for r in rows if r["nid_id"] and C.sizeable(r)), key=lambda r: -C.storage(r))[:MAX_RECORDS]
     for r in big:
-        full = C.from_nid(nid_api.fetch_inventory(r["nid_id"]))
+        try:
+            full = C.from_nid(nid_api.fetch_inventory(r["nid_id"]))
+        except Said:  # its short row has the height and the storage too
+            continue
         r.update({k: v for k, v in full.items() if v is not None and k != "key"})
     return rows
 
@@ -85,16 +91,21 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
     def is_self(x, y) -> bool:
         return _miles(lon, lat, x, y) < 0.08
 
+    def along(x, y) -> tuple[float, float]:
+        return S.miles_below(line, lon, lat, x, y)
+
     below: list[dict] = []
     for d in downstream:
         if d.get("longitude") is None:
+            continue
+        if len(line) >= 2 and along(d["longitude"], d["latitude"])[0] <= 0.02:  # on the same reach of the map as this dam, but above it
+            upstream = [*upstream, d]
             continue
         rec = nid_api.match(d.get("name"), d["latitude"], d["longitude"], near)
         if rec is not None and _base(rec.get("nidId")) in taken:
             continue
         row = _summary(rec, d.get("name"), d["longitude"], d["latitude"])
-        row["river_mile"] = d.get("river_mile") if d.get("river_mile") is not None else round(
-            S.miles_along(line, d["longitude"], d["latitude"])[0], 2)
+        row["river_mile"] = d["river_mile"] if d.get("river_mile") is not None else round(along(d["longitude"], d["latitude"])[0], 2) if len(line) >= 2 else None  # None: the river's way is not known
         below.append(row)
         taken.add(_base(row["nid_id"]))
         held.append((row["longitude"], row["latitude"], [_storage(rec or {})]))
@@ -103,7 +114,7 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
         p = _xy(rec)
         if p is None or _base(rec.get("nidId")) in taken or is_self(*p) or _companion(rec, held):
             continue
-        rm, off = S.miles_along(line, *p)
+        rm, off = along(*p)
         on_river = over_mainstem(rec.get("riverName") or "", names)
         if 0.05 < rm < reach_mi and on_river is not False and (
                 off <= NEAR_FT or (on_river and off <= RIVER_FT and (on_path is None or on_path(*p)))):
@@ -116,6 +127,9 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
         if d.get("longitude") is None:
             continue
         x, y = d["longitude"], d["latitude"]
+        rm, off = along(x, y) if len(line) >= 2 else (0.0, 0.0)
+        if rm > 0.02 and off <= RIVER_FT:  # on the same reach, below this dam
+            continue
         around = near if _miles(lon, lat, x, y) < reach_mi - 1 else nid_api.query_nearby(y, x, 1.5)
         rec = nid_api.match(d.get("name"), y, x, around)
         if rec is not None and (_base(rec.get("nidId")) in taken or _companion(rec, held)):
@@ -134,4 +148,4 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
                 above.append({**_summary(rec, None, *p), "distance_mi": round(_miles(lon, lat, *p), 1)})
                 taken.add(_base(rec.get("nidId")))
                 held.append((*p, [_storage(rec)]))
-    return _fill(sorted(below, key=lambda r: r["river_mile"])), _fill(sorted(above, key=lambda r: r["distance_mi"]))
+    return _fill(sorted(below, key=lambda r: math.inf if r["river_mile"] is None else r["river_mile"])), _fill(sorted(above, key=lambda r: r["distance_mi"]))

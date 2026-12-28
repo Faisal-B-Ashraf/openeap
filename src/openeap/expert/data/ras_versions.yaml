@@ -179,7 +179,6 @@ issues:
     serious: true
     tells: A culvert in a 2D connection passes nothing when its line has no coordinates, the headwater is the energy grade line, and the water over the road is computed with the 2D equations.
     do: Give the culvert a line with coordinates, choose the weir equation, or use version 7.0.2 or later.
-    own: OpenEAP uses the weir equation over roads.
   culvert_blocked:
     first: "6.1"
     last: "6.1"

@@ -114,6 +114,24 @@ def test_water_that_stands_too_high_through_the_solver_is_named_with_its_place_a
     assert "571.0 ft and at 573.5 ft" in two and "It does" not in two
 
 
+def test_water_that_starts_from_rest_below_a_dam_is_named_where_a_short_stretch_meets_a_long_one():
+    """HEC-RAS 6.6 in a channel with a weir, normal depth 9.1 ft: 12.7 ft right below it with 22 and then 322 ft, 9.9 ft with 200 and then 322 ft, 9.1 ft with the finite difference solver."""
+    from openeap.expert import checks
+
+    def ask(*places) -> dict:
+        rows = [{"rs": str(9000 - s), "s_ft": float(s), "lost_ft": lost, "rest_ft": friction.from_rest(across, on, v, 5.0), "head_ft": v ** 2 / 64.4, "across_ft": across, "on_ft": on, "deep_ft": deep, "dam": s == 0}
+                for s, across, on, v, lost, deep in places]
+        c = Case(kind="1d", plan={"method_1d": "finite volume"}, along={"path_s": np.arange(10) * 500.0}, mesh={"path_rs": [str(9000 - 500 * i) for i in range(10)], "from_rest": rows})
+        return {f.id: f for f in checks.from_rest(checks.Exam(c, {}))}
+
+    f = ask((0, 22.0, 322.0, 3.9, 3.3, 12.7))["start_from_rest"]
+    assert f.severity == "check" and "Right below the dam, at river station 9000" in f.says and "2.8 ft too high" in f.says and "22 ft across" in f.says and "322 ft as well" in f.says and "breach" in f.says
+    assert not ask((0, 22.0, 22.0, 5.5, 0.9, 9.1)) and not ask((0, 200.0, 322.0, 5.5, 0.7, 9.9)), "stretches of about one length"
+    assert not ask((0, 22.0, 322.0, 3.9, 0.1, 9.1)), "the finite difference solver loses no more than friction takes"
+    two = ask((0, 22.0, 322.0, 2.6, 1.3, 9.0), (1500, 34.0, 300.0, 3.6, 1.6, 9.0))["start_from_rest"]
+    assert two.severity == "note" and "Right below a structure, at river station 7500" in two.says and "at 1 more place below" in two.says and "breach" not in two.says and two.places[0].mile == pytest.approx(1500 / 5280, abs=0.01)
+
+
 def test_two_loss_coefficients_that_differ_are_named_because_the_solver_swaps_them():
     """Four runs of a model in Illinois: 0.5 for an expansion raised the water at a contraction, 0.5 for a contraction did nothing there."""
     from openeap.expert import checks

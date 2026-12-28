@@ -1,12 +1,16 @@
-"""The checks on a finished HEC-HMS run: a sound storm model at a made-up dam, then the same one with one mistake in it."""
+"""The checks on a finished HEC-HMS run: an unaltered storm model at a made-up dam, then the same one with one mistake in it."""
 
 import copy
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from openeap.expert import storm
-from openeap.hydrology import scs_excess, scs_storm, scs_unit_hydrograph
+from openeap.data.atlas14 import parse_csv
+from openeap.expert import storm, trained
+from openeap.hydrology import balanced_storm, scs_excess, scs_storm, scs_unit_hydrograph
+
+from conftest import EX
 
 BED, POOL, CREST = 100.0, 125.0, 140.0
 KNOWN = {"sqmi": 6.0, "map_sqmi": 6.1, "cn": 75.0, "lag_hr": 1.7, "slope_pct": 8.0, "soils": {"B": 60.0, "C": 40.0}, "rain_100yr_in": 7.5, "need_in": 30.0, "need_ratio": 1.0, "need": "PMF", "mean_cfs": 7.0,
@@ -164,6 +168,36 @@ def test_a_spillway_many_times_larger_hides_where_the_dam_is_overtopped():
     assert "hms_top_level" not in {f.id for f in look(lambda p, s, r: r.update(outflow=1.08 * let_out(ELEV, cl=8000.0) - 0.08 * 2.6 * 900.0 * np.maximum(ELEV - CREST, 0.0) ** 1.5), wide) if f.severity != "note"}
 
 
+def test_a_small_spillway_with_a_wide_one_above_it():
+    """UT00280: whoever took the second spillway that setup offers there was asked about the top of the dam after each run. The model was held against one weir at the lowest crest, and against a record that knows only one of the two."""
+    def two(wide=132.0, crest=CREST):
+        return let_out(ELEV, cl=20.0, crest=crest) + 800.0 * np.maximum(ELEV - wide, 0.0) ** 1.5
+
+    known = {**KNOWN, "spillway_cl": 820.0, "spillways": [[0.0, 20.0], [7.0, 800.0]], "max_discharge_cfs": float(np.interp(CREST, ELEV, two()))}
+
+    def asks(**more):
+        p = plan()
+        p["reservoir"]["outflow"] = two(**more)
+        o = storm.signs(p, *results(p), POOL, known)
+        return {f.id: f.says for f in trained.join("hms", o, storm.examine(o, True, known)) if f.severity != "note"}
+
+    assert asks() == {}
+    assert "lets out 11% of what" in asks(wide=CREST)["hms_outflow_off"]
+    assert "hms_top_level" in asks(crest=CREST + 3)
+    assert storm._begins(storm._weirs(KNOWN), CREST) == POOL and storm._begins(storm._weirs(known), CREST) == pytest.approx(132, abs=0.7)
+    assert storm._begins([(POOL, 400.0), (132.0, 400.0)], CREST) == pytest.approx(POOL, abs=0.5)
+
+
+def test_what_the_discharge_on_record_leaves_out():
+    its = "back-calculated from NID maxDischarge (220 cfs) at top of dam, C = 3.0; the NID gives no spillway width"
+    dam = lambda *sources, q=220.0: SimpleNamespace(nid_max_discharge_cfs=q, outlets=[SimpleNamespace(source=s) for s in sources])  # noqa: E731
+    small, wide = (83.45, 8.79), (75.1, 76.7)
+    assert storm._discharge(dam(its), [small], 92.0) == 220
+    assert storm._discharge(dam(its, "measured in the USGS 3DEP lidar: the lowest way out"), [small, wide], 92.0) == pytest.approx(220 + 76.7 * 16.9**1.5)
+    assert storm._discharge(dam("user", "user"), [small, wide], 92.0) is None  # what somebody entered passes 25 times the record: a model that has it is no worse for that
+    assert storm._discharge(dam("user"), [small], 92.0) == 220 and storm._discharge(dam("user", q=None), [small], 92.0) is None
+
+
 def test_a_reservoir_that_runs_off_before_the_storm_is_asked_about():
     """KS00889: the pool stood 10 ft above the crest that the model gave the spillway, and half of the flood's peak ran off in the first hour."""
     f = {f.id: f for f in look(outflow(spill=POOL - 8), {**KNOWN, "spillway_ft": POOL - 8})}["hms_start_high"]
@@ -188,3 +222,49 @@ def test_a_trace_of_outflow_at_the_end_does_not_make_the_run_too_short():
     o = storm.signs(p, *results(p), POOL)
     assert o["still_rising"] < 0.02
     assert "hms_run_short" not in {f.id for f in storm.examine(o, True)}
+
+
+# ------------------------------------------------------------------ the design storms of other rules, places and lengths
+
+ATLAS = parse_csv((EX / "inputs" / "atlas14_39.114_-77.1295.csv").read_text())
+
+
+def with_storm(rain, hours=24.0, years=100, ratio=1.0, change=None):
+    """What the checks and the trained part say about a dam whose rule is a storm of so many years."""
+    p = copy.deepcopy(plan())
+    s = p["subbasins"][0]
+    s.update(rain=rain.incr_in, ratio=ratio)
+    p["duration_hr"] = max(48.0, hours + 12.0)
+    if change:
+        change(p, s, p["reservoir"])
+    known = {**KNOWN, "rain_100yr_in": ATLAS.depth(100, 24.0), "need_in": ATLAS.depth(years, hours), "need_hr": hours, "need_ratio": ratio, "need": f"{years}-year, {hours:g}-hour storm"}
+    signs = storm.signs(p, *results(p), POOL, known)
+    return [f.id for f in trained.join("hms", signs, storm.examine(signs, known=known)) if f.severity != "note"]
+
+
+@pytest.mark.parametrize("years", [100, 1000])
+@pytest.mark.parametrize("storm_of", ["I", "IA", "II", "III", 6.0, 24.0, 72.0])
+def test_a_storm_of_100_years_is_no_mistake(storm_of, years):
+    """Up to version 0.12.0 the trained part knew only probable maximum storms and asked about 4 in 10 of these, and about every type IA."""
+    hours = storm_of if isinstance(storm_of, float) else 24.0
+    rain = balanced_storm(ATLAS, years, 5 / 60, hours) if isinstance(storm_of, float) else scs_storm(ATLAS.depth(years, 24.0), 5 / 60, storm_of)
+    assert with_storm(rain, hours, years) == []
+    assert with_storm(rain, hours, years, 1.5 if years == 100 else 1.0) == []
+
+
+def test_mistakes_in_a_storm_of_100_years():
+    rain = scs_storm(ATLAS.depth(100, 24.0), 5 / 60, "IA")
+    assert "hms_storm_flat" in with_storm(rain, change=lambda p, s, r: s.update(rain=np.full(288, ATLAS.depth(100, 24.0) / 288)))
+    assert "hms_storm_depth" in with_storm(rain, change=lambda p, s, r: s.update(rain=s["rain"] * 0.45))
+    assert "hms_ratio_off" in with_storm(rain, change=lambda p, s, r: s.update(ratio=1.5))
+    assert "hms_lag_odd" in with_storm(rain, change=lambda p, s, r: s.update(lag_hr=s["lag_hr"] / 60))
+
+
+def test_deep_sand_keeps_most_of_a_100_year_storm():
+    known = {**KNOWN, "cn": 40.0, "need_in": 6.0, "need": "100-year, 24-hour storm", "rain_100yr_in": 6.0}
+    p = plan()
+    p["subbasins"][0].update(rain=scs_storm(6.0, 5 / 60).incr_in, cn=40.0)
+    signs = storm.signs(p, *results(p), POOL, known)
+    assert signs["runoff_share"] < 0.15 and "hms_little_runoff" not in {f.id for f in storm.examine(signs, known=known)}
+    signs = storm.signs(p, *results(p), POOL, {**known, "cn": 75.0})  # not on this land
+    assert "hms_losses_high" in {f.id for f in storm.examine(signs, known={**known, "cn": 75.0})}

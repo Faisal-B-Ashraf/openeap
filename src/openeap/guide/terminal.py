@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import re
+import sys
 from pathlib import Path
 from typing import Optional
 
 import click
 
+from .. import net
+from ..plain import number, slip_of_place
+from ..progress import Bar, total
+from ..states import beyond
 from . import engine as E
+from . import lookup
 from .catalog import load_catalog
 from .files import FILE_KINDS, extract_text, read_file
 
@@ -25,16 +32,25 @@ def _show_state(s: E.ItemState, n: int, m: int) -> None:
     click.secho(f"  {s.icon} {s.message}", fg="yellow" if s.status in ("missing", "conflict") else None)
 
 
+def _pair(line: str) -> list[float]:
+    """The two numbers of one line: '702.5 1250', '702.5, 1,250' or '702.5;1250'."""
+    parts = [x for x in re.split(r"\s*[;\t]\s*|,\s+|\s+", line.strip()) if x]
+    if len(parts) == 1 and parts[0].count(",") == 1 and not re.fullmatch(r"-?\d{1,3},\d{3}", parts[0]):  # 1,250 is one number
+        parts = parts[0].split(",")
+    if len(parts) != 2:
+        raise ValueError(f"'{line.strip()}' is not two numbers. Type the elevation, a blank and the storage, such as 702.5 1250")
+    return [number(x) for x in parts]
+
+
 def _enter(req, prompt_fn=click.prompt):
     if req.kind in ("table",):
-        click.echo("  Type one 'elevation, storage' pair per line; blank line to finish.")
+        click.echo("  Type the elevation, a blank and the storage, one pair per line; blank line to finish.")
         rows = []
-        while True:
-            line = prompt_fn("   ", default="", show_default=False)
-            if not line.strip():
-                break
-            a, b = [x.strip() for x in line.replace("\t", ",").split(",")[:2]]
-            rows.append([float(a), float(b)])
+        while (line := prompt_fn("   ", default="", show_default=False)).strip():
+            try:
+                rows.append(_pair(line))
+            except ValueError as e:  # the lines before it stay
+                click.secho(f"    {e}.", fg="yellow")
         return rows
     if req.kind == "list":
         rows = []
@@ -47,18 +63,24 @@ def _enter(req, prompt_fn=click.prompt):
                     return rows
                 if v:
                     row[c] = v
-            rows.append(_typed_row(req.path, row))
+            try:
+                rows.append(_typed_row(req.path, row))
+            except ValueError as e:
+                click.secho(f"    {e}. Type this row again.", fg="yellow")
     opts = req.options()
     hint = f" ({' / '.join(opts)})" if opts else (f" [{req.units}]" if req.units else "")
     return prompt_fn(f"  Value{hint}")
 
 
 def _typed_row(path: str, row: dict) -> dict:
-    num = {"crest_elev_ft", "length_ft", "coefficient", "latitude", "longitude", "river_mile"}
+    num = {"crest_elev_ft", "length_ft", "coefficient", "flow_at_top_cfs", "latitude", "longitude", "river_mile"}
     out = {}
     for k, v in row.items():
         if k in num:
-            out[k] = float(v)
+            try:
+                out[k] = number(v)
+            except ValueError as e:
+                raise ValueError(f"{k}: {e}") from None
         elif k == "levels":
             out[k] = [int(x) for x in str(v).replace(";", ",").split(",") if x.strip()]
         elif k == "notifies":
@@ -70,17 +92,30 @@ def _typed_row(path: str, row: dict) -> dict:
     return out
 
 
+def _number(prompt_fn, text: str) -> float:
+    """Ask for a number until one is typed."""
+    while True:
+        try:
+            return number(prompt_fn(text))
+        except ValueError as e:
+            click.secho(f"  {e}.", fg="yellow")
+
+
 def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str] = None, lat: Optional[float] = None,
                  lon: Optional[float] = None, ai: str = "none", model: Optional[str] = None, research: Optional[bool] = None,
                  prompt_fn=click.prompt, confirm_fn=click.confirm) -> E.Draft:
     from .assistant import chat, extract_from_document, make_provider
 
     from ..hec.programs import find_all
+    from ..hec.selftest import untried
     from ..hec.session import INTRO
 
     click.echo(INTRO)
-    for prog in find_all():
+    programs = find_all()
+    for prog in programs:
         click.secho(f"  {'✓' if prog.usable else '✗'} {prog.message()}", fg="green" if prog.usable else "yellow")
+    if says := untried(programs):
+        click.echo(says)
     project = Path(project)
     if project.exists():
         draft = E.Draft.load(project)
@@ -93,8 +128,13 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
             click.echo(f"Started from the National Inventory of Dams record {nid_id}.")
         else:
             name = name or prompt_fn("Dam name")
-            lat = lat if lat is not None else float(prompt_fn("Latitude of the crest center (decimal degrees)"))
-            lon = lon if lon is not None else float(prompt_fn("Longitude (negative in the U.S.)"))
+            while True:
+                lat = lat if lat is not None else _number(prompt_fn, "Latitude of the crest center (decimal degrees)")
+                lon = lon if lon is not None else _number(prompt_fn, "Longitude (negative in the U.S.)")
+                if not (says := slip_of_place(lat, lon)):
+                    break
+                click.secho(f"  {says}.", fg="yellow")
+                lat = lon = None
             draft = E.Draft.new(project, name, lat, lon)
         draft.save()
 
@@ -106,16 +146,20 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
         except Exception as e:
             click.secho(f"AI helper not available ({e}); continuing without it.", fg="yellow")
 
-    if draft.evidence() is None and (research if research is not None else
-                                     confirm_fn("Look the dam up in official sources now (NID, USGS, FEMA)?", default=True)):
-        from .lookup import run_research
+    from ..research.collect import COLLECTOR_VERSION
 
+    ev = draft.evidence()
+    ask = "Look the dam up in official sources now (NID, USGS, FEMA)?" if ev is None else "" if ev.collector >= COLLECTOR_VERSION else \
+        "An older OpenEAP looked this dam up, and this one finds more. Look everything up again now?"
+    if ask and (research if research is not None else confirm_fn(f"{ask} That takes {total(lookup.ahead())}.", default=True)):
         click.echo("Querying official sources:")
         try:
-            run_research(draft, printer=click.echo)
+            _look_up(draft)
         except Exception as e:
-            click.secho(f"Research failed: {e}", fg="yellow")
+            click.secho(f"Research failed: {net.in_words(e)}", fg="yellow")
 
+    if beyond(draft.get("dam.state")):
+        click.secho(beyond(draft.get("dam.state")), fg="yellow")
     cat = load_catalog()
     filled = E.autofill(draft, cat)
     if filled:
@@ -168,6 +212,8 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
         menu = []
         for i, sg in enumerate(q.suggestions[:4], 1):
             menu.append((f"u{i}", f"Use {E.fmt(sg.value)} from {sg.source}"))
+            if sg.origin == "measured":
+                click.echo(f"  The place on an aerial photo: {sg.url}")
         if q.value is not None:
             menu.append(("k", f"Keep {E.fmt(q.value)}"))
         if req.kind != "file":
@@ -176,7 +222,7 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
             menu.append(("f", f"Read it from a file ({FILE_KINDS[req.files[0]]})"))
         if provider and req.kind in ("number", "integer", "text", "choice"):
             menu.append(("d", "Read it from a document with the AI helper"))
-        if req.fallback.kind != "none" and q.value is None:
+        if q.value is None and E.stand_in(q, draft):
             menu.append(("a", f"I don't have it: {req.fallback.text}"))
         if provider:
             menu.append(("?", "Ask the AI helper"))
@@ -247,32 +293,35 @@ def run_terminal(project: Path, nid_id: Optional[str] = None, name: Optional[str
     return draft
 
 
+def _look_up(draft: E.Draft, only=None) -> None:
+    with Bar(sys.stdout) as bar:
+        lookup.run_research(draft, printer=bar, only=only)
+
+
 def _refresh_place(draft: E.Draft) -> None:
     """Look everything up again when another place was chosen for the dam than the one the research went by."""
     from . import place
-    from .lookup import run_research
 
     if not place.stale(draft):
         return
-    click.echo("Looking everything up again at the place you chose for the dam:")
+    click.echo(f"Looking everything up again at the place you chose for the dam ({total(lookup.ahead())}):")
     try:
-        run_research(draft, printer=click.echo)
+        _look_up(draft)
     except Exception as e:
-        click.secho(f"  Not looked up again ({e}). Look up official sources again when you are online.", fg="yellow")
+        click.secho(f"  Not looked up again ({net.in_words(e)}). Look up official sources again when you are online.", fg="yellow")
 
 
 def _refresh_flood(draft: E.Draft, skipped: list[str]) -> None:
     """Compute the flood corridor again once the cascade questions are answered, if an answer changes it."""
     from ..research.collect import FLOOD_STEPS
-    from .lookup import run_research
 
-    if any(s.ask and s.req.kind in ("yesno", "pick") and s.req.path not in skipped for s in E.assess(draft)) or not E.flood_is_stale(draft):
+    if E.flood_waits(E.assess(draft), skipped) or not E.flood_is_stale(draft):
         return
-    click.echo("Computing the flood corridor again with your cascade decisions:")
+    click.echo(f"Computing the flood corridor with your answers ({total(lookup.ahead(FLOOD_STEPS))}):")
     try:
-        run_research(draft, printer=click.echo, only=FLOOD_STEPS)
+        _look_up(draft, FLOOD_STEPS)
     except Exception as e:
-        click.secho(f"  Not updated ({e}). Look up official sources again when you are online.", fg="yellow")
+        click.secho(f"  Not updated ({net.in_words(e)}). Look up official sources again when you are online.", fg="yellow")
 
 
 def _summary(draft: E.Draft, states: list[E.ItemState]) -> None:
@@ -281,7 +330,9 @@ def _summary(draft: E.Draft, states: list[E.ItemState]) -> None:
     for s in states:
         if s.status == "not_needed":
             continue
-        click.echo(f"  {s.icon} {s.req.label}: " + (E.fmt(s.value) if s.value is not None else s.message))
+        click.echo(f"  {s.icon} {E.titled(s.req.label)} " + (E.fmt(s.value) if s.value is not None else s.message))
+    if draft.evidence() is not None:
+        click.echo(f"\nIs another dam on the stream missing? `openeap dams {draft.path}` lists the ones OpenEAP knows and adds one.")
     ready = E.readiness(states)
     stop = next((st for st in E.STAGE_ORDER if ready[st]), None)
     if stop is None:

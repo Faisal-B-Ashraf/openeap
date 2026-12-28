@@ -1,6 +1,6 @@
 """Break a sound HEC-HMS model in many ways and keep word for word what HEC-HMS says, with what each break does to the peak and the pool.
 
-    OPENEAP_HMS=<HEC-HMS folder> python loud_hms.py <openeap_inputs.json of a sound run> <work folder> <out folder> [case ...]
+    OPENEAP_HMS=<HEC-HMS folder> python loud_hms.py <openeap_inputs.json of an unaltered run> <work folder> <out folder> [case ...]
 """
 
 from __future__ import annotations

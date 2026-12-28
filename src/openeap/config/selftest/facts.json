@@ -1,0 +1,4147 @@
+{
+  "facts": [
+    {
+      "key": "dam.line",
+      "value": {
+        "middle": [
+          -87.608703,
+          36.103204
+        ],
+        "left": [
+          -87.60765,
+          36.103832
+        ],
+        "right": [
+          -87.609756,
+          36.102577
+        ],
+        "stream": [
+          -87.608861,
+          36.10311
+        ],
+        "crest_ft": 699.4,
+        "water_ft": 681.3,
+        "drop_ft": 42.5,
+        "crest_share": 1.0,
+        "drop_share": 1.0,
+        "pool_share": 1.0,
+        "sure": true,
+        "off_ft": 889,
+        "point": [
+          -87.6091,
+          36.1002
+        ],
+        "others": [],
+        "used": "lidar"
+      },
+      "units": "lon, lat; ft NAVD88",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "the level line of the crest's length across the stream, within 3,000 ft along it, where the ground falls away right below and water or lower ground lies above",
+      "quote": "",
+      "note": "889 ft from the point given for the dam"
+    },
+    {
+      "key": "watershed.nhdplus_comid",
+      "value": 19512448,
+      "units": "",
+      "source": "USGS NLDI",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/position?f=json&coords=POINT%28-87.608703+36.103204%29",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "official_api",
+      "method": "NHDPlus reach at dam point",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "watershed.downstream_flowline",
+      "value": [
+        [
+          -87.607772,
+          36.123087
+        ],
+        [
+          -87.607716,
+          36.122468
+        ],
+        [
+          -87.608337,
+          36.122468
+        ],
+        [
+          -87.608704,
+          36.122285
+        ],
+        [
+          -87.609156,
+          36.121667
+        ],
+        [
+          -87.609861,
+          36.120889
+        ],
+        [
+          -87.61068,
+          36.120385
+        ],
+        [
+          -87.612712,
+          36.118782
+        ],
+        [
+          -87.612628,
+          36.117706
+        ],
+        [
+          -87.612882,
+          36.117294
+        ],
+        [
+          -87.614011,
+          36.116561
+        ],
+        [
+          -87.614152,
+          36.116263
+        ],
+        [
+          -87.614632,
+          36.116263
+        ],
+        [
+          -87.614971,
+          36.115531
+        ],
+        [
+          -87.615168,
+          36.115393
+        ],
+        [
+          -87.615479,
+          36.114844
+        ],
+        [
+          -87.615507,
+          36.114134
+        ],
+        [
+          -87.614209,
+          36.113561
+        ],
+        [
+          -87.614322,
+          36.112737
+        ],
+        [
+          -87.613532,
+          36.112393
+        ],
+        [
+          -87.613052,
+          36.112004
+        ],
+        [
+          -87.612826,
+          36.111683
+        ],
+        [
+          -87.612798,
+          36.11134
+        ],
+        [
+          -87.612996,
+          36.111111
+        ],
+        [
+          -87.613024,
+          36.110767
+        ],
+        [
+          -87.612883,
+          36.110493
+        ],
+        [
+          -87.612516,
+          36.110309
+        ],
+        [
+          -87.612262,
+          36.109554
+        ],
+        [
+          -87.612177,
+          36.109508
+        ],
+        [
+          -87.61198,
+          36.109027
+        ],
+        [
+          -87.611557,
+          36.108386
+        ],
+        [
+          -87.611444,
+          36.107584
+        ],
+        [
+          -87.611218,
+          36.106943
+        ],
+        [
+          -87.611218,
+          36.106439
+        ],
+        [
+          -87.611557,
+          36.105913
+        ],
+        [
+          -87.611585,
+          36.105615
+        ],
+        [
+          -87.611444,
+          36.105432
+        ],
+        [
+          -87.610824,
+          36.104905
+        ],
+        [
+          -87.610485,
+          36.104836
+        ],
+        [
+          -87.610316,
+          36.104012
+        ],
+        [
+          -87.609893,
+          36.103622
+        ],
+        [
+          -87.609131,
+          36.103325
+        ],
+        [
+          -87.608341,
+          36.102683
+        ],
+        [
+          -87.608087,
+          36.102179
+        ],
+        [
+          -87.607438,
+          36.101744
+        ],
+        [
+          -87.60693,
+          36.101676
+        ],
+        [
+          -87.606112,
+          36.101011
+        ],
+        [
+          -87.604955,
+          36.100714
+        ],
+        [
+          -87.603629,
+          36.100072
+        ],
+        [
+          -87.602839,
+          36.099774
+        ],
+        [
+          -87.602755,
+          36.099202
+        ],
+        [
+          -87.602021,
+          36.098881
+        ],
+        [
+          -87.602021,
+          36.098561
+        ],
+        [
+          -87.602332,
+          36.097805
+        ],
+        [
+          -87.602417,
+          36.096706
+        ],
+        [
+          -87.602586,
+          36.096454
+        ],
+        [
+          -87.602586,
+          36.095881
+        ],
+        [
+          -87.601261,
+          36.0935
+        ],
+        [
+          -87.601176,
+          36.093087
+        ],
+        [
+          -87.600894,
+          36.092355
+        ],
+        [
+          -87.600894,
+          36.091874
+        ],
+        [
+          -87.601092,
+          36.091393
+        ],
+        [
+          -87.60129,
+          36.091255
+        ],
+        [
+          -87.601233,
+          36.090614
+        ],
+        [
+          -87.600585,
+          36.089309
+        ],
+        [
+          -87.600303,
+          36.089057
+        ],
+        [
+          -87.598836,
+          36.088141
+        ],
+        [
+          -87.598215,
+          36.08798
+        ],
+        [
+          -87.598074,
+          36.08782
+        ],
+        [
+          -87.598046,
+          36.087339
+        ],
+        [
+          -87.597821,
+          36.08695
+        ],
+        [
+          -87.597172,
+          36.086377
+        ],
+        [
+          -87.597172,
+          36.086148
+        ],
+        [
+          -87.597257,
+          36.085965
+        ],
+        [
+          -87.598357,
+          36.085324
+        ],
+        [
+          -87.59847,
+          36.085164
+        ],
+        [
+          -87.598611,
+          36.085118
+        ],
+        [
+          -87.599176,
+          36.08466
+        ],
+        [
+          -87.599289,
+          36.084477
+        ],
+        [
+          -87.600587,
+          36.083561
+        ],
+        [
+          -87.60101,
+          36.08292
+        ],
+        [
+          -87.601151,
+          36.082073
+        ],
+        [
+          -87.601321,
+          36.081661
+        ],
+        [
+          -87.601377,
+          36.081111
+        ],
+        [
+          -87.602224,
+          36.079966
+        ],
+        [
+          -87.602224,
+          36.079279
+        ],
+        [
+          -87.602111,
+          36.078982
+        ],
+        [
+          -87.602309,
+          36.077814
+        ],
+        [
+          -87.60293,
+          36.076028
+        ],
+        [
+          -87.60341,
+          36.07557
+        ],
+        [
+          -87.605328,
+          36.074952
+        ],
+        [
+          -87.605554,
+          36.074769
+        ],
+        [
+          -87.605695,
+          36.074379
+        ],
+        [
+          -87.605667,
+          36.073166
+        ],
+        [
+          -87.605442,
+          36.072662
+        ],
+        [
+          -87.604793,
+          36.072272
+        ],
+        [
+          -87.60437,
+          36.071883
+        ],
+        [
+          -87.604144,
+          36.071425
+        ],
+        [
+          -87.604144,
+          36.07099
+        ],
+        [
+          -87.604483,
+          36.06996
+        ],
+        [
+          -87.605104,
+          36.069181
+        ],
+        [
+          -87.605217,
+          36.069135
+        ],
+        [
+          -87.606261,
+          36.067968
+        ],
+        [
+          -87.608207,
+          36.06538
+        ],
+        [
+          -87.60849,
+          36.06451
+        ],
+        [
+          -87.608603,
+          36.063754
+        ],
+        [
+          -87.608688,
+          36.062266
+        ],
+        [
+          -87.608913,
+          36.061533
+        ],
+        [
+          -87.609139,
+          36.061236
+        ],
+        [
+          -87.610239,
+          36.060869
+        ],
+        [
+          -87.611396,
+          36.060091
+        ],
+        [
+          -87.612439,
+          36.059793
+        ],
+        [
+          -87.613229,
+          36.059725
+        ],
+        [
+          -87.613793,
+          36.059519
+        ],
+        [
+          -87.614047,
+          36.05929
+        ],
+        [
+          -87.614498,
+          36.058465
+        ],
+        [
+          -87.614893,
+          36.058145
+        ],
+        [
+          -87.615401,
+          36.05803
+        ],
+        [
+          -87.616641,
+          36.058145
+        ],
+        [
+          -87.617149,
+          36.057962
+        ],
+        [
+          -87.617516,
+          36.057664
+        ],
+        [
+          -87.617798,
+          36.057206
+        ],
+        [
+          -87.617995,
+          36.056633
+        ],
+        [
+          -87.61808,
+          36.054916
+        ],
+        [
+          -87.618334,
+          36.054435
+        ],
+        [
+          -87.618588,
+          36.05416
+        ],
+        [
+          -87.619124,
+          36.05384
+        ],
+        [
+          -87.619321,
+          36.053634
+        ],
+        [
+          -87.619998,
+          36.053222
+        ],
+        [
+          -87.620816,
+          36.052924
+        ],
+        [
+          -87.622254,
+          36.052145
+        ],
+        [
+          -87.622931,
+          36.05155
+        ],
+        [
+          -87.62372,
+          36.051275
+        ],
+        [
+          -87.625018,
+          36.050726
+        ],
+        [
+          -87.627048,
+          36.049695
+        ],
+        [
+          -87.628091,
+          36.049535
+        ],
+        [
+          -87.628824,
+          36.049329
+        ],
+        [
+          -87.629924,
+          36.047313
+        ],
+        [
+          -87.630234,
+          36.046947
+        ],
+        [
+          -87.630798,
+          36.046741
+        ],
+        [
+          -87.631475,
+          36.046741
+        ],
+        [
+          -87.632857,
+          36.046901
+        ],
+        [
+          -87.633167,
+          36.046787
+        ],
+        [
+          -87.633392,
+          36.046512
+        ],
+        [
+          -87.634548,
+          36.04468
+        ],
+        [
+          -87.634604,
+          36.04413
+        ],
+        [
+          -87.634012,
+          36.043214
+        ],
+        [
+          -87.633956,
+          36.042802
+        ],
+        [
+          -87.634097,
+          36.042527
+        ],
+        [
+          -87.635676,
+          36.041336
+        ],
+        [
+          -87.636662,
+          36.040993
+        ],
+        [
+          -87.637621,
+          36.040512
+        ],
+        [
+          -87.639172,
+          36.039527
+        ],
+        [
+          -87.64075,
+          36.038725
+        ],
+        [
+          -87.641681,
+          36.038427
+        ],
+        [
+          -87.641737,
+          36.038244
+        ],
+        [
+          -87.64498,
+          36.038656
+        ],
+        [
+          -87.645487,
+          36.038518
+        ],
+        [
+          -87.647517,
+          36.03735
+        ],
+        [
+          -87.647601,
+          36.037167
+        ],
+        [
+          -87.649462,
+          36.036938
+        ],
+        [
+          -87.65028,
+          36.037006
+        ],
+        [
+          -87.651548,
+          36.036662
+        ],
+        [
+          -87.652732,
+          36.035769
+        ],
+        [
+          -87.655213,
+          36.033822
+        ],
+        [
+          -87.655579,
+          36.033639
+        ],
+        [
+          -87.655607,
+          36.033501
+        ],
+        [
+          -87.656932,
+          36.031989
+        ],
+        [
+          -87.658369,
+          36.031646
+        ],
+        [
+          -87.658933,
+          36.031462
+        ],
+        [
+          -87.65992,
+          36.030592
+        ],
+        [
+          -87.660314,
+          36.030317
+        ],
+        [
+          -87.66116,
+          36.03011
+        ],
+        [
+          -87.663387,
+          36.03011
+        ],
+        [
+          -87.6635,
+          36.030156
+        ],
+        [
+          -87.663866,
+          36.03027
+        ],
+        [
+          -87.664966,
+          36.031071
+        ],
+        [
+          -87.665587,
+          36.031346
+        ],
+        [
+          -87.666517,
+          36.031528
+        ],
+        [
+          -87.669928,
+          36.031481
+        ],
+        [
+          -87.671281,
+          36.031527
+        ],
+        [
+          -87.672775,
+          36.03116
+        ],
+        [
+          -87.67286,
+          36.030976
+        ],
+        [
+          -87.673283,
+          36.030656
+        ],
+        [
+          -87.673734,
+          36.030541
+        ],
+        [
+          -87.673959,
+          36.030404
+        ],
+        [
+          -87.6741,
+          36.029945
+        ],
+        [
+          -87.675086,
+          36.029304
+        ],
+        [
+          -87.675142,
+          36.028937
+        ],
+        [
+          -87.675029,
+          36.028663
+        ],
+        [
+          -87.675142,
+          36.028502
+        ],
+        [
+          -87.675424,
+          36.028342
+        ],
+        [
+          -87.676495,
+          36.028227
+        ],
+        [
+          -87.678496,
+          36.027791
+        ],
+        [
+          -87.679004,
+          36.027516
+        ],
+        [
+          -87.679708,
+          36.026714
+        ],
+        [
+          -87.680159,
+          36.026439
+        ],
+        [
+          -87.681878,
+          36.025889
+        ],
+        [
+          -87.682695,
+          36.025728
+        ],
+        [
+          -87.683851,
+          36.025476
+        ],
+        [
+          -87.687177,
+          36.025131
+        ],
+        [
+          -87.689263,
+          36.025427
+        ],
+        [
+          -87.689658,
+          36.025129
+        ],
+        [
+          -87.689968,
+          36.024763
+        ],
+        [
+          -87.69008,
+          36.024419
+        ],
+        [
+          -87.690079,
+          36.022816
+        ],
+        [
+          -87.690896,
+          36.02222
+        ],
+        [
+          -87.692924,
+          36.02112
+        ],
+        [
+          -87.694869,
+          36.020386
+        ],
+        [
+          -87.695291,
+          36.020294
+        ],
+        [
+          -87.695686,
+          36.020088
+        ],
+        [
+          -87.696362,
+          36.01995
+        ],
+        [
+          -87.699576,
+          36.019811
+        ],
+        [
+          -87.701831,
+          36.020176
+        ],
+        [
+          -87.702705,
+          36.020106
+        ],
+        [
+          -87.704367,
+          36.018983
+        ],
+        [
+          -87.704564,
+          36.018777
+        ],
+        [
+          -87.705522,
+          36.01857
+        ],
+        [
+          -87.706114,
+          36.018593
+        ],
+        [
+          -87.707778,
+          36.019073
+        ],
+        [
+          -87.70837,
+          36.018981
+        ],
+        [
+          -87.708961,
+          36.018316
+        ],
+        [
+          -87.709524,
+          36.017537
+        ],
+        [
+          -87.71096,
+          36.016002
+        ],
+        [
+          -87.711551,
+          36.015566
+        ],
+        [
+          -87.712368,
+          36.015291
+        ],
+        [
+          -87.713185,
+          36.015222
+        ],
+        [
+          -87.714539,
+          36.015518
+        ],
+        [
+          -87.715384,
+          36.015563
+        ],
+        [
+          -87.715751,
+          36.01538
+        ],
+        [
+          -87.716173,
+          36.014716
+        ],
+        [
+          -87.716426,
+          36.014463
+        ],
+        [
+          -87.716651,
+          36.014394
+        ],
+        [
+          -87.716679,
+          36.01428
+        ],
+        [
+          -87.717356,
+          36.014096
+        ],
+        [
+          -87.717891,
+          36.013821
+        ],
+        [
+          -87.719073,
+          36.012698
+        ],
+        [
+          -87.719665,
+          36.012331
+        ],
+        [
+          -87.720144,
+          36.012216
+        ],
+        [
+          -87.721497,
+          36.012124
+        ],
+        [
+          -87.721947,
+          36.011894
+        ],
+        [
+          -87.721946,
+          36.010704
+        ],
+        [
+          -87.722508,
+          36.009696
+        ],
+        [
+          -87.72262,
+          36.008734
+        ],
+        [
+          -87.722873,
+          36.008069
+        ],
+        [
+          -87.723014,
+          36.007955
+        ],
+        [
+          -87.722957,
+          36.007749
+        ],
+        [
+          -87.723238,
+          36.007222
+        ],
+        [
+          -87.724139,
+          36.00642
+        ],
+        [
+          -87.724759,
+          36.006167
+        ],
+        [
+          -87.72583,
+          36.00612
+        ],
+        [
+          -87.726562,
+          36.006189
+        ],
+        [
+          -87.726901,
+          36.00612
+        ],
+        [
+          -87.727746,
+          36.00573
+        ],
+        [
+          -87.727886,
+          36.0055
+        ],
+        [
+          -87.72814,
+          36.005409
+        ],
+        [
+          -87.729548,
+          36.004606
+        ],
+        [
+          -87.73214,
+          36.002451
+        ],
+        [
+          -87.732787,
+          36.001489
+        ],
+        [
+          -87.732842,
+          36.00007
+        ],
+        [
+          -87.733126,
+          35.999609
+        ],
+        [
+          -87.734422,
+          35.999035
+        ],
+        [
+          -87.735746,
+          35.998965
+        ],
+        [
+          -87.736309,
+          35.998782
+        ],
+        [
+          -87.736788,
+          35.998415
+        ],
+        [
+          -87.737013,
+          35.998117
+        ],
+        [
+          -87.737322,
+          35.997315
+        ],
+        [
+          -87.738082,
+          35.996765
+        ],
+        [
+          -87.739123,
+          35.995779
+        ],
+        [
+          -87.740616,
+          35.995411
+        ],
+        [
+          -87.741968,
+          35.995341
+        ],
+        [
+          -87.743885,
+          35.995545
+        ],
+        [
+          -87.744561,
+          35.995728
+        ],
+        [
+          -87.745379,
+          35.996116
+        ],
+        [
+          -87.745746,
+          35.996368
+        ],
+        [
+          -87.746,
+          35.996848
+        ],
+        [
+          -87.746312,
+          35.99781
+        ]
+      ],
+      "units": "",
+      "source": "USGS NLDI",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/19512448/navigation/DM/flowlines?distance=24",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "official_api",
+      "method": "NHDPlus downstream mainstem, 15 mi",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.drainage_area_sqmi",
+      "value": 1.21,
+      "units": "sq mi",
+      "source": "USGS NLDI basin",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/19512448/basin?f=json",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "geodesic area of the NHDPlus upstream basin at the dam reach (reach outlet, may slightly exceed the dam)",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "hydrology.hydraulic_length_ft",
+      "value": 12280.0,
+      "units": "ft",
+      "source": "USGS NLDI upstream mainstem and basin (extension to the divide)",
+      "url": "https://api.water.usgs.gov/nldi/linked-data/comid/19512448/navigation/UM/flowlines?distance=1000",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "NHDPlus upstream mainstem from the dam reach to its channel head (10,100 ft) plus 2,180 ft from the channel head on to the basin divide (the lag equation's flow length runs from the divide; NEH 630 Ch. 15)",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "hydrology.watershed_slope_pct",
+      "value": 11.4,
+      "units": "%",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "mean land slope at 124 grid points in the NHDPlus basin (30 m differences)",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "hydrology.curve_number",
+      "value": 37.5,
+      "units": "",
+      "source": "MRLC NLCD 2021 land cover + NRCS SSURGO soil groups, TR-55 Table 2-2",
+      "url": "https://www.mrlc.gov/geoserver/ows?coverageId=mrlc_download__NLCD_2021_Land_Cover_L48",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "area-weighted SCS curve number (ARC II) at 124 grid points in the NHDPlus basin: the TR-55 Table 2-2 value for the NLCD class and the SSURGO hydrologic soil group at each point (dominant soil group of the map unit; dual groups use D, undrained). Table in config/curve_numbers.yaml",
+      "quote": "",
+      "note": "land cover Deciduous forest 67%, Pasture/hay 31%, Open water 2%; soil groups A 100%"
+    },
+    {
+      "key": "watershed.land_cover_pct",
+      "value": {
+        "Pasture/hay": 30.6,
+        "Deciduous forest": 66.9,
+        "Open water": 2.4
+      },
+      "units": "%",
+      "source": "MRLC NLCD 2021",
+      "url": "https://www.mrlc.gov/geoserver/ows?coverageId=mrlc_download__NLCD_2021_Land_Cover_L48",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "share of 124 grid points in the NHDPlus basin",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "watershed.soil_group_pct",
+      "value": {
+        "A": 100.0
+      },
+      "units": "%",
+      "source": "NRCS SSURGO via Soil Data Access",
+      "url": "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "share of the land grid points by hydrologic soil group (dominant condition, dual groups as D)",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.lidar_crest_check",
+      "value": "resolved on the crest that the lidar shows",
+      "units": "",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "self-check of the valley profile (crest must be a high point above the toe, the reservoir and the line across the valley); tried the NID point first, then nearby points along the dam axis and the NHDPlus flow line",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "reservoir.water_surface_navd88_ft",
+      "value": 681.3,
+      "units": "ft NAVD88",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "flat lidar return upstream of the dam (the pool on the lidar date)",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "dam.crest_elev_navd88_ft",
+      "value": 699.7,
+      "units": "ft NAVD88",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "screening: highest point of a profile square to the crest, the middle one of five along it",
+      "quote": "",
+      "note": "at 36.10336, -87.60844, on the crest that the lidar shows"
+    },
+    {
+      "key": "dam.toe_surface_navd88_ft",
+      "value": 653.0,
+      "units": "ft NAVD88",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "lowest lidar return 50 to 600 ft downstream of the crest",
+      "quote": "",
+      "note": "ground or water at the toe (lidar does not see below water)"
+    },
+    {
+      "key": "dam.crest_above_toe_ft",
+      "value": 46.7,
+      "units": "ft",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "lidar crest minus the lowest lidar return downstream",
+      "quote": "",
+      "note": "a LOWER BOUND on the dam height: lidar cannot see the streambed under water or the foundation"
+    },
+    {
+      "key": "project.datum_offset_ft",
+      "value": 648.7,
+      "units": "ft",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "lidar crest (699.7 ft NAVD88) minus the project top of dam (51 ft); the crest is dry and measurable, the streambed under water is not",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "reservoir.water_surface_project_datum_ft",
+      "value": 32.6,
+      "units": "ft",
+      "source": "USGS 3DEP lidar (bare earth)",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "lidar pool (NAVD88) moved to the project datum with the crest-based offset",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "downstream.side_streams",
+      "value": [
+        {
+          "name": "Yellow Bank Branch",
+          "comid": 19512450,
+          "river_mile": 0.12,
+          "mouth": [
+            -87.607438,
+            36.101744
+          ],
+          "drainage_area_sqmi": 0.44,
+          "mainstem_area_above_sqmi": 1.2,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.6
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512470,
+          "river_mile": 1.07,
+          "mouth": [
+            -87.60129,
+            36.091255
+          ],
+          "drainage_area_sqmi": 0.61,
+          "mainstem_area_above_sqmi": 2.39,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.8
+        },
+        {
+          "name": "Hurricane Creek",
+          "comid": 19512480,
+          "river_mile": 1.62,
+          "mouth": [
+            -87.59847,
+            36.085164
+          ],
+          "drainage_area_sqmi": 12.59,
+          "mainstem_area_above_sqmi": 3.17,
+          "receiving_river": true,
+          "mean_flow_cfs": 16.4,
+          "basin_area_sqmi": 12.62,
+          "hydraulic_length_ft": 28660.0,
+          "channel_length_ft": 26270.0,
+          "divide_extension_ft": 2390.0,
+          "watershed_slope_pct": 9.8,
+          "curve_number": 34.6,
+          "cn_note": "land cover Deciduous forest 76%, Pasture/hay 24%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512492,
+          "river_mile": 2.05,
+          "mouth": [
+            -87.602224,
+            36.079966
+          ],
+          "drainage_area_sqmi": 0.41,
+          "mainstem_area_above_sqmi": 15.96,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.5
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512500,
+          "river_mile": 2.2,
+          "mouth": [
+            -87.602309,
+            36.077814
+          ],
+          "drainage_area_sqmi": 2.7,
+          "mainstem_area_above_sqmi": 16.4,
+          "receiving_river": false,
+          "mean_flow_cfs": 3.5,
+          "basin_area_sqmi": 2.71,
+          "hydraulic_length_ft": 16720.0,
+          "channel_length_ft": 16090.0,
+          "divide_extension_ft": 630.0,
+          "watershed_slope_pct": 11.7,
+          "curve_number": 34.3,
+          "cn_note": "land cover Deciduous forest 80%, Pasture/hay 18%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512534,
+          "river_mile": 2.94,
+          "mouth": [
+            -87.605104,
+            36.069181
+          ],
+          "drainage_area_sqmi": 1.88,
+          "mainstem_area_above_sqmi": 19.85,
+          "receiving_river": false,
+          "mean_flow_cfs": 2.5,
+          "basin_area_sqmi": 1.9,
+          "hydraulic_length_ft": 11790.0,
+          "channel_length_ft": 10850.0,
+          "divide_extension_ft": 930.0,
+          "watershed_slope_pct": 15.1,
+          "curve_number": 32.7,
+          "cn_note": "land cover Deciduous forest 86%, Pasture/hay 14%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512568,
+          "river_mile": 3.81,
+          "mouth": [
+            -87.613229,
+            36.059725
+          ],
+          "drainage_area_sqmi": 0.48,
+          "mainstem_area_above_sqmi": 22.38,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.6
+        },
+        {
+          "name": "Larkin Branch",
+          "comid": 19512590,
+          "river_mile": 4.19,
+          "mouth": [
+            -87.617995,
+            36.056633
+          ],
+          "drainage_area_sqmi": 0.97,
+          "mainstem_area_above_sqmi": 23.04,
+          "receiving_river": false,
+          "mean_flow_cfs": 1.3,
+          "error": "KeyError: '19512590'"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512648,
+          "river_mile": 4.73,
+          "mouth": [
+            -87.62372,
+            36.051275
+          ],
+          "drainage_area_sqmi": 0.34,
+          "mainstem_area_above_sqmi": 24.3,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.4
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512660,
+          "river_mile": 5.04,
+          "mouth": [
+            -87.628824,
+            36.049329
+          ],
+          "drainage_area_sqmi": 0.83,
+          "mainstem_area_above_sqmi": 24.81,
+          "receiving_river": false,
+          "mean_flow_cfs": 1.1
+        },
+        {
+          "name": "Little Hurricane Creek",
+          "comid": 19512740,
+          "river_mile": 6.25,
+          "mouth": [
+            -87.641737,
+            36.038244
+          ],
+          "drainage_area_sqmi": 14.48,
+          "mainstem_area_above_sqmi": 26.44,
+          "receiving_river": false,
+          "mean_flow_cfs": 18.8,
+          "basin_area_sqmi": 14.52,
+          "hydraulic_length_ft": 41280.0,
+          "channel_length_ft": 40330.0,
+          "divide_extension_ft": 950.0,
+          "watershed_slope_pct": 12.6,
+          "curve_number": 33.2,
+          "cn_note": "land cover Deciduous forest 85%, Pasture/hay 12%, Cultivated crops 2%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512890,
+          "river_mile": 6.62,
+          "mouth": [
+            -87.647601,
+            36.037167
+          ],
+          "drainage_area_sqmi": 1.37,
+          "mainstem_area_above_sqmi": 41.13,
+          "receiving_river": false,
+          "mean_flow_cfs": 1.8,
+          "basin_area_sqmi": 1.39,
+          "hydraulic_length_ft": 10860.0,
+          "channel_length_ft": 9730.0,
+          "divide_extension_ft": 1130.0,
+          "watershed_slope_pct": 15.5,
+          "curve_number": 32.2,
+          "cn_note": "land cover Deciduous forest 89%, Pasture/hay 10%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512732,
+          "river_mile": 7.15,
+          "mouth": [
+            -87.655579,
+            36.033639
+          ],
+          "drainage_area_sqmi": 1.05,
+          "mainstem_area_above_sqmi": 42.75,
+          "receiving_river": false,
+          "mean_flow_cfs": 1.4,
+          "basin_area_sqmi": 1.06,
+          "hydraulic_length_ft": 10260.0,
+          "channel_length_ft": 9480.0,
+          "divide_extension_ft": 780.0,
+          "watershed_slope_pct": 14.7,
+          "curve_number": 34.2,
+          "cn_note": "land cover Deciduous forest 78%, Pasture/hay 21%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512888,
+          "river_mile": 7.7,
+          "mouth": [
+            -87.6635,
+            36.030156
+          ],
+          "drainage_area_sqmi": 0.87,
+          "mainstem_area_above_sqmi": 43.96,
+          "receiving_river": false,
+          "mean_flow_cfs": 1.1
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512764,
+          "river_mile": 7.7,
+          "mouth": [
+            -87.6635,
+            36.030156
+          ],
+          "drainage_area_sqmi": 0.87,
+          "mainstem_area_above_sqmi": 43.96,
+          "receiving_river": false,
+          "mean_flow_cfs": 1.1
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512752,
+          "river_mile": 8.09,
+          "mouth": [
+            -87.669928,
+            36.031481
+          ],
+          "drainage_area_sqmi": 0.0,
+          "mainstem_area_above_sqmi": 46.03,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.0
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512818,
+          "river_mile": 8.98,
+          "mouth": [
+            -87.682695,
+            36.025728
+          ],
+          "drainage_area_sqmi": 0.85,
+          "mainstem_area_above_sqmi": 46.55,
+          "receiving_river": false,
+          "mean_flow_cfs": 1.1
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512820,
+          "river_mile": 9.35,
+          "mouth": [
+            -87.689263,
+            36.025427
+          ],
+          "drainage_area_sqmi": 0.09,
+          "mainstem_area_above_sqmi": 47.64,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.1
+        },
+        {
+          "name": "Marker Branch",
+          "comid": 19512908,
+          "river_mile": 9.55,
+          "mouth": [
+            -87.690079,
+            36.022816
+          ],
+          "drainage_area_sqmi": 3.4,
+          "mainstem_area_above_sqmi": 47.76,
+          "receiving_river": false,
+          "mean_flow_cfs": 4.4,
+          "basin_area_sqmi": 3.42,
+          "hydraulic_length_ft": 17000.0,
+          "channel_length_ft": 16750.0,
+          "divide_extension_ft": 260.0,
+          "watershed_slope_pct": 14.7,
+          "curve_number": 33.8,
+          "cn_note": "land cover Deciduous forest 81%, Pasture/hay 18%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512858,
+          "river_mile": 9.89,
+          "mouth": [
+            -87.695291,
+            36.020294
+          ],
+          "drainage_area_sqmi": 1.01,
+          "mainstem_area_above_sqmi": 51.22,
+          "receiving_river": false,
+          "mean_flow_cfs": 1.3,
+          "basin_area_sqmi": 1.02,
+          "hydraulic_length_ft": 10440.0,
+          "channel_length_ft": 9850.0,
+          "divide_extension_ft": 590.0,
+          "watershed_slope_pct": 15.4,
+          "curve_number": 31.9,
+          "cn_note": "land cover Deciduous forest 90%, Pasture/hay 10%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512950,
+          "river_mile": 10.45,
+          "mouth": [
+            -87.704564,
+            36.018777
+          ],
+          "drainage_area_sqmi": 0.54,
+          "mainstem_area_above_sqmi": 52.52,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.7
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512876,
+          "river_mile": 10.68,
+          "mouth": [
+            -87.70837,
+            36.018981
+          ],
+          "drainage_area_sqmi": 1.64,
+          "mainstem_area_above_sqmi": 53.09,
+          "receiving_river": false,
+          "mean_flow_cfs": 2.1,
+          "basin_area_sqmi": 1.66,
+          "hydraulic_length_ft": 11970.0,
+          "channel_length_ft": 11110.0,
+          "divide_extension_ft": 850.0,
+          "watershed_slope_pct": 14.4,
+          "curve_number": 31.7,
+          "cn_note": "land cover Deciduous forest 91%, Pasture/hay 9%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512902,
+          "river_mile": 11.31,
+          "mouth": [
+            -87.716651,
+            36.014394
+          ],
+          "drainage_area_sqmi": 0.36,
+          "mainstem_area_above_sqmi": 55.28,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.5
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512938,
+          "river_mile": 11.95,
+          "mouth": [
+            -87.723014,
+            36.007955
+          ],
+          "drainage_area_sqmi": 2.06,
+          "mainstem_area_above_sqmi": 55.96,
+          "receiving_river": false,
+          "mean_flow_cfs": 2.7,
+          "basin_area_sqmi": 2.08,
+          "hydraulic_length_ft": 15250.0,
+          "channel_length_ft": 14410.0,
+          "divide_extension_ft": 830.0,
+          "watershed_slope_pct": 13.2,
+          "curve_number": 34.7,
+          "cn_note": "land cover Deciduous forest 75%, Pasture/hay 25%; soil groups A 100%"
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19512944,
+          "river_mile": 12.31,
+          "mouth": [
+            -87.727886,
+            36.0055
+          ],
+          "drainage_area_sqmi": 0.5,
+          "mainstem_area_above_sqmi": 58.09,
+          "receiving_river": false,
+          "mean_flow_cfs": 0.7
+        },
+        {
+          "name": "Unnamed tributary",
+          "comid": 19514160,
+          "river_mile": 12.84,
+          "mouth": [
+            -87.733126,
+            35.999609
+          ],
+          "drainage_area_sqmi": 2.33,
+          "mainstem_area_above_sqmi": 58.84,
+          "receiving_river": false,
+          "mean_flow_cfs": 3.0,
+          "basin_area_sqmi": 2.34,
+          "hydraulic_length_ft": 15280.0,
+          "channel_length_ft": 14520.0,
+          "divide_extension_ft": 760.0,
+          "watershed_slope_pct": 12.8,
+          "curve_number": 32.7,
+          "cn_note": "land cover Deciduous forest 86%, Pasture/hay 14%; soil groups A 100%"
+        }
+      ],
+      "units": "sq mi, river miles below the dam",
+      "source": "USGS NHDPlus V2 (Hydrologic Geospatial Fabric, NLDI), 3DEP lidar, MRLC NLCD, NRCS SSURGO",
+      "url": "https://api.water.usgs.gov/fabric/pygeoapi/collections/nhdflowline_network/items",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "flowlines draining into the 15-mi NHDPlus mainstem below the dam (dnhydroseq), with total drainage area, GNIS name and EROM mean annual flow; for side streams of 0.1 to 100 sq mi (largest 12) the NHDPlus basin, flow length to the divide, 3DEP land slope and NLCD/SSURGO curve number, as for the dam's watershed",
+      "quote": "",
+      "note": "26 side streams, 52.7 sq mi in all; the mainstem drains 61.6 sq mi at the end of the reach"
+    },
+    {
+      "key": "downstream.mainstem_names",
+      "value": [
+        "Hurricane Creek",
+        "Yellow Bank Branch"
+      ],
+      "units": "",
+      "source": "USGS NHDPlus V2 (GNIS names)",
+      "url": "https://api.water.usgs.gov/fabric/pygeoapi/collections/nhdflowline_network/items",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "stream names of the mainstem flowlines below the dam",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "downstream.reach_end_area_sqmi",
+      "value": 61.63,
+      "units": "sq mi",
+      "source": "USGS NHDPlus V2 (Hydrologic Geospatial Fabric)",
+      "url": "https://api.water.usgs.gov/fabric/pygeoapi/collections/nhdflowline_network/items",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "total drainage area of the last mainstem flowline within 15 mi",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "downstream.screening_flood",
+      "value": {
+        "q_cfs": 107999,
+        "peaks_cfs": {
+          "froehlich_1995a": 36406,
+          "macdonald_1984": 35367,
+          "usbr_1982": 107999
+        },
+        "base_cfs": 4040,
+        "side_flows": [
+          {
+            "name": "Hurricane Creek",
+            "river_mile": 1.62,
+            "drainage_area_sqmi": 12.59,
+            "storm_in": 36.4,
+            "peak_cfs": 16105,
+            "time_to_peak_hr": 17.92
+          },
+          {
+            "name": "Unnamed tributary",
+            "river_mile": 2.2,
+            "drainage_area_sqmi": 2.7,
+            "storm_in": 35.7,
+            "peak_cfs": 4655,
+            "time_to_peak_hr": 15.5
+          },
+          {
+            "name": "Unnamed tributary",
+            "river_mile": 2.94,
+            "drainage_area_sqmi": 1.88,
+            "storm_in": 35.3,
+            "peak_cfs": 3876,
+            "time_to_peak_hr": 14.5
+          },
+          {
+            "name": "Little Hurricane Creek",
+            "river_mile": 6.25,
+            "drainage_area_sqmi": 14.48,
+            "storm_in": 33.3,
+            "peak_cfs": 13545,
+            "time_to_peak_hr": 19.42
+          },
+          {
+            "name": "Unnamed tributary",
+            "river_mile": 6.62,
+            "drainage_area_sqmi": 1.37,
+            "storm_in": 33.2,
+            "peak_cfs": 2625,
+            "time_to_peak_hr": 14.33
+          },
+          {
+            "name": "Unnamed tributary",
+            "river_mile": 7.15,
+            "drainage_area_sqmi": 1.05,
+            "storm_in": 33.1,
+            "peak_cfs": 2236,
+            "time_to_peak_hr": 14.17
+          },
+          {
+            "name": "Marker Branch",
+            "river_mile": 9.55,
+            "drainage_area_sqmi": 3.4,
+            "storm_in": 32.7,
+            "peak_cfs": 5319,
+            "time_to_peak_hr": 15.25
+          },
+          {
+            "name": "Unnamed tributary",
+            "river_mile": 9.89,
+            "drainage_area_sqmi": 1.01,
+            "storm_in": 32.6,
+            "peak_cfs": 1881,
+            "time_to_peak_hr": 14.33
+          },
+          {
+            "name": "Unnamed tributary",
+            "river_mile": 10.68,
+            "drainage_area_sqmi": 1.64,
+            "storm_in": 32.5,
+            "peak_cfs": 2734,
+            "time_to_peak_hr": 14.67
+          },
+          {
+            "name": "Unnamed tributary",
+            "river_mile": 11.95,
+            "drainage_area_sqmi": 2.06,
+            "storm_in": 32.3,
+            "peak_cfs": 3371,
+            "time_to_peak_hr": 15.0
+          },
+          {
+            "name": "Unnamed tributary",
+            "river_mile": 12.84,
+            "drainage_area_sqmi": 2.33,
+            "storm_in": 32.2,
+            "peak_cfs": 3399,
+            "time_to_peak_hr": 15.33
+          }
+        ],
+        "cascade": [],
+        "volume_acft": 707.0,
+        "manning_n": 0.08,
+        "half_width_ft": 4000.0,
+        "routing": {
+          "froehlich_1995a": {
+            "base_time_min": 28.2,
+            "dt_s": 42.3,
+            "peak_cfs": 36406,
+            "last_cfs": 1380
+          },
+          "macdonald_1984": {
+            "base_time_min": 29.0,
+            "dt_s": 43.5,
+            "peak_cfs": 35367,
+            "last_cfs": 1380
+          },
+          "usbr_1982": {
+            "base_time_min": 9.5,
+            "dt_s": 14.3,
+            "peak_cfs": 107999,
+            "last_cfs": 1382
+          }
+        },
+        "sections_dropped": [],
+        "sections": [
+          {
+            "river_mile": 0.2,
+            "station_ft": 1056.0,
+            "ground_ft": 646.91,
+            "slope": 0.00884,
+            "q_cfs": 109339,
+            "breach_cfs": 105299,
+            "side_cfs": 0,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 666.34,
+            "depth_ft": 19.43,
+            "left_ft": 329.0,
+            "right_ft": 551.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.60567,
+              36.101917
+            ],
+            "right_edge": [
+              -87.607465,
+              36.099993
+            ]
+          },
+          {
+            "river_mile": 0.45,
+            "station_ft": 2376.0,
+            "ground_ft": 634.08,
+            "slope": 0.00866,
+            "q_cfs": 77207,
+            "breach_cfs": 73167,
+            "side_cfs": 0,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 649.79,
+            "depth_ft": 15.71,
+            "left_ft": 53.0,
+            "right_ft": 758.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.602624,
+              36.099435
+            ],
+            "right_edge": [
+              -87.604976,
+              36.098286
+            ]
+          },
+          {
+            "river_mile": 0.7,
+            "station_ft": 3696.0,
+            "ground_ft": 622.8,
+            "slope": 0.00852,
+            "q_cfs": 61630,
+            "breach_cfs": 57590,
+            "side_cfs": 0,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 638.57,
+            "depth_ft": 15.77,
+            "left_ft": 625.0,
+            "right_ft": 291.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.600514,
+              36.09653
+            ],
+            "right_edge": [
+              -87.603551,
+              36.096013
+            ]
+          },
+          {
+            "river_mile": 0.95,
+            "station_ft": 5016.0,
+            "ground_ft": 609.55,
+            "slope": 0.00787,
+            "q_cfs": 46839,
+            "breach_cfs": 42799,
+            "side_cfs": 0,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 621.91,
+            "depth_ft": 12.36,
+            "left_ft": 525.0,
+            "right_ft": 801.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.599337,
+              36.093137
+            ],
+            "right_edge": [
+              -87.603714,
+              36.092314
+            ]
+          },
+          {
+            "river_mile": 1.2,
+            "station_ft": 6336.0,
+            "ground_ft": 600.8,
+            "slope": 0.00744,
+            "q_cfs": 37039,
+            "breach_cfs": 32999,
+            "side_cfs": 0,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 609.48,
+            "depth_ft": 8.67,
+            "left_ft": 810.0,
+            "right_ft": 55.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.598133,
+              36.090322
+            ],
+            "right_edge": [
+              -87.600806,
+              36.089351
+            ]
+          },
+          {
+            "river_mile": 1.45,
+            "station_ft": 7656.0,
+            "ground_ft": 589.53,
+            "slope": 0.00661,
+            "q_cfs": 30657,
+            "breach_cfs": 26617,
+            "side_cfs": 0,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 594.85,
+            "depth_ft": 5.32,
+            "left_ft": 1153.0,
+            "right_ft": 242.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.593955,
+              36.087507
+            ],
+            "right_edge": [
+              -87.598601,
+              36.086805
+            ]
+          },
+          {
+            "river_mile": 1.7,
+            "station_ft": 8976.0,
+            "ground_ft": 579.03,
+            "slope": 0.00577,
+            "q_cfs": 42172,
+            "breach_cfs": 22027,
+            "side_cfs": 16105,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 592.4,
+            "depth_ft": 13.37,
+            "left_ft": 542.0,
+            "right_ft": 413.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.597828,
+              36.083679
+            ],
+            "right_edge": [
+              -87.600713,
+              36.084865
+            ]
+          },
+          {
+            "river_mile": 1.95,
+            "station_ft": 10296.0,
+            "ground_ft": 577.0,
+            "slope": 0.00492,
+            "q_cfs": 38041,
+            "breach_cfs": 17897,
+            "side_cfs": 16105,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 584.79,
+            "depth_ft": 7.79,
+            "left_ft": 1054.0,
+            "right_ft": 703.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.597993,
+              36.080305
+            ],
+            "right_edge": [
+              -87.603608,
+              36.081907
+            ]
+          },
+          {
+            "river_mile": 2.2,
+            "station_ft": 11616.0,
+            "ground_ft": 569.33,
+            "slope": 0.00422,
+            "q_cfs": 37584,
+            "breach_cfs": 14223,
+            "side_cfs": 19321,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 581.55,
+            "depth_ft": 12.22,
+            "left_ft": 689.0,
+            "right_ft": 704.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.600163,
+              36.077107
+            ],
+            "right_edge": [
+              -87.604484,
+              36.078641
+            ]
+          },
+          {
+            "river_mile": 2.45,
+            "station_ft": 12936.0,
+            "ground_ft": 564.95,
+            "slope": 0.00373,
+            "q_cfs": 36049,
+            "breach_cfs": 12688,
+            "side_cfs": 19321,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 582.04,
+            "depth_ft": 17.09,
+            "left_ft": 179.0,
+            "right_ft": 335.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.604112,
+              36.074993
+            ],
+            "right_edge": [
+              -87.60575,
+              36.075473
+            ]
+          },
+          {
+            "river_mile": 2.7,
+            "station_ft": 14256.0,
+            "ground_ft": 560.79,
+            "slope": 0.00332,
+            "q_cfs": 35152,
+            "breach_cfs": 11791,
+            "side_cfs": 19321,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 576.09,
+            "depth_ft": 15.3,
+            "left_ft": 127.0,
+            "right_ft": 701.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.604378,
+              36.072254
+            ],
+            "right_edge": [
+              -87.607176,
+              36.072428
+            ]
+          },
+          {
+            "river_mile": 2.95,
+            "station_ft": 15576.0,
+            "ground_ft": 556.77,
+            "slope": 0.00333,
+            "q_cfs": 35928,
+            "breach_cfs": 10684,
+            "side_cfs": 21204,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 570.71,
+            "depth_ft": 13.94,
+            "left_ft": 549.0,
+            "right_ft": 487.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.603518,
+              36.068559
+            ],
+            "right_edge": [
+              -87.606805,
+              36.069555
+            ]
+          },
+          {
+            "river_mile": 3.2,
+            "station_ft": 16896.0,
+            "ground_ft": 553.9,
+            "slope": 0.00309,
+            "q_cfs": 34790,
+            "breach_cfs": 9546,
+            "side_cfs": 21204,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 566.24,
+            "depth_ft": 12.34,
+            "left_ft": 467.0,
+            "right_ft": 479.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.60624,
+              36.06556
+            ],
+            "right_edge": [
+              -87.609191,
+              36.066571
+            ]
+          },
+          {
+            "river_mile": 3.7,
+            "station_ft": 19536.0,
+            "ground_ft": 544.48,
+            "slope": 0.00305,
+            "q_cfs": 32536,
+            "breach_cfs": 7292,
+            "side_cfs": 21204,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 560.24,
+            "depth_ft": 15.77,
+            "left_ft": 21.0,
+            "right_ft": 1286.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.61135,
+              36.060047
+            ],
+            "right_edge": [
+              -87.614284,
+              36.062729
+            ]
+          },
+          {
+            "river_mile": 4.2,
+            "station_ft": 22176.0,
+            "ground_ft": 536.48,
+            "slope": 0.00301,
+            "q_cfs": 31239,
+            "breach_cfs": 5996,
+            "side_cfs": 21204,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 549.68,
+            "depth_ft": 13.2,
+            "left_ft": 517.0,
+            "right_ft": 532.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.616646,
+              36.055613
+            ],
+            "right_edge": [
+              -87.619396,
+              36.057434
+            ]
+          },
+          {
+            "river_mile": 4.7,
+            "station_ft": 24816.0,
+            "ground_ft": 529.07,
+            "slope": 0.00292,
+            "q_cfs": 30351,
+            "breach_cfs": 5107,
+            "side_cfs": 21204,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 542.97,
+            "depth_ft": 13.9,
+            "left_ft": 130.0,
+            "right_ft": 772.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.623099,
+              36.051108
+            ],
+            "right_edge": [
+              -87.6247,
+              36.053212
+            ]
+          },
+          {
+            "river_mile": 5.2,
+            "station_ft": 27456.0,
+            "ground_ft": 521.85,
+            "slope": 0.00277,
+            "q_cfs": 29622,
+            "breach_cfs": 4378,
+            "side_cfs": 21204,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 534.56,
+            "depth_ft": 12.7,
+            "left_ft": 386.0,
+            "right_ft": 728.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.629236,
+              36.04638
+            ],
+            "right_edge": [
+              -87.631376,
+              36.048892
+            ]
+          },
+          {
+            "river_mile": 5.7,
+            "station_ft": 30096.0,
+            "ground_ft": 513.2,
+            "slope": 0.00244,
+            "q_cfs": 28728,
+            "breach_cfs": 3484,
+            "side_cfs": 21204,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 525.2,
+            "depth_ft": 11.99,
+            "left_ft": 576.0,
+            "right_ft": 1295.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.632261,
+              36.042013
+            ],
+            "right_edge": [
+              -87.637804,
+              36.044501
+            ]
+          },
+          {
+            "river_mile": 6.2,
+            "station_ft": 32736.0,
+            "ground_ft": 507.83,
+            "slope": 0.00246,
+            "q_cfs": 28128,
+            "breach_cfs": 2884,
+            "side_cfs": 21204,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 518.71,
+            "depth_ft": 10.88,
+            "left_ft": 616.0,
+            "right_ft": 606.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.640494,
+              36.036997
+            ],
+            "right_edge": [
+              -87.641758,
+              36.040183
+            ]
+          },
+          {
+            "river_mile": 6.7,
+            "station_ft": 35376.0,
+            "ground_ft": 503.82,
+            "slope": 0.00229,
+            "q_cfs": 41116,
+            "breach_cfs": 2744,
+            "side_cfs": 34333,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 516.6,
+            "depth_ft": 12.78,
+            "left_ft": 732.0,
+            "right_ft": 303.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.648072,
+              36.035172
+            ],
+            "right_edge": [
+              -87.649602,
+              36.037722
+            ]
+          },
+          {
+            "river_mile": 7.2,
+            "station_ft": 38016.0,
+            "ground_ft": 494.06,
+            "slope": 0.00226,
+            "q_cfs": 41831,
+            "breach_cfs": 2692,
+            "side_cfs": 35099,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 513.71,
+            "depth_ft": 19.65,
+            "left_ft": 447.0,
+            "right_ft": 631.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.655067,
+              36.032058
+            ],
+            "right_edge": [
+              -87.657474,
+              36.034278
+            ]
+          },
+          {
+            "river_mile": 7.7,
+            "station_ft": 40656.0,
+            "ground_ft": 489.8,
+            "slope": 0.00213,
+            "q_cfs": 41770,
+            "breach_cfs": 2631,
+            "side_cfs": 35099,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 508.24,
+            "depth_ft": 18.44,
+            "left_ft": 957.0,
+            "right_ft": 368.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.663895,
+              36.027581
+            ],
+            "right_edge": [
+              -87.663505,
+              36.031195
+            ]
+          },
+          {
+            "river_mile": 8.2,
+            "station_ft": 43296.0,
+            "ground_ft": 484.96,
+            "slope": 0.00173,
+            "q_cfs": 41612,
+            "breach_cfs": 2473,
+            "side_cfs": 35099,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 499.37,
+            "depth_ft": 14.41,
+            "left_ft": 1710.0,
+            "right_ft": 361.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.669882,
+              36.026993
+            ],
+            "right_edge": [
+              -87.672461,
+              36.032267
+            ]
+          },
+          {
+            "river_mile": 8.7,
+            "station_ft": 45936.0,
+            "ground_ft": 480.21,
+            "slope": 0.00201,
+            "q_cfs": 41485,
+            "breach_cfs": 2347,
+            "side_cfs": 35099,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 492.91,
+            "depth_ft": 12.7,
+            "left_ft": 524.0,
+            "right_ft": 1380.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.677766,
+              36.026463
+            ],
+            "right_edge": [
+              -87.68096,
+              36.030994
+            ]
+          },
+          {
+            "river_mile": 9.2,
+            "station_ft": 48576.0,
+            "ground_ft": 476.06,
+            "slope": 0.00197,
+            "q_cfs": 41375,
+            "breach_cfs": 2237,
+            "side_cfs": 35099,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 488.36,
+            "depth_ft": 12.3,
+            "left_ft": 515.0,
+            "right_ft": 1005.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.686232,
+              36.023819
+            ],
+            "right_edge": [
+              -87.687535,
+              36.027845
+            ]
+          },
+          {
+            "river_mile": 9.7,
+            "station_ft": 51216.0,
+            "ground_ft": 467.75,
+            "slope": 0.00179,
+            "q_cfs": 44548,
+            "breach_cfs": 2119,
+            "side_cfs": 38389,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 484.03,
+            "depth_ft": 16.29,
+            "left_ft": 140.0,
+            "right_ft": 1581.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.69201,
+              36.021157
+            ],
+            "right_edge": [
+              -87.695737,
+              36.024781
+            ]
+          },
+          {
+            "river_mile": 10.2,
+            "station_ft": 53856.0,
+            "ground_ft": 465.17,
+            "slope": 0.0019,
+            "q_cfs": 45239,
+            "breach_cfs": 2036,
+            "side_cfs": 39163,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 478.82,
+            "depth_ft": 13.65,
+            "left_ft": 598.0,
+            "right_ft": 958.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.700438,
+              36.018395
+            ],
+            "right_edge": [
+              -87.70136,
+              36.02259
+            ]
+          },
+          {
+            "river_mile": 10.7,
+            "station_ft": 56496.0,
+            "ground_ft": 462.01,
+            "slope": 0.00177,
+            "q_cfs": 46590,
+            "breach_cfs": 1931,
+            "side_cfs": 40620,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 472.47,
+            "depth_ft": 10.46,
+            "left_ft": 1613.0,
+            "right_ft": 169.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.706027,
+              36.014756
+            ],
+            "right_edge": [
+              -87.70898,
+              36.019013
+            ]
+          },
+          {
+            "river_mile": 11.2,
+            "station_ft": 59136.0,
+            "ground_ft": 453.88,
+            "slope": 0.00215,
+            "q_cfs": 46446,
+            "breach_cfs": 1786,
+            "side_cfs": 40620,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 464.54,
+            "depth_ft": 10.66,
+            "left_ft": 1682.0,
+            "right_ft": 362.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.713267,
+              36.011254
+            ],
+            "right_edge": [
+              -87.716093,
+              36.016364
+            ]
+          },
+          {
+            "river_mile": 11.7,
+            "station_ft": 61776.0,
+            "ground_ft": 449.96,
+            "slope": 0.00226,
+            "q_cfs": 46325,
+            "breach_cfs": 1665,
+            "side_cfs": 40620,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 460.43,
+            "depth_ft": 10.46,
+            "left_ft": 1786.0,
+            "right_ft": 182.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.716914,
+              36.008579
+            ],
+            "right_edge": [
+              -87.722459,
+              36.011573
+            ]
+          },
+          {
+            "river_mile": 12.2,
+            "station_ft": 64416.0,
+            "ground_ft": 442.84,
+            "slope": 0.00192,
+            "q_cfs": 48635,
+            "breach_cfs": 1601,
+            "side_cfs": 42994,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 454.09,
+            "depth_ft": 11.24,
+            "left_ft": 1103.0,
+            "right_ft": 719.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.724322,
+              36.003624
+            ],
+            "right_edge": [
+              -87.72765,
+              36.007826
+            ]
+          },
+          {
+            "river_mile": 12.7,
+            "station_ft": 67056.0,
+            "ground_ft": 437.74,
+            "slope": 0.00199,
+            "q_cfs": 48579,
+            "breach_cfs": 1544,
+            "side_cfs": 42994,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 448.11,
+            "depth_ft": 10.37,
+            "left_ft": 1469.0,
+            "right_ft": 1462.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.728858,
+              35.999015
+            ],
+            "right_edge": [
+              -87.736698,
+              36.003943
+            ]
+          },
+          {
+            "river_mile": 13.2,
+            "station_ft": 69696.0,
+            "ground_ft": 434.69,
+            "slope": 0.00182,
+            "q_cfs": 51477,
+            "breach_cfs": 1468,
+            "side_cfs": 45969,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 445.0,
+            "depth_ft": 10.32,
+            "left_ft": 155.0,
+            "right_ft": 1884.0,
+            "bounded": true,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.737788,
+              35.996413
+            ],
+            "right_edge": [
+              -87.741585,
+              36.001078
+            ]
+          },
+          {
+            "river_mile": 13.7,
+            "station_ft": 72336.0,
+            "ground_ft": 427.81,
+            "slope": 0.00188,
+            "q_cfs": 51391,
+            "breach_cfs": 1382,
+            "side_cfs": 45969,
+            "cascade_cfs": 0,
+            "governed_by": "usbr_1982",
+            "wse_ft": 434.89,
+            "depth_ft": 7.09,
+            "left_ft": 4000.0,
+            "right_ft": 1382.0,
+            "bounded": false,
+            "channel_searched_wider": false,
+            "left_edge": [
+              -87.753612,
+              35.987627
+            ],
+            "right_edge": [
+              -87.74321,
+              35.999732
+            ]
+          }
+        ],
+        "polygon": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -87.709311,
+                36.019491
+              ],
+              [
+                -87.701479,
+                36.023129
+              ],
+              [
+                -87.69617,
+                36.025202
+              ],
+              [
+                -87.687706,
+                36.028375
+              ],
+              [
+                -87.681295,
+                36.03147
+              ],
+              [
+                -87.67271,
+                36.032776
+              ],
+              [
+                -87.663446,
+                36.031741
+              ],
+              [
+                -87.657921,
+                36.03469
+              ],
+              [
+                -87.649898,
+                36.038215
+              ],
+              [
+                -87.641965,
+                36.040704
+              ],
+              [
+                -87.638396,
+                36.044767
+              ],
+              [
+                -87.63176,
+                36.049343
+              ],
+              [
+                -87.625055,
+                36.053678
+              ],
+              [
+                -87.61992,
+                36.057781
+              ],
+              [
+                -87.614733,
+                36.063139
+              ],
+              [
+                -87.609815,
+                36.066785
+              ],
+              [
+                -87.60744,
+                36.069747
+              ],
+              [
+                -87.607852,
+                36.07247
+              ],
+              [
+                -87.606387,
+                36.07566
+              ],
+              [
+                -87.605105,
+                36.078861
+              ],
+              [
+                -87.604247,
+                36.082089
+              ],
+              [
+                -87.601317,
+                36.085113
+              ],
+              [
+                -87.599267,
+                36.086704
+              ],
+              [
+                -87.601424,
+                36.089126
+              ],
+              [
+                -87.604374,
+                36.09219
+              ],
+              [
+                -87.604214,
+                36.0959
+              ],
+              [
+                -87.605556,
+                36.098003
+              ],
+              [
+                -87.607873,
+                36.099556
+              ],
+              [
+                -87.610625,
+                36.101623
+              ],
+              [
+                -87.609318,
+                36.1027
+              ],
+              [
+                -87.609323,
+                36.102705
+              ],
+              [
+                -87.608843,
+                36.103091
+              ],
+              [
+                -87.607588,
+                36.104125
+              ],
+              [
+                -87.605262,
+                36.102354
+              ],
+              [
+                -87.60286,
+                36.100387
+              ],
+              [
+                -87.602552,
+                36.100271
+              ],
+              [
+                -87.602492,
+                36.100245
+              ],
+              [
+                -87.602434,
+                36.100214
+              ],
+              [
+                -87.602381,
+                36.100178
+              ],
+              [
+                -87.602333,
+                36.100139
+              ],
+              [
+                -87.60229,
+                36.100095
+              ],
+              [
+                -87.602252,
+                36.100049
+              ],
+              [
+                -87.602221,
+                36.099999
+              ],
+              [
+                -87.602196,
+                36.099948
+              ],
+              [
+                -87.602178,
+                36.099894
+              ],
+              [
+                -87.602166,
+                36.099839
+              ],
+              [
+                -87.602162,
+                36.099815
+              ],
+              [
+                -87.602044,
+                36.099718
+              ],
+              [
+                -87.601832,
+                36.099421
+              ],
+              [
+                -87.601698,
+                36.099363
+              ],
+              [
+                -87.601642,
+                36.099335
+              ],
+              [
+                -87.601589,
+                36.099303
+              ],
+              [
+                -87.60154,
+                36.099267
+              ],
+              [
+                -87.601496,
+                36.099227
+              ],
+              [
+                -87.601456,
+                36.099184
+              ],
+              [
+                -87.601422,
+                36.099138
+              ],
+              [
+                -87.601394,
+                36.09909
+              ],
+              [
+                -87.601372,
+                36.099039
+              ],
+              [
+                -87.601356,
+                36.098987
+              ],
+              [
+                -87.601346,
+                36.098934
+              ],
+              [
+                -87.601343,
+                36.098881
+              ],
+              [
+                -87.601343,
+                36.098736
+              ],
+              [
+                -87.599851,
+                36.096643
+              ],
+              [
+                -87.598677,
+                36.093261
+              ],
+              [
+                -87.597515,
+                36.090547
+              ],
+              [
+                -87.593289,
+                36.087608
+              ],
+              [
+                -87.597224,
+                36.083431
+              ],
+              [
+                -87.597354,
+                36.080123
+              ],
+              [
+                -87.599542,
+                36.076887
+              ],
+              [
+                -87.603475,
+                36.074806
+              ],
+              [
+                -87.603702,
+                36.072212
+              ],
+              [
+                -87.603626,
+                36.071854
+              ],
+              [
+                -87.603514,
+                36.071627
+              ],
+              [
+                -87.603494,
+                36.071578
+              ],
+              [
+                -87.603479,
+                36.071528
+              ],
+              [
+                -87.60347,
+                36.071477
+              ],
+              [
+                -87.603467,
+                36.071425
+              ],
+              [
+                -87.603467,
+                36.071105
+              ],
+              [
+                -87.602883,
+                36.068367
+              ],
+              [
+                -87.605616,
+                36.065346
+              ],
+              [
+                -87.607979,
+                36.062794
+              ],
+              [
+                -87.608011,
+                36.062241
+              ],
+              [
+                -87.608017,
+                36.062187
+              ],
+              [
+                -87.60803,
+                36.062134
+              ],
+              [
+                -87.608256,
+                36.061401
+              ],
+              [
+                -87.608276,
+                36.061348
+              ],
+              [
+                -87.608302,
+                36.061296
+              ],
+              [
+                -87.608335,
+                36.061247
+              ],
+              [
+                -87.608561,
+                36.06095
+              ],
+              [
+                -87.608601,
+                36.060902
+              ],
+              [
+                -87.608648,
+                36.060859
+              ],
+              [
+                -87.608699,
+                36.060819
+              ],
+              [
+                -87.608756,
+                36.060784
+              ],
+              [
+                -87.608816,
+                36.060754
+              ],
+              [
+                -87.608881,
+                36.060729
+              ],
+              [
+                -87.609885,
+                36.060395
+              ],
+              [
+                -87.610719,
+                36.059834
+              ],
+              [
+                -87.610901,
+                36.059637
+              ],
+              [
+                -87.616122,
+                36.055266
+              ],
+              [
+                -87.617809,
+                36.054088
+              ],
+              [
+                -87.618045,
+                36.053833
+              ],
+              [
+                -87.618087,
+                36.053792
+              ],
+              [
+                -87.618133,
+                36.053754
+              ],
+              [
+                -87.618184,
+                36.05372
+              ],
+              [
+                -87.618645,
+                36.053445
+              ],
+              [
+                -87.618785,
+                36.053299
+              ],
+              [
+                -87.618824,
+                36.053262
+              ],
+              [
+                -87.618867,
+                36.053227
+              ],
+              [
+                -87.618913,
+                36.053196
+              ],
+              [
+                -87.61959,
+                36.052784
+              ],
+              [
+                -87.619652,
+                36.05275
+              ],
+              [
+                -87.619719,
+                36.052722
+              ],
+              [
+                -87.619813,
+                36.052688
+              ],
+              [
+                -87.622744,
+                36.050642
+              ],
+              [
+                -87.628852,
+                36.045929
+              ],
+              [
+                -87.631669,
+                36.041747
+              ],
+              [
+                -87.640287,
+                36.036476
+              ],
+              [
+                -87.647776,
+                36.034679
+              ],
+              [
+                -87.65462,
+                36.031646
+              ],
+              [
+                -87.663954,
+                36.027035
+              ],
+              [
+                -87.669633,
+                36.026484
+              ],
+              [
+                -87.677431,
+                36.025987
+              ],
+              [
+                -87.686061,
+                36.023289
+              ],
+              [
+                -87.691577,
+                36.020736
+              ],
+              [
+                -87.700319,
+                36.017856
+              ],
+              [
+                -87.705696,
+                36.014278
+              ],
+              [
+                -87.712991,
+                36.010754
+              ],
+              [
+                -87.71635,
+                36.008275
+              ],
+              [
+                -87.723957,
+                36.003163
+              ],
+              [
+                -87.728323,
+                35.998679
+              ],
+              [
+                -87.737416,
+                35.995955
+              ],
+              [
+                -87.753999,
+                35.987177
+              ],
+              [
+                -87.746409,
+                35.996227
+              ],
+              [
+                -87.746504,
+                35.996408
+              ],
+              [
+                -87.746157,
+                35.996528
+              ],
+              [
+                -87.741957,
+                36.001536
+              ],
+              [
+                -87.737233,
+                36.004279
+              ],
+              [
+                -87.728015,
+                36.008287
+              ],
+              [
+                -87.723023,
+                36.011877
+              ],
+              [
+                -87.716369,
+                36.016864
+              ],
+              [
+                -87.709311,
+                36.019491
+              ]
+            ]
+          ]
+        },
+        "outline": [
+          [
+            -87.709311,
+            36.019491
+          ],
+          [
+            -87.701479,
+            36.023129
+          ],
+          [
+            -87.69617,
+            36.025202
+          ],
+          [
+            -87.687706,
+            36.028375
+          ],
+          [
+            -87.681295,
+            36.03147
+          ],
+          [
+            -87.67271,
+            36.032776
+          ],
+          [
+            -87.663446,
+            36.031741
+          ],
+          [
+            -87.657921,
+            36.03469
+          ],
+          [
+            -87.649898,
+            36.038215
+          ],
+          [
+            -87.641965,
+            36.040704
+          ],
+          [
+            -87.638396,
+            36.044767
+          ],
+          [
+            -87.63176,
+            36.049343
+          ],
+          [
+            -87.625055,
+            36.053678
+          ],
+          [
+            -87.61992,
+            36.057781
+          ],
+          [
+            -87.614733,
+            36.063139
+          ],
+          [
+            -87.609815,
+            36.066785
+          ],
+          [
+            -87.60744,
+            36.069747
+          ],
+          [
+            -87.607852,
+            36.07247
+          ],
+          [
+            -87.606387,
+            36.07566
+          ],
+          [
+            -87.605105,
+            36.078861
+          ],
+          [
+            -87.604247,
+            36.082089
+          ],
+          [
+            -87.601317,
+            36.085113
+          ],
+          [
+            -87.599267,
+            36.086704
+          ],
+          [
+            -87.601424,
+            36.089126
+          ],
+          [
+            -87.604374,
+            36.09219
+          ],
+          [
+            -87.604214,
+            36.0959
+          ],
+          [
+            -87.605556,
+            36.098003
+          ],
+          [
+            -87.607873,
+            36.099556
+          ],
+          [
+            -87.610625,
+            36.101623
+          ],
+          [
+            -87.609318,
+            36.1027
+          ],
+          [
+            -87.609323,
+            36.102705
+          ],
+          [
+            -87.608843,
+            36.103091
+          ],
+          [
+            -87.607588,
+            36.104125
+          ],
+          [
+            -87.605262,
+            36.102354
+          ],
+          [
+            -87.60286,
+            36.100387
+          ],
+          [
+            -87.602552,
+            36.100271
+          ],
+          [
+            -87.602492,
+            36.100245
+          ],
+          [
+            -87.602434,
+            36.100214
+          ],
+          [
+            -87.602381,
+            36.100178
+          ],
+          [
+            -87.602333,
+            36.100139
+          ],
+          [
+            -87.60229,
+            36.100095
+          ],
+          [
+            -87.602252,
+            36.100049
+          ],
+          [
+            -87.602221,
+            36.099999
+          ],
+          [
+            -87.602196,
+            36.099948
+          ],
+          [
+            -87.602178,
+            36.099894
+          ],
+          [
+            -87.602166,
+            36.099839
+          ],
+          [
+            -87.602162,
+            36.099815
+          ],
+          [
+            -87.602044,
+            36.099718
+          ],
+          [
+            -87.601832,
+            36.099421
+          ],
+          [
+            -87.601698,
+            36.099363
+          ],
+          [
+            -87.601642,
+            36.099335
+          ],
+          [
+            -87.601589,
+            36.099303
+          ],
+          [
+            -87.60154,
+            36.099267
+          ],
+          [
+            -87.601496,
+            36.099227
+          ],
+          [
+            -87.601456,
+            36.099184
+          ],
+          [
+            -87.601422,
+            36.099138
+          ],
+          [
+            -87.601394,
+            36.09909
+          ],
+          [
+            -87.601372,
+            36.099039
+          ],
+          [
+            -87.601356,
+            36.098987
+          ],
+          [
+            -87.601346,
+            36.098934
+          ],
+          [
+            -87.601343,
+            36.098881
+          ],
+          [
+            -87.601343,
+            36.098736
+          ],
+          [
+            -87.599851,
+            36.096643
+          ],
+          [
+            -87.598677,
+            36.093261
+          ],
+          [
+            -87.597515,
+            36.090547
+          ],
+          [
+            -87.593289,
+            36.087608
+          ],
+          [
+            -87.597224,
+            36.083431
+          ],
+          [
+            -87.597354,
+            36.080123
+          ],
+          [
+            -87.599542,
+            36.076887
+          ],
+          [
+            -87.603475,
+            36.074806
+          ],
+          [
+            -87.603702,
+            36.072212
+          ],
+          [
+            -87.603626,
+            36.071854
+          ],
+          [
+            -87.603514,
+            36.071627
+          ],
+          [
+            -87.603494,
+            36.071578
+          ],
+          [
+            -87.603479,
+            36.071528
+          ],
+          [
+            -87.60347,
+            36.071477
+          ],
+          [
+            -87.603467,
+            36.071425
+          ],
+          [
+            -87.603467,
+            36.071105
+          ],
+          [
+            -87.602883,
+            36.068367
+          ],
+          [
+            -87.605616,
+            36.065346
+          ],
+          [
+            -87.607979,
+            36.062794
+          ],
+          [
+            -87.608011,
+            36.062241
+          ],
+          [
+            -87.608017,
+            36.062187
+          ],
+          [
+            -87.60803,
+            36.062134
+          ],
+          [
+            -87.608256,
+            36.061401
+          ],
+          [
+            -87.608276,
+            36.061348
+          ],
+          [
+            -87.608302,
+            36.061296
+          ],
+          [
+            -87.608335,
+            36.061247
+          ],
+          [
+            -87.608561,
+            36.06095
+          ],
+          [
+            -87.608601,
+            36.060902
+          ],
+          [
+            -87.608648,
+            36.060859
+          ],
+          [
+            -87.608699,
+            36.060819
+          ],
+          [
+            -87.608756,
+            36.060784
+          ],
+          [
+            -87.608816,
+            36.060754
+          ],
+          [
+            -87.608881,
+            36.060729
+          ],
+          [
+            -87.609885,
+            36.060395
+          ],
+          [
+            -87.610719,
+            36.059834
+          ],
+          [
+            -87.610901,
+            36.059637
+          ],
+          [
+            -87.616122,
+            36.055266
+          ],
+          [
+            -87.617809,
+            36.054088
+          ],
+          [
+            -87.618045,
+            36.053833
+          ],
+          [
+            -87.618087,
+            36.053792
+          ],
+          [
+            -87.618133,
+            36.053754
+          ],
+          [
+            -87.618184,
+            36.05372
+          ],
+          [
+            -87.618645,
+            36.053445
+          ],
+          [
+            -87.618785,
+            36.053299
+          ],
+          [
+            -87.618824,
+            36.053262
+          ],
+          [
+            -87.618867,
+            36.053227
+          ],
+          [
+            -87.618913,
+            36.053196
+          ],
+          [
+            -87.61959,
+            36.052784
+          ],
+          [
+            -87.619652,
+            36.05275
+          ],
+          [
+            -87.619719,
+            36.052722
+          ],
+          [
+            -87.619813,
+            36.052688
+          ],
+          [
+            -87.622744,
+            36.050642
+          ],
+          [
+            -87.628852,
+            36.045929
+          ],
+          [
+            -87.631669,
+            36.041747
+          ],
+          [
+            -87.640287,
+            36.036476
+          ],
+          [
+            -87.647776,
+            36.034679
+          ],
+          [
+            -87.65462,
+            36.031646
+          ],
+          [
+            -87.663954,
+            36.027035
+          ],
+          [
+            -87.669633,
+            36.026484
+          ],
+          [
+            -87.677431,
+            36.025987
+          ],
+          [
+            -87.686061,
+            36.023289
+          ],
+          [
+            -87.691577,
+            36.020736
+          ],
+          [
+            -87.700319,
+            36.017856
+          ],
+          [
+            -87.705696,
+            36.014278
+          ],
+          [
+            -87.712991,
+            36.010754
+          ],
+          [
+            -87.71635,
+            36.008275
+          ],
+          [
+            -87.723957,
+            36.003163
+          ],
+          [
+            -87.728323,
+            35.998679
+          ],
+          [
+            -87.737416,
+            35.995955
+          ],
+          [
+            -87.753999,
+            35.987177
+          ],
+          [
+            -87.746409,
+            35.996227
+          ],
+          [
+            -87.746504,
+            35.996408
+          ],
+          [
+            -87.746157,
+            35.996528
+          ],
+          [
+            -87.741957,
+            36.001536
+          ],
+          [
+            -87.737233,
+            36.004279
+          ],
+          [
+            -87.728015,
+            36.008287
+          ],
+          [
+            -87.723023,
+            36.011877
+          ],
+          [
+            -87.716369,
+            36.016864
+          ],
+          [
+            -87.709311,
+            36.019491
+          ]
+        ]
+      },
+      "units": "ft NAVD88, cfs",
+      "source": "USGS 3DEP lidar cross sections; breach peak-flow regression",
+      "url": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "34 lidar sections across the NHDPlus flow path (from RM 0.2, every 0.25 mi to RM 3, then 0.5 mi, 8,000 ft wide). Breach peaks from Froehlich (1995a) (36,406 cfs), MacDonald & Langridge-Monopolis (1984) (35,367 cfs), USBR (1982) (107,999 cfs) with the pool at the top of dam, each a triangular hydrograph holding the 707 ac-ft there, routed down the valley reach by reach (modified Puls, storage from the sections); the largest routed peak governs at each section, on top of the NID maximum discharge (4,040 cfs, the spillway's outflow with the pool at the top of dam), plus the inflow of 11 side streams below their confluences (PMF, PMP 38.0 in, Atlas 14 balanced shape; each side stream's inflow hydrograph from the hydrology stage's method (HMR-51 PMP for the combined area at its confluence, or the Atlas 14 depth; CN runoff, SCS lag and unit hydrograph), summed in time with the others that join above each section (one storm, so they peak at different times) and taken at its peak). This is the flood-day (pool at the top of dam) envelope, which covers the sunny-day breach. Manning normal depth at each section, n = 0.08, slope of the lidar low points over 2 mi. Lidar sees water surfaces, not the channel below them. A screening corridor for finding places, not an inundation map; HEC-RAS decides which of them flood",
+      "quote": "",
+      "note": "peak 109,339 cfs at RM 0.2, 51,391 cfs at RM 13.7; water 5 to 20 ft deep; at 1 sections the water reaches the end of the 8,000 ft section"
+    },
+    {
+      "key": "downstream.road_crossings",
+      "value": [
+        {
+          "kind": "road crossing",
+          "river_mile": 0.2,
+          "latitude": 36.101152,
+          "longitude": -87.606284,
+          "mtfcc": "S1400",
+          "name": "Hudgins Ln crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 0.54,
+          "latitude": 36.098368,
+          "longitude": -87.6021,
+          "mtfcc": "S1200",
+          "name": "Hwy 70 E crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 1.34,
+          "latitude": 36.08811,
+          "longitude": -87.598718,
+          "mtfcc": "S1400",
+          "name": "Hurricane Creek Rd crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 2.58,
+          "latitude": 36.073793,
+          "longitude": -87.605682,
+          "mtfcc": "S1400",
+          "name": "Co Hwy 1779 crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 4.96,
+          "latitude": 36.049641,
+          "longitude": -87.627401,
+          "mtfcc": "S1400",
+          "name": "Unnamed road crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 6.12,
+          "latitude": 36.039189,
+          "longitude": -87.639837,
+          "mtfcc": "S1400",
+          "name": "Little Hurricane Creek Rd crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 7.21,
+          "latitude": 36.03291,
+          "longitude": -87.656125,
+          "mtfcc": "S1400",
+          "name": "Bold Springs Rd crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 10.79,
+          "latitude": 36.017545,
+          "longitude": -87.709518,
+          "mtfcc": "S1400",
+          "name": "Odus Leegon Rd crossing"
+        }
+      ],
+      "units": "",
+      "source": "U.S. Census Bureau TIGER/Line roads and railroads (TIGERweb); FHWA National Bridge Inventory (BTS NTAD)",
+      "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "public roads and railroads that cross the NHDPlus flow path below the dam, with the NBI bridge at each crossing",
+      "quote": "",
+      "note": "8 crossings"
+    },
+    {
+      "key": "downstream.critical_facilities",
+      "value": [],
+      "units": "",
+      "source": "USGS National Structures Dataset (The National Map)",
+      "url": "https://carto.nationalmap.gov/arcgis/rest/services/structures/MapServer",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "schools, hospitals, fire/EMS, police, prisons, post offices, town halls, courthouses, campgrounds and railroad stations inside the screening corridor",
+      "quote": "",
+      "note": "0 facilities"
+    },
+    {
+      "key": "downstream.buildings",
+      "value": [],
+      "units": "",
+      "source": "FEMA USA Structures (ORNL / FEMA Geospatial Response Office)",
+      "url": "https://services2.arcgis.com/FiaPA4ga0iQKduv3/ArcGIS/rest/services/USA_Structures_View/FeatureServer/0",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "buildings inside the screening corridor whose ground (3DEP bare earth at the building) is below its water surface, grouped by 0.5 mi and bank, with the population estimate",
+      "quote": "",
+      "note": "0 buildings in 0 groups"
+    },
+    {
+      "key": "downstream.building_points",
+      "value": [],
+      "units": "",
+      "source": "FEMA USA Structures (ORNL / FEMA Geospatial Response Office)",
+      "url": "https://services2.arcgis.com/FiaPA4ga0iQKduv3/ArcGIS/rest/services/USA_Structures_View/FeatureServer/0",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "the buildings in the groups above, one point each, for the map sheets",
+      "quote": "",
+      "note": ""
+    },
+    {
+      "key": "downstream.locations",
+      "value": [
+        {
+          "kind": "road crossing",
+          "river_mile": 0.2,
+          "latitude": 36.101152,
+          "longitude": -87.606284,
+          "mtfcc": "S1400",
+          "name": "Hudgins Ln crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 0.54,
+          "latitude": 36.098368,
+          "longitude": -87.6021,
+          "mtfcc": "S1200",
+          "name": "Hwy 70 E crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 1.34,
+          "latitude": 36.08811,
+          "longitude": -87.598718,
+          "mtfcc": "S1400",
+          "name": "Hurricane Creek Rd crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 2.58,
+          "latitude": 36.073793,
+          "longitude": -87.605682,
+          "mtfcc": "S1400",
+          "name": "Co Hwy 1779 crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 4.96,
+          "latitude": 36.049641,
+          "longitude": -87.627401,
+          "mtfcc": "S1400",
+          "name": "Unnamed road crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 6.12,
+          "latitude": 36.039189,
+          "longitude": -87.639837,
+          "mtfcc": "S1400",
+          "name": "Little Hurricane Creek Rd crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 7.21,
+          "latitude": 36.03291,
+          "longitude": -87.656125,
+          "mtfcc": "S1400",
+          "name": "Bold Springs Rd crossing"
+        },
+        {
+          "kind": "road crossing",
+          "river_mile": 10.79,
+          "latitude": 36.017545,
+          "longitude": -87.709518,
+          "mtfcc": "S1400",
+          "name": "Odus Leegon Rd crossing"
+        }
+      ],
+      "units": "",
+      "source": "Census TIGER/Line, FEMA USA Structures, USGS National Structures Dataset, in a 3DEP screening corridor",
+      "url": "https://services2.arcgis.com/FiaPA4ga0iQKduv3/ArcGIS/rest/services/USA_Structures_View/FeatureServer/0",
+      "retrieved": "2026-12-23T15:36:06+00:00",
+      "origin": "derived",
+      "method": "road and rail crossings, critical facilities and building groups below the dam, by river mile",
+      "quote": "",
+      "note": "8 locations"
+    }
+  ],
+  "proposals": [
+    {
+      "id": "research.update.datum_offset_ft",
+      "field": "datum_offset_ft",
+      "value": 648.7,
+      "reason": "The lidar crest tied to the project top of dam gives the NAVD88 offset; needed to compare with FEMA.",
+      "fact_keys": [
+        "project.datum_offset_ft"
+      ],
+      "proposed_by": "openeap"
+    },
+    {
+      "id": "research.update.dam.normal_pool_elev_ft",
+      "field": "dam.normal_pool_elev_ft",
+      "value": 32.6,
+      "reason": "Pool on the lidar date (32.6 ft on the project datum, tied through the dam crest) differs from the normal pool implied by the storage curve (27.3 ft) by more than 3 ft; confirm the normal pool and the stage-storage curve (record drawings or a bathymetric survey).",
+      "fact_keys": [
+        "reservoir.water_surface_navd88_ft",
+        "project.datum_offset_ft"
+      ],
+      "proposed_by": "openeap"
+    }
+  ],
+  "log": [
+    "2026-12-23T15:36:06+00:00 The dam's place (USGS 3DEP lidar) ok",
+    "2026-12-23T15:36:06+00:00 USGS NLDI flow path ok",
+    "2026-12-23T15:36:06+00:00 Drainage area from NHDPlus basin ok",
+    "2026-12-23T15:36:06+00:00 Watershed length and land slope (for the lag time) ok",
+    "2026-12-23T15:36:06+00:00 Curve number from land cover and soils (MRLC NLCD, NRCS SSURGO) ok",
+    "2026-12-23T15:36:06+00:00 3DEP lidar crest, toe and pool ok",
+    "2026-12-23T15:36:06+00:00 Side streams below the dam (NHDPlus) ok",
+    "2026-12-23T15:36:06+00:00 Downstream locations (roads, buildings, facilities) ok",
+    "2026-12-23T15:36:06+00:00 official-source collection finished"
+  ],
+  "collector": 0
+}

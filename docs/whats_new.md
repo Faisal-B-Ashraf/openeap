@@ -1,0 +1,194 @@
+# What is new in OpenEAP 0.13.0
+
+More than 200 mistakes of OpenEAP mended, a troubleshooter for HEC-HMS and HEC-RAS, and a draft EAP that is easier to use.
+
+## Read this first: the floods are not validated
+
+- No official source has confirmed a model that OpenEAP makes, also not at the dams where it was tried. The models are set up by HEC's and FEMA's guides, run to the end and are looked over for known mistakes. That is all.
+- OpenEAP now says so itself: after every run, in the gate report (hydraulics.validated), at the engineer's sign-off, in the draft EAP and on the map sheets, with what can confirm a model: FEMA's published model or flood profile of
+  the river at the same flow, a stream gauge, or high water marks of a real flood.
+- A river counts as validated only where the model's levels are within 0.5 ft of FEMA's at every FEMA cross section, at the same flow. It was 1 ft before.
+- The mistakes below were found with real runs of HEC-RAS at 134 dams, of HEC-HMS at 291, and with the trials beside them. That they are mended does not make the floods right.
+- Held against FEMA's levels of the 100-year flood, OpenEAP's own 1D models of 64 dams are within 0.5 ft at 356 of 1,921 cross sections, and none of them is at all of its sections (December 28, 2026). The reasons found so far are
+  in [the training record](training_record.md#none-of-these-models-is-validated). A way to compute a dam failure on FEMA's own cross sections and bridges is being built and comes with a later version.
+
+## If you used 0.12: run HEC-RAS again
+
+- 1D let 1.7 to 1.8 times too much water past a blocked road that floods from its lower side: 39,000 cfs became 69,000 below the railroad at Lake Needwood. Version 0.13 agrees with 2D there within 8%.
+- 1D filled side valleys behind a low ridge to the river's level at once, which took too much out of the flood: 29% of the design flood at a dam in Kansas, where 1D and 2D now agree within 4%.
+- The ground could come from an old survey. The government's lidar service holds several surveys of the same ground and picks one by the size of the cells that it is asked for, whatever its age. For cells of about 11 to 34 ft it
+  takes flights up to about 2012, also where there is newer lidar. OpenEAP used such cells for the terrain of longer HEC-RAS models (15 ft or more, in the north 10 ft), for finding the dam and for the reservoir's volume. Below a dam in
+  West Virginia a third of the ground lies more than 5 ft apart in the two surveys, below one in Ohio 4%. OpenEAP now asks for the newest one, downloads older ground again and looks older projects up again.
+- Roads left open: a narrow opening passed 1.3 to 1.8 times what fits, in 1D and in 2D. OpenEAP now computes it as a weir with the shape of the opening.
+- 2D let 7 to 14% too little water out of a wide breach.
+- 2D: the downstream table had the water level and depth of a place up to 300 ft further down the valley than the mile it named. In a flat valley that makes no difference. At three steep dams in California and Nevada 57 of 134
+  levels were more than 2 ft too low, one of them 17 ft. The maps and the flows were right.
+- Where the dam's stream runs into a larger river, the channel kept the small stream's width, in 1D and in 2D. There is such a place within 15 miles below 248 of 288 trial dams. At the Naugatuck River in Connecticut the channel
+  was 47 ft wide, where the river is 134 ft wide on an ordinary day. The rest of the river had the roughness of its banks, so the flood stood too high there and came too late. Below a dam in Pennsylvania whose stream runs into
+  the Lackawaxen River after a mile the design flood stands up to 4 ft lower now, and the sunny-day flood is 11 minutes earlier three miles down.
+- Dams on small streams: the national stream map leaves many of them out, and 15% of the high hazard dams between New York and Virginia stand more than 1,200 ft from every stream on it. OpenEAP took the next larger stream for
+  the dam's own, with a watershed many times too large, and the homes between the dam and that stream were missing. The numbers were too low: at a dam in West Virginia the design storm brings twice as much water into the lake
+  as OpenEAP had, and the flood of a failure is 23% larger. OpenEAP now finds the dam's own stream and its watershed in the lidar and asks you to look at them. On mapped streams, too, it measures the watershed at the dam
+  instead of taking the map's, which goes down to the next confluence.
+- Acres instead of square miles: the national dam inventory gives the drainage area in square miles, but for most dams in Missouri and Georgia, some 1,650 of them of high hazard, and for a few in other states it holds acres.
+  OpenEAP took 580 acres at a dam in Georgia for 580 square miles and came to a design flood of 3.3 million cfs. It now notices such a number, measures the watershed in the lidar, puts the square miles in and asks you to confirm.
+- Where the inventory's point of a dam lies on the land of a side stream, OpenEAP followed that one. It now takes the mapped stream near the point that has the drainage area on record: at Navarro Mills Lake in Texas Richland
+  Creek with 320 square miles, not a brook with 11.5. At Glendale Dam in Pennsylvania two streams meet right at the dam, and OpenEAP had counted only one of them. Where no stream near the point fits, it names the next one that does.
+- Dams near the sea or one of the Great Lakes: the national stream map draws the shore as if it were a stream, and OpenEAP followed it. It now ends the river at its mouth (409 of 5,148 dams that need a plan in the river
+  regions with a coast), and finds a creek that the map lacks in the lidar. At Lower Shaker Lake Dam in Cleveland it had taken 3,485 square miles for the 5 that drain to it.
+- Dams that OpenEAP did not recognize in the lidar, 92 of 350: their crest bends, or the length, the height or the drainage area on record is off. The model then stood at the inventory's point, sometimes in the middle of the
+  lake. OpenEAP looks again in other ways now and finds 55 of them. When the measured watershed and the one on record are far apart it asks which one is right: at a dam in Indiana the record has ten times too much.
+- Larger rivers: OpenEAP lets one even storm fall on the whole watershed, and the NRCS suggests no more than 20 square miles for that. One in five dams with a high or significant hazard has more. At Lake Delhi Dam in Iowa its
+  largest flood is within 11% of the state's report, but at Edenville Dam in Michigan it is 1.8 to 3.4 times as large as in four studies. Setup now asks for the peak that a study gives, and OpenEAP brings its flood to it, in
+  HEC-HMS too. Without a study it asks you to confirm its own peak and says where to look. West of 105 degrees no PMP is needed when you have such a peak.
+- How far the water runs in the watershed sets how fast the design flood rises and how high it gets. OpenEAP took that length from the main stem of the national stream map, which is less than half as long as usual at about 1 dam
+  in 20, and at one dam in Texas 582 miles for 9.5 square miles. It now follows the water over the lidar's ground. At a dam in Pennsylvania the design flood was 14,200 cfs and is 6,050 now; at 104 dams drawn at random it comes
+  out 5% lower in the middle. A new check asks when the length does not go with the size of the watershed, so look an older project up again.
+- The lag time in sandy and wooded country: the NRCS says not to use its lag equation with a curve number under 50, and OpenEAP did, at 23 of 350 dams. Their design floods were too small, by 18% in the middle and by 29% at a dam
+  in Connecticut. A smaller curve number now counts as 50 in the lag, and as itself in the runoff.
+- 1D began the design storm when the lake was already spilling a little, and HEC-RAS then fills the ground above every closed road before the storm comes. Below a closed road in New Hampshire the design flood was 5,350 cfs and
+  is 110 now. The old maps were too large in such places.
+- Above cities and in dry country the stream on the national map can end a mile or two below the dam, in a storm drain or in the ground. OpenEAP ended the flood there too, with a note only. It now goes on along the lowest
+  ground to the next stream, lake or hollow, and asks you to look at that way. That is so at 121 of 22,815 dams in the country, 34 of them of high hazard.
+- 2D: the model's area ended at a straight line beside the dam, also where the flood backs up into another valley there. At a dam in Iowa it cut off an arm of a lake, and the design flood below the lake came out twice as
+  large: 27,300 cfs, and 13,000 now. At 12 of 64 dams a flood had stood against that line.
+- Where nobody had entered the level of the normal pool, it could stand far too low, and the sunny-day flood came out too small: 11.5 ft above the streambed at Lake Needwood, where the lidar shows 23.9. OpenEAP now has a
+  better rule, checked against the lidar at 243 dams, and asks you to confirm the level.
+- At 1 dam in 15 the lidar was flown on a day when the reservoir stood low. OpenEAP asked about that level but computed with it until you answered. It now takes the level that the dam's record points to on the ground above
+  the lake, and asks with both: at a water supply dam in Pennsylvania the sunny-day flood is 159,000 cfs with it instead of 106,000, and at one in Utah 167,000 instead of 77,000. Where the lidar shows a way out of the
+  reservoir below that level, setup shows it as well, because one of the two must be off. Whoever then takes that lower
+  spillway is asked for the pool once more.
+- Dams that bend: OpenEAP took each dam for a straight line, which ran through the lake at 1 dam in 6. It now follows the crest in the lidar. At Benbrook Lake in Texas the lowest way out of the reservoir seemed to lie in the lake
+  itself, and is the spillway now.
+- Low places in the rim of the reservoir, away from the dam, where a large flood would leave into the next valley: OpenEAP looks for them in the lidar, says where the water goes and asks. The plan says that its maps leave
+  that water out. On the finest public lidar 1 of 25 dams has one, at Hancock Brook in Connecticut, where a railroad passes the end of a dike.
+- Several dams or dikes at one reservoir: OpenEAP knew the second one from the national inventory and left it out without a word. At Yards Creek in New Jersey it is a dike 35 ft high with a valley of its own below it. It is
+  named now, with its height, distance and direction. The plan says that it covers one dam only, and OpenEAP asks whether the other one has a plan of its own. 329 reservoirs with a high hazard dam have several structures on record.
+- Dams in Virginia: their national IDs have six digits, those of all other states five. OpenEAP cut the last digit off, took dams near by for the dam itself and never asked whether they would fail too. 337 of the 356 high hazard
+  dams there have such a neighbor within 10 miles.
+- Spillways beside the dam: their walls are thinner than the cells that OpenEAP measured the reservoir on, and water leaked through them. It now looks at the whole way from the lake to the valley on cells of 3.5 ft and takes the
+  spillway's width at its narrowest place. On the finest public lidar that is within a quarter of the width on record at 12 of 16 dams, and within one and a half times at all of them.
+- 1 dam in 4 of those over 15 ft holds back floods, and its normal pool holds only a small part of the water that it can hold. OpenEAP let such a dam fail on a sunny day from the normal pool and did not say so. It now shows
+  the flood from the crest of the spillway beside it, FEMA's other level, and asks which one your plan is made for: 5,700 or 175,000 cfs at a dam in Connecticut.
+- The volume on record at the top of the dam sets the size of the breach flood, and at 1 dam in 6 it is more than 1.5 times off. OpenEAP now measures it in the lidar, level by level, and fills in the storage table for
+  you to approve. At Lake Needwood: 6,980 acre-feet, 7,023 on record.
+- Where the lake stands close below the top of the dam and the volumes on record don't go with that, OpenEAP computed with a reservoir that no valley can hold, and it swallowed the design storm: at a dam in Pennsylvania 6,600 cfs
+  left it, and about 90,000 should have. The curve of the volumes was steeper than any real reservoir's at about 1 dam in 4 of 281. The lake's area now gives the volume there, and OpenEAP asks you about the one on record.
+- Where the river runs over the whole wall that the lidar shows, OpenEAP took that wall for the top of the dam, so the whole dam stood too low on the ground: 15 ft at the same dam. The lake now ties the levels there.
+- Where no record gives the spillway's width (2 dams in 3), OpenEAP put its crest at the normal pool, so the storm's water ran off too early and the design flood could come out too low. It now takes the way out of the
+  reservoir that the lidar shows, around the dam's ends or through an opening in its crest, if that fits the discharge on record, and asks about it on an aerial photo if not. The lidar shows one at 245 of 271 dams. One dam
+  in four has no spillway on record: setup can offer one there at 63 of 70 dams, and at a dam in Pennsylvania, 38 ft high, the design flood then stands 7 ft lower. At 5 of 34 dams where the crest moved, the design flood
+  goes over the top of the dam now and did not before.
+  Without such a channel it takes the usual level, 88% of the dam's height, checked against 14,600 dams on record. Together that makes the design breach more than 15% larger at 35 of 271 dams, and nearly twice as large at two of them.
+- 1D maps up side valleys and behind banks: OpenEAP filled all lower ground near the ends of the cross sections up to the river's level, and in some valleys the larger flood came out smaller than the smaller one. It now
+  follows the water from the stream over each ridge and bank and counts how much gets over it. Against 2D at 55 dams it draws 181 acres too much on a sunny day, 612 before.
+- 1D cross sections could end at the shoulder of a road's bank, which passed for the ridge to the next valley. At a dam in Iowa the design flood stood 7 ft too high above such a road.
+- OpenEAP says so when results on disk come from an older version, and does not show old maps as new ones. The setup page looks an older project up again by itself. In a terminal do that first: openeap research project.yaml, then openeap
+  models project.yaml --run all. That run brings the values that the older version had filled in up to date and names them.
+
+## HEC-RAS models, 1D and 2D
+
+- How far down the river: FEMA lets a study end where the dam's failure raises the design flood by 2 ft or less, and by 1 ft or less near towns or where people can't be warned in time. OpenEAP names this incremental rise now, shows
+  it down the river in a chart and in the plan, and takes 1 or 2 ft by what lies below. Where a model ends too early, "Run and review" offers the longer one right there, with the new length filled in, and looks further down the
+  river first where that is needed. Nothing runs before you say so. In trials at real dams about 9 of 10 such lengths were enough the first time. In a terminal: openeap models project.yaml --to-mile 21.
+- Dams of concrete, masonry and timber can fail too. Before, OpenEAP stopped at them: 1 dam in 10 on record in New York, 1 in 3 in Connecticut. The breach comes from FERC's, HEC's and FEMA's ranges, and you approve how much
+  of the dam goes, with what less would give beside it.
+- 302 mistakes of OpenEAP found and mended by computing real dams in both ways and comparing. The list is in [the training record](training_record.md#what-the-unaltered-models-showed-about-openeap-itself).
+- A project that holds the results of another HEC-RAS model, as the example of Lake Needwood does, takes the plan and the maps from those, also after OpenEAP has computed floods of its own. It says so now, at the end of the run, on the
+  page and in the checks, and a button (openeap models project.yaml --own) lets the plan go by OpenEAP's own floods.
+- Steps that HEC-RAS had not solved: HEC-RAS tries each step up to 20 times and then goes on with what it has. The "Maximum WSEL Error" that it reports leaves out the cells of a 2D area, and OpenEAP went by it. In HEC's own exercise on
+  a 2D model that goes wrong 89% of the steps were left like that, and OpenEAP had no word for it. It now goes through the steps one by one, says how many were left and where, and in 1D tries another way of computing first.
+- Steep falls of the ground, as at an old mill dam or a waterfall: in 1D HEC-RAS 6.6 can hold the water above such an edge feet too high, 15 ft at a dam in Pennsylvania, and a small flood can stop there. It says nothing about it. OpenEAP
+  sets a low weir at the edge now, in a geometry file of its own for each flood that needs one, raises it until HEC-RAS gets through, and tells you how much is left.
+- Water out of nothing: where the water jumps right below a closed road, HEC-RAS in 1D can empty a short stretch and make up water there. At a dam in Indiana 3,400 cfs came to such a place and 4,400 went on. OpenEAP now looks for the
+  place when a run makes or loses more than half a percent of its water, puts the cross sections closer together there and runs the floods again.
+- Roads that you set to open: a road could stay shut without a word, in 1D and in 2D. OpenEAP cut its opening from the low ground above the road to the low ground below it, and at a narrow bank it could take both from the same
+  side, in a bend it could miss the bank, and at a highway with two roadways it ended between them. In Lancaster, Ohio, the river stood 8 to 10 ft too high above a street. The opening follows the stream's own way in the lidar now, and
+  goes on through the other roadway, as far as the road's fill reaches. Below 131 dams 52 of 551 open roads held the stream back by more than 2.5 ft before, and 4 do now. Blocked roads, which OpenEAP suggests, were not touched by this.
+- Open roads whose width nobody knows: where no public record has the bridge, OpenEAP makes the opening as wide as the stream. If that guess holds the flood back by 2 ft or more, it now names the road, says by how much, and asks for
+  the real width. Before, it blamed "a closed road" there, also with every road open.
+- Blocked roads over a steep fall, such as a bank with an old mill dam: how much water they hold back is measured from the streambed above them now, in the plan's table as well. Before, it could come out as nothing.
+- 1D on level water: where the lidar shows a river, a pond or a marsh as level water, the model's channel stood at the left edge of the water. It stands at the stream now. Below 65 dams that moved it by more than a quarter of its
+  width at one cross section in five. In Iowa, where a stream runs into the Mississippi, the old one held the river 4 ft too high for two miles and let less than half of the design flood on.
+- 1D right below the dam: where the lidar shows the stream's water, OpenEAP cut the channel down to the streambed on record for half a mile. At 15 of 136 dams the valley does not come down to that level so soon, and the channel became a
+  trench up to 35 ft deep. It carried too much water: against FEMA's levels at 40 cross sections there the model stood 2.8 ft too low in the middle. OpenEAP cuts only as deep as water can leave now, and it is 0.4 ft. A note tells you
+  where that is so, because the dam's height on record may count a part below the ground.
+- Bridges that you enter in a 2D model: the lidar often shows the road as if it went on across the stream, and then next to nothing flows under the bridge, whatever you entered. OpenEAP cuts the opening free now. Above Interstate 470
+  in Kansas the water stood 6.7 ft over FEMA's level and stands 1.0 ft over it now. That dam still doesn't pass FEMA's half foot in 2D. A new check finds such a bridge in models that other people made.
+- Another dam downstream that fails too stands in the same HEC-RAS run, with its own breach, in 1D and in 2D. A dam above that fails first sends its flood.
+- A lake that runs over the whole top of its dam all the time, as at old mill dams: OpenEAP now sees it in the lidar. It had missed such a lake at 15 of 133 other dams downstream, and at 4 of them the dam too.
+- Before a sunny-day failure the lake keeps its level now while HEC-RAS lets the river below it settle. In small lakes it had risen, by 1.8 ft at one in New York, where 75 acre-feet ran out of a lake that holds 51.
+- Rivers that end in the sea, in a tidal river like the Hudson or in one of the Great Lakes: the model goes down to the river's mouth and holds the water there at one level: high tide at the nearest NOAA tide station, or the lake's ordinary high water mark from
+  the Corps of Engineers. You can enter another level, such as that of a coastal storm or of another lake. Before, the model ended a little short of the shore on the river's own slope, and OpenEAP asked for more river where there
+  is none. At a dam in Connecticut the design flood stood 4.6 ft too high there. A beach in front of the river's mouth belongs to the model, in 1D and in 2D, and the maps end at the shore.
+- 2D: when a flood reaches the edge of the mesh, the larger mesh now holds the ground of all floods, and that of a spillway that empties into the next valley. Before, it was drawn around one of them. When it has to grow
+  twice, the ground of the first time stays, also in 1D, and finished floods stay when no more terrain comes.
+- Closed roads in 2D: OpenEAP measures what runs through a bank, over it and around its end. Before, it could say that a flood runs through the bank of a highway when it only went around it, and it missed a leak where the
+  flood also ran over the road. The plan's table of roads says where a flood flows around a road. How much water a road holds back is read right above and below its bank: before, the valley's own fall over 1,000 ft counted too,
+  37 ft at a road in Reno where it is 9.
+- HEC-RAS refused every 2D model with a long railroad or road whose crest took more than 500 points. OpenEAP keeps to 450.
+- The size of the 2D cells goes by the stretch that the model covers, not by a large river far below it. At 12 of 288 dams the cells were 1.5 to 2 times too large.
+- A terrain file of your own (Step 2, "Your own terrain file") is held against the official lidar before anything runs. Before, OpenEAP took it as it came: in meters, on another datum or on the wrong map projection it changed
+  the flood without a word, and a file that ended too early cut the model short. Now meters are turned into feet, the lidar goes on where the file ends, and OpenEAP asks about the rest.
+- If you change OpenEAP's model by hand in HEC-RAS or HEC-HMS, OpenEAP lists every change, number by number, and asks which run the plan should rest on. Before, it wrote over your change without a word.
+- You can move or rename the folder of a dam, or copy it to another computer.
+- Storm runs begin when the flood in the valley does and end when it has passed. Unstable or swinging 1D runs are tried in other ways before OpenEAP gives up.
+- 1D floods whose flow jumps up and down because ground beside the stream begins and stops carrying it all at once are calmed the way HEC advises: only the water above the rim of that ground flows there. At a dam in Ohio the highest water had come out 6 to 17 ft too high over a quarter of a mile. The check for such jumps now looks at every cross section, not at 25 places along the river.
+- Blocked roads under which the stream falls steeply, in 1D: HEC-RAS writes a level right above such a road that can lie up to 11 ft under the pond that stands there. OpenEAP took it for the pond's, so eight flooded roads at 5 of 61 dams would
+  have been listed as dry. It reads the pond's own level now. Where HEC-RAS also holds that pond too high (3.4 ft at a dam in South Carolina, 4.5 ft at one in New York), OpenEAP puts the road into the model as a weir across the river and runs the
+  floods again. A check tells about such roads in models made by others.
+- Ground in front of a blocked road no longer hides a part of the road from HEC-RAS in 1D. At a dam in Arkansas 350 of a road's 670 ft let nothing over, and up to 31% of the flood was missing further down.
+- Finished floods are kept. A run that was cut off goes on where it stopped, and after a change only the floods that it touches are computed again. A slow flood that moves on is no longer stopped after six hours if it will be through
+  within a day. The computer stays awake while it computes. HEC-RAS ends when OpenEAP is closed (before, it went on alone and blocked the next start).
+- The ground files that OpenEAP keeps for a model take a third of the room on the disk.
+- OpenEAP takes less memory while HEC-RAS computes a long valley in 2D (2.5 GB before at the longest one tried): a finished flood takes a quarter less, and those of an area that was too small are let go.
+- Tried with HEC-RAS 7.0.1 too: the same floods as 6.6 at the dam of the self-test, within 0.05% in 2D and 2% in 1D. HEC-RAS 2025 is another program and OpenEAP does not use it.
+- Windows 11 without wmic: HEC says that HEC-RAS 6 stops there with "forrtl: severe (24)" when you start it by hand. OpenEAP's own runs go on, and the helper explains the error and the way out (version 7).
+- Runs are faster: laying out the cross sections of Lake Needwood took 131 seconds in 1D and takes a fraction of that now. The time that OpenEAP promises is honest.
+
+## Troubleshooter
+
+- 121 checks for HEC-RAS (84 before) and 56 for HEC-HMS. New ones find a breach that drowns, a culvert or gate that begins under the ground of its cell, a crest that HEC-RAS raised by itself, steps that were never solved, water that piles up below a breach, narrow places that pass more than fits, runs that begin in the middle of the storm,
+  blocked road banks that leak in 2D, and ground that switches on all at once, also in models that other people made.
+- Twenty-four things that HEC-RAS 6.6 does wrong without a word are written down with the numbers that show them. Five of them were tried again in 7.0.1 and are still there.
+- The trained part for HEC-HMS learned again: at 116 dams it had not seen it asks about 99.2% of the storm models with a planted mistake and 3.0% of those without one. Version 0.12 asked needlessly at about 4 of 10 models with a
+  frequency storm. The trained part for HEC-RAS is new: at 39 dams it had not seen,
+  checks and trained part together ask about 98% of the 1D runs with a planted mistake and 96% of the 2D ones, but also about 13 in 100 1D runs and 9 in 100 2D runs without one.
+- That is for kinds of mistakes that somebody had thought of. In an extra exam with 12 kinds that nobody had written a check for, they asked about two of three. Nine checks for those kinds have been added since. So a run without
+  a question can still be wrong, and the engineer still has to look at it.
+- HEC-HMS and HEC-RAS models of others can be checked on the page "Check a model made elsewhere".
+
+## The draft EAP
+
+- Word file: maps are no longer cut off, flowcharts have large phone numbers and the order of the calls, there are contents, a page for the signatures, and revision and date on every page.
+- Emergency Level 1 no longer begins when the normal spillway runs, and Level 2 no longer below the lake's everyday level, where that one stands close below the top of the dam. The reservoir levels are a decision of the engineer.
+- The lake's area stands there as the lidar shows it, beside the one on record where the two differ. At a dam in West Virginia the record has four times too much.
+- A table says when each road goes under. Peaks come from HEC-RAS, not from the quick estimate.
+- A draft that somebody changed is kept.
+
+## Starting OpenEAP
+
+- On Windows a double click on "Start OpenEAP" is enough. It finds a fitting Python (or offers to install one with Windows' own installer), installs the packages the first time and opens the page. A second click finds the page that
+  runs already. Nobody has to type a command.
+- Python 3.10 to 3.14. Not yet 3.15: a package that OpenEAP needs has no version for it.
+- The page lists your dams, begins a new one without a typed path, and offers to try HEC-HMS and HEC-RAS at a small dam whose floods are known (about 10 to 25 minutes).
+
+## Web page
+
+- Fixed: what was typed, read from a document or drafted for one dam could go along when you opened another dam on the page. If you worked on several dams in one window with 0.12, look over the typed values of the second one.
+- Says in plain words what is left to do and what the engineer decides. An approval can be taken back.
+- Looking a dam up in the official sources takes longer than in 0.12, three to ten minutes at eleven dams in trials, because OpenEAP now measures the dam, its reservoir, its stream and its watershed in the lidar. The page says so beforehand
+  and shows a bar that names each step. It goes on when you click elsewhere meanwhile.
+- Fixed: setup offered to read the PMP rain from the maps of HMR-51 also for dams west of the 105th meridian, where they end, and then counted that question as answered.
+- Fixed: the approval of a breach could go on counting after its flood had changed. Now an approval holds for every number that it names, for that run of HEC-RAS and for the draft as it stands, and
+  the page says what has changed since. In a project from 0.12 you are asked once more for the breaches, the HEC-RAS model and the draft.
+- Fixed: two questions of the same kind at one time, such as two typed values that look wrong, broke the page with an error, and approving the one took back the approval of the other.
+- Errors, a full disk or an open file are told in plain words, with the name of the program that has the file open. Where the network that the computer is on blocks one of the official sources, OpenEAP names the address that somebody has
+  to allow, and goes on without it.
+- The interactive map opens on the flood and needs no foreign server.
+- The QGIS project that comes with the maps lines up now. Before, QGIS showed the flood and the aerial photo in different places.
+
+## Oregon, Washington, Alaska, Hawaii and Puerto Rico
+
+- Oregon and Washington: NOAA Atlas 14 does not cover them. OpenEAP now asks for the rain there and says where to find it.
+- Alaska, Hawaii and Puerto Rico: the national stream map covers the 48 contiguous states only, so OpenEAP can't build the HEC-RAS model there. It now says so at the start, with what still works.

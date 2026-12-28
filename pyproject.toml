@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openeap"
-version = "0.12.1"
-description = "Open-source, validation-first agent that drafts dam Emergency Action Plans (FEMA P-64) from public data, with stage gates and PE sign-offs."
+version = "0.13.0"
+description = "Open-source agent that drafts dam Emergency Action Plans (FEMA P-64) from public data, with checks at every stage and PE sign-offs."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.15"  # h5py has no ready-made version for 3.15 yet (December 2026). starter.py and "Start OpenEAP.bat" name the same two
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Faisal Ashraf" }]
@@ -38,8 +38,8 @@ dependencies = [
 
 [project.optional-dependencies]
 agent = ["anthropic>=2.23"]
-ui = ["streamlit>=1.45", "pandas", "pypdf>=4", "openpyxl>=3.1"]
-dev = ["pytest>=7", "anthropic>=2.23", "streamlit>=1.45", "pandas", "pypdf>=4", "openpyxl>=3.1"]
+ui = ["streamlit>=1.49", "pandas", "pypdf>=4", "openpyxl>=3.1"]
+dev = ["pytest>=7", "pytest-xdist>=3", "anthropic>=2.23", "streamlit>=1.49", "pandas", "pypdf>=4", "openpyxl>=3.1"]
 
 [project.scripts]
 openeap = "openeap.cli:main"
@@ -48,7 +48,9 @@ openeap = "openeap.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-openeap = ["config/*.yaml", "config/*.csv", "eap/templates/*.j2", "expert/data/*", "expert/data/answers/*"]
+openeap = ["config/*.yaml", "config/*.csv", "config/selftest/*", "eap/templates/*.j2", "eap/leaflet/*", "expert/data/*", "expert/data/answers/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"

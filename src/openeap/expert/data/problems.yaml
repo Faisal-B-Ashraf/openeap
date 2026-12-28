@@ -53,6 +53,35 @@ n_slip:
   keys: {ras: [manning_n, channel_n]}
   refs: ["Energy Loss Coefficients", "Manning’s Roughness Coefficients"]
 
+n_default:
+  title: One Manning's n for the whole valley
+  of: ras
+  kinds: [2d]
+  means: Water runs much faster in the stream than through the woods and fields beside it. With one value for both, a small flood that stays near the stream comes too late, and a large one that fills the plain comes too early and too low.
+  causes:
+    - No land cover layer in the model. HEC-RAS then takes the default of the 2D area in every cell, 0.06 if nobody changed it.
+    - The land cover layer is there, but it does not belong to this geometry, or the tables of the cells were not computed again afterwards.
+    - One value typed on purpose, for a quick first look.
+  look: "In RAS Mapper, switch on the geometry's Manning's n: one color everywhere. Right-click Geometries > Manage Geometry Associations shows whether the geometry has a land cover layer."
+  fix:
+    - "Give the geometry its land cover layer (RAS Mapper, right-click Geometries > Manage Geometry Associations), compute the property tables again and run the plan."
+    - Give the stream channel its own n with a classification polygon. The national land cover does not show most streams.
+  keys: {ras: [n_by, manning_n]}
+  refs: ["Creating Land Cover, Manning’s n values, and % Impervious Layers", "Creating Hydraulic Property Tables for 2D Flow Areas", "Manning’s Roughness Coefficients"]
+
+n_swapped:
+  title: Manning's n of the stream and of the ground beside it look exchanged
+  of: ras
+  kinds: [1d]
+  means: The water runs too slowly in the stream and too fast over the fields and through the woods. A large flood then comes too early and too low, and a small one that stays in the stream too late and too high.
+  causes: ["The values typed into the wrong columns. HEC-RAS's table goes from the left overbank over the channel to the right overbank.", "The bank stations moved after the values were typed, so that each value covers another part of the section."]
+  look: "Geometric Data > Tables > Manning's n or k values: the middle one of the three values is the channel's. HEC's ranges for floods below a dam are 0.025 to 0.075 in the channel and 0.05 to 0.15 beside it."
+  fix:
+    - Give the channel the lower value and the ground beside it the higher ones.
+    - Leave them where the stream is full of boulders or brush and the ground beside it is mown or paved.
+  keys: {ras: [n_by, channel_n, manning_n]}
+  refs: ["Manning’s n or k values", "Manning’s Roughness Coefficients", "Energy Loss Coefficients"]
+
 # ================================================================== mesh, sections, terrain
 
 cells_coarse:
@@ -114,11 +143,40 @@ lengths_wrong:
   of: ras
   kinds: [1d]
   means: The river in the model is longer or shorter than the real one, so slopes, speeds, storage and arrival times are all off by that factor.
-  causes: ["Lengths in meters in a model in feet.", "Lengths typed by hand or taken from another alignment.", "Overbank and channel lengths swapped."]
+  causes: ["Lengths in meters in a model in feet.", "Lengths typed by hand or taken from another alignment.", "One length with a digit too many or too few.", "Overbank and channel lengths swapped."]
   look: "Tables > Reach Lengths, against the distance along the river line in RAS Mapper."
   fix: ["Measure the lengths along the river line and the flow paths again in RAS Mapper, and compare a few by hand."]
   keys: {ras: [xs_spacing_ft]}
   refs: ["Cross Section Data", "Cross Sections"]
+
+sections_copied:
+  title: Several cross sections in a row have the same ground
+  of: ras
+  kinds: [1d]
+  means: A real valley gets wider, narrower and lower from section to section. Copies show none of that. Copies at one level make a flat stretch with a step at its end, and the water stands too high there. The map below the dam is then drawn from ground that is not there.
+  causes: ["One section copied to fill a gap between two surveyed ones.", "The same section imported again under other river stations."]
+  look: "View > Cross Sections: go from one river station to the next, and the ground does not change. The profile plot shows the streambed level over that stretch."
+  fix:
+    - Cut the sections out of the terrain again in RAS Mapper.
+    - Without a terrain, let HEC-RAS interpolate between the two real sections (Geometric Data > Tools > XS Interpolation).
+  keys: {ras: [xs_spacing_ft]}
+  refs: ["Cross Section Data", "Cross Section Interpolation"]
+
+room_between:
+  title: The model holds more or less of the flood between its cross sections than the valley does
+  of: ras
+  kinds: [1d]
+  means: HEC-RAS multiplies the mean flow area of two cross sections with the reach length of the left overbank, of the channel and of the right overbank. Overbank lengths that are longer than the ground between the two sections make room that the valley does not have. The flood then gets smaller on its way down than it should, and comes later. Shorter ones do the opposite.
+  causes:
+    - The overbank lengths go from the middle of one overbank to the middle of the next, as HEC's manual has it. Where a wide section follows a narrow one, that way is longer than the valley.
+    - Lengths typed by hand, or left over from other cross sections.
+    - The cut lines were moved on the map, and the lengths were not worked out again.
+  look: "Tables > Reach Lengths, against the ground between the cut lines on each side of the channel in RAS Mapper."
+  fix:
+    - "Give each overbank the length that keeps the ground: the area between the two cut lines on that side of the channel, divided by the mean of its two widths."
+    - "Put more cross sections where the valley gets wider or narrower all at once."
+  keys: {ras: [xs_spacing_ft]}
+  refs: ["Cross Section Data", "Cross Section Spacing and Hydraulic Properties"]
 
 no_map:
   title: The model is drawn without map coordinates
@@ -142,6 +200,49 @@ banks_wide:
   keys: {ras: [channel_ft]}
   refs: ["Cross Section Data", "Cross Section Subdivision for Conveyance Calculations"]
 
+plain_ineffective:
+  title: Nothing flows beside the stream
+  of: ras
+  kinds: [1d]
+  means: Ground in an ineffective area holds water but lets none of it flow. With the whole flood plain marked like that the stream alone has to carry the flood. The water stands too high in the model, and the flood gets down the valley at another time than it would.
+  causes: ["Ineffective areas made for one bridge and copied to all of the cross sections.", "Their level typed too high, above every flood."]
+  look: "View > Cross Sections: green hatching on both sides of the stream up to a level above the water."
+  fix:
+    - Take the ineffective areas out, and keep those beside a road, a bridge or a pond where the water really stands still.
+    - Where a road or a bank holds the water, give the area the level of its top. The ground behind it then carries flow as soon as the water runs over it.
+  keys: {ras: [method]}
+  refs: ["Defining Ineffective Flow Areas", "Cross Section Subdivision for Conveyance Calculations"]
+
+behind_ridge:
+  title: The model floods ground that the water can't get to
+  of: ras
+  kinds: [1d]
+  means: Behind a levee, a railroad or a hill the model holds and carries water that isn't there. Along the stream the water comes out too low, and further down the flood comes out too small and too late. That is the unsafe side.
+  causes: ["No levee in the cross sections where a levee, a road bank or a high river bank stands.", "Cross sections that go on over a hill into the next valley, or into another bend of the same river."]
+  look: "View > Cross Sections: blue water on the far side of a ridge that is dry. In RAS Mapper, the flood map shows water there with no way to it."
+  fix:
+    - Set levees at the top of the ridge in those sections (Cross Section editor, Options > Levees). HEC-RAS then keeps the water out until it runs over that level.
+    - Where the far side is another valley, end the sections on the ridge.
+    - Where the water comes in at the lower end only and stands still, mark that ground as an ineffective area.
+    - Leave it if the flood does get there, through a gap or a culvert in the ridge.
+  keys: {ras: [method]}
+  refs: ["Levees", "Defining Ineffective Flow Areas", "Downstream Storage, Tributaries, and Levees"]
+
+still_switches:
+  title: Ground beside the river begins to carry flow all at once
+  of: ras
+  kinds: [1d]
+  means: From one moment to the next a cross section carries much more or much less water at the same level. HEC-RAS often can't follow that. It repeats the step, loses or makes water, or breaks off as unstable.
+  causes: ["An ineffective area that is not permanent. Below its level nothing flows there, above it the whole depth does.", "A levee with wide, low ground behind it. As soon as the water runs over it, all of that ground counts."]
+  look: "Geometry Data > Cross Section: the green hatched ground, or the levee, at the river station. View > Hydraulic Property Plots (HTab) shows the jump in the conveyance."
+  fix:
+    - Make the ineffective area permanent (Cross Section editor, Options > Ineffective Flow Areas). Then only the water above its level flows, and nothing jumps. HEC's manual advises this.
+    - Or give the ground there a very high Manning's n.
+    - Behind a levee, model the ground as a storage area or a reach of its own, joined to the river by a lateral structure.
+    - In a model that OpenEAP built, have it build the model again. It does the first by itself where HEC-RAS stays unstable.
+  keys: {ras: [method, solver, step_s]}
+  refs: ["Model Stability", "Defining Ineffective Flow Areas", "Levees"]
+
 wide_plain_1d:
   title: 1D loses the flood where the valley opens onto a wide plain
   of: ras
@@ -164,6 +265,22 @@ terrain_metres:
   fix: ["Make the terrain again and set the vertical conversion from metres to feet (3.28084)."]
   keys: {ras: [terrain_file]}
   refs: ["Terrain Layer"]
+
+terrain_shifted:
+  title: The ground of the model lies beside the river
+  of: ras
+  kinds: [2d]
+  means: The flood runs down a valley that lies beside the real one. The map puts the wrong homes and roads under water, and the dam and the roads stand on the wrong ground.
+  causes:
+    - A terrain file on another map projection than the model, such as the next state plane or UTM zone, or NAD 27 where the model has NAD 83.
+    - A terrain file that does not say its projection, so that RAS Mapper took the project's.
+    - A geometry drawn in one projection and used in a project with another.
+  look: "In RAS Mapper, switch on a web map under the terrain. The stream and the roads of both should lie on each other."
+  fix:
+    - Find out the projection of the terrain file, set it, and make the terrain again.
+    - Or take the national lidar, which OpenEAP brings onto the model's projection by itself.
+  keys: {ras: [terrain_file]}
+  refs: ["Terrain Layer", "Georeferencing an HEC-RAS Model"]
 
 terrain_holes:
   title: Holes or spikes in the ground
@@ -202,9 +319,12 @@ flood_stopped:
   title: Something across the valley stops the flood
   of: ras
   means: A bank stands across the valley there, and the water ponds above it as if it were a second dam. HEC-RAS lets a road bank stand whatever runs over it and however long. So the maps show deep water above it and little or nothing below. If the opening under the road stays clear, or the bank washes out, the people below get a flood that the maps do not show.
-  causes: ["The bridge or culvert of a road is modeled as closed.", "The mesh or a cross section holds a road or railroad bank, and nobody entered the opening through it.", "Another dam or an old mill dam stands there."]
-  look: "The profile of the highest water, which falls by several feet at the bank, and the flow above and below it over time."
-  fix: ["Run the model twice, with the opening closed and open, and map the worse of the two at every place.", "Or enter the real bridge or culvert.", "If it is another dam, find out whether it would fail as well. Then its water belongs to the flood."]
+  causes: ["The bridge or culvert of a road is modeled as closed, or as a narrow opening.", "The mesh or a cross section holds a road or railroad bank, and nobody entered the opening through it.", "Another dam or an old mill dam stands there.",
+           "Or nothing is wrong: the valley is wide there, or a side valley opens, and takes up much of a small flood.",
+           "Right below the dam it can be the ground itself, higher than the bottom of the breach. Then the height on record counts from the foundation, or the terrain is too coarse to show the creek."]
+  look: "The profile of the highest water, which falls by several feet at the bank, and the flow above and below it over time. Right below the dam also the ground along the river against the bottom of the breach."
+  fix: ["Run the model twice, with the opening closed and open, and map the worse of the two at every place.", "Or enter the real bridge or culvert.", "If it is another dam, find out whether it would fail as well. Then its water belongs to the flood.",
+        "If it is the ground at the foot of the dam, take the streambed there from the dam's drawings, or a terrain that shows the creek."]
   keys: {ras: [roads]}
   refs: ["Modeling Bridge and Culvert Crossings"]
 
@@ -212,12 +332,22 @@ flood_stopped:
 road_holds:
   title: What is under a road matters to this flood
   of: ras
-  means: The model takes the bridges and culverts there as blocked. The water then stands higher above the road, and less of it goes down the valley, later. If they stay open, the people below get more water, sooner, than the maps show.
-  causes: ["Blocked is what OpenEAP assumes, because trees, cars and sheds in a dam-break flood often close the openings. Nobody can know it beforehand."]
+  means: The model takes the bridges and culverts there as blocked, or as an opening whose width nobody knows. The less gets through, the higher the water stands above the road, and the less and the later it comes down the valley. If more gets through in the real flood, the people below get more water, sooner, than the maps show.
+  causes: ["Blocked is what OpenEAP assumes, because trees, cars and sheds in a dam-break flood often close the openings. Nobody can know it beforehand.", "Where you have set a road to open and no public record has its bridge, OpenEAP makes the opening as wide as the stream there."]
   look: "The table of roads in the report: the water above the road against the water below it."
-  fix: ["Run the model both ways, blocked and open, and map the worse of the two at every place.", "Or enter the real culvert or bridge under that road."]
+  fix: ["Run the model both ways, blocked and open, and map the worse of the two at every place.", "Or enter the real culvert or bridge under that road. A satellite image often shows how wide it is."]
   keys: {ras: [roads]}
   refs: ["Modeling Bridge and Culvert Crossings"]
+
+dam_overtopped:
+  title: The flood runs over another dam that is taken to hold
+  of: ras
+  means: Another dam stands on the stream below this one, and the flood runs over its top. HEC-RAS lets it stand, however deep and long, unless its breach is in the plan. A dam of earth that is overtopped can wash out within the hour. Its own water then comes on top of the flood, and the people below get more than the maps show.
+  causes: ["Nobody has decided yet whether that dam fails too.", "Somebody decided that it holds, before the runs showed how deep the flood gets there."]
+  look: "The water level behind that dam over time, against the top of the dam."
+  fix: ["Let it fail too. OpenEAP puts its breach into the same HEC-RAS run: it starts when the water reaches the top of that dam.", "Or keep it standing and say why: a concrete dam on rock, or one that was built to be overtopped."]
+  keys: {ras: []}
+  refs: ["Estimating Breach Parameters", "Inline Structures (Dams, Weirs and Gated Spillways)"]
 
 # ================================================================== computing
 
@@ -246,19 +376,39 @@ run_short:
   title: The run ends before the flood has passed
   of: ras
   means: The highest water further down never happens in the model, so the map and the arrival times there are too small.
-  causes: ["The simulation window set for the time around the breach only."]
-  look: "Open the flow hydrograph at the last section or the outlet. It has to rise, peak and come down before the end."
+  causes: ["The simulation window set for the time around the breach only.", "A closed road or another bank whose pond goes on filling for hours after the flow into it has peaked."]
+  look: "Open the flow and stage hydrographs at the last section or the outlet, and above each closed road. Each has to rise, peak and come down before the end."
   fix: ["Lengthen the simulation window, and the inflow hydrographs with it."]
   keys: {ras: [sunny_day_hours, sdf_hours]}
   refs: ["Performing the Computations"]
 
+starts_late:
+  title: The run begins in the middle of the storm
+  of: ras
+  means: "What the storm brought before is missing in 2D, where the valley starts dry. In 1D HEC-RAS starts from a steady flow instead, and every pond above a closed road is full before the storm has filled it. At Lake Needwood in Maryland the same storm gave half as much flood in 2D as in 1D below a railroad bank for that reason alone."
+  causes: ["The start moved close to the peak to save computing time.", "The start set by the flow at the dam, while the side streams had been in flood for hours."]
+  look: "Compare the first value of each inflow hydrograph with its peak, and in 1D the water above each road at the first output with the top of that road."
+  fix: ["Start the run before more than a hundredth of the storm's water has come.", "In 1D let the river start at its everyday flow, not at the storm's."]
+  keys: {ras: [sdf_start_hr, sdf_hours]}
+  refs: ["Initial Conditions", "Boundary and Initial Conditions for 2D Flow Areas"]
+
+starts_full:
+  title: The valley is full of water before the storm comes
+  of: ras
+  means: "HEC-RAS lets a river in 1D start from a steady flow, as if its first flow had run like that for ever. A closed road lets only the river's everyday flow through its small opening. With a little more than that every pond above a closed road stands full to the top of the road at the first moment, holds nothing of the flood back, and the flood below comes out too large. At a dam in New Hampshire 109 cfs did it: 8,420 acre-feet stood in the valley when the storm had brought less than 90. The flood below the road came out at 5,350 cfs, and in truth the road holds it back and 110 get through."
+  causes: ["The start moved close to the storm's peak to save computing time, when the dam already lets water through.", "Initial flows taken from the storm instead of the river's everyday flow."]
+  look: "Compare the water above each closed road at the first output with the same place in the sunny-day run, and with the top of the road."
+  fix: ["Start the run before the dam lets more through than the river carries every day.", "Let the river start at its everyday flow, and let the storm's flows come in as hydrographs."]
+  keys: {ras: [sdf_start_hr, sdf_hours]}
+  refs: ["Initial Conditions"]
+
 output_coarse:
   title: Results written too seldom to catch the peak
   of: ras
-  means: The peak at the dam can fall between two saved times, so the plotted peak, its time and the breach drawings are off. The maximum depth map itself is kept from every step.
-  causes: ["Hydrograph or mapping output every hour for a breach that forms in minutes."]
+  means: The peak at the dam can fall between two saved times, so the plotted peak, its time and the breach drawings are off, and in 2D the peak flows in the first mile below the dam come out too low. The maximum depth map itself is kept from every step.
+  causes: ["Hydrograph or mapping output every hour for a breach that forms in minutes.", "A small reservoir: its flood stands above half of the peak for 5 to 15 minutes only, also where the breach takes longer to form."]
   look: "The rise of the dam's flow has only one or two points."
-  fix: ["Write hydrographs every minute and maps every 5 minutes, or at least ten times while the breach forms."]
+  fix: ["Write the maps at least eight times while the breach forms or the reservoir runs out, whichever is faster: every 1, 2 or 5 minutes. Write the flow at the dam at least thirty times in that span."]
   keys: {ras: [mapping_min]}
   refs: ["Performing the Computations"]
 
@@ -294,7 +444,7 @@ not_converged:
     - A wrong slope at the outlet.
   look: "Unsteady Flow Analysis > Options > View Runtime Messages. In RAS Mapper, add the maps of maximum water surface error and cumulative iterations, then find the cell number with Ctrl+F."
   fix: ["Shorten the interval.", "Make the cells there more even, or larger where they are only partly wet.", "Check the structure or outlet the cells touch."]
-  keys: {ras: [step_s, adjust_step, max_iterations, cell_ft]}
+  keys: {ras: [step_s, adjust_step, max_iterations, link_iterations, cell_ft]}
   refs: ["Troubleshooting a 2D Model", "2D Computation Options and Tolerances", "Finding and Fixing Model Stability Problems"]
 
 volume_error:
@@ -306,10 +456,11 @@ volume_error:
     - A drowned breach. Once the reservoir has run out, the water stands at almost the same level on both sides, and HEC-RAS makes a little water in every step for hours. That changes neither the peaks nor the depths.
     - The breach cut deeper than the ground behind or below the dam.
     - Rough ground with very shallow water.
+    - In 1D, a short stretch between two cross sections right below a closed road. Where the water jumps there it can run empty, and HEC-RAS then makes water. At a dam in Indiana 4,400 cfs went on where 3,400 had come.
     - Loose tolerances.
-  look: "Unsteady Flow Analysis > Options > View Computation Log File: volume accounting, in acre-feet and percent."
-  fix: ["Set the submergence exponent of the weir to 3 when the error comes after the reservoir has run out.", "Shorten the interval.", "Make sure the ground below the breach is no higher than the breach.", "Put the tolerances back."]
-  keys: {ras: [submergence_exponent, step_s, ws_tol_ft, link_iterations]}
+  look: "Unsteady Flow Analysis > Options > View Computation Log File: volume accounting, in acre-feet and percent. In 1D also the peak flow from one cross section to the next: it can't grow where nothing comes in."
+  fix: ["Set the submergence exponent of the weir to 3 when the error comes after the reservoir has run out.", "Shorten the interval.", "Make sure the ground below the breach is no higher than the breach.", "In 1D, put the cross sections closer together above and below the place where the flow grows.", "Put the tolerances back."]
+  keys: {ras: [submergence_exponent, step_s, ws_tol_ft, link_iterations, xs_spacing_ft]}
   refs: ["Computation Progress, Numerical Stability, and Volume Accounting", "Troubleshooting a 2D Model"]
 
 volume_account:
@@ -325,11 +476,11 @@ volume_account:
 oscillation:
   title: The flow swings up and down
   of: ras
-  means: The swings are numbers, not water. Peaks read from them are too high or too low by the size of the swing.
-  causes: ["Step too long or, in 1D, sections too close together or unlike each other.", "In 1D, loss coefficients for unsteady flow at the wide section above a narrow road opening. HEC-RAS turns them into a force on the water of the whole plain, and the plain rocks against it.", "Gates that chase the water level: the level at which they open and the one at which they close lie close together, or they move much in one step.", "Very low flow over steep ground."]
+  means: The swings are numbers, not water. Peaks read from them are too high or too low by the size of the swing, and the highest water at such a place can be many feet too high. At a dam in Ohio it came out 6 to 17 ft too high over a quarter of a mile.
+  causes: ["Step too long or, in 1D, sections too close together or unlike each other.", "In 2D, a road or a levee that stands deep under the flood. HEC-RAS takes the water over it by the weir formula, and close to the same level on both sides a hair of difference makes a large flow.", "In 1D, loss coefficients for unsteady flow at the wide section above a narrow road opening. HEC-RAS turns them into a force on the water of the whole plain, and the plain rocks against it.", "In 1D, ground beside the stream in an ineffective area that is not permanent. Once the water passes its rim it carries flow with all of its depth, the level falls for that, the ground is still again, and so on.", "Gates that chase the water level: the level at which they open and the one at which they close lie close together, or they move much in one step.", "Very low flow over steep ground.", "In 1D, a small flood in a narrow stream that falls by a foot or more between two sections: its flat banks open and close there again and again."]
   look: "Plot the hydrographs at the dam and in the valley. A flood rises once and falls once."
-  fix: ["When the flow swings at the dam after the reservoir has run out, set the submergence exponent of the weir to 3, as HEC's 2D manual advises.", "Shorten the interval.", "In 1D, use the finite volume solver.", "In 1D, give the losses of a road opening (contraction and expansion coefficients for unsteady flow, Geometric Data, Tables) to the opening's own section and none to the wide section above it.", "In 1D, take out the section that is unlike its neighbours."]
-  keys: {ras: [step_s, solver, structure_factor, submergence_exponent, theta]}
+  fix: ["When the flow swings at the dam after the reservoir has run out, set the submergence exponent of the weir to 3, as HEC's 2D manual advises.", "When it swings over a road or a levee deep under water in a 2D area, let HEC-RAS compute that water with the 2D equations (SA/2D connection editor, overflow computation method, Normal 2D Equation Domain).", "Shorten the interval.", "In 1D, use the finite volume solver.", "In 1D, make the ineffective areas there permanent (Cross Section editor, Options, Ineffective Flow Areas). Then only the water above their rim flows.", "In 1D, give the losses of a road opening (contraction and expansion coefficients for unsteady flow, Geometric Data, Tables) to the opening's own section and none to the wide section above it.", "In 1D, take out the section that is unlike its neighbours.", "In 1D, where the stream falls between the sections, put more of them there, about 100 ft apart, from above the place where the swing begins to where it fades."]
+  keys: {ras: [step_s, solver, structure_factor, xs_spacing_ft, submergence_exponent, over_roads, theta]}
   refs: ["Finding and Fixing Model Stability Problems", "Model Accuracy, Stability, and Sensitivity"]
 
 dam_flow_apart:
@@ -337,9 +488,9 @@ dam_flow_apart:
   of: ras
   kinds: [1d]
   means: HEC-RAS did not settle the flow over the structure in each step. It writes what its formula gives and lets something else through.
-  causes: ["The pool reaches a long flat crest, such as the top of the dam, and a hair of water over it makes a large flow.", "The interval is long for a small reservoir."]
-  look: "Stage and Flow Hydrographs: the flow at the dam beside the flow at the first cross section below it."
-  fix: ["Set the inline structure flow stability factor to 3 (Unsteady Flow Analysis, Options, Calculation Options and Tolerances).", "Shorten the interval."]
+  causes: ["The pool reaches a long flat crest, such as the top of the dam, and a hair of water over it makes a large flow.", "The interval is long for a small reservoir.", "The first cross section below the dam has much less room for the water than the next one, and that one stands only a few tens of feet away. The water shoots through the first one, and its level jumps from step to step."]
+  look: "Stage and Flow Hydrographs: the flow at the dam beside the flow at the first cross section below it, and the levels at the first two cross sections."
+  fix: ["Set the inline structure flow stability factor to 3 (Unsteady Flow Analysis, Options, Calculation Options and Tolerances).", "Shorten the interval.", "Where the ground falls steeply right below the dam, give the first two cross sections there the same ground, or put the second one 60 ft or more behind the first."]
   keys: {ras: [structure_factor, step_s]}
   refs: ["Unsteady Flow Simulation Options", "Finding and Fixing Model Stability Problems"]
 
@@ -347,7 +498,7 @@ loss_swapped:
   title: The solver swaps the two loss coefficients
   of: ras
   kinds: [1d]
-  means: A cross section can have a loss coefficient for water that contracts and one for water that expands, in unsteady flow as well. The 1D finite volume solver of HEC-RAS 6.6 uses each where the other belongs. Usually the number for an expansion is the larger one, so the water stands too high where it squeezes into a narrow place and too low where it spreads out again. In a test with 0.5 for an expansion and nothing for a contraction the water rose by 0.56 ft at a contraction.
+  means: A cross section can have a loss coefficient for water that contracts and one for water that expands, in unsteady flow as well. The 1D finite volume solver of HEC-RAS uses each where the other belongs, in version 6.6 as in 7.0.1. Usually the number for an expansion is the larger one, so the water stands too high where it squeezes into a narrow place and too low where it spreads out again. In a test with 0.5 for an expansion and nothing for a contraction the water rose by 0.56 ft at a contraction.
   causes: ["Different numbers for the two in the table of unsteady flow coefficients."]
   look: "Geometric Data, Tables, Contraction/Expansion Coefficients (Unsteady Flow)."
   fix: ["Give both the same number where the water only contracts or only expands.", "Or enter the two numbers the other way round for this solver, and write that down in the plan's description.", "Or use the finite difference solver."]
@@ -359,12 +510,56 @@ friction_1d:
   title: The 1D solver lets the valley carry less than HEC-RAS's own tables say
   of: ras
   kinds: [1d]
-  means: For every cross section HEC-RAS shows a table of what it carries at each level, added up from the pieces of different roughness. The finite volume solver of HEC-RAS 6.6 does not use that table. It gives each side of the valley one hydraulic radius, whatever the pieces. Where a flood spills over a ridge onto low ground or onto a wide flat, a few inches of water there slow the whole side. The water then stands too high, by up to about 2 ft, and the flood comes later. While the water rises the side can even carry less than before, so one flow fits at two levels and the run can jump between them. In a valley in Pennsylvania it jumped by 1.8 ft within 4 minutes.
+  means: For every cross section HEC-RAS shows a table of what it carries at each level, added up from the pieces of different roughness. The finite volume solver of HEC-RAS does not use that table, in version 6.6 as in 7.0.1. It gives each side of the valley one hydraulic radius, whatever the pieces. Where a flood spills over a ridge onto low ground or onto a wide flat, a few inches of water there slow the whole side. The water then stands too high, by up to about 2 ft, and the flood comes later. While the water rises the side can even carry less than before, so one flow fits at two levels and the run can jump between them. In a valley in Pennsylvania it jumped by 1.8 ft within 4 minutes.
   causes: ["A wide flat or low ground behind a ridge inside a cross section.", "Permanent ineffective flow areas. Above their level the water flows, but all of the ground below still counts as rubbing.", "Many pieces of different roughness on one side of the valley."]
   look: "Hydraulic property tables of the cross section (View, Hydraulic Property Plots): conveyance and wetted perimeter against the level. Where the perimeter grows suddenly, the solver slows down. To see what it does to your flood, run the plan once with the finite difference solver, which uses the tables."
   fix: ["In a model that OpenEAP built: build it again. OpenEAP now lets such ground carry flow only from the level on at which it no longer slows the flood.", "Mark the flat as an ineffective flow area with the level from which it should carry flow, and do not mark it as permanent.", "Or use the finite difference solver, if it stays stable (Unsteady Flow Analysis, Options, Calculation Options and Tolerances, 1D Options)."]
   keys: {ras: [solver]}
   refs: ["Cross Section Subdivision for Conveyance Calculations", "Defining Ineffective Flow Areas"]
+
+start_from_rest:
+  title: In 1D the water starts from rest right below a dam or a bridge
+  of: ras
+  kinds: [1d]
+  means: To work out how fast the water runs at a cross section, HEC-RAS's finite volume solver (6.6 and 7.0.1) looks at the stretch above it. Inside an inline structure, a bridge or a culvert it finds no speed, so right below one the water starts from rest. Where the two sections beside the structure are close together and the next one is far away, that costs several times as much head as it should. The water below the dam then stands too high and holds back the flow through the breach. HEC-RAS says nothing about it. The finite difference solver does not do it.
+  causes: ["A short distance across the structure and a long one right after it, for example 22 ft and then 320 ft."]
+  look: "The profile at the highest water: a fall of a foot or more from the first section below the structure to the next one, much steeper than further down."
+  fix: ["In a model that OpenEAP built: build it again. OpenEAP now puts a section close behind the dam and behind each road.", "Add a cross section below the first one behind the structure, no further from it than the two beside the structure are from each other (Geometric Data, Tools, XS Interpolation).", "Or use the finite difference solver, if it stays stable (Unsteady Flow Analysis, Options, Calculation Options and Tolerances, 1D Options)."]
+  keys: {ras: [solver]}
+  refs: ["Cross Section Interpolation", "Application of the 1D Unsteady Flow Equations within HEC-RAS"]
+
+road_drowned:
+  title: The water above a drowned road or opening stands too high
+  of: ras
+  kinds: [2d]
+  means: Over a road, a levee or another structure in a 2D area HEC-RAS takes either its weir formula or the 2D equations. The weir formula is made for water that falls over a crest. Where the water below stands almost as high as the water above, less gets over, and HEC-RAS lowers the flow by a steep curve. The submergence exponent of the plan steadies that by lowering it further, so the water above the road comes out too high, by up to about a foot. With an exponent of 1 the level is closer, but the flow over the road can jump back and forth. The opening of an open road is part of its crest, and the same goes for the water in it.
+  causes: ["The overflow computation method of the connection is the weir equation, and the flood stands deep over it on both sides.", "A submergence exponent above 1 in the plan's options."]
+  look: "The water surface along the valley at the highest flow: a step at the road although it lies deep under water on both sides."
+  fix: ["In the SA/2D connection editor set the overflow computation method of that road to Normal 2D Equation Domain. HEC's rule of thumb: the weir equation where the water passes through critical depth over the crest, the 2D equations where the structure is submerged."]
+  keys: {ras: [over_roads, drowned_pct, submergence_exponent]}
+  refs: ["Modeling Weirs in 2D Areas", "Hydraulic Structures Inside of 2D Flow Areas", "High Flow Computations"]
+
+weir_by_2d:
+  title: The 2D equations carry water over a road or a dam that it falls over
+  of: ras
+  kinds: [2d]
+  means: The 2D equations cannot balance water that falls freely over a crest. They let too much over it, so the water above the structure stands too low, often by feet, and the speeds at it are too high. HEC calls this the most common mistake with such structures. HEC-RAS says nothing about it.
+  causes: ["The overflow computation method of the connection is Normal 2D Equation Domain, and the water below stands much lower than the crest or not far above it."]
+  look: "The water on both sides of the structure at its largest flow. Below about three quarters of the height above, both measured from the crest, the water passes through critical depth."
+  fix: ["In the SA/2D connection editor set the overflow computation method to Weir Equation, with a weir coefficient that fits the structure.", "Look at the cells beside it: the water level of the cell below should be the one that really holds the water back."]
+  keys: {ras: [over_roads, drowned_pct]}
+  refs: ["Modeling Weirs in 2D Areas", "Hydraulic Structures Inside of 2D Flow Areas"]
+
+squeezed:
+  title: More water goes through a narrow place than fits
+  of: ras
+  kinds: [1d, 2d]
+  means: Water has to speed up to get through an opening, and that costs height. So the level falls towards the opening, and no more than critical flow gets through with the water that stands above it. Where the whole step in the water happens between two cells or two cross sections, as at a road bank, a gap in a levee or a gorge, HEC-RAS lets more through than fits, and says nothing. In 2D it takes the flow area of a cell's side at the higher of the two water levels beside it, and up to 2.7 times as much passed. In 1D the finite volume solver holds the water in a single narrow cross section as high as above it, and up to 1.8 times as much passed. The water above stands too low, and the flood below comes out too large.
+  causes: ["An opening in a bank that is cut into the terrain and only a few cells wide or long, such as a bridge, a culvert that was taken out, or a gap in a levee or an old dam.", "In 1D a cross section along the top of a bank, where no bridge and no inline structure stands in the model.", "A road or a levee that the flood runs over, without a structure along its crest."]
+  look: "The water surface on both sides of the place at its largest flow, and the speeds there. By hand: an opening passes about 3.1 times its width (in feet) times the height of the water above its bottom to the power of 1.5."
+  fix: ["In 2D: draw an SA/2D connection along the top of the bank, with the opening in its profile, the weir equation and a coefficient of about 2.6, or enter the bridge or the culvert there. What gets through then follows from the level above.", "In 1D: enter the bridge or the culvert between two cross sections at the feet of the bank, or an inline structure with the shape of the bank and its opening and a weir coefficient of about 2.6."]
+  keys: {ras: [over_roads, through_roads, drowned_pct, roads, cell_ft]}
+  refs: ["Modeling Weirs in 2D Areas", "2D Bridge with Pressure/Overtopping", "Hydraulic Structures Inside of 2D Flow Areas", "Bridges and Culverts"]
 
 flow_jump_1d:
   title: One section carries far more water than its neighbours
@@ -373,7 +568,7 @@ flow_jump_1d:
   means: Water cannot appear between two sections. The jump comes from the solution at a sudden change of width, slope or a road bank.
   causes: ["A section beside a road bank that is unlike the next one, 150 ft away or closer.", "A drop in the bed."]
   look: "Profile Output Table: maximum flow by river station."
-  fix: ["Take one section along the crest of the bank and keep the next ones 300 ft away.", "Shorten the interval.", "Use the finite volume solver."]
+  fix: ["Enter the bank as a bridge, a culvert or an inline structure, between two sections where its fill has ended.", "Shorten the interval.", "Use the finite volume solver."]
   keys: {ras: [xs_spacing_ft, solver, step_s]}
   refs: ["Drops in the bed Profile", "Finding and Fixing Model Stability Problems"]
 
@@ -406,6 +601,72 @@ road_table_short:
     - "Bridge and Culvert editor, HTab Parameters: enter a maximum headwater well above the flood (20 to 40 ft over the road for a dam failure) and a maximum flow a bit above the peak. Then run the preprocessor again."
   keys: {ras: [roads]}
   refs: ["Geometric Preprocessor", "HTAB Internal Boundaries Table", "Model Accuracy, Stability, and Sensitivity"]
+
+road_part:
+  title: HEC-RAS counts only a part of the road that the flood runs over
+  of: ras
+  kinds: [1d]
+  means: In 1D, HEC-RAS works out the flow over a road with the road's upper line and with its lower line, and takes the smaller one. Each line counts only as far as its own cross section reaches, only where the road stands above the ground of that section, and over an ineffective flow area only above that area's elevation. Its manuals do not say so; trials with version 6.6 show it. Where one of the two sections is much shorter than the stretch of road that goes under, too little water gets past and the water above the road stands too high.
+  causes:
+    - The valley below a high bank is narrower than the pond above it, and the cross section there is only as long as that valley.
+    - The road's line was copied from the upstream side to the downstream side, where the stations of the cross section begin somewhere else.
+    - The section below the road crosses ground that is higher than the road.
+    - The ineffective flow area below the road has an elevation higher than the road.
+  look: "Geometric Data, Bridge and Culvert data: compare the stretch of road that goes under water in the upper and in the lower section."
+  fix:
+    - "Make the cross section below the road as long as the stretch of road that goes under. Where the valley is narrower than that, add ground a little lower than the road past the section's end, behind a wall. Give that ground a permanent ineffective flow area with the road's lowest level there as its elevation: it then carries no flow, and the road still counts. Then give the deck its whole line on the downstream side."
+    - "Set the elevations of the other ineffective flow areas below the road no higher than the road."
+  keys: {ras: [roads]}
+  refs: ["Entering and Editing Bridge Data", "High Flow Computations", "Defining Ineffective Flow Areas"]
+
+fall_under_road:
+  title: Above a road where the stream falls steeply, more water stands than HEC-RAS writes
+  of: ras
+  kinds: [1d]
+  means: The finite volume solver has its water levels in cells between the cross sections, and HEC-RAS then writes a level for each section. Where the stream's bed falls several feet under a bridge or culvert, HEC-RAS 6.6 writes a level for the section right above the road that lies between the pond there and the water below the road. Its tables, profiles and maps then show too little water above the road, and can show a flooded road as dry. Where the pond itself stands too high, the solver holds back more water than the road does, and the flood below the road is too small.
+  causes:
+    - "The stream's bed falls several feet from the cross section above the road to the one below it: a drop at the outlet of a culvert, a scour hole, an old mill dam under the road."
+    - The water below the road stands lower than the bed above it. The solver then lets the flow shoot through the last section above the road, and needs a higher pond for that.
+  look: "Profile Plot with the highest water: at the section right above the road the level lies far under that of the next section up the river."
+  fix:
+    - "Where OpenEAP only names two levels, there is nothing to mend: it goes by the pond, in its list of roads, in the profile and on its maps. Do the same with HEC-RAS's own tables and maps."
+    - "Where the pond stands too high: put the road into the model as an inline structure with the road's crest as its weir. What gets through the bridge or culvert goes into an outlet rating curve or into gates."
+    - "Or compute this valley in 2D."
+  keys: {ras: [method, solver]}
+  refs: ["Inline Structures (Dams, Weirs and Gated Spillways)", "Entering and Editing Bridge Data"]
+
+bridge_filled:
+  title: The road's fill stands in the opening of a bridge in the 2D area
+  of: ras
+  kinds: [2d]
+  means: "HEC-RAS works out from the bridge's four sections how much the bridge holds the water back. The water itself flows through the sides of the cells under the bridge, and those take their ground from the terrain. Lidar often shows the road's bank as if it went on across the stream. Then next to nothing gets through, whatever the bridge's sections say, and HEC-RAS 6.6 gives no message. At an interstate in Kansas the flood stood 6.7 ft too high above such a bridge."
+  causes:
+    - The terrain still has the road's bank or the deck in the opening.
+    - A cell side along the road that lies on the bank beside the opening, because the cells are wider than the opening.
+  look: "RAS Mapper: the terrain along the bridge's line, held against the bridge's inside sections (Bridge Cross Sections in the SA/2D connection editor). The lowest ground of the cell sides has to be the stream's bed."
+  fix:
+    - "Cut the opening out of the terrain with a terrain modification in RAS Mapper, straight through the bank, as wide as the bridge and as deep as the stream's bed on both sides. Then compute the cells' tables again."
+    - Put cell sides at both ends of the opening, so that no side lies half on the bank.
+    - In OpenEAP, enter the bridge under the question about this road. It cuts the opening out itself.
+  keys: {ras: [roads]}
+  refs: ["Modeling Bridges Inside 2D Flow Areas", "Terrain Modification"]
+
+fall_held_high:
+  title: Above a steep fall of the ground the water stands higher than the flow needs
+  of: ras
+  kinds: [1d]
+  means: "The 1D finite volume solver keeps its water levels in cells between the cross sections. Where the ground falls several feet from one section to the next one and the water runs over that edge freely, HEC-RAS 6.6 holds the cell above it too high and says nothing about it. In OpenEAP's trials that was 2 to 3 ft in a channel of 200 ft with a drop of 20 ft, and up to 15 ft in models of real dams. The depths above the fall are then too large, and a small flood can stop there."
+  causes:
+    - An old mill dam or a weir that the lidar shows as ground, with its lake level behind it.
+    - "A waterfall, a ledge of rock, or the chute below a spillway."
+    - The cross section above the edge and the one at its foot, with nothing between them that tells the solver how the water gets over.
+  look: "Profile Plot with the highest water: above the edge the water lies flat and deep, and right below it the level drops down to the bed."
+  fix:
+    - "Put an inline structure at the edge: a weir across the whole section with a coefficient of about 3.0 whose crest follows the ground. It can not be as low as the ground, or HEC-RAS breaks off before its first step. Begin with 0.4 ft above it and go up until the run holds. HEC-RAS wants two cross sections between two structures."
+    - "Only for a flood that does not cover the fall. Where the water below rises over the edge, the weir holds back too much. Give such a flood a geometry file of its own without the weir."
+    - Or compute this valley in 2D.
+  keys: {ras: [method, solver]}
+  refs: ["Inline Structures (Dams, Weirs and Gated Spillways)", "Modeling Steep Streams"]
 
 fast_flow_1d:
   title: The flow is faster than waves can run back up (Froude above 1)
@@ -444,6 +705,19 @@ no_outlet:
   keys: {ras: [outlet_slope]}
   refs: ["Downstream Boundary Condition Considerations"]
 
+outlet_shut:
+  title: Ground at the downstream end shuts the water in
+  of: ras
+  kinds: [2d]
+  means: A level that stays, like the sea's at high tide or a lake's, sets the water at the downstream end. HEC-RAS takes the room for the water at each cell side there from that level alone. Where the ground at the side stands
+    higher, nothing gets out, however deep the flood stands on it. So a beach at the edge of the mesh works like a dam, and the flood in the valley comes out far too high.
+  causes: ["The boundary line drawn along the shore or on the beach instead of out in the water.", "A level on another datum than the terrain.", "A sandbar or a road along the shore, right at the edge of the mesh."]
+  look: "In RAS Mapper, draw a profile of the terrain along the boundary line and hold it against the level. In the depth map the water stands deep right up to the edge of the mesh, and hardly falls towards it."
+  fix: ["Carry the mesh on into the water and draw the line where the ground lies some feet under the level.", "The lidar shows the surface of the sea or lake, not its floor. Lower the terrain there with a terrain modification.",
+        "Or give the parts of the edge that lie on land a line of their own with normal depth."]
+  keys: {ras: [outlet_level_ft, outlet]}
+  refs: ["External Boundary Conditions", "Downstream Boundary Condition Considerations"]
+
 outlet_steep:
   title: Slope at the downstream end too steep
   of: ras
@@ -464,13 +738,27 @@ outlet_flat:
   keys: {ras: [outlet_slope, length_mi]}
   refs: ["Downstream Boundary Condition Considerations", "External Boundary Conditions"]
 
+end_level:
+  title: A fixed water level at the lower end that nothing there explains
+  of: ras
+  kinds: [1d]
+  means: HEC-RAS holds the water at the end of the river at this level all the time. If it is too high, the flood backs up from there as from a lake. If it is too low, the water is pulled out of the model. The flatter the valley, the further up the levels are wrong.
+  causes: ["A level that belongs to another place or to another vertical datum.", "A lake or a river that lies further down than the end of the model."]
+  look: "Unsteady Flow Data: the stage hydrograph at the lowest river station, against the streambed there."
+  fix:
+    - Use normal depth there, with the slope of the river.
+    - If a lake, a large river or the sea does hold the water there, keep the level and say in the plan where it comes from.
+    - Move the end of the model further down than the last place that matters.
+  keys: {ras: [outlet, outlet_level_ft]}
+  refs: ["Downstream Boundary Condition Considerations", "External Boundary Conditions"]
+
 river_too_short:
   title: The model ends while the flood is still dangerous
   of: ras
   means: People below the end of the model are not on the map. FEMA's guide for dam failure maps (P-946, section 8.1) follows a sunny-day failure until no homes are in its way, or it stays within the channel, or it enters a large reservoir, a bay or the ocean. In a storm it goes on until the failure adds 2 ft or less, and 1 ft or less in built-up areas or where people cannot be warned in time.
   causes: ["The model cut short for a faster run."]
   look: "Compare the flood with the breach and without it at the last section."
-  fix: ["Model more of the river, until one of FEMA's conditions is met."]
+  fix: ["Model more of the river, until one of FEMA's conditions is met.", "For a model of its own OpenEAP works out how far that is, looks further down the river first where it has to, and runs the longer model at your word."]
   keys: {ras: [length_mi]}
   refs: ["Downstream Boundary Condition Considerations"]
 
@@ -488,10 +776,10 @@ pilot_high:
   title: Too much water in the river before the flood
   of: ras
   kinds: [1d]
-  means: The extra flow that keeps a 1D model stable counts as flood. HEC's rule of thumb is about 1% of the peak and never more than 10%.
+  means: The extra flow that keeps a 1D model stable counts as flood. HEC's rule of thumb is about 1% of the peak and never more than 10%. The finite volume solver takes a river that is nearly dry.
   causes: ["The base flow raised until the model ran."]
   look: "The flow in the first hour against the peak."
-  fix: ["Lower it to about 1% of the peak.", "Use pilot channels, the finite volume solver or a shorter step for stability instead."]
+  fix: ["Lower it to about 1% of the peak, or to the river's average flow with the finite volume solver.", "Use pilot channels, the finite volume solver or a shorter step for stability instead."]
   keys: {ras: [pilot_cfs, solver]}
   refs: ["Initial Conditions and Low Flow", "Pilot Channels"]
 
@@ -574,7 +862,7 @@ breach_wide:
   of: ras
   means: More water gets out at once than this dam can give. The map becomes too large, which costs trust and useful warning time.
   causes: ["The width at the top typed as the bottom width.", "A formula used outside its data (very small or very large dams).", "The whole length of the dam."]
-  look: "HEC's table: average width 0.5 to 5 times the height for earth and rockfill. Only concrete arch dams fail over their whole length."
+  look: "HEC's table: average width 0.5 to 5 times the height for earth and rockfill. Concrete gravity and masonry dams lose up to half of their length, and only arches fail as a whole."
   fix: ["Take the width from Froehlich (2008) or another formula for this dam's height and water volume.", "Keep a wide breach only with a reason in writing."]
   keys: {ras: [breach.selected_method, sdf_bottom_width_ft, sunny_day_bottom_width_ft]}
   refs: ["Estimating Breach Parameters", "Recommended Approach"]
@@ -594,7 +882,7 @@ breach_fast:
   of: ras
   means: The flood jumps out as if the dam vanished. That fits concrete dams (0.1 hour or less), not earth. The peak near the dam comes out too high.
   causes: ["Minutes and hours mixed up.", "A value for a concrete dam."]
-  look: "HEC's table: 0.1 to 4 hours for earth and rockfill."
+  look: "HEC's table: 0.1 to 4 hours for earth and rockfill, 0.1 to 0.5 hours for concrete gravity dams, up to 0.1 hour for arches."
   fix: ["Take the time from the same formula as the width."]
   keys: {ras: [breach.selected_method, sdf_formation_hr, sunny_day_formation_hr]}
   refs: ["Estimating Breach Parameters", "Recommended Approach"]
@@ -630,15 +918,71 @@ breach_in_ground:
   keys: {ras: [breach.bottom_elev_ft, breach_floor, toe_ft]}
   refs: ["Estimating Breach Parameters", "User Enter Breach Data", "Terrain Modification"]
 
+opening_in_ground:
+  title: A culvert or a gate begins under the ground of its cell
+  of: ras
+  kinds: [2d]
+  means: HEC-RAS up to 6.6 refuses such a model. Newer versions go on, and say it in the computation messages only. The part of the opening under the ground is shut. HEC writes that the water beside it can need many tries in every step and still be far off.
+  causes: ["The lidar shows the water of the stream or the road's fill at that place, and not the bed that the opening stands on.", "The opening reaches into a cell on the bank.", "The levels of the opening and the ground are on two vertical datums."]
+  look: "SA/2D connection editor: the plot shows the openings and the ground of the cells together. The computation messages name the cell."
+  fix: ["Raise the opening to the lowest ground of its cell.", "Or cut the ground of that cell down to the opening with a terrain modification in RAS Mapper. OpenEAP does that by itself at the roads that you describe to it."]
+  keys: {ras: [roads, datum_offset_ft]}
+  refs: ["Troubleshooting a 2D Model", "SA/2D Connections"]
+
+weir_raised:
+  title: HEC-RAS raised the crest of a structure
+  of: ras
+  kinds: [2d]
+  means: The crest that the model gives this structure lies lower than the lowest ground of the cells beside it. HEC-RAS raises it to that ground and goes on, and says so in the computation messages only. Where the structure is a road, a levee or a spillway, the water runs over it later than over the real one and stands higher above it.
+  causes: ["The structure's line lies beside the real crest, or runs up the hillside at its ends.", "A cell beside it holds only high ground, because its sides do not follow the crest.", "The levels of the crest and the ground are on two vertical datums."]
+  look: "SA/2D connection editor: crest and ground in one plot, at the station that the computation messages name."
+  fix: ["Draw a breakline along the crest and enforce it, so that each cell beside it reaches down to the ground at its foot.", "Or move the structure's line onto the crest.", "Leave it where it is an end of the line up on the hillside. No water goes over it there."]
+  keys: {ras: [datum_offset_ft]}
+  refs: ["SA/2D Connections", "Hydraulic Structures Inside of 2D Flow Areas"]
+
+breach_deep:
+  title: The breach goes down below the streambed
+  of: ras
+  kinds: [1d]
+  means: HEC-RAS works out the flow from the height of the water above the bottom of the breach. With a bottom below the streambed that height is too large. The flood comes out too high, and the reservoir runs out too far.
+  causes: ["The lowest point of the foundation or of the cutoff trench typed as the bottom of the breach.", "The dam and the ground on different vertical datums.", "A mistyped level."]
+  look: "Final bottom elevation in the breach data, against the streambed at the downstream foot of the dam."
+  fix:
+    - Set the bottom of the breach to the streambed. A dam washes out down to the ground that it stands on.
+    - If that ground is sand or gravel that can wash out as well, keep the level and say so in the plan.
+  keys: {ras: [breach.bottom_elev_ft, breach_floor]}
+  refs: ["Estimating Breach Parameters", "User Enter Breach Data"]
+
 breach_never:
   title: The dam never fails in this run
   of: ras
   means: The run is called a breach but shows the dam holding. A map drawn from it leaves out the whole dam failure.
-  causes: ["The trigger elevation lies above the highest pool.", "The breach switched off in the plan.", "The trigger on another datum than the pool."]
-  look: "Highest pool against the elevation that starts the breach. The breach width in the results stays zero."
-  fix: ["Set the trigger at the highest pool of the design flood (overtopping) or at the normal pool (sunny day)."]
-  keys: {ras: [sdf_trigger_ft, sunny_day_trigger_ft]}
+  causes: ["The trigger elevation lies above the highest pool.", "The breach switched off in the plan.", "The trigger on another datum than the pool.", "On a sunny day the lake begins above an open spillway and runs out through it while the river settles, before the breach begins."]
+  look: "Highest pool against the elevation that starts the breach. The breach width in the results stays zero. The pool before the breach: does it sink?"
+  fix: ["Set the trigger at the highest pool of the design flood (overtopping) or at the normal pool (sunny day).", "On a sunny day let as much water flow into the lake as its spillways let out at that level, so that it stays there until the dam fails."]
+  keys: {ras: [sdf_trigger_ft, sunny_day_trigger_ft, sunny_inflow_cfs]}
   refs: ["User Enter Breach Data", "Entering Dam Break Data"]
+
+breach_drowned:
+  title: The breach stands deep in water, and HEC-RAS holds the flood back too much
+  of: ras
+  means: The water that leaves the reservoir can stand almost as high below the dam as above it, in a wide flat valley or above a narrow place. Less water gets through the breach then, and HEC-RAS lowers the flow by HEC's own curve for a drowned weir. The submergence exponent in the plan's options raises that curve to a power, which steadies the run and lowers the flow further. If the breach is drowned at the peak, the peak at the dam comes out too low.
+  causes: ["A submergence exponent above 1 in the plan's options, and high water below the dam at the time of the peak.", "Something close below the dam that holds the flood back, such as a blocked road."]
+  look: "Unsteady Flow Analysis > Options > Calculation Options and Tolerances > General: Weir flow submergence decay exponent. And the stages above and below the dam at the time of the largest flow."
+  fix: ["Lower the exponent towards 1 and run the plan again, as HEC advises. Keep the lower value if the flow at the dam stays steady.", "If it jumps from step to step, go back to 3 and name the lower peak in the report.", "Run the flood in 1D as well. There a value of 2 stayed steady."]
+  keys: {ras: [submergence_exponent, step_s]}
+  refs: ["Model Accuracy, Stability, and Sensitivity", "Modeling Weirs in 2D Areas"]
+
+breach_piled:
+  title: The breach's water piles up in the mesh cells right below it
+  of: ras
+  kinds: [2d]
+  means: In 2D, HEC-RAS works out the flow of a breach with the weir formula, from the water above the dam and in the mesh cells that the breach pours into. The flow comes into these cells without its speed, so it comes to rest there and the water stands higher than around them. HEC-RAS takes that level for the tailwater and holds the breach back. Less water leaves the dam than would, and after the peak the flow can jump from step to step. Against the full flow equations through the breach, at five dams, HEC-RAS let 7 to 14% too little out where these cells reached less than about one breach width beyond the breach. Where they reached 1.6 widths the two agreed on average, and mostly within 8%. Where they reached more than four widths, up to 12% too much got out at the peak and up to 40% too much at half of it.
+  causes: ["Small cells right below a dam or a levee that fails.", "A cell that ends on the slope of the dam, or in the hole at its foot."]
+  look: "The water surface map in RAS Mapper at the time of the largest flow: one or a few cells stand out right below the breach. Compare the structure's tailwater (Stage TW) with the cells beside it."
+  fix: ["Give the breach one large cell in the mesh, a third wider than the breach and one and a half times as long as the breach is wide, so that it reaches into the water below the dam. HEC's guide to weirs in 2D areas advises a longer cell there too. A cell may have eight sides at most, so the cells around it have to be larger than the others as well.", "Or lower the weir submergence exponent towards 1, and look whether the flow at the dam stays steady.", "Run the flood in 1D as well and compare the peaks at the dam."]
+  keys: {ras: [breach_cells, submergence_exponent, cell_ft]}
+  refs: ["Modeling Weirs in 2D Areas"]
 
 breach_early:
   title: The dam fails long before the pool is highest
@@ -713,6 +1057,17 @@ storage_off:
   fix: ["Use the most recent survey.", "When the difference is real, write down why."]
   keys: {ras: [storage_curve], hms: [storage_curve]}
   refs: ["Storage Areas", "Estimating Breach Parameters"]
+
+storage_widens:
+  title: The reservoir opens wider at its top than any valley
+  of: ras
+  means: Above the normal pool the lake of the model is many times larger than the real one. It swallows a storm that should run over the dam, so the flood below comes out too small. After a failure its level falls too slowly, and the breach flood comes out too large.
+  causes: ["Two volumes of a record, such as the National Inventory of Dams, at levels that don't go with them. The normal pool often comes from a map or from lidar, and the volumes from old papers.",
+           "The top of the dam set too low. Where the river runs over a wall, lidar shows that wall, and the rest of the dam is higher.", "A wrong number in the last rows of the table."]
+  look: "The last rows of the storage curve: acre-feet gained, divided by the feet between them, is the area of the lake in acres. Hold it against the lake on an aerial photo."
+  fix: ["Measure the volume above the lake in the terrain around it, or let the lake's area at the normal pool grow a little with the level.", "Check the levels of the normal pool and of the top of the dam."]
+  keys: {ras: [storage_curve], hms: [storage_curve]}
+  refs: ["Storage Areas", "Level Pool Routing"]
 
 storage_datum:
   title: The storage curve is on another datum than the dam
@@ -797,6 +1152,16 @@ spillway_missing:
   keys: {ras: [spillway], hms: [dam.outlets.0.crest_elev_ft, dam.outlets.0.length_ft]}
   refs: ["Storage Area and 2D Flow Area Connections", "Outflow Structures Routing Method"]
 
+spillway_low:
+  title: The spillway stands too low in the model
+  of: ras
+  means: The reservoir runs down by itself until it stands at that level. The dam then fails with less water behind it, and a small flood runs down the valley before the breach.
+  causes: ["The sill of a low outlet entered as the spillway's crest.", "Levels of another datum, or heights above the streambed, among the levels of the dam's profile.", "A low point of the ground taken for the spillway."]
+  look: "The lowest point of the dam's weir profile against the normal pool. In the plot of the dam's flow over time, water leaves from the first minute on while the pool falls."
+  fix: ["Set the lowest part of the profile to the crest of the spillway, which is where the normal pool stands at most dams.", "Leave out a low outlet that passes little, or enter it as a gate or a culvert of its own size."]
+  keys: {hms: [dam.outlets.0.crest_elev_ft, dam.normal_pool_elev_ft]}
+  refs: ["Inline Structures (Dams, Weirs and Gated Spillways)", "Storage Area and 2D Flow Area Connections"]
+
 dam_coef:
   title: Weir coefficient of the dam or spillway out of range
   of: ras
@@ -839,6 +1204,18 @@ inflow_other:
   keys: {ras: [dam_inflow]}
   refs: ["Boundary Conditions", "Reservoir Elements"]
 
+pool_fed:
+  title: Water that no storm brings flows into the reservoir all the time
+  of: ras
+  means: The lake stands higher and spills more, and this water runs down the valley under the flood. It also goes on after the lake has run out. The flood comes out too large, and it seems never to end.
+  causes: ["Base flow or a pilot flow added to a hydrograph of HEC-HMS that has it already.", "A least flow (Min Flow) left in the boundary condition.", "The average flow of a larger river."]
+  look: "The first and the last values of the reservoir's inflow hydrograph in the Unsteady Flow Data, and the Min Flow box below them. Hold them against HEC-HMS's hydrograph or, on a day without a storm, against the average flow of the stream."
+  fix:
+    - Take the hydrograph of the reservoir's inflow from HEC-HMS as it is.
+    - For a day without a storm take the average flow of the stream, or what the spillway lets out at that level.
+  keys: {ras: [dam_inflow, sunny_inflow_cfs]}
+  refs: ["Boundary Conditions", "Reservoir Elements"]
+
 inflow_interval:
   title: The time step of the flood hydrograph is wrong
   of: ras
@@ -866,6 +1243,17 @@ side_double:
   causes: ["A stream's flood entered at two places.", "The flood of the whole river entered as one side stream."]
   look: "Volume per square mile of the side streams against that of the dam's own watershed."
   fix: ["Count every square mile once."]
+  keys: {ras: [side_inflows]}
+  refs: ["Downstream Storage, Tributaries, and Levees", "Boundary Conditions"]
+
+side_at_first:
+  title: The side streams' floods come into the river at the wrong places
+  of: ras
+  kinds: [1d]
+  means: The volume is right, but between the wrong place and the right one the river carries too much water or too little. The breach then comes on top of a river that stands too high or too low.
+  causes: ["All side streams entered at one place.", "River stations of another model.", "A stream's hydrograph given to the wrong cross section."]
+  look: "Unsteady Flow Data: the river station of each side stream's hydrograph, against the place where that stream joins the river on the map."
+  fix: ["Give each side stream's hydrograph to the cross section where that stream joins the river."]
   keys: {ras: [side_inflows]}
   refs: ["Downstream Storage, Tributaries, and Levees", "Boundary Conditions"]
 
@@ -910,6 +1298,54 @@ old_results:
   fix: ["Open the plan in HEC-RAS and compute it again. Its results then belong to the model as it is now."]
   keys: {}
   refs: ["Performing the Computations"]
+
+results_gone:
+  title: HEC-RAS's own results are not there any more
+  of: ras
+  means: The maps and tables of the EAP are still there, but nobody can look into the runs that they come from, and neither can the checks.
+  causes:
+    - Somebody deleted the .hdf files of the runs to save room. They are the largest ones in the project.
+    - Only a part of the project's folder was copied to this computer, or OneDrive has not brought all of it yet.
+    - "The project's folder had letters in its path that parts of HEC-RAS can't read, or a very long path. Then the model stands in another folder, and it stayed there when the project was moved. The file \"WHERE THE MODEL IS.txt\" in hec/ras names it."
+  look: "The files whose names end in .p01.hdf, .p02.hdf and so on, in the folder hec/ras/model or hec/ras/model_1d of the project."
+  fix: ["Copy the whole folder of the project, or wait until OneDrive has brought it.", "Run HEC-RAS again. Where nothing was changed, the floods come out the same."]
+  keys: {}
+  refs: ["Performing the Computations"]
+
+hms_changed_by_hand:
+  title: Somebody changed OpenEAP's model in HEC-HMS
+  of: hms
+  means: What the EAP says about the storm, and the model that stands in the folder, are no longer the same.
+  causes: ["Somebody opened the model in HEC-HMS, changed a number and saved it, to try something out or because the number was wrong."]
+  look: "OpenEAP keeps a copy of the basin model, the storm, the control times, the gages and the runs as they were when it read the results, and holds them against the files in the folder, line by line. It does not see a change in the tables and storms that HEC-HMS keeps in its .dss files."
+  fix:
+    - "If the change is right: set the same number in OpenEAP, on the page of HEC models, and run again. The EAP then has it, with your reason."
+    - "If it was only a trial: go on with OpenEAP's own model, or keep the EAP as it is."
+  keys: {}
+  refs: ["Simulation Runs"]
+
+changed_by_hand:
+  title: Somebody changed OpenEAP's model in HEC-RAS
+  of: ras
+  means: What the EAP says about the flood, and the model that stands in the folder, are no longer the same.
+  causes: ["Somebody opened the model in HEC-RAS, changed a number and saved it, to try something out or because the number was wrong."]
+  look: "OpenEAP keeps a copy of its geometry, flow and plan files as they were when it read the results, and holds them against the files in the folder, number by number. It does not see a change of the terrain in RAS Mapper."
+  fix:
+    - "If the change is right: set the same number in OpenEAP, on the page of HEC models, and run again. The EAP then has it, with your reason."
+    - "If it was only a trial: go on with OpenEAP's own model, or keep the EAP as it is."
+    - "If OpenEAP has no place for it, such as one cross section with surveyed ground: compute every flood of the changed model in HEC-RAS, and let the EAP take that run."
+  keys: {}
+  refs: ["Performing the Computations"]
+
+check_broke:
+  title: OpenEAP could not check everything in this run
+  of: ras
+  means: One of OpenEAP's own looks at the run ended in an error. The run itself may be fine. But a mistake in the part that is named here would go unnoticed.
+  causes: ["A model of a kind that OpenEAP has not met yet, for example with very few cross sections at its lower end.", "A version of HEC-RAS that writes its results in another way."]
+  look: "Compare that part of the model with what you know of the dam and its valley, in HEC-RAS itself."
+  fix: ["Look that part over yourself.", "Send the line below the finding to the makers of OpenEAP: https://github.com/Faisal-B-Ashraf/openeap/issues"]
+  keys: {}
+  refs: ["Model Accuracy, Stability, and Sensitivity"]
 
 old_version:
   title: HEC lists known problems of this HEC-RAS version
@@ -961,11 +1397,11 @@ flow_flips:
   title: The flow at the dam jumps from step to step
   of: ras
   means: In 2D HEC-RAS works out the flow over the dam and through the breach from the water levels of the step before. Where the water below stands almost as high as the pool, or higher, a little more water there means much less flow, and the next step corrects too far. The flow then jumps up and down, and what is written is one step or the other. The valley and the reservoir get the average.
-  causes: ["HEC-RAS lengthened its interval while the breach stood deep in water.", "The dam or its spillway pours onto a hillside. The cell there holds the water until it runs over the lowest of its sides, which can be higher than the pool.", "The computation interval is too long for small cells below the dam."]
+  causes: ["The plan's submergence exponent is 1, HEC-RAS's default, or 2, and the breach stands deep in water.", "HEC-RAS lengthened its interval while the breach stood deep in water.", "The dam or its spillway pours onto a hillside. The cell there holds the water until it runs over the lowest of its sides, which can be higher than the pool.", "The computation interval is too long for small cells below the dam."]
   look: "Plot the flow at the dam at the finest interval and compare it with the falling pool. A real flood does not go up and down every few seconds."
-  fix: ["Lower the Minimum Courant number to 0.1, so that HEC-RAS lengthens its interval only when the water is slow everywhere, or halve the interval.", "Clear the ground in the first cells below the breach and the spillway, so that the water can leave.", "Take the hydrograph at the dam from the pool: what flowed in less what the reservoir gained."]
-  keys: {ras: [courant_min, step_s, breach_floor, adjust_step]}
-  refs: ["Model Stability", "Variable Time Step Capabilities"]
+  fix: ["Set the submergence exponent of the weir to 3, as HEC's 2D manual advises (Calculation Options and Tolerances, General).", "Lower the Minimum Courant number to 0.1, so that HEC-RAS lengthens its interval only when the water is slow everywhere, or halve the interval.", "Clear the ground in the first cells below the breach and the spillway, so that the water can leave.", "Take the hydrograph at the dam from the pool: what flowed in less what the reservoir gained."]
+  keys: {ras: [submergence_exponent, courant_min, step_s, breach_floor, adjust_step]}
+  refs: ["Model Stability", "Connecting 2D Flow Areas to 1D Hydraulic Elements", "Variable Time Step Capabilities"]
 
 flow_backwards:
   title: Water runs back through the dam into the reservoir
@@ -1000,6 +1436,32 @@ entry_units:
   look: Compare the value and its units with the source it comes from.
   fix:
     - Enter the value in the units of the list, or go back to OpenEAP's value.
+  refs: []
+
+entry_refused:
+  title: A value in the project file that its line can't take
+  of: list
+  kinds: [2d, 1d, hms]
+  means: The value stands in the project file, but the run would not use it. Without a word the flood would come out of another number than the one that was typed.
+  causes:
+    - The file was edited by hand, and the value is no number, has its unit behind it, or lies outside what the program takes.
+    - The value comes from an older version of OpenEAP, where the line took other values.
+  look: The list shows the line with OpenEAP's own value. The project file has yours, under models.
+  fix:
+    - Enter the value again on the list, which says at once what it can't take.
+  refs: []
+
+entry_unknown:
+  title: A name in the project file that the list doesn't have
+  of: list
+  kinds: [2d, 1d, hms]
+  means: Nothing uses the value. A misspelled name looks just like a right one, and the run goes on with OpenEAP's own value.
+  causes:
+    - The file was edited by hand and the name was misspelled.
+    - The name comes from an older version of OpenEAP.
+  look: "openeap models --list ras (or hms) shows every name."
+  fix:
+    - Put the value under the right name, or take the line out of the file.
   refs: []
 
 entry_datum:
@@ -1188,6 +1650,7 @@ hms_lag_odd:
     - Hours typed where HEC-HMS asks for minutes, or the other way round. In the program's own window the SCS lag is in minutes.
     - The time of concentration entered as the lag. The lag is 0.6 of it.
     - The flow path or the slope of another watershed.
+    - The NRCS lag equation with a curve number under 50 or over 95. The handbook says not to use it there, and with 35 the lag comes out half as long again as with 50.
   look: "Results > Subbasin > Graph: the peak should come about one lag after the middle of the heaviest rain."
   fix: ["Use the lag that the length and the slope of this watershed give, or one that is calibrated to a measured flood."]
   keys: {hms: [hydrology.lag_hr, clark_tc_hr, clark_r_hr, snyder_tp_hr]}
@@ -1247,12 +1710,12 @@ hms_storm_cut:
   refs: ["Control Specifications", "Time-Series Data", "Hypothetical Storm"]
 
 hms_ratio_off:
-  title: The flow ratio is not the one the rule asks for
+  title: The flow ratio is not the one that the design flood asks for
   of: hms
-  means: The ratio multiplies every flow. With 1 where the rule asks for half of the probable maximum flood, the flood is twice as large. With half where the whole is asked for, it is half as large.
+  means: The ratio multiplies every flow. With 1 where the rule asks for half of the probable maximum flood, the flood is twice as large. With half where the whole is asked for, it is half as large. Where a study gives the peak of the flood, the ratio is the one that brings the flood to it.
   causes: ["The ratio left at 1, or put on the rain and on the flow.", "The rule for another hazard class or another state."]
   look: "Basin model > Options > Flow Ratio, and the ratio of the subbasin."
-  fix: ["Use the ratio of the design flood rule. If your state's engineer asks for another one, keep it and say so in the report."]
+  fix: ["Use the ratio of the design flood rule, or the one that brings the flood to the study's peak. If your state's engineer asks for another one, keep it and say so in the report."]
   keys: {hms: [hydrology.flow_ratio, hydrology.hazard_profile]}
   refs: ["Case Study: PMF Evaluation of Spillway Adequacy for Bonanza Reservoir", "Estimating the Probable Maximum Flood (PMF) Using an Existing HEC-HMS Model"]
 
@@ -1361,18 +1824,273 @@ hms_top_level:
 
 # ---------------------------------------------------------------- what only the trained part sees (trained.py)
 
-hms_unusual:
-  title: Something in this storm model is unlike every sound one
+# ------------------------------------------------------------------ in HEC-HMS models that OpenEAP did not make
+
+hms_loose_end:
+  title: Part of the model is not joined to the rest
   of: hms
-  means: OpenEAP has compared this run with thousands of storm models of real dams. One of its numbers lies outside of everything that the sound ones had. That is no proof of a mistake, because a dam can be unusual.
+  means: The water of that watershed or reach leaves the model there. It never comes to the dam, so the inflow is too small. HEC-HMS says nothing about it.
+  causes: ["No downstream element was chosen for it.", "The element it flowed to was deleted or renamed in a text editor."]
+  look: "The basin model's map: every line should lead on to one outlet. In the element's Component Editor, the field Downstream."
+  fix: ["Choose the downstream element in the Component Editor.", "Leave it if this stream really joins the river further down than the model goes."]
+  keys: {}
+  refs: ["Flow Network", "Junction", "Basin Model Properties"]
+
+hms_dry:
+  title: No rain falls on one of the watersheds
+  of: hms
+  means: That watershed adds only its base flow, and the flood is too small.
+  causes: ["Its rain gage holds no data in the time window of the run.", "It has another gage than the others by a slip of the mouse.", "All of its gage weights are 0."]
+  look: "Results > the subbasin > Graph: the bars of rain at the top are missing."
+  fix: ["Give the watershed its gage in the meteorologic model, and look whether the gage has data for these days."]
+  keys: {}
+  refs: ["Precipitation", "Gage Weights", "Time-Series Data"]
+
+hms_no_flood:
+  title: The run holds no flood
+  of: hms
+  means: What comes out is only the flow that the streams start with. For an emergency action plan or a design such a run says nothing.
+  causes: ["The rain is a tenth or a hundredth of what it was, by a wrong unit or a slip of the decimal point.", "The run starts after the storm or ends before it.", "The losses take all of the rain."]
+  look: "Results > a subbasin > Summary Table: the total precipitation and the total loss. Then the gage under Time-Series Data, over the days of the run."
+  fix: ["Compare the depth of the storm with what fell.", "Move the control specifications to the days of the storm."]
+  keys: {hms: [hydrology.storm_depth_in]}
+  refs: ["Precipitation", "Time-Series Data", "Creating a New Control Specifications"]
+
+hms_pmp_step:
+  title: The time interval is too long for an HMR 52 storm
+  of: hms
+  means: "HEC-HMS 4.13 gives no flood. In trials with one of HEC's own examples it computed with steps of up to 3 hours. With 4 hours it stopped and named no reason, and with 6 and 12 hours it computed for ever."
+  causes: ["The interval belongs to a run of weeks or months.", "Another line of the list was picked by a slip, 6 hours for 6 minutes."]
+  look: "Compute > Control Specifications: the time interval."
+  fix: ["Take a short interval. Up to a tenth of the smallest watershed's lag keeps the peak, and 15 minutes or less suit most dams."]
+  keys: {hms: [hydrology.timestep_min]}
+  refs: ["HMR 52 Storm", "Creating a New Control Specifications"]
+
+hms_too_much_rain:
+  title: More rain than the sky can hold
+  of: hms
+  means: Everything behind it is too large, the flood, the pool and the breach.
+  causes:
+    - Millimeters read as inches (25.4 times too much).
+    - The running total of a storm taken for the rain of each time step.
+    - A depth entered twice, in the gage and again as a total for the watershed.
+  look: "Components > Time-Series Data > Precipitation Gages: the units, and incremental or cumulative. The graph's last value should be the depth of the storm."
+  fix: ["Set the gage's units to what the numbers are.", "Choose Cumulative where the numbers are a running total."]
+  keys: {hms: [hydrology.storm_depth_in]}
+  refs: ["Time-Series Data", "Precipitation", "HMR 52 Storm"]
+
+hms_rain_running:
+  title: A rain gage may hold a running total
+  of: hms
+  means: Real storms rise and fall. Values that only grow are the depth that has fallen since the storm began. Read as the rain of each step they make a storm many times too large, with its heaviest hour at the very end.
+  causes: ["Values of a mass curve or of a cumulative gage were pasted into a gage of the type Incremental.", "A DSS record of the type PRECIP-CUM was stored as PRECIP-INC."]
+  look: "Components > Time-Series Data > Precipitation Gages > the gage > Graph: bars that only grow, up to the end of the storm."
+  fix: ["Give each step the difference between two values that follow each other.", "Or set the gage to Cumulative, where HEC-HMS offers it for this gage."]
+  keys: {}
+  refs: ["Time-Series Data", "Precipitation"]
+
+hms_rain_coarse:
+  title: The rain comes in longer steps than the watershed needs to answer
+  of: hms
+  means: Hourly rain on a watershed that answers in half an hour hides the heaviest minutes. The peak comes out too low, often by a third.
+  causes: ["An hourly gage beside small watersheds.", "A design storm typed from a table with hourly values."]
+  look: "The gage's time interval beside the lag of the smallest watershed."
+  fix: ["Take a record or a design storm in steps of a fifth of the lag or less, or shape each hour after a gage nearby that has them.", "Leave it for a past storm that has no better record, and say so in the report."]
+  keys: {hms: [dt_min, hydrology.storm_method]}
+  refs: ["Time-Series Data", "Precipitation", "Frequency Storm"]
+
+hms_loss_rate_odd:
+  title: The ground takes in water at a rate that no soil has
+  of: hms
+  means: Hardly any rain runs off, or a curve number outside of the NRCS's tables gives a runoff that nobody has measured.
+  causes: ["Millimeters per hour typed as inches per hour.", "A decimal point in the wrong place.", "The two columns of a table swapped, the first loss and the rate."]
+  look: "Parameters > Loss: all watersheds side by side. HEC's rates go from 0 to 0.05 in/hr for clay (group D) up to 0.30 to 0.45 for deep sand (group A)."
+  fix: ["Type the rate in inches per hour, and compare it with the hydrologic soil group of the watershed."]
+  keys: {hms: [hydrology.soil_group, hydrology.curve_number]}
+  refs: ["Initial and Constant Loss Model", "SCS Curve Number Loss Model", "CN Tables"]
+
+hms_peaking_odd:
+  title: The unit hydrograph is far too sharp or far too flat
+  of: hms
+  means: The peak is wrong while the volume is right, so nothing but the shape gives it away.
+  causes: ["Hours and minutes mixed up in Clark's storage coefficient.", "Snyder's coefficient taken from a table that gives 640 Cp.", "Numbers from a watershed of another kind."]
+  look: "Parameters > Transform. In most watersheds Clark's R stands between a third and three times the time of concentration, and Snyder's Cp between 0.4 and 0.8."
+  fix: ["Compare the numbers with a storm that was measured on this stream or on one like it.", "Leave it where a calibration gave it, and name the storm in the report."]
+  keys: {hms: [hydrology.transform, hydrology.clark_r_hr]}
+  refs: ["Clark Unit Hydrograph Model", "Snyder Unit Hydrograph Model", "Calibration"]
+
+hms_unit_volume:
+  title: The unit hydrograph does not hold one inch of runoff
+  of: hms
+  says:
+    - match: 'WARNING 42374:\s+Output unit hydrograph volume does not match unit volume for subbasin "(?P<name>[^"]+)"\.\s+Difference is (?P<pct>[\d.]+)\s*%'
+      severity: check
+      tells: "HEC-HMS itself says that the unit hydrograph of “{name}” is off by {pct}% of one inch of runoff."
+  means: A unit hydrograph is the flood from one inch of runoff, so it must hold one inch over the whole watershed. Where it holds less or more, every flood that is computed with it is too small or too large by as much.
+  causes: ["It was read off a measured flood, and that flood had more or less than one inch of runoff.", "The table belongs to another area, or to a watershed before it was divided.", "The table is for another time interval, or its last values are missing."]
+  look: "Paired Data > Unit Hydrograph Curves: the sum of the flows times the interval, divided by the area of the watershed."
+  fix: ["Divide every flow of the table by the depth that it holds now, so that it holds one inch.", "Take the table of this watershed and this duration."]
+  keys: {hms: [hydrology.transform]}
+  refs: ["User-Specified Unit Hydrograph", "Unit Hydrograph Basic Concepts"]
+
+hms_reach_speed:
+  title: The flood runs through a reach far too slowly or too fast
+  of: hms
+  means: The floods of the watersheds then meet at the dam at the wrong time, and the peak there is too low or too high.
+  causes: ["K typed in minutes. HEC-HMS wants hours.", "A lag typed in hours. HEC-HMS wants minutes.", "A decimal point in the wrong place.", "The length of the reach typed in miles or meters."]
+  look: "The reach's Routing tab, beside its length on the map."
+  fix: ["Take the length of the reach divided by the speed of the flood wave, 1.5 times the speed of the water, as K or as the lag.", "Compare with the hours between the peaks at two gages, where there are any."]
+  keys: {}
+  refs: ["Selecting a Reach Routing Method", "Muskingum Model"]
+
+hms_reach_odd:
+  title: The river makes the flood larger, or takes water out before it comes
+  of: hms
+  says:
+    - match: 'WARNING 41169:\s+Muskingum routing is unstable with the given parameters for reach "(?P<name>[^"]+)"'
+      tells: "HEC-HMS itself says that the routing of the reach “{name}” is unstable with these numbers."
+  means: Muskingum routing does that when its numbers and the time step do not go together. The peak at the dam may come out too high or too late.
+  causes: ["K typed in minutes, HEC-HMS wants hours.", "One long step for a reach that the flood needs hours for, or a hundred steps for a short one.", "An X near 0.5 beside a long time step."]
+  look: "Results > the reach > Graph: the outflow dips below the inflow at the start, or its peak stands higher."
+  fix:
+    - Set the number of subreaches to the travel time K divided by the time step.
+    - Keep the time step between 2 K X / n and 2 K (1 - X) / n, with n subreaches.
+    - Use an X of 0 to 0.3 for a river with a floodplain.
+  keys: {}
+  refs: ["Muskingum Model", "Applicability and Limitations of Channel Routing Models", "Selecting a Reach Routing Method"]
+
+hms_reach_swallows:
+  title: A reach swallows the flood
+  of: hms
+  means: The flood runs into the reach and hardly comes out of it while the run lasts. Everything below it gets too little water.
+  causes: ["The storage in the reach's table is in cubic feet, and HEC-HMS reads it as acre-feet, 43,560 times too much.", "Muskingum's K or a lag was typed in minutes where HEC-HMS wants hours.", "The run ends before the flood has come through a long reach."]
+  look: "Results > the reach > Graph: the inflow beside the outflow. Then the reach's table under Components > Paired Data, or its K."
+  fix: ["Correct the unit of the table or of the travel time.", "If the reach is right, let the run go on until its outflow has fallen again."]
+  keys: {}
+  refs: ["Modified Puls Model", "Muskingum Model", "Selecting a Reach Routing Method"]
+
+hms_reach_table:
+  title: The flood is larger than the storage table of a reach
+  of: hms
+  means: HEC-HMS does not carry a table on past its last row. HEC-HMS 4.13 stops there with error 40949. A run that finished at the last row does not say how large the flood would have become.
+  causes: ["The table was made for smaller floods, often for the 100-year flood.", "The storage is in cubic feet and HEC-HMS reads acre-feet, or the other way round."]
+  look: "Components > Paired Data > Storage-Discharge Functions: the last row beside the peak that comes into the reach."
+  fix: ["Run HEC-RAS with flows up to the design flood and take the storage from there.", "Route this reach with Muskingum-Cunge and a cross section instead."]
+  keys: {}
+  refs: ["Modified Puls Model", "Paired Data", "Selecting a Reach Routing Method"]
+
+hms_area_drawn:
+  title: The area of a watershed does not fit its shape on the map
+  of: hms
+  means: Flood and volume grow with the area. If the typed number is the wrong one, both are off by the same factor.
+  causes: ["Acres or square kilometers typed as square miles.", "A digit lost or a decimal point in the wrong place.", "The shape on the map is a sketch, or belongs to a larger watershed, and the typed area is right."]
+  look: "Parameters > Subbasin Area, beside GIS > Compute > Subbasin area or the map itself."
+  fix: ["Type the area of the shape in square miles.", "Keep the number if the drawing is only a sketch, and say so in the report."]
+  keys: {hms: [dam.drainage_area_sqmi]}
+  refs: ["Subbasin Elements", "GIS Menu", "Basin Characteristics"]
+
+hms_storage_odd:
+  title: The reservoir's storage table can't be this reservoir's
+  of: hms
+  means: With far too little storage the flood runs through as if there were no lake. With far too much it disappears in it. Both change the highest pool and the flow over the dam.
+  causes: ["Thousands of acre-feet, cubic feet or cubic meters in a column that HEC-HMS reads as acre-feet.", "The table of another dam."]
+  look: "Components > Paired Data > Elevation-Storage Functions: units, and the storage at normal pool beside the number in the dam's file or in the national inventory."
+  fix: ["Convert the storage to acre-feet: cubic feet divided by 43,560."]
+  keys: {hms: [dam.normal_storage_acft, dam.max_storage_acft]}
+  refs: ["Paired Data", "Reservoir Elements", "Selecting a Reservoir Routing Method"]
+
+hms_weir_coef:
+  title: The coefficient of a spillway or of the dam's top is out of range
+  of: hms
+  means: The flow over it grows with this number, so the highest pool comes out wrong.
+  causes: ["A metric coefficient (1.45 to 2.2) in a model in feet.", "A decimal point in the wrong place."]
+  look: "The reservoir's Component Editor, tabs Spillway and Dam Tops: Coefficient."
+  fix: ["In feet take 2.6 to 3.3 for the top of a dam and 2.6 to 4.0 for a spillway. In meters these are 1.45 to 1.8 and 1.45 to 2.2."]
+  keys: {hms: [dam.spillway_coefficient, dam.crest_weir_coef]}
+  refs: ["Dam Tops", "Spillways", "Outflow Structures"]
+
+hms_spill_over_top:
+  title: The spillway lies above the top of the dam
+  of: hms
+  means: The water runs over the dam before the spillway takes any. For HEC-HMS that is a dam like any other, so it says nothing.
+  causes: ["Feet above the streambed in one field and the elevation in the other.", "Two vertical datums, NGVD 29 and NAVD 88.", "The two numbers typed into each other's field."]
+  look: "The reservoir's Component Editor: the crest of the spillway should be some feet lower than the top of the dam."
+  fix: ["Bring both levels to one datum."]
+  keys: {hms: [dam.spillway_crest_ft, dam.crest_elev_ft]}
+  refs: ["Dam Tops", "Spillways", "Outflow Structures"]
+
+hms_overtopped:
+  title: Water runs over the top of the dam
+  of: hms
+  means: That may be the answer of a study and no mistake. An earth dam often fails when water runs over it for an hour or more, so the emergency plan needs a flood with a breach.
+  causes: ["The design flood is larger than the spillway can pass.", "The spillway is entered too short, too high, or not at all."]
+  look: "The highest pool beside the top of the dam, and the hours that it stands above it."
+  fix: ["Check the spillway's length, crest and coefficient against the drawings.", "If they are right, let the dam fail in this flood in HEC-RAS."]
+  keys: {hms: [dam.spillway_length_ft, dam.crest_elev_ft]}
+  refs: ["Dam Tops", "Dam Break", "Reservoir Spillway Capacity Studies"]
+
+hms_no_top:
+  title: The pool rises over the top of the dam, and no water runs over it
+  of: hms
+  means: The model has no dam top, so all of the flood goes through the spillway, at a head that the dam never holds. The highest pool and the outflow are both wrong.
+  causes: ["No Dam Top was added to the reservoir."]
+  look: "The reservoir's Component Editor: Dam Tops 0."
+  fix: ["Add a dam top with its elevation, its length and a coefficient of about 2.6 to 3.0."]
+  keys: {hms: [dam.crest_elev_ft, dam.crest_length_ft]}
+  refs: ["Dam Tops", "Outflow Structures", "Reservoir Elements"]
+
+hms_failure:
+  title: The dam breaks in this model
+  of: hms
+  means: HEC-HMS can let a dam fail too. It routes the flood below by storage only, so for depths and maps the breach flood goes on to HEC-RAS.
+  causes: ["Whoever made the model gave the reservoir a dam break."]
+  look: "The outflow of the reservoir beside the floods of real dams that failed."
+  fix: ["Nothing to mend. Use one breach for both programs."]
+  keys: {}
+  refs: ["Dam Break", "Outflow Structures"]
+
+hms_failure_odd:
+  title: The breach lets out far more or far less than real failures did
+  of: hms
+  means: The flood below the dam is off by the same factor.
+  causes: ["Minutes typed as hours for the time that the breach takes to form.", "A breach that ends far above the streambed or is far too narrow.", "The storage table is too small or too large."]
+  look: "The reservoir's Component Editor, tab Dam Break: bottom elevation, bottom width, development time."
+  fix: ["Take width and time from one of the breach formulas (Froehlich 2008, Von Thun and Gillette 1990) and compare the peak with that of real failures."]
+  keys: {hms: [breach.formation_hr, breach.bottom_width_ft]}
+  refs: ["Dam Break", "Outflow Structures"]
+
+hms_level_apart:
+  title: The levels of this model are not those of the dam
+  of: hms
+  means: Nothing about the reservoir can be compared, and a pool taken over from this model would stand at the wrong height in HEC-RAS.
+  causes: ["Another vertical datum, or feet above the streambed.", "Meters.", "The reservoir of another dam."]
+  look: "The first and the last row of the elevation-storage table beside the streambed and the top of the dam."
+  fix: ["Tell OpenEAP which reservoir is the dam (--dam NAME).", "Write the datum of the model into the project."]
+  keys: {hms: [dam.crest_elev_ft]}
+  refs: ["Reservoir Elements", "Paired Data"]
+
+hms_warned:
+  title: HEC-HMS wrote a warning that OpenEAP does not know
+  of: hms
+  means: The run is complete. The warning may still matter.
+  causes: ["A case that OpenEAP has not met yet."]
+  look: "Compute > View Log, or the message window at the bottom of HEC-HMS."
+  fix: ["Read the warning, and look up its element in the Component Editor."]
+  keys: {}
+  refs: ["Program Screen", "Simulation Runs"]
+
+hms_unusual:
+  title: Something in this storm model is unlike all that OpenEAP has seen
+  of: hms
+  means: OpenEAP has compared this run with thousands of storm models of real dams. One of its numbers lies outside of everything that those without a planted mistake had. That is no proof of a mistake, because a dam can be unusual.
   causes: ["An input in other units, or with the decimal point in the wrong place.", "A dam or a watershed that really is unlike the others."]
   look: "The number that stands out is named above. Follow it back to the input it comes from."
   fix: ["Check the input behind that number. When it is right, keep it and write down why."]
   refs: ["Assessing Model Uncertainty", "Viewing Results for the Current Run"]
 
 ras_unusual:
-  title: Something in this run is unlike every sound one
-  means: OpenEAP has compared this run with hundreds of dam breach models of real dams. One of its numbers lies outside of everything that the sound ones had. That is no proof of a mistake, because a dam can be unusual.
+  title: Something in this run is unlike all that OpenEAP has seen
+  means: OpenEAP has compared this run with hundreds of dam breach models of real dams. One of its numbers lies outside of everything that those without a planted mistake had. That is no proof of a mistake, because a dam can be unusual.
   causes: ["An input in other units, or with the decimal point in the wrong place.", "A part of the model that was changed by hand.", "A dam or a valley that really is unlike the others."]
   look: "The number that stands out is named above. Follow it back to the part of the model it comes from."
   fix: ["Check that part of the model. When it is right, keep it and write down why."]

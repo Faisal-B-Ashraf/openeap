@@ -1,5 +1,6 @@
 # What each sign of a finished run is, in plain words. as: how its number is written.
 #   log2, ln: a ratio, kept as its logarithm; exp: a number, kept as its natural logarithm; share: a part of 1; height: a part of the dam's height; number: as it is
+#   tied: the sign holds what was put into the HEC-RAS model against the project, against HEC-HMS or against what OpenEAP would take. Unaltered models hardly differ there, whatever the land looks like
 # ---------------------------------------------------------------- HEC-HMS (storm.py)
 acres_at_pool: {says: "The lake's area at normal pool in the storage table, against the record", as: log2}
 area_vs_map: {says: "The watershed's area, against the river network", as: log2}
@@ -7,8 +8,8 @@ area_vs_record: {says: "The watershed's area, against the project's own", as: lo
 base_per_sqmi: {says: "Base flow, cfs per square mile", as: number}
 base_share: {says: "Base flow as a part of the peak", as: share}
 base_vs_mean: {says: "Base flow, against the streams' mean flow nearby", as: log2}
-burst_1h: {says: "The part of the storm's rain in its heaviest hour", as: share}
-burst_6h: {says: "The part of the storm's rain in its heaviest six hours", as: share}
+burst_1h: {says: "The part of the heaviest day's rain that falls in one hour", as: share}
+burst_6h: {says: "The part of the heaviest day's rain that falls in six hours", as: share}
 capacity_vs_record: {says: "The outflow with the water at the top of the dam, against the largest discharge on record", as: log2}
 cn_vs_known: {says: "The curve number, minus that of the soils and the land cover", as: number}
 creager: {says: "The size of the peak for its watershed (Creager's C, 100 is a record flood)", as: number}
@@ -53,6 +54,7 @@ top_in_table: {says: "Where the outflow table lets water run over the dam, above
 water_lost: {says: "The part of the inflow that neither runs out nor stays in the reservoir", as: share}
 # ---------------------------------------------------------------- HEC-RAS (signs.py)
 water.error_pct: {says: "Water that HEC-RAS lost or made, in percent", as: number}
+water.stood: {says: "Water that stands in the valley when the run begins, against all that comes in", as: share}
 water.dam_balance: {says: "Water that left the dam without having been in the reservoir", as: share}
 water.pool_left: {says: "The part of the reservoir's water that is still there at the end", as: share}
 water.made_early: {says: "Water made or lost while the flood leaves the dam", as: share}
@@ -63,31 +65,32 @@ water.passes_mid: {says: "The part of the water that passes halfway down the val
 water.out_share: {says: "The part of the water that gets to the end of the model", as: share}
 water.step_most: {says: "The largest fall of the water where the ground does not fall", as: height}
 water.flat_share: {says: "The part of the valley where the water lies nearly flat", as: share}
-pool.start_gap: {says: "The pool at the start, above normal pool", as: height}
+pool.start_gap: {says: "The pool at the start, above normal pool", as: height, tied: true}
 pool.start_share: {says: "The pool at the start, between the streambed and the top of the dam", as: share}
+pool.ran_down: {says: "How far the pool fell between the level it was given and the run's first result", as: height, tied: true}
 pool.peak_over_crest: {says: "The highest pool, above the top of the dam", as: height}
 pool.rise: {says: "How far the pool rises", as: height}
-pool.peak_vs_hms: {says: "The highest pool, above that in HEC-HMS", as: height}
-pool.start_vs_hms: {says: "The pool at the start, above that in HEC-HMS at the same hour", as: height}
-storage.at_pool: {says: "The storage at normal pool, against the record", as: ln}
-storage.at_crest: {says: "The storage at the top of the dam, against the record", as: ln}
-storage.top_gap: {says: "Where the storage curve ends, above the top of the dam", as: height}
+pool.peak_vs_hms: {says: "The highest pool, above that in HEC-HMS", as: height, tied: true}
+pool.start_vs_hms: {says: "The pool at the start, above that in HEC-HMS at the same hour", as: height, tied: true}
+storage.at_pool: {says: "The storage at normal pool, against the record", as: ln, tied: true}
+storage.at_crest: {says: "The storage at the top of the dam, against the record", as: ln, tied: true}
+storage.top_gap: {says: "Where the storage curve ends, above the top of the dam", as: height, tied: true}
 storage.pool_over_top: {says: "The highest pool, above the end of the storage curve", as: height}
-storage.floor_gap: {says: "Where the storage curve begins, above the streambed", as: height}
-storage.acres: {says: "The lake's area at normal pool in the storage curve, against the record", as: ln}
+storage.floor_gap: {says: "Where the storage curve begins, above the streambed", as: height, tied: true}
+storage.acres: {says: "The lake's area at normal pool in the storage curve, against the record", as: ln, tied: true}
 storage.mean_depth: {says: "The lake's mean depth", as: height}
-storage.vs_known: {says: "The storage curve, against the project's own", as: ln}
+storage.vs_known: {says: "The storage curve, against the project's own", as: ln, tied: true}
 storm.runoff_in: {says: "The flood into the reservoir, in inches over the watershed", as: number}
 storm.peak_per_sqmi: {says: "The peak inflow for each square mile, in cfs", as: exp}
 storm.creager: {says: "The size of the peak inflow for its watershed (Creager's C, 100 is a record flood)", as: number}
-storm.volume_vs_hms: {says: "The volume of the flood into the reservoir, against HEC-HMS", as: ln}
-storm.peak_vs_hms: {says: "The peak of the flood into the reservoir, against HEC-HMS", as: ln}
-storm.pace_vs_hms: {says: "How long the flood into the reservoir takes, against HEC-HMS", as: ln}
+storm.volume_vs_hms: {says: "The volume of the flood into the reservoir, against HEC-HMS", as: ln, tied: true}
+storm.peak_vs_hms: {says: "The peak of the flood into the reservoir, against HEC-HMS", as: ln, tied: true}
+storm.pace_vs_hms: {says: "How long the flood into the reservoir takes, against HEC-HMS", as: ln, tied: true}
 storm.hours_after_peak_pool: {says: "Hours that the run goes on after the highest pool", as: number}
 sides.volume_vs_dam: {says: "The water of the side streams, as a part of the flood into the reservoir", as: share}
 sides.area_vs_dam: {says: "The watersheds of the side streams, as a part of the dam's", as: share}
 sides.volume_vs_area: {says: "The water of the side streams, against what their watersheds should bring", as: ln}
-sides.volume_vs_hms: {says: "The water of the side streams, against HEC-HMS", as: ln}
+sides.volume_vs_hms: {says: "The water of the side streams, against HEC-HMS", as: ln, tied: true}
 sides.peak_a: {says: "The side streams' peak just below the dam, as a part of the dam's", as: share}
 sides.peak_b: {says: "The side streams' peak a third of the way down, as a part of the dam's", as: share}
 sides.peak_c: {says: "The side streams' peak two thirds of the way down, as a part of the dam's", as: share}
@@ -97,34 +100,40 @@ flow.base_vs_mean: {says: "The river's flow at the start, against its mean flow"
 flow.dam_start_share: {says: "The flow out of the dam at the start, as a part of the peak", as: share}
 breach.wanted: {says: "Whether the dam should fail in this run (1: yes)", as: number}
 breach.happened: {says: "Whether the dam fails in this run (1: yes)", as: number}
-breach.trigger_vs_pool: {says: "The level at which the breach should start, above the highest pool", as: height}
+breach.trigger_vs_pool: {says: "The level at which the breach should start, above the highest pool", as: height, tied: true}
 breach.trigger_vs_start: {says: "The level at which the breach should start, above the pool at the start", as: height}
-breach.coef: {says: "The breach's weir coefficient", as: number}
-breach.coef_seen: {says: "The weir coefficient that the flow through the breach points to", as: number}
+breach.coef: {says: "The breach's weir coefficient", as: number, tied: true}
+breach.coef_seen: {says: "The weir coefficient that the flow through the breach points to", as: number, tied: true}
+breach.hole: {says: "The bottom width of the breach, as a part of its average width, at a dam that fails by piping", as: share}
 breach.width_heights: {says: "The breach's average width, in heights of the dam", as: number}
-breach.slope: {says: "The breach's side slopes", as: number}
-breach.depth_share: {says: "How far down the breach goes, as a part of the dam's height", as: share}
-breach.bottom_vs_bed: {says: "The bottom of the breach, above the streambed", as: height}
+breach.slope: {says: "The breach's side slopes", as: number, tied: true}
+breach.depth_share: {says: "How far down the breach goes, as a part of the dam's height", as: share, tied: true}
+breach.water_share: {says: "How far down the breach goes, as a part of the water's depth when the dam fails", as: share, tied: true}
+breach.bottom_vs_bed: {says: "The bottom of the breach, above the streambed", as: height, tied: true}
 breach.in_ground: {says: "The ground that the breach opens onto, above its bottom (2D)", as: height}
 breach.feet_per_hour: {says: "How fast the breach eats down, in feet an hour", as: exp}
 breach.start_vs_crest: {says: "The pool when the breach starts, above the top of the dam", as: height}
 breach.start_vs_peak_pool: {says: "The pool when the breach starts, above the highest pool", as: height}
-breach.start_gap: {says: "The pool when the breach starts, above the level that the project gives", as: height}
+breach.start_gap: {says: "The pool when the breach starts, above the level that the project gives", as: height, tied: true}
 breach.time_vs_drain: {says: "The time the breach takes, against the time in which the reservoir would run out", as: ln}
 breach.time_vs_froehlich: {says: "The time the breach takes, against Froehlich's formula", as: ln}
 breach.width_vs_froehlich: {says: "The breach's average width, against Froehlich's formula", as: ln}
-breach.width_ratio: {says: "The breach's average width, against the project's", as: ln}
-breach.hours_ratio: {says: "The time the breach takes, against the project's", as: ln}
-breach.growth_gap: {says: "How far the breach is ahead of the plan, as a part of its width", as: share}
-breach.growth_jump: {says: "The largest jump of the breach's width beyond the plan", as: share}
+breach.width_ratio: {says: "The breach's average width, against the project's", as: ln, tied: true}
+breach.hours_ratio: {says: "The time the breach takes, against the project's", as: ln, tied: true}
+breach.growth_gap: {says: "How far the breach is ahead of the plan, as a part of its width", as: share, tied: true}
+breach.growth_jump: {says: "The largest jump of the breach's width beyond the plan", as: share, tied: true}
 breach.cut_off: {says: "Whether the run stops while the breach is still opening (1: yes)", as: number}
 breach.held_back: {says: "How deep the breach stands in the water below at the peak", as: share}
+breach.held_up: {says: "How much higher the submergence exponent holds the reservoir at the peak than HEC's own curve would", as: height, tied: true}
+breach.piled_ft: {says: "How far the water in the cell below the breach stands above the cells around", as: height}
+breach.piled_share: {says: "The part of the breach's flow that this keeps back", as: share}
+breach.cells_reach: {says: "How far the cells below the breach reach beyond it, in widths of the breach", as: number, tied: true}
 breach.hours_before_peak_pool: {says: "Hours between the start of the breach and the highest pool in HEC-HMS", as: number}
-dam.crest_gap: {says: "The top of the dam, above that of the project", as: height}
-dam.lowest_gap: {says: "The lowest point of the dam's crest line, above the spillway's crest", as: height}
+dam.crest_gap: {says: "The top of the dam, above that of the project", as: height, tied: true}
+dam.lowest_gap: {says: "The lowest point of the dam's crest line, above the spillway's crest", as: height, tied: true}
 dam.lowest_below: {says: "The lowest point of the dam's crest line, below its top", as: height}
 dam.height_own: {says: "The dam's height in the model, against the record", as: ln}
-dam.coef: {says: "The weir coefficient of dam and spillway", as: number}
+dam.coef: {says: "The weir coefficient of dam and spillway", as: number, tied: true}
 dam.bed_gap: {says: "The ground below the dam in the model, above the streambed of the project", as: height}
 dam.foot_gap: {says: "The ground at the dam's foot in the lidar, above the streambed of the project", as: height}
 dam.over_at_start: {says: "The pool at the start, above the lowest point of the dam's crest line", as: height}
@@ -160,6 +169,10 @@ run.reached: {says: "How far down the flood gets, as a part of the model", as: s
 run.hours: {says: "Hours of the run", as: number}
 run.after_last_peak: {says: "How long the run goes on after the peak at the end of the model, against its way there", as: number}
 run.still_high: {says: "Whether the water at the end of the model is still high when the run ends (1: yes)", as: number}
+run.starts_at: {says: "The flows into the model when the run begins, against their peak", as: share}
+run.missed: {says: "The part of the storm's water that came before the run began", as: share}
+run.end_rising: {says: "How much the flow at the end of the model grew in the last tenth of the run, as a part of its peak", as: share}
+run.level_rising: {says: "Feet that the water rose in the last tenth of the run, where it stands highest at the very end", as: number}
 run.sides_at_end: {says: "The side streams' flow when the run ends, as a part of their peak", as: share}
 start.wave: {says: "A false flood at the start, as a part of the real one", as: share}
 valley.peak_a: {says: "The peak just below the dam, as a part of that at the dam", as: share}
@@ -187,7 +200,7 @@ rough.n: {says: "Manning's n of the flood as a whole", as: number}
 rough.n_low: {says: "The lowest Manning's n along the valley", as: number}
 rough.back_n: {says: "Manning's n that the flow and the slope point to", as: number}
 rough.back_ratio: {says: "That n, against the model's own", as: ln}
-rough.vs_suggested: {says: "Manning's n, against OpenEAP's suggestion", as: ln}
+rough.vs_suggested: {says: "Manning's n, against OpenEAP's suggestion", as: ln, tied: true}
 speed.mid: {says: "The water's middle speed down the valley, in feet a second", as: number}
 speed.most: {says: "The water's highest speed down the valley, in feet a second", as: number}
 speed.froude: {says: "The middle Froude number down the valley", as: number}
@@ -215,26 +228,30 @@ edge.deepest: {says: "The deepest water at the mesh's edge", as: height}
 outlet.ways_out: {says: "Places where the water can leave the model", as: number}
 outlet.kept: {says: "The part of the flood that leaves the model", as: share}
 outlet.vs_valley: {says: "The slope at the end of the model, against the valley's", as: ln}
-outlet.vs_suggested: {says: "The slope at the end of the model, against OpenEAP's suggestion", as: ln}
+outlet.vs_suggested: {says: "The slope at the end of the model, against OpenEAP's suggestion", as: ln, tied: true}
 outlet.slope: {says: "The slope at the end of the model", as: exp}
+outlet.given: {says: "The model ends at a water level that is given there", as: number}
 outlet.depth_vs_above: {says: "The water's depth at the end of the model, against that upstream", as: ln}
 outlet.water_slope: {says: "The water's slope at the end of the model, against that upstream", as: ln}
+outlet.shut: {says: "The part of the water at the end of the model that stands on ground above the level given there", as: share}
+outlet.shut_deep: {says: "The water's depth on that ground, against the dam's height", as: share}
 cells.across: {says: "Cells across the flood", as: number}
 cells.across_least: {says: "Cells across the flood where it is narrow", as: number}
 cells.count: {says: "Cells in the mesh", as: exp}
-cells.vs_suggested: {says: "The cells' size, against OpenEAP's suggestion", as: ln}
+cells.vs_suggested: {says: "The cells' size, against OpenEAP's suggestion", as: ln, tied: true}
 cells.vs_height: {says: "The cells' size, in heights of the dam", as: number}
 step.courant: {says: "The Courant number that only 1 cell in 100 exceeds", as: number}
 step.courant_most: {says: "The highest Courant number", as: number}
-step.in_formation: {says: "Time steps while the breach forms", as: exp}
-step.in_rise: {says: "Time steps while the flood rises, where it rises fastest", as: exp}
-step.seconds: {says: "The time step, in seconds", as: exp}
-output.vs_formation: {says: "The time between two outputs, against the time the breach takes", as: ln}
+step.in_formation: {says: "Time steps while the breach forms", as: exp, tied: true}
+step.in_rise: {says: "Time steps while the flood rises, where it rises fastest", as: exp, tied: true}
+step.seconds: {says: "The time step, in seconds", as: exp, tied: true}
+output.vs_formation: {says: "The time between two outputs, against the time the breach takes", as: ln, tied: true}
+output.misses: {says: "The part of the flood's peak at the dam that falls between two outputs for the maps", as: share, tied: true}
 output.seconds: {says: "The time between two outputs, in seconds", as: exp}
-plan.diffusion: {says: "Whether the diffusion wave is used (1: yes)", as: number}
-plan.theta: {says: "Theta, the weight of the new time step", as: number}
-plan.tolerance: {says: "The tolerance of the water level, in feet", as: number}
-plan.max_iterations: {says: "The most iterations allowed", as: number}
+plan.diffusion: {says: "Whether the diffusion wave is used (1: yes)", as: number, tied: true}
+plan.theta: {says: "Theta, the weight of the new time step", as: number, tied: true}
+plan.tolerance: {says: "The tolerance of the water level, in feet", as: number, tied: true}
+plan.max_iterations: {says: "The most iterations allowed", as: number, tied: true}
 quality.iterations: {says: "Iterations for a time step, on average", as: number}
 quality.at_most: {says: "Time steps that used all the iterations allowed, in percent", as: number}
 quality.iteration_error: {says: "The error that was left after the iterations, in feet", as: number}
@@ -242,12 +259,15 @@ quality.level_error: {says: "The largest error of a water level, in feet", as: n
 quality.finished: {says: "Whether HEC-RAS finished (1: yes)", as: number}
 roads.table_over: {says: "How far one point of a road's table stands above those around it", as: height}
 roads.table_room: {says: "The largest flow in a road's table, against the flood there", as: ln}
+roads.part: {says: "How much too high the water stands above a road because HEC-RAS counts only a part of it", as: height}
 sections.channel_share: {says: "The channel's width, as a part of the flood's", as: share}
 sections.river_share: {says: "The river's width before the flood, as a part of what the flood covers between the banks", as: share}
 sections.gap_vs_samuels: {says: "The distance between cross sections, against Samuels' rule", as: ln}
 sections.gap_widths: {says: "The distance between cross sections, in widths of the flood", as: number}
-sections.length_odd: {says: "One reach length that is far off by itself, against the distance along the stream", as: ln}
-sections.length_vs_line: {says: "The reach lengths, against the distance along the stream", as: ln}
+sections.room: {says: "The flood that the model holds between its cross sections, against what the ground there has room for", as: ln}
+sections.length_odd: {says: "One reach length that is far off by itself, against the distance along the stream", as: ln, tied: true}
+sections.length_vs_line: {says: "The reach lengths, against the distance along the stream", as: ln, tied: true}
 sections.longest_vs_mid: {says: "The longest distance between two cross sections, against the middle one", as: ln}
 sections.n_contrast: {says: "Manning's n beside the channel, against that in it", as: ln}
-sections.vs_suggested: {says: "The distance between cross sections, against OpenEAP's suggestion", as: ln}
+sections.vs_suggested: {says: "The distance between cross sections, against OpenEAP's suggestion", as: ln, tied: true}
+is_2d: {says: "Whether the model is a 2D one", as: number}

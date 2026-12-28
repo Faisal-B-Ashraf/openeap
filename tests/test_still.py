@@ -2,8 +2,10 @@
 
 import numpy as np
 import pytest
+import shapely
+from shapely.geometry import LineString
 
-from openeap.hec import still
+from openeap.hec import ras1d, still
 from openeap.hec.ground import Ground
 
 
@@ -79,6 +81,78 @@ def test_from_which_level_water_gets_to_the_far_part_of_a_road(plain):
     assert still.gets_to(plain, road, stream)(far) == pytest.approx([100.0, 108.0, 108.0])  # now over it, not through the road and back from below
     assert still.gets_to(plain, road, np.array([1000.0, 800.0]))(far + [0.0, -60.0]) == pytest.approx([100.0, 100.0, 100.0])  # seen from the other side
     assert np.isinf(still.gets_to(plain, road, stream)(np.array([[1500.0, 200.0]]))).all()
+
+
+def test_of_ways_that_are_as_low_the_straight_one_counts():
+    level, order, before = still.lowest_ways(np.array([5.0, 5.0, 5.0, 3.0]), np.array([0, 1, 2]), np.array([1, 2, 3]), np.array([0, 1, 2]))
+    assert level.tolist() == [5.0] * 4 and dict(zip(order.tolist(), before.tolist())) == {0: 4, 1: 4, 2: 4, 3: 2}
+    crest = still.lowest_ways(np.array([5.0, 3.0, 5.0, 5.0]), np.array([0, 1, 0, 2]), np.array([1, 2, 2, 3]), np.array([0]))  # along the crest, not down from it and up again
+    assert dict(zip(crest[1].tolist(), crest[2].tolist()))[2] == 0 and crest[0].tolist() == [5.0] * 4
+
+
+def test_the_flood_gets_behind_a_bank_from_further_up_the_valley():
+    """At a dam in Nebraska the banks of the creek stand 3 to 7 ft over a wide plain. The plain carried nothing until the water stood over them, and then 23 times as much at once."""
+    y, x = np.mgrid[2995:0:-10, 5:3000:10].astype(float)  # the valley falls to the south, 1 ft in 1,000
+    z = 100.0 + 0.001 * (y - 500.0)
+    bank = (np.abs(x - 1040) < 20) | (np.abs(x - 960) < 20)
+    z = np.where(bank, z + 8.0, np.where(np.abs(x - 1000) < 20, z - 9.0, z))
+    gr = Ground(z, 0.0, 3000.0, 10.0, 0)
+    ends, stream = np.array([[200.0, 500.0], [2800.0, 500.0]]), np.array([[1000.0, q] for q in np.arange(500.0, 2900.0, 50.0)])
+    far = np.array([[1100.0, 510.0], [2000.0, 510.0], [500.0, 510.0]])
+    up = np.array([0.0, 1.0])
+    assert still.from_above(gr, ends, up, 0.001, stream)(far) == pytest.approx([108.0] * 3, abs=0.05)  # over the bank
+    z[(np.abs(y - 1500.0) < 40) & (np.abs(x - 1040) < 25)] = 101.0  # a gap in the one on the right, 1,000 ft up the valley, where the water stands 1 ft higher
+    way = still.from_above(gr, ends, up, 0.001, stream)
+    assert way(far) == pytest.approx([100.0, 100.0, 108.0], abs=0.05)
+    assert still.from_above(gr, ends, up, 0.0, stream)(far)[0] == pytest.approx(101.0, abs=0.05)
+    assert still.from_above(gr, ends, -up, 0.001, np.array([[1000.0, 700.0]])) is None  # no stream on that side
+    # the section itself: its plain stays still up to the top of the bank, and up to its own ground with the gap
+    sta, own = [0, 5, 740, 745, 775, 780, 820, 825, 855, 860, 2595, 2600], [120, 100, 100, 108, 108, 91, 91, 108, 108, 100, 100, 120]
+    n, banks = [(0, 0.05)], (780.0, 820.0)
+    alone = still.still_ground(sta, own, n, banks)
+    assert [round(b[2]) for b in alone] == [108, 108]
+    known = still.still_ground(sta, own, n, banks, way=lambda s: way(np.column_stack([200.0 + np.asarray(s), np.full(len(s), 510.0)])))
+    assert [b for b in known if b[0] > 820] == [] or max(b[2] for b in known if b[0] > 820) < 102
+    assert max(b[2] for b in known if b[1] < 780) == pytest.approx(108, abs=0.1)
+
+
+def test_a_creek_that_comes_back_through_the_section_carries_the_flood_once():
+    """The same water runs through both places, one after the other. The second one counts from the level on at which the ground between them is under water."""
+    y, x = np.mgrid[2995:0:-10, 5:3000:10].astype(float)  # a creek 8 ft deep comes down at x = 1000, loops back up at x = 1600 and goes down again at x = 2200
+    creek = np.array([[1000.0, 2900.0], [1000.0, 300.0], [1600.0, 300.0], [1600.0, 1200.0], [2200.0, 1200.0], [2200.0, 0.0]])
+    off = shapely.distance(shapely.points(x, y), LineString(creek))
+    z = np.minimum(100.0 + np.maximum(off - 15.0, 0.0) / 5.0, 108.0)
+    gr, ends = Ground(z, 0.0, 3000.0, 10.0, 0), np.array([[200.0, 500.0], [2800.0, 500.0]])
+    sta = np.arange(0.0, 2601.0, 5.0)
+    own = gr.at(np.column_stack([200.0 + sta, np.full(len(sta), 500.0)]))
+    own[[0, -1]] = 125.0
+    n, banks = [(0, 0.05)], (785.0, 815.0)
+    again = ras1d._crossed_again(creek, ends, sta, own, banks)
+    assert sorted(round(0.5 * (a + b), -1) for a, b in again) == [1400, 2000] and all(80 <= b - a <= 130 for a, b in again)  # from bank to bank
+    way = ras1d._around_banks(gr, creek, [], ends, np.array([1000.0, 500.0]), -np.pi / 2, 100.0)
+    assert way(np.array([1395.0, 1405.0])) == pytest.approx([100.0] * 2, abs=0.6)  # the creek gets there, but it is the same water
+    twice, once = (still.still_ground(sta, own, n, banks, way, loops=loops) for loops in ((), again))
+    level = lambda blocks, at: max([b[2] for b in blocks if b[0] <= at <= b[1]], default=100.0)  # noqa: E731
+    assert level(twice, 1400) < 101 and level(once, 1400) == pytest.approx(108.0, abs=0.3) and level(once, 2000) == pytest.approx(108.0, abs=0.3)
+
+
+def test_a_quarry_beside_the_creek_is_full_to_its_rim():
+    """At one in Ohio, 63 ft lower than the creek, the flood ran through its whole depth, and HEC-RAS's solution missed by up to 4.7 ft."""
+    y, x = np.mgrid[2995:-3000:-10, 5:3000:10].astype(float)  # the creek comes down at x = 1000 and falls 1 ft in 1,000. Its plain stands 10 ft over it
+    bed, away = 100.0 + y / 1000.0, np.abs(x - 1000.0)
+    z = np.where(away < 20, bed, bed + 10.0)
+    quarry = (x > 1300) & (x < 2100) & (y > 100) & (y < 900)
+    ends, stream, down = np.array([[200.0, 500.0], [2800.0, 500.0]]), np.array([[1000.0, q] for q in np.arange(-2900.0, 2900.0, 50.0)]), np.array([0.0, -1.0])
+    sta, banks = np.arange(0.0, 2601.0, 5.0), (780.0, 820.0)
+    at = lambda gr: gr.at(np.column_stack([200.0 + sta, np.full(len(sta), 500.0)]))  # noqa: E731
+    closed, plain, ditch = (Ground(np.where(where, deep, z), 0.0, 3000.0, 10.0, 0) for where, deep in ((quarry, 40.0), ((x > 1300) & (x < 2100) & (y < 900), 90.0 + y / 1000.0), (quarry & (x < 1340), 60.0)))
+    full, deep, room = still.full_pits(sta, at(closed), banks, still.way_out(closed, ends, down, stream))
+    assert deep == pytest.approx(70.2, abs=0.3) and full[(sta > 1110) & (sta < 1890)] == pytest.approx(110.2, abs=0.2) and room == pytest.approx(800 * 70.4, rel=0.03)  # the rim is lowest down the valley
+    assert np.array_equal(full[sta < 1090], at(closed)[sta < 1090])
+    # a plain that lies lower than the creek between its banks: the water runs off over it, down the valley. And a pit 40 ft wide
+    for gr in (plain, ditch):
+        same, deep, room = still.full_pits(sta, at(gr), banks, still.way_out(gr, ends, down, stream))
+        assert deep == room == 0.0 and np.array_equal(same, at(gr))
 
 
 def test_a_low_part_of_a_road_opens_from_the_level_of_the_ground_above_it():

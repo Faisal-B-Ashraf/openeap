@@ -6,9 +6,13 @@ from __future__ import annotations
 
 import html
 import json
+import re
+from importlib import resources
 from pathlib import Path
 
-LEAFLET = "https://unpkg.com/leaflet@1.9.4/dist"
+from ..plain import write_text
+
+LEAFLET = "eap/leaflet"  # version 1.9.4 (BSD 2-Clause License, leafletjs.com), as the npm registry has it
 TILES = {
     "USGS aerial imagery": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}",
     "USGS topo": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
@@ -17,11 +21,12 @@ TILES = {
 PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>__TITLE__</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="__LEAFLET__/leaflet.css">
-<script src="__LEAFLET__/leaflet.js"></script>
+<style>__LEAFLET_CSS__</style>
+<script>__LEAFLET_JS__</script>
 <style>html,body,#map{height:100%;margin:0}
 .box{background:#fff;padding:6px 9px;border-radius:4px;font:13px/1.35 system-ui,sans-serif;box-shadow:0 1px 4px #0004}
-.warn{color:#b71c1c;font-weight:600}</style></head>
+.warn{color:#b71c1c;font-weight:600}
+.fold{border:0;background:none;padding:2px 0;width:100%;text-align:left;font:600 13px/1.5 system-ui,sans-serif;cursor:pointer}</style></head>
 <body><div id="map"></div>
 <script>
 const DATA = __DATA__;
@@ -54,7 +59,6 @@ const names = {...DATA.limit_names,
                locations: 'Downstream locations', buildings: 'Buildings (FEMA USA Structures)', parcels: 'Tax parcels',
                sheets: 'Map sheets', dam: 'Dam', other_dams: 'Other dams (orange: fails too)'};
 const colors = {'road crossing': '#fdd835', 'railroad crossing': '#fbc02d', 'buildings': '#ff7043'};
-let bounds = null;
 for (const [key, fc] of Object.entries(DATA.layers)) {
   let lyr;
   if (key === 'locations' || key === 'dam' || key === 'other_dams' || key === 'buildings' || key === 'access_check') {
@@ -80,11 +84,23 @@ for (const [key, fc] of Object.entries(DATA.layers)) {
   }
   over[names[key] || key] = lyr;
   if (key !== 'parcels' && key !== 'sheets' && !(key === 'buildings' && DATA.layers.structures)) lyr.addTo(map);
-  if (key.startsWith('flood') || key === 'flow_path') { const b = lyr.getBounds(); if (b.isValid()) bounds = bounds ? bounds.extend(b) : b; }
 }
-L.control.layers(bases, over, {collapsed: false}).addTo(map);
 L.control.scale({imperial: true, metric: false}).addTo(map);
-map.fitBounds(bounds || [[DATA.dam[1] - 0.02, DATA.dam[0] - 0.02], [DATA.dam[1] + 0.02, DATA.dam[0] + 0.02]]);
+let legend = null;
+function show() {  // the flood beside the legend, which starts folded up on a small screen
+  const small = map.getSize().x < 700;
+  if (legend) legend.remove();
+  legend = L.control.layers(bases, over, {collapsed: false}).addTo(map);
+  const box = legend.getContainer(), list = box.querySelector('.leaflet-control-layers-list'), fold = L.DomUtil.create('button', 'fold');
+  fold.textContent = 'Legend';
+  fold.onclick = () => { list.style.display = list.style.display === 'none' ? '' : 'none'; };
+  if (small) fold.onclick();
+  box.prepend(fold);
+  map.fitBounds(DATA.frame, {paddingTopLeft: [10, 10], paddingBottomRight: [small ? 10 : box.offsetWidth + 20, 10]});
+}
+show();
+let seen = map.getSize().x > 0;  // behind a tab that is not open the map has no size, and Leaflet shows the whole world
+new ResizeObserver(() => { map.invalidateSize(); if (!seen && map.getSize().x > 0) { seen = true; show(); } }).observe(map.getContainer());
 const info = L.control({position: 'bottomleft'});
 info.onAdd = () => { const d = L.DomUtil.create('div', 'box');
   d.innerHTML = '<b>' + esc(DATA.title) + '</b><br>' + (DATA.screening ?
@@ -93,6 +109,26 @@ info.onAdd = () => { const d = L.DomUtil.create('div', 'box');
 info.addTo(map);
 </script></body></html>
 """
+
+
+def _leaflet() -> tuple[str, str]:
+    """Its style sheet and its program. Both go into the file, so that the map opens without the internet, for years, and nobody else's server can change what it does. Only the aerial imagery and
+    the topographic map behind it are fetched when it is opened."""
+    at = resources.files("openeap").joinpath(LEAFLET)
+    css, js = (at.joinpath(x).read_text(encoding="utf-8") for x in ("leaflet.css", "leaflet.js"))
+    return re.sub(r"url\(images/[^)]*\)", "none", css), js  # pictures of buttons and pins that this map does not have
+
+
+def frame(shown: dict[str, dict], dam) -> list[list[float]]:
+    """What the map shows when it opens, [[south, west], [north, east]]: the dam and the floods. The river's line counts only as long as there is no flood from HEC-RAS, because it goes on for miles below a model that ends at a large river."""
+    from shapely.geometry import shape
+
+    floods = [k for k in shown if k.startswith("flood_") and k != "flood_screening"] or ["flood_screening", "flow_path"]
+    seen = [g.bounds for k in floods for f in shown.get(k, {}).get("features", []) if f.get("geometry") and not (g := shape(f["geometry"])).is_empty]
+    if not seen:
+        return [[dam.latitude - 0.02, dam.longitude - 0.02], [dam.latitude + 0.02, dam.longitude + 0.02]]
+    west, south, east, north = zip(*seen, (dam.longitude, dam.latitude, dam.longitude, dam.latitude))
+    return [[min(south), min(west)], [max(north), max(east)]]
 
 
 def write(path: Path, layers: dict[str, Path], dam, screening: bool) -> Path:
@@ -108,11 +144,10 @@ def write(path: Path, layers: dict[str, Path], dam, screening: bool) -> Path:
         sty[k] = {"color": sc["color"], "weight": 3, "fillColor": sc["color"], "fillOpacity": 0.08,
                   "dashArray": dash.get(sc["style"])}
         nam[k] = f"{sc['label']} limit"
-    data = {"title": f"{dam.name} EAP map", "dam": [dam.longitude, dam.latitude], "screening": screening, "tiles": TILES,
-            "limit_styles": sty, "limit_names": nam,
-            "layers": {k: json.loads(layers[k].read_text(encoding="utf-8")) for k in order if k in layers}}
+    shown = {k: json.loads(layers[k].read_text(encoding="utf-8")) for k in order if k in layers}
+    data = {"title": f"{dam.name} EAP map", "frame": frame(shown, dam), "screening": screening, "tiles": TILES, "limit_styles": sty, "limit_names": nam, "layers": shown}
     blob = json.dumps(data).replace("</", "<\\/")
-    page = (PAGE.replace("__TITLE__", html.escape(data["title"])).replace("__LEAFLET__", LEAFLET)
-            .replace("__DATA__", blob))
-    path.write_text(page, encoding="utf-8")
+    css, js = _leaflet()
+    page = PAGE.replace("__TITLE__", html.escape(data["title"])).replace("__LEAFLET_CSS__", css).replace("__LEAFLET_JS__", js).replace("__DATA__", blob)
+    write_text(path, page)
     return path

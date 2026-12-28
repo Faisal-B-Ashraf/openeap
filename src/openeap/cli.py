@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+from datetime import date
 from pathlib import Path
 
 import click
+import requests
 
-from . import DISCLAIMER, __version__
+from . import DISCLAIMER, __version__, mistakes, net
 from .expert import talk as _talk
 from .expert import terminal as _expert
-from .pipeline import STAGES, Run, run_stages
-from .plain import read_yaml, to_yaml, write_text
-from .progress import Bar
-from .project import Project, ProjectFile
+from .guide.dams_terminal import NUMBER
+from .guide.dams_terminal import dams_command as _dams
+from .hec.hms_model import HecError
+from .hec.selftest import selftest_command as _selftest
+from .pipeline import STAGES, Run, _said, run_stages
+from .plain import Said, slip_of_place, to_yaml, write_text
+from .progress import Bar, over, total
+from .project import Project, ProjectFile, read_project
 
 ICON = {"PASS": "✓", "WARN": "!", "FAIL": "✗", "SIGNOFF": "✎", "INFO": "·"}
 COLOR = {"PASS": "green", "WARN": "yellow", "FAIL": "red", "SIGNOFF": "cyan", "INFO": "white"}
@@ -46,13 +53,48 @@ def _make_run(project, outdir, offline, limits=None):
     return Run(p, Path(outdir or Path(p.root) / "out"), limits=load_limits(limits), offline=offline)
 
 
-@click.group()
+def _up_to_date(project, ev=None) -> bool:
+    """What OpenEAP has filled in follows the look-up and the rules of this version, before HEC computes with it. The setup page does so each time it opens: floods that were
+    computed here with older values would be out of date from then on."""
+    from .guide import Draft
+    from .guide.engine import follow
+    from .research.collect import COLLECTOR_VERSION
+
+    draft = Draft.load(project)
+    ev = ev or draft.evidence()
+    if ev is not None and 0 < ev.collector < COLLECTOR_VERSION:
+        click.secho("An older OpenEAP looked this dam up. This one finds more in the same sources, and reads some of them in another way. Look it up again before HEC computes, "
+                    f"or the floods will be out of date afterwards: openeap research {project}", fg="yellow")
+    filled = follow(draft, ev)
+    if filled:
+        click.echo("\nBrought up to date in the project:\n" + "\n".join(f"  ✓ {x}" for x in filled))
+    return bool(filled)
+
+
+class Commands(click.Group):
+    """The commands. What goes wrong is said in words, where Python would print the lines at which it stopped."""
+
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except (Said, HecError) as e:
+            raise click.ClickException(str(e)) from None
+        except requests.RequestException as e:
+            why = net.in_words(e)
+            raise click.ClickException(f"{why[:1].upper()}{why[1:]}. What was downloaded before still works with --offline.") from None
+        except (click.exceptions.Exit, click.Abort, click.ClickException):
+            raise
+        except Exception as e:
+            raise click.ClickException(mistakes.own(e, f"openeap {ctx.invoked_subcommand}")) from None
+
+
+@click.group(cls=Commands)
 @click.version_option(__version__)
 def main():
-    """OpenEAP: validation-first drafting of dam Emergency Action Plans (FEMA P-64)."""
+    """OpenEAP: drafting of dam Emergency Action Plans (FEMA P-64), checked at every stage."""
 
 
-for _c in (_expert.doctor_command, _expert.check_run, _expert.explain_command, _talk.ask_command, _talk.ai_command):
+for _c in (_expert.doctor_command, _expert.check_run, _expert.explain_command, _talk.ask_command, _talk.ai_command, _dams, _selftest):
     main.add_command(_c)
 
 
@@ -71,7 +113,7 @@ def init(nid_id, output, radius):
     notes = draft.data["project"].get("notes", [])
     try:
         near = nid.query_nearby(draft.get("dam.latitude"), draft.get("dam.longitude"), radius)
-        (inputs / "nearby_dams.json").write_text(json.dumps(near, indent=2))
+        write_text(inputs / "nearby_dams.json", json.dumps(near, indent=2))
     except Exception as e:  # network optional
         notes.append(f"nearby-dams query failed: {e}")
     draft.save()
@@ -85,8 +127,8 @@ def init(nid_id, output, radius):
 @click.argument("project", type=click.Path(), default="project.yaml")
 @click.option("--nid", "nid_id", help="start a new project from this NID ID")
 @click.option("--name", help="dam name (new project without an NID ID)")
-@click.option("--lat", type=float, help="latitude of the crest center")
-@click.option("--lon", type=float, help="longitude of the crest center (negative in the U.S.)")
+@click.option("--lat", type=NUMBER, help="latitude of the crest center")
+@click.option("--lon", type=NUMBER, help="longitude of the crest center (negative in the U.S.)")
 @click.option("--ai", type=click.Choice(["none", "ollama", "claude"]), default="none", show_default=True,
               help="optional AI helper: a local open-source model through Ollama, or Claude")
 @click.option("--model", help="model name for the AI helper (Ollama: any installed model; default the first one)")
@@ -96,13 +138,15 @@ def setup(project, nid_id, name, lat, lon, ai, model, research):
     and says what it will assume or calculate for anything you don't have."""
     from .guide.terminal import run_terminal
 
+    if lat is not None and lon is not None and (says := slip_of_place(lat, lon)):
+        raise click.BadParameter(f"{says}.", param_hint="--lat, --lon")
     run_terminal(Path(project), nid_id, name, lat, lon, ai, model, research)
 
 
 @main.command()
 @click.argument("project", type=ProjectFile(exists=True))
 @click.option("-o", "--outdir", type=click.Path())
-@click.option("--offline", is_flag=True, help="never call public web services")
+@click.option("--offline", is_flag=True, envvar="OPENEAP_OFFLINE", help="never call public web services")
 @click.option("--limits", type=click.Path(exists=True), help="custom gate_limits.yaml")
 @click.option("--through", type=click.Choice(STAGES), help="run every stage even if a gate is closed, up to this stage")
 @click.option("-v", "--verbose", is_flag=True)
@@ -117,25 +161,29 @@ def run(project, outdir, offline, limits, through, verbose):
 
     if "breach" in r.reports:
         files = hms.write_setup(r, r.outdir / "hec") + ras.write_setup(r, r.outdir / "hec")
-        click.echo(f"\nHEC setup sheets: {', '.join(f.name for f in files)}")
+        click.echo(f"\nHEC setup sheets: {', '.join(f.name for f in files)}" + (". None for HEC-HMS yet: the design flood cannot be computed" if r.record.get("sdf.peak_inflow_cfs") is None else ""))
         if not r.cache.get("ras"):
             click.echo(f"Next: `openeap models {project}` shows every HEC-HMS and HEC-RAS variable and runs both programs.")
     if "eap_files" in r.cache:
         click.echo(f"Draft EAP: {r.cache['eap_files']['docx']}")
+        if r.cache.get("eap_said"):
+            click.echo(r.cache["eap_said"])
     click.echo(f"Calculation record: {r.outdir / 'calc_record.json'}")
     click.secho(DISCLAIMER, fg="red")
 
 
 def _print_programs() -> bool:
     from .hec.programs import find_all
+    from .hec.selftest import untried
     from .hec.session import INTRO
 
     click.echo(INTRO)
-    good = True
-    for p in find_all():
-        good &= p.usable
+    programs = find_all()
+    for p in programs:
         click.secho(f"  {'✓' if p.usable else '✗'} {p.message()}", fg="green" if p.usable else "red")
-    return good
+    if says := untried(programs):
+        click.echo(says)
+    return all(p.usable for p in programs)
 
 
 def _print_sheet(s, advanced: bool = True) -> None:
@@ -151,6 +199,7 @@ def _print_sheet(s, advanced: bool = True) -> None:
             click.secho(f"\n{group}", bold=True)
         units = f" {v.units}" if v.units else ""
         click.secho(f"  {i:>3}. {v.label}: {v.shown or 'not set'}{units}" + ("   (not answered yet; this is the suggestion)" if v in s.open else
+                                                                                  f"   (your answer; {v.shown_suggestion} until somebody answers)" if v.changed and v.unsaid else
                                                                                   f"   (you chose it; suggested {v.shown_suggestion}{units})" if v.changed and v.ask else
                                                                                   f"   (you changed it; suggested {v.shown_suggestion}{units})" if v.changed else ""),
                     fg="cyan" if v.changed else None)
@@ -172,13 +221,16 @@ def _ask(v, run) -> str:
 @main.command()
 @click.argument("project", type=ProjectFile(exists=True))
 @click.option("-o", "--outdir", type=click.Path())
-@click.option("--offline", is_flag=True, help="never call public web services")
+@click.option("--offline", is_flag=True, envvar="OPENEAP_OFFLINE", help="never call public web services")
 @click.option("--list", "show", type=click.Choice(["hms", "ras"]), help="only show the variable list of one program")
 @click.option("--set", "sets", multiple=True, metavar="PROGRAM:NAME=VALUE", help="change a variable, e.g. --set ras:cell_ft=75 (repeatable)")
 @click.option("--reset", "resets", multiple=True, metavar="PROGRAM:NAME", help="back to OpenEAP's suggestion (repeatable)")
 @click.option("--run", "what", type=click.Choice(["hms", "ras", "all"]), help="run without questions")
+@click.option("--again", is_flag=True, help="with --run: compute every flood again, also those that HEC-RAS has finished with the same model")
+@click.option("--to-mile", type=click.FloatRange(0.25, 100), help="model the river down to this mile and run it, after a look further down the river where that is needed")
+@click.option("--own", is_flag=True, help="let the plan and the maps go by the floods that OpenEAP has computed, where the project has the results of another model too")
 @click.option("--done-file", type=click.Path(), hidden=True)
-def models(project, outdir, offline, show, sets, resets, what, done_file):
+def models(project, outdir, offline, show, sets, resets, what, again, to_mile, own, done_file):
     """HEC-HMS and HEC-RAS: look over every variable, change what you want, and let OpenEAP run them.
 
     With no options it goes through both programs: the list first, your changes, then the run."""
@@ -186,11 +238,17 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
 
     from . import road_terminal
     from .expert.terminal import slips
+    from .hec import brought_in
     from .hec import session as HS
-    from .hec.hms_model import HecError
+    from .hec.lengthen import Asks
     from .hec.roads import waiting
 
+    if own:
+        click.echo(brought_in.take_own(Path(project)))
+        if not (sets or resets or show or what or to_mile):
+            return
     out = Path(outdir or Path(Project.load(project).root) / "out")
+    _up_to_date(project)
 
     def fresh():
         r = HS.open_run(project, out, offline)
@@ -205,20 +263,24 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
                 raise click.ClickException("Write a change as hms:name=value or ras:name=value")
             k, _, val = item[1].partition("=")
             click.echo("\n".join(HS.edit(Path(project), fresh(), item[0], {k: val if item[2] == "set" else None})))
-        for program in dict.fromkeys(x.split(":", 1)[0] for x in sets):
-            slips(Path(project), fresh(), program, ask_user=False)
-        if show:
-            _print_sheet(HS.sheet(fresh(), show))
-        if what:
+        if sets or show:
+            r = fresh()
+            if show:
+                _print_sheet(HS.sheet(r, show))
+            for program in HS.PROGRAMS:
+                if program in {show, *(x.split(":", 1)[0] for x in sets)}:
+                    slips(Path(project), r, program, ask_user=False)
+        if what or to_mile:
             with Bar(sys.stdout) as bar:
-                HS.run_programs(Path(project), what, bar, out, offline, announce=True)
+                HS.run_programs(Path(project), what or "ras", bar, out, offline, announce=True, again=again, to_mile=to_mile)
             click.echo("Done.")
         if done_file:
-            Path(done_file).write_text(json.dumps({"ok": True, "ended": time.time()}))
-        if sets or resets or show or what:
+            write_text(done_file, json.dumps({"ok": True, "ended": time.time()}))
+        if sets or resets or show or what or to_mile:
             return
         ready = _print_programs()
         for program in HS.PROGRAMS:
+            looked = False
             while True:
                 s = HS.sheet(fresh(), program)
                 first = [v for v in s.open if not road_terminal.is_road(v)][:1]  # the rest of the list depends on the answer
@@ -233,6 +295,10 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
                     road_terminal.ask(Path(project), fresh)
                     continue
                 _print_sheet(s, advanced=False)
+                if not looked:  # what was typed into the project file itself
+                    looked = True
+                    if slips(Path(project), s.run, program):
+                        continue
                 more = sum(v.advanced for v in s.vars)
                 click.echo(f"\n{more} more settings are at the program's own defaults: `openeap models {project} --list {program}` shows them." if more else "")
                 a = click.prompt("Type 'number=value' to change a line, 'number=' for the suggestion, or press Enter to go on", default="", show_default=False)
@@ -255,18 +321,18 @@ def models(project, outdir, offline, show, sets, resets, what, done_file):
                     HS.run_programs(Path(project), program, bar, out, offline)
     except (HecError, ValueError) as e:
         if done_file:
-            Path(done_file).write_text(json.dumps({"ok": False, "error": str(e), "ended": time.time()}))
+            write_text(done_file, json.dumps({"ok": False, "error": str(e), "asks": isinstance(e, Asks), "ended": time.time()}))
         raise click.ClickException(str(e)) from None
     except Exception as e:
         if done_file:
-            Path(done_file).write_text(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}", "ended": time.time()}))
+            write_text(done_file, json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}", "ended": time.time()}))
         raise
 
 
 @main.command()
 @click.argument("project", type=ProjectFile(exists=True))
 @click.option("-o", "--outdir", type=click.Path())
-@click.option("--offline", is_flag=True)
+@click.option("--offline", is_flag=True, envvar="OPENEAP_OFFLINE")
 @click.option("--engineer", prompt="Engineer name (as it will appear in the sign-off log)")
 def review(project, outdir, offline, engineer):
     """Walk through every open WARN / SIGNOFF item and record your decision."""
@@ -285,6 +351,8 @@ def review(project, outdir, offline, engineer):
             click.echo(f"  {c.message}")
             if c.reference:
                 click.echo(f"  reference: {c.reference}")
+            if was := r.signoffs.lapsed(c):
+                click.echo(f"  {was}")
             choice = click.prompt("  approve / reject / skip", type=click.Choice(["a", "r", "s"]), default="s")
             if choice == "s":
                 continue
@@ -302,21 +370,23 @@ def review(project, outdir, offline, engineer):
 @click.option("--engineer", required=True)
 @click.option("--reject", is_flag=True)
 @click.option("--note", default="")
-@click.option("--value", default=None, help="value being approved (from the gate report); approval goes stale if it changes")
-def signoff(project, check_id, engineer, reject, note, value):
+@click.option("--value", default=None, help="the value being approved, where it is not the one in the gate report of the last run; the approval goes stale if it changes")
+@click.option("-o", "--outdir", type=click.Path(), help="the folder of the run, where it is not the project's own out/")
+def signoff(project, check_id, engineer, reject, note, value, outdir):
     """Record a sign-off for one check (non-interactive)."""
-    from .gates import SignoffLog
+    from .gates import SignoffLog, find_check
 
     p = Project.load(project)
     log = SignoffLog(Path(p.root) / "signoffs.yaml")
-    rec = log.record(check_id, "reject" if reject else "approve", engineer, note, value)
+    c = find_check(Path(outdir or Path(p.root) / "out") / "gate_report.json", check_id)
+    rec = log.record(check_id, "reject" if reject else "approve", engineer, note, c["value"] if value is None else value)
     click.echo(f"recorded: {rec}")
 
 
 @main.command()
 @click.argument("project", type=ProjectFile(exists=True))
 @click.option("-o", "--outdir", type=click.Path())
-@click.option("--offline", is_flag=True)
+@click.option("--offline", is_flag=True, envvar="OPENEAP_OFFLINE")
 @click.option("--model", default="claude-opus-5-5", show_default=True)
 @click.option("--effort", default="high", type=click.Choice(["low", "medium", "high", "xhigh", "max"]), show_default=True)
 @click.option("--skip-research", is_flag=True, help="do not run the research agent first")
@@ -325,6 +395,7 @@ def agent(project, outdir, offline, model, effort, skip_research):
     and writes the EAP narrative under the number-provenance check."""
     from .agent import EAPAgent, cli_signoff_prompt, cli_variables_prompt
 
+    _up_to_date(project)
     r = _make_run(project, outdir, offline)
     if not r.evidence().facts and not offline and not skip_research:
         from .research.agent import ResearchAgent
@@ -340,13 +411,19 @@ def agent(project, outdir, offline, model, effort, skip_research):
 
 @main.command()
 @click.argument("project", type=ProjectFile(exists=True))
+@click.option("--miles", type=click.FloatRange(1, 100), help="how far down the river to look from now on (15 miles unless you change it)")
 @click.option("--agent", "use_agent", is_flag=True, help="also let Claude search the web (needs openeap[agent] and an API key)")
 @click.option("--model", default="claude-opus-5-5", show_default=True)
 @click.option("--effort", default="high", type=click.Choice(["low", "medium", "high", "xhigh", "max"]), show_default=True)
-def research(project, use_agent, model, effort):
+def research(project, miles, use_agent, model, effort):
     """Stage 0: collect cited facts from official sources (and the web with --agent)."""
-    from .research.collect import collect, derive_proposals
+    from .guide import Draft
+    from .research.collect import ahead, collect, derive_proposals
 
+    if miles:
+        draft = Draft.load(project)
+        draft.record("reach_mi", miles, "user: entered with openeap research --miles")
+        draft.save()
     r = _make_run(project, None, offline=False)
     ev = r.evidence()
     if use_agent:
@@ -355,8 +432,12 @@ def research(project, use_agent, model, effort):
         final = ResearchAgent(r, model=model, effort=effort).run(printer=click.echo)
         click.echo("\n" + final)
     else:
-        click.echo("Collecting from official sources:")
-        collect(r.project, ev, printer=click.echo)
+        click.echo(f"Collecting from official sources ({total(ahead())}):")
+        with Bar(sys.stdout) as bar, over(ahead(), bar) as p:
+            collect(r.project, ev, printer=p)
+        ev.save()
+        if _up_to_date(project, ev):
+            r = _make_run(project, None, offline=False)
         derive_proposals(r.project, ev)
         ev.save()
     click.echo(f"\n{len(ev.facts)} facts, {len(ev.proposals)} proposed updates -> {ev.path}")
@@ -371,23 +452,38 @@ def apply_research(project):
     """Apply proposed project updates that an engineer approved in the research gate."""
     import shutil
 
-    from .intake import spillway_follows_pool
+    from types import SimpleNamespace
+
+    from .intake import place_spillway, spillway_source
+    from .research import reservoir
     from .research.evidence import set_dotted
+    from .spillway import way
+
+    def source(pr) -> str:
+        f = next((f for k in pr.fact_keys for f in ev.get(k)), None)
+        if f is None:
+            return ""
+        says = reservoir.source(f, pr.reason.partition("Below the lake: ")[2].rstrip(".")) if pr.field == "dam.stage_storage" else f.source
+        return f"research: {says}, {f.url} (accepted {date.today().isoformat()})"
 
     r = _make_run(project, None, offline=True)
     ev = r.evidence()
-    data = read_yaml(project)
+    data = read_project(project)
     applied = []
     for pr in ev.proposals:
         v = pr.value if not isinstance(pr.value, list) else ";".join(map(str, pr.value))
         if r.signoffs.approved(pr.id, v):
             set_dotted(data, pr.field, pr.value)
-            applied.append(f"{pr.field} = {pr.value}")
+            if source(pr):
+                data.setdefault("input_sources", {})[pr.field] = source(pr)
+            applied.append(_said(pr.field, pr.value))
     if not applied:
         click.echo("No approved proposals to apply.")
         return
-    moved = spillway_follows_pool(data.get("dam") or {})
+    dam = data.get("dam") or {}
+    moved = place_spillway(dam, way(ev, SimpleNamespace(**dam), data.get("datum_offset_ft")))
     applied += [moved] if moved else []
+    spillway_source(data)
     shutil.copy(project, str(project) + ".bak")
     write_text(project, to_yaml(data, allow_unicode=True))
     click.echo(f"Applied (backup at {project}.bak):")
@@ -397,16 +493,36 @@ def apply_research(project):
 
 @main.command()
 @click.option("--port", default=8501)
-def ui(port):
+@click.option("--open", "show", is_flag=True, help="Open the page in the browser, or the one that runs already.")
+def ui(port, show):
     """Launch the web UI (needs `pip install openeap[ui]`)."""
+    import importlib.util
     import subprocess
 
+    from . import page
+
+    if importlib.util.find_spec("streamlit") is None:
+        raise click.ClickException('The page needs some more packages. In the folder of OpenEAP, type: pip install -e ".[ui]"')
+    there = page.running() if show else None
+    if there and there["old"]:
+        raise click.ClickException("OpenEAP still runs in another window, with the version from before the update. Close that window, and start OpenEAP again.")
+    if there:
+        click.echo(f"OpenEAP runs already in another window: http://localhost:{there['port']}")
+        page.show(there["port"])
+        return
+    asked, port = port, next((p for p in range(port, port + 20) if not page.answers(p)), port)
+    if port != asked:
+        click.echo(f"Something answers at port {asked} already, perhaps OpenEAP itself: http://localhost:{asked}")
     app = Path(__file__).with_name("webui.py")
     click.echo(f"OpenEAP is starting at http://localhost:{port}")
+    page.starts(port)
+    os.environ.setdefault("STREAMLIT_LOGGER_HIDE_WELCOME_MESSAGE", "true")  # it says the address again, and advertises
+    if show:
+        page.show_when_it_answers(port)
     # headless: no first-run email prompt (it exits when there is no keyboard); no usage statistics sent; address: Streamlit
-    # would otherwise answer every computer on the network, and an EAP holds names and phone numbers
+    # would otherwise answer every computer on the network, and an EAP holds names and phone numbers; viewer: no button "Deploy", which would put the page on the internet
     sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(port), "--server.address", "localhost",
-                              "--server.headless", "true", "--browser.gatherUsageStats", "false"]))
+                              "--server.headless", "true", "--browser.gatherUsageStats", "false", "--client.toolbarMode", "viewer"]))
 
 
 if __name__ == "__main__":

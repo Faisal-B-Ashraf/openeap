@@ -24,6 +24,9 @@ from typing import Callable, Optional
 import numpy as np
 
 from .. import progress
+from ..computer import run as run_program
+from ..computer import who_has
+from ..plain import outside, take_away, write_text
 from . import place
 from . import settings as ST
 from .programs import Program, find_hms, version_key
@@ -42,6 +45,13 @@ class HecError(RuntimeError):
         super().__init__(message)
         self.words, self.program = words, program
         self.flood, self.results = "", ""  # which run it was, and the file HEC-RAS was writing
+
+
+def held(e: PermissionError, program: str) -> HecError:
+    """Another program has a file of the model open."""
+    by = who_has(e.filename) if e.filename else []
+    return HecError(outside(e, f"{'HEC-HMS' if program == 'hms' else 'HEC-RAS or RAS Mapper'} with this model"),
+                    f"held open: {e.filename}" + (f"\nheld by: {' and '.join(by)}" if by else ""), program)
 
 
 @dataclass
@@ -101,8 +111,9 @@ def plan(run, sheet: Optional[ST.Sheet] = None) -> dict:
     if h.pmp_24hr_in is None and run.record.get("pmp.p24_in"):
         h = h.model_copy(update={"pmp_24hr_in": run.record.get("pmp.p24_in")})
     dt = int(round(float(s.get("hydrology.timestep_min"))))
-    storm, _ = design_storm(h, run.ddf(), sdf_requirement(d.hazard_class, h.hazard_profile, d), dt / 60.0)
+    storm, beside = design_storm(h, run.ddf(), sdf_requirement(d.hazard_class, h.hazard_profile, d), dt / 60.0)
     ratio = float(s.get("hydrology.flow_ratio"))
+    beside = beside if h.sdf_peak_cfs else ratio  # the study's peak is that of the dam's watershed, so the side streams keep the rule's ratio
     used: set[str] = set()
     v = s.values()
     base = {"loss": v["loss_method"], "transform": v["transform_method"], "ratio": ratio}
@@ -131,7 +142,7 @@ def plan(run, sheet: Optional[ST.Sheet] = None) -> dict:
         # side streams keep the curve number and the lag, whatever method the dam's watershed uses
         subs.append({"key": str(r["comid"]), "name": _safe(r["name"], used, f" RM {r['river_mile']:g}"),
                      "about": f"{r['name']}, joins the river {r['river_mile']:g} miles below the dam", "area": r["drainage_area_sqmi"],
-                     "impervious": 0.0, "baseflow": 0.0, "downstream": False, "ratio": ratio, "loss": "scs", "transform": "scs",
+                     "impervious": 0.0, "baseflow": 0.0, "downstream": False, "ratio": beside, "loss": "scs", "transform": "scs",
                      "cn": v[f"{k}_cn"], "ia_ratio": 0.2, "lag_hr": v[f"{k}_lag_hr"], "prf": 484,
                      "rain": [round(float(x) * f, 6) for x in storm.incr_in]})
     res = run.reservoir()
@@ -174,7 +185,7 @@ def write_project(plan_: dict, out: Path, version: str = "4.13") -> Path:
     out.mkdir(parents=True, exist_ok=True)
     for f in out.iterdir():  # results of an earlier run would be appended to
         if f.is_file():
-            f.unlink()
+            take_away(f)
     t0 = datetime.strptime(plan_["start"], "%Y-%m-%d")
     t1 = t0 + timedelta(hours=plan_["duration_hr"])
     now = datetime.now()
@@ -199,7 +210,7 @@ def write_project(plan_: dict, out: Path, version: str = "4.13") -> Path:
         x, y = (0.0, 2000.0) if e["downstream"] else (1500.0, 1500.0 - 900.0 * i)
         b.append(f"Subbasin: {e['name']}\n     Description: {_ascii(e['about'])}\n{stamp}     Canvas X: {x}\n     Canvas Y: {y}\n"
                  f"     Area: {e['area']:g}\n" + (f"     Downstream: {R['name']}\n" if e["downstream"] else "")
-                 + (f"     Flow Ratio: {e['ratio']:g}\n" if ratio else "")
+                 + (f"     Flow Ratio: {e['ratio']:.7g}\n" if ratio else "")
                  + "\n     Discretization: None\n\n     Canopy: None\n     Allow Simultaneous Precip Et: No\n     Plant Uptake Method: None\n\n"
                  "     Surface: None\n\n" + _loss(e) + "\n" + _transform(e) + "\n" + _baseflow(e) + "End:\n")
     b.append(f"Reservoir: {R['name']}\n{stamp}     Canvas X: 0.0\n     Canvas Y: 0.0\n\n     Route: Modified Puls\n"
@@ -327,24 +338,29 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
     if not prog.usable:
         raise HecError(prog.message())
     pl = plan(run)
+    from . import by_hand
+
     out = folder(run)
+    if (theirs := by_hand.aside(out)) is not None:
+        say(f"Somebody changed the HEC-HMS model since OpenEAP's last run. That model is kept in the folder {theirs.name}, and OpenEAP writes its own anew")
     write_project(pl, out, ".".join(map(str, version_key(prog.version)[:2])) or "4.13")
     progress.of(say).start("hms")
     say(f"Running HEC-HMS {prog.version}: {len(pl['subbasins'])} watershed{'s' if len(pl['subbasins']) > 1 else ''} and the reservoir")
     cmd, env = command(prog, (out / "openeap_script.py").resolve())
     flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
     try:
-        r = subprocess.run(cmd, env=env, cwd=str(out), capture_output=True, text=True, errors="replace", timeout=timeout_s, **flags)
+        r = run_program(cmd, timeout_s, env=env, cwd=str(out), **flags)
     except subprocess.TimeoutExpired:
         raise HecError(f"HEC-HMS did not finish in {timeout_s / 60:.0f} minutes and was stopped.") from None
     except OSError as e:
         raise HecError(f"HEC-HMS could not start: {e}") from None
-    (out / "hec_hms_console.txt").write_text((r.stdout or "") + "\n" + (r.stderr or ""), encoding="utf-8")
+    write_text(out / "hec_hms_console.txt", (r.stdout or "") + "\n" + (r.stderr or ""))
     rep = _json(out / "script_report.json") or {}
-    (out / "openeap_inputs.json").write_text(json.dumps({"fingerprint": fingerprint(pl), "version": prog.version, "plan": pl}, indent=1))
+    write_text(out / "openeap_inputs.json", json.dumps({"fingerprint": fingerprint(pl), "version": prog.version, "plan": pl}, indent=1))
     if rep.get("runs", {}).get(RUN) != "ok" or not (out / "results.json").exists():
         raise HecError("HEC-HMS did not compute the model. " + _why(out, rep, r.stdout or ""), words(out), "hms")
     res = load(out)
+    by_hand.keep(out / f"{NAME}.hms")
     say(f"HEC-HMS: peak inflow {res.inflow.max():,.0f} cfs, peak outflow {res.outflow.max():,.0f} cfs, peak pool {res.elev.max():.2f} ft")
     return res
 

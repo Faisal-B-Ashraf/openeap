@@ -20,6 +20,14 @@
   ask: Can the time step be too short? | is a very small computation interval bad | time step too small
   say: Yes, though it is the rarer trouble. The run takes much longer, and a very short step can make the front of the flood wave steeper than it is until the run breaks up. Go shorter only as far as the result still changes.
   proof: (time step|computation interval).{0,200}too small.{0,400}
+- id: step_own
+  ask: Why does HEC-RAS use another computation interval than I entered? | the log shows a smaller time step than mine | HEC-RAS takes 2.5 seconds and I typed 4 | base time step changed by itself
+  say: With the interval that adjusts itself HEC-RAS must be able to double yours as often as you allow and still land on every map. Where it can't, it takes a shorter one that fits and says nothing. With 3 doublings and a map every 5 minutes, 4 seconds become 2.1 and 3 become 1.6, so the run takes up to twice as many steps. Choose the interval, the number of doublings and the mapping interval so that they fit together, for example 5 seconds, 2 doublings and a map every 5 minutes. OpenEAP does that in its own models.
+  proof: maximum number of doubling base time step.{0,600}
+- id: storm_start
+  ask: When should a storm run begin? | how long before the breach should my run start | can I start the run just before the dam fails | start time of the simulation in a PMF
+  say: Before the storm's water gathers in the valley. A river in 1D starts from a steady flow. Begin in the middle of the storm, and HEC-RAS fills every pond above a road as if that flow had run for ever. A 2D area starts dry and misses the water that came before. At one dam in Maryland the two then differed by almost half below a railroad bank. OpenEAP begins its runs before a hundredth of the storm's water has come. A sunny-day failure can begin shortly before the breach.
+  proof: (very common to start|start).{0,40}(system )?at low flows?
 - id: courant
   ask: What is the Courant number? | what is that courant thing about | courant condition
   say: The Courant number is the distance the water moves in one time step, divided by the size of a cell or the distance between two sections. At 1 the water crosses exactly one cell in a step. Aim at about 1. HEC allows up to 3 with the full equations and the Eulerian-Lagrangian method, and up to 5 with the diffusion wave.
@@ -50,7 +58,7 @@
   proof: (local partial inertia|LPI).{0,600}froude
 - id: low_flow
   ask: My run crashes at low flow before the flood comes | it crashes when there is hardly any water in the creek | base flow for an unsteady run
-  say: With very little water the depth at a riffle changes a great deal from one step to the next, and the solution breaks up. Start with more base flow, about one percent of the peak and never more than ten percent, or give the section a pilot channel, a narrow slot that keeps some depth. Neither changes the breach flood in a way that matters.
+  say: With very little water the depth at a riffle changes a great deal from one step to the next, and the solution breaks up. Start with more base flow, about one percent of the peak and never more than ten percent, or give the section a pilot channel, a narrow slot that keeps some depth. The finite volume solver, new in HEC-RAS 6, takes a river that is nearly dry. More base flow than the model needs fills low ground and the ponds above closed roads before the flood comes.
   proof: (low flow|base ?flow).{0,400}(pilot channel|10%|1%|10 percent)
 - id: pilot
   ask: What is a pilot channel? | narrow slot in a cross section
@@ -80,6 +88,10 @@
   ask: Can I use a rating curve at the downstream end? | stage-discharge curve boundary | my rating curve has a jump
   say: Yes, where one is known, for example at a gage or a dam. HEC-RAS then takes one level for each flow, though a steep flood wave runs at a lower level when it rises than when it falls. Put it well below the last place of interest. A jump in the curve can throw the run out, so make it smooth and long enough for the breach flood.
   proof: rating curve.{0,500}(downstream|boundary)
+- id: tide
+  ask: How do I put the tide or the level of a lake at the lower end of my model? | river that flows into the sea | stage hydrograph as the downstream boundary
+  say: With a stage hydrograph as the downstream boundary, the water level against time. HEC names it for a stream that flows into an estuary or a bay, where the tide sets the level, and for one that flows into a lake or reservoir of known level. A level that stays, such as high tide through the whole flood, is a stage hydrograph with the same number at every hour. Take care of the datum, because tide tables count from another zero than NAVD88. In 2D, draw the line out in the water, where the ground lies under the level. Over higher ground, like a beach, HEC-RAS 6.6 lets nothing out and says nothing about it. Choose the full momentum equations there, because the diffusion wave equations can't carry a tide up a river.
+  proof: stage hydrograph.{0,300}(estuary|bay).{0,200}tidal
 - id: lateral
   ask: How do I let the river spill over a levee into the floodplain? | lateral structure | river spills over the side into the mesh
   say: With a lateral structure along the levee or high bank. HEC-RAS computes the overflow with the weir equation from the 1D river into a storage area or a 2D area. Take a low coefficient, in US units 1.5 to 2.6 for a levee or road 3 ft or more above the ground (2.0 is the default), 1.0 to 2.0 for one of 1 to 3 ft, and 0.5 to 1.0 for natural high ground. One that is too high lets out too much at once and makes the run unstable.
@@ -136,6 +148,10 @@
   ask: The water below the road is almost as high as above it, does less go over? | submerged weir | weir submergence
   say: Yes. Once the water below stands above the crest it holds the flow back, and HEC-RAS lowers the weir coefficient. Down to about three quarters of the depth above the crest there is little effect. When the road is submerged by more than 95 percent, HEC-RAS turns to the energy equation at a bridge.
   proof: submer.{0,500}(0\.95|95)
+- id: submergence_exponent
+  ask: Should the weir flow submergence decay exponent be 1 or 3? | submergence exponent of the weir | weir submergence factor between 1 and 3
+  say: It steadies the flow over a weir or through a breach that stands deep in water. 1 is HEC's own curve and HEC-RAS's default. A higher one, up to 3, lets less water through, so the flow swings less and the water above stands a little higher. HEC advises to try it closer to 1 again once the run is stable. OpenEAP takes 2 in 1D, and 3 in 2D because the flow at a drowned breach jumped with less.
+  proof: submergence decay exponent.{0,700}(oscillation|dampening)
 - id: culvert_control
   ask: How does HEC-RAS work out how much goes through a culvert? | how does it figure out how much goes through a pipe under the road | inlet control and outlet control
   say: It works out the water level above the culvert twice. Once as if the entrance held the flow back (inlet control), once as if the length, the roughness and the water below did (outlet control). It then takes the higher of the two. In a dam-break flood the culvert is soon full, and most of the water goes over the road.
@@ -282,7 +298,7 @@
   proof: (attenuat|storage).{0,400}(peak|flood wave|hydrograph)
 - id: calibrate
   ask: How do I calibrate a dam-break model? | how do I know the model is right
-  say: A breach flood has almost never been measured where you are. Calibrate the river to a flood that was, if there is a gage or a high-water mark, and then test how much the answer changes with n, with the size and time of the breach and with the slope at the end. Say in the plan how wide the range is.
+  say: A breach flood has almost never been measured where you are. So take the river without the breach and hold it against something official, at the same flow. That can be FEMA's published model or flood profile, a stream gage or high-water marks. Where a real flood was measured, adjust n until the model meets it. Then test how much the answer changes with n, with the size and time of the breach and with the slope at the end. Say in the plan how wide the range is, and what the model was held against.
   proof: calibrat.{0,400}
 - id: sensitivity
   ask: Which inputs change the result most? | sensitivity analysis for a dam break
@@ -290,7 +306,7 @@
   proof: sensitiv.{0,600}(breach|time|n value|downstream)
 - id: cores
   ask: How do I make HEC-RAS run faster? | number of cores | the run takes too long
-  say: Larger cells away from the dam and the channel, the longest computation interval that keeps the Courant number near 1, the adjusting time step, and no more of the valley than the flood reaches. More cores help large 2D meshes. A small mesh often runs faster on 2 to 4 cores than on 16. Work on a local disk and not in a synced folder.
+  say: Larger cells away from the dam and the channel, the longest computation interval that keeps the Courant number near 1, the adjusting time step, and no more of the valley than the flood reaches. More cores help large 2D meshes. A small mesh often runs faster on 2 to 4 cores than on 16. In 1D one core is fastest. Where a processor has fast and slow cores, give HEC-RAS only the fast ones, because it waits for the slowest at every step. On a laptop with 4 of each, a 2D run took 141 seconds on all 8 cores, 71 to 96 on any 4 and 39 on the 4 fast ones. OpenEAP suggests that number and keeps HEC-RAS on the fast cores. Work on a local disk and not in a synced folder, and keep a laptop plugged in, because on battery Windows slows programs whose windows are not in front.
   proof: (cores|processors).{0,500}(faster|speed|computation)
 - id: version
   ask: Which HEC-RAS version should I use? | is a newer version better | known problems of my version

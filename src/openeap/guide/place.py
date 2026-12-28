@@ -9,13 +9,15 @@ from typing import Optional
 
 import numpy as np
 
+from .. import cascade as C
 from ..research import place as PL
 from .catalog import Requirement
-from .engine import Draft, ItemState, today
+from .engine import Draft, ItemState, _CascadeView, today
 
 PATH = "dam.place"
 WAS = "moved by the lidar search, before: "
 PICTURE = "place.png"
+THEIRS_FT = 600.0  # another dam's point in the inventory this close to a crest means that dam
 
 
 def settle(draft: Draft, ev) -> str:
@@ -46,9 +48,7 @@ def places(v: dict) -> list[dict]:
 
 
 def _where(v: dict, q: dict) -> str:
-    d = math.degrees(math.atan2((q["middle"][0] - v["point"][0]) * math.cos(math.radians(v["point"][1])), q["middle"][1] - v["point"][1])) % 360
-    way = ("north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest")[int((d + 22.5) // 45) % 8]
-    return f"{q['off_ft']:,} ft {way} of it"
+    return f"{q['off_ft']:,} ft {PL.toward(v['point'], q['middle'])} of it"
 
 
 def map_link(q) -> str:
@@ -58,7 +58,17 @@ def map_link(q) -> str:
 
 def _shows(q: dict) -> str:
     water = f", with water at {q['water_ft']:,.1f} ft behind it" if q.get("water_ft") is not None else ""
-    return f"a crest at {q['crest_ft']:,.1f} ft NAVD88, level over {q['crest_share'] * 100:.0f}% of the dam's length, from which the ground falls {q['drop_ft']:,.0f} ft{water}"
+    of = f"{q['by_ft']:,.0f} ft" if q.get("by_ft") else "the dam's length"
+    return f"a crest at {q['crest_ft']:,.1f} ft NAVD88, level over {q['crest_share'] * 100:.0f}% of {of}, from which the ground falls {q['drop_ft']:,.0f} ft{water}"
+
+
+def _theirs(q: dict, known: list[dict]) -> str:
+    """Which other dam on the list stands at one of the places: the one whose own point lies closer to the crest there than the point given for this dam does."""
+    near = [(PL.off_line_ft(q, float(r["longitude"]), float(r["latitude"])), str(r.get("name") or r["key"]), r) for r in known if r.get("latitude") is not None and r.get("longitude") is not None]
+    d, name, r = min(near, key=lambda x: x[0], default=(math.inf, "", {}))
+    if d > min(THEIRS_FT, q["off_ft"]):
+        return ""
+    return f". That is where {name} stands, another dam {'that was entered' if r.get('by_hand') else 'in the inventory'}"
 
 
 def question(draft: Draft, ev) -> list[ItemState]:
@@ -71,11 +81,12 @@ def question(draft: Draft, ev) -> list[ItemState]:
     given, seen = v["point"], places(v)
     verb = "puts the dam" if who.startswith("The National") else "is"
     marks = ["**The lidar's place**"] if len(seen) == 1 else [f"**Place {i}**" for i in range(1, len(seen) + 1)]
-    spots = " ".join(f"{m}, {_where(v, q)}, at [{q['middle'][1]:.5f}, {q['middle'][0]:.5f}]({map_link(q['middle'])}): {_shows(q)}." for m, q in zip(marks, seen))
+    known = C.rows(_CascadeView(draft), ev)
+    spots = " ".join(f"{m}, {_where(v, q)}, at [{q['middle'][1]:.5f}, {q['middle'][0]:.5f}]({map_link(q['middle'])}): {_shows(q)}{_theirs(q, known)}." for m, q in zip(marks, seen))
     req = Requirement(
         path=PATH, group="Dam", kind="pick", need="recommended", label="Which place is the dam?", used_by=["research", "hydrology", "breach", "hydraulics", "eap"],
         choices=[*(["The lidar's place"] if len(seen) == 1 else [f"Place {i}" + (" (likeliest)" if i == 1 else "") for i in range(1, len(seen) + 1)]), "The point given"],
-        why=(f"{who} {verb} at [{given[1]:.5f}, {given[0]:.5f}]({map_link(given)}). The lidar shows no dam of this size there, but " + ("one" if len(seen) == 1 else f"{len(seen)} on the same stream")
+        why=(f"{who} {verb} at [{given[1]:.5f}, {given[0]:.5f}]({map_link(given)}). The lidar shows no dam of this size there. It shows " + ("one nearby" if len(seen) == 1 else f"{len(seen)} on the same stream")
              + f". {spots}\n\nThe watershed, the river below the dam, the crest elevation, the breach and the maps all start from this place."),
         get="Open the places on the map and look which one is the dam.",
         fallback={"kind": "none", "text": f"Until you decide, OpenEAP goes by {'the lidar' if v.get('used') == 'lidar' else 'the point given'}."})
@@ -130,7 +141,7 @@ def picture(draft: Draft, ev, getter=None) -> Optional[Path]:
     seen = places(v)
     kx, ky = 111_320 * math.cos(math.radians(v["point"][1])) / PL.FT, 111_320 / PL.FT
     xy = lambda q: np.array([(q[0] - v["point"][0]) * kx, (q[1] - v["point"][1]) * ky])  # noqa: E731
-    pts = np.array([np.zeros(2), *(xy(q[k]) for q in seen for k in ("left", "right"))])
+    pts = np.array([np.zeros(2), *(xy(p) for q in seen for p in PL.crest(q))])
     mid, r = (pts.min(axis=0) + pts.max(axis=0)) / 2, max(float((pts.max(axis=0) - pts.min(axis=0)).max()) * 0.62, 500.0)
     box = (v["point"][0] + (mid[0] - r) / kx, v["point"][1] + (mid[1] - r) / ky, v["point"][0] + (mid[0] + r) / kx, v["point"][1] + (mid[1] + r) / ky)
     img, credit, _ = imagery.fetch(box, 1000, 1000, draft.get("dam.state"), Path(ev.path).parent / "cache", **({"getter": getter} if getter else {}))
@@ -139,9 +150,9 @@ def picture(draft: Draft, ev, getter=None) -> Optional[Path]:
     fig, ax = plt.subplots(figsize=(6.4, 6.6), dpi=140)
     ax.imshow(img, extent=(mid[0] - r, mid[0] + r, mid[1] - r, mid[1] + r), interpolation="bilinear")
     for i, q in enumerate(seen):
-        a, b, m = (xy(q[k]) for k in ("left", "right", "middle"))
-        dn = np.array(PL.down(q))
-        ax.plot(*zip(a, b), color="#ffd400", lw=3.2, solid_capstyle="butt")
+        line, m = [xy(p) for p in PL.crest(q)], xy(q["middle"])
+        a, dn = line[0], np.array(PL.down(q))
+        ax.plot(*zip(*line), color="#ffd400", lw=3.2, solid_capstyle="butt")
         ax.annotate("", m + 0.16 * r * dn, m, arrowprops={"arrowstyle": "-|>", "color": "#ffd400", "lw": 2.0})
         ax.annotate("The lidar's place" if len(seen) == 1 else f"Place {i + 1}", a, xytext=(6, 6), textcoords="offset points", color="black", fontsize=9, bbox={"boxstyle": "round,pad=0.25", "fc": "#ffd400", "ec": "none"})
     ax.plot(0, 0, marker="o", ms=11, mfc="none", mec="#ff2d2d", mew=2.6)

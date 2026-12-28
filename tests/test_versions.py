@@ -37,6 +37,12 @@ def test_only_what_touches_the_model_is_told():
     assert V.before("", "2d") == [] and "7.0.2" in V.before("6.2", "1d")[-1] and not any("newest" in x for x in V.before(V.newest(), "2d"))
 
 
+def test_a_culvert_under_a_road_that_the_flood_drowns_and_version_7_0_1():
+    own = {"road_mill_rd": "structure", "road_mill_rd_kind": "box"}
+    told = lambda v: any("passes nothing" in x for x in V.before("7.0.1", "2d", v))  # noqa: E731
+    assert told(own) and not told(own | {"over_roads": "weir"}) and not told(own | {"road_mill_rd": "blocked"})
+
+
 def test_the_finding_about_a_run():
     c = Case(program="HEC-RAS 6.2 March 2022", kind="2d", plan={"has": ["breach", "bridge_2d", "structure_2d"]})
     f, = V.examine(c)

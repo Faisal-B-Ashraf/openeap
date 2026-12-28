@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 import numpy as np
 
-from ..plain import read_rows, read_yaml, to_yaml, write_text
+from ..plain import read_rows, read_yaml, take_away, to_yaml, write_text
 
 OVER_FT = 0.1  # the road counts as under water from this depth
 NAMES = {"blocked": "with every one of them blocked", "open": "with every one of them open"}
@@ -22,14 +22,33 @@ def rows(sid: str, ways: list, pl, look, off: float, zero: float) -> list[dict[s
     out = []
     for w in ways:
         r = w.road
-        above, below = look.beside(r.s)
-        up, dn, q = pl.wse[:, above].astype(float) - off, pl.wse[:, below].astype(float) - off, look.flow(r.s)
-        top = float(max(np.nanmax(up), pl.top[above] - off))
+        if r.kind == "dam":  # has a file of its own: other_dams_results
+            continue
+        above, below = look.beside(r.s, r.crest)
+        up, dn, q, deep = pl.wse[:, above].astype(float) - off, pl.wse[:, below].astype(float) - off, look.flow(r.s), depth_over(w, pl, look, off)
         wet = np.flatnonzero(up >= w.over + OVER_FT)
+        through, around = _past_the_bank(w, look, q, dry=not len(wet))
         out.append({"scenario": sid, "key": r.key, "road": r.name, "river_mile": r.mile, "kind": r.kind, "what": w.said, "by": w.by, "guessed": "; ".join(w.guesses), "road_ft": round(w.over, 1),
-                    "peak_flow_cfs": round(float(np.nanmax(q))), "level_above_ft": round(top, 1), "level_below_ft": round(float(max(np.nanmax(dn), pl.top[below] - off)), 1),
-                    "over_road_ft": round(max(top - w.over, 0.0), 1), "over_from_hr": round(float(pl.t_hr[wet[0]]) - zero, 2) if len(wet) else ""})
+                    "peak_flow_cfs": round(float(np.nanmax(q))), "level_above_ft": round(w.over + deep, 1), "level_below_ft": round(float(max(np.nanmax(dn), pl.top[below] - off)), 1),
+                    "bed_above_ft": round(float(pl.mesh.low[above]) - off, 1), "bed_fall_ft": round(max(float(pl.mesh.low[above] - pl.mesh.low[below]), 0.0), 1),
+                    "over_road_ft": round(max(deep, 0.0), 1), "over_from_hr": round(float(pl.t_hr[wet[0]]) - zero, 2) if len(wet) else "",
+                    "through_cfs": through, "around_cfs": around})
     return out
+
+
+def depth_over(w, pl, look, off: float) -> float:
+    """How far the highest water right above a road stands over it, ft. Less than 0: the road stays dry."""
+    i = look.beside(w.road.s, w.road.crest)[0]
+    return float(max(np.nanmax(pl.wse[:, i]), pl.top[i])) - off - w.over
+
+
+def _past_the_bank(w, look, q: np.ndarray, dry: bool) -> tuple[Any, Any]:
+    """What gets past a closed road in 2D without running over it at the stream, cfs: the most that runs through its bank, and at the time of the largest flow what goes around it, where the bank ends or lies lower."""
+    if w.how != "wall" or len(w.road.crest) < 2 or not hasattr(look, "across"):
+        return "", ""
+    through, over = look.across(w.road.crest)
+    k = int(np.nanargmax(q))
+    return round(max(float(through.max()), 0.0)), round(max(float(q[k] - through[k] - (0.0 if dry else over[k])), 0.0))
 
 
 def at_road(ways: list, xy: np.ndarray, near_ft: float = 250.0) -> Optional[Any]:
@@ -130,11 +149,12 @@ def join(out: Path, cases: list[str]) -> dict:
     dirs = [out / c for c in cases]
     for f in out.iterdir():
         if f.is_file():
-            f.unlink()
+            take_away(f)
     prof = [_read(d / "profiles.csv") for d in dirs]
     _write(out / "profiles.csv", _join_rows(*prof, ("scenario", "xs"), most=["peak_flow_cfs", "peak_wse_ft", "max_depth_ft", "duration_hr"], first=["arrival_hr"], at_most={"peak_hr": "peak_wse_ft"}))
     _write(out / "structures.csv", _join_rows(*[_read(d / "structures.csv") for d in dirs], ("scenario", "structure"), most=["max_depth_ft"], first=["arrival_hr"], at_most={"peak_hr": "max_depth_ft"}))
-    _write(out / "roads.csv", [{"run": c, **r} for c, d in zip(cases, dirs) for r in _read(d / "roads.csv")])
+    for name in ("roads.csv", "other_dams.csv"):
+        _write(out / name, [{"run": c, **r} for c, d in zip(cases, dirs) for r in _read(d / name)])
     meta = [read_yaml(d / "model.yaml") for d in dirs]
     summary: dict[str, Any] = {}
     for sid in meta[0]["summary"]:
@@ -142,14 +162,15 @@ def join(out: Path, cases: list[str]) -> dict:
         big = max(range(len(s)), key=lambda i: s[i]["peak_dam_flow_cfs"])
         shutil.copy2(dirs[big] / f"hydrograph_{sid}.csv", out / f"hydrograph_{sid}.csv")
         two = _union(*[json.loads((d / f"inundation_{sid}.geojson").read_text(encoding="utf-8")) for d in dirs])
-        (out / f"inundation_{sid}.geojson").write_text(json.dumps(two))
+        write_text(out / f"inundation_{sid}.geojson", json.dumps(two))
         ends = _open_ends([f for d in dirs if (d / f"goes_on_{sid}.geojson").exists() for f in json.loads((d / f"goes_on_{sid}.geojson").read_text(encoding="utf-8"))["features"]], two)
         if ends:
-            (out / f"goes_on_{sid}.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": ends}))
+            write_text(out / f"goes_on_{sid}.geojson", json.dumps({"type": "FeatureCollection", "features": ends}))
         x = dict(s[big])
-        for k in ("volume_error_pct", "ws_error_ft"):
+        for k in ("volume_error_pct", "ws_error_ft", *(f"unsolved_{y}" for y in ("pct", "ft", "spread_pct", "places"))):
             v = [q[k] for q in s if q.get(k) is not None]
-            x[k] = max(v, key=abs) if v else None
+            if v or k in x:
+                x[k] = max(v, key=abs) if v else None
         x["peak_pool_ft"] = max(q["peak_pool_ft"] for q in s)
         x["flooded_acres"] = round(sum(f["properties"]["acres"] for f in two["features"]), 1)
         x["banks"] = [b for q in s for b in q.get("banks") or []]

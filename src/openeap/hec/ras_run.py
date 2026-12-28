@@ -7,6 +7,7 @@ RAS Mapper terrain, and Ras.exe -c computes a plan, building the 2D mesh on the 
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -17,17 +18,22 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
+from ..computer import ends_with_us
+from ..computer import run as run_program
+from ..plain import take_away
 from ..progress import Progress, spent
 from . import dialogs
-from .hms_model import HecError
-from .programs import Program
+from .hms_model import HecError, held
+from .programs import Program, fast_cores
 
 TERRAIN_TIMEOUT_S = 1800
 LOOK_EVERY_S = 5.0
 OPENING_S = 30.0  # its windows appear in this time
 STILL_S = 1800.0  # no step forward in this time: it is stuck, not slow
+DAY_S = 24 * 3600.0  # a flood that moves on and will be through within a day goes on past the usual limit
 SHOW_MINIMIZED, SHOW = 7, 9  # SW_SHOWMINNOACTIVE, SW_RESTORE
 MESSAGE_BOX = "#32770"
+OWN_TABLES = ".PostProcessError.txt"  # HEC-RAS writes it beside the plan when it could not make the tables for its own windows
 WINDOWS = ".windows.txt"  # what its message windows said, beside the plan
 MAX_PATH = 250  # characters; Windows' limit is 259, and HEC-RAS makes files with longer names than those that are there
 TIMES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series/Time"
@@ -49,7 +55,7 @@ def _env(root: Path) -> dict:
 
 
 def _wmic(folder: Path) -> Optional[Path]:
-    """HEC-RAS 6.0 to 6.3 asks Windows about the processor with `wmic`, which Windows 11 no longer has, and stops without an
+    """HEC-RAS 6.0 to 6.6 asks Windows about the processor with `wmic`, which Windows 11 no longer has, and stops without an
     answer. Where it is missing, a small stand-in that gives the same five answers goes on the path of the HEC-RAS started
     here, and nowhere else. Returns its folder, or None when Windows still has wmic."""
     if sys.platform != "win32" or shutil.which("wmic"):
@@ -71,7 +77,7 @@ def _wmic(folder: Path) -> Optional[Path]:
 
 
 def wmic_script(says: dict) -> str:
-    rows = ["@echo off", "rem Written by OpenEAP for HEC-RAS 6.0 to 6.3, which needs wmic; Windows 11 no longer has it."]
+    rows = ["@echo off", "rem Written by OpenEAP for HEC-RAS 6.0 to 6.6, which needs wmic; Windows 11 no longer has it."]
     for k, v in says.items():
         text = re.sub(r"[^A-Za-z0-9 .,@()_-]", " ", str(v)).strip()
         rows.append(f'if /I "%~3"=="{k}" (echo {k.replace(")", "^)")}& echo {text.replace("(", "^(").replace(")", "^)")})')
@@ -148,12 +154,11 @@ def _create_terrain(prog: Program, tif: Path, prj: Path, out: Path, say: Callabl
         raise HecError(f"RasProcess.exe is missing from {prog.folder}. Install HEC-RAS again from {prog.url}")
     out.parent.mkdir(parents=True, exist_ok=True)
     for old in out.parent.glob(out.stem + ".*"):
-        old.unlink()
+        take_away(old)
     say("Building the HEC-RAS terrain from the ground elevations")
     cmd = [str(exe), "CreateTerrain", "units=Feet", "stitch=true", f"prj={prj.resolve()}", f"out={out.resolve()}", str(tif.resolve())]
     try:
-        r = subprocess.run(cmd, cwd=str(prog.folder), env=_env(prog.folder), capture_output=True, text=True, errors="replace",
-                           timeout=TERRAIN_TIMEOUT_S, **QUIET)
+        r = run_program(cmd, TERRAIN_TIMEOUT_S, cwd=str(prog.folder), env=_env(prog.folder), **QUIET)
     except subprocess.TimeoutExpired:
         raise HecError(f"HEC-RAS did not finish the terrain in {TERRAIN_TIMEOUT_S // 60} minutes.") from None
     (out.parent / "terrain_console.txt").write_text(f"{' '.join(cmd)}\n{r.stdout}\n{r.stderr}", encoding="utf-8")
@@ -169,8 +174,7 @@ def property_tables(prog: Program, geometry: Path) -> str:
     order = geometry.with_name("property_tables.xml")  # this command takes its input from a file only
     order.write_text(f'<Command Type="ComputePropertyTables">\n  <Geometry>{escape(str(geometry.resolve()))}</Geometry>\n</Command>\n', encoding="utf-8")
     try:
-        r = subprocess.run([str(prog.folder / "RasProcess.exe"), f"-CommandFile={order.resolve()}"], cwd=str(prog.folder), env=_env(prog.folder),
-                           capture_output=True, text=True, errors="replace", timeout=TERRAIN_TIMEOUT_S, **QUIET)
+        r = run_program([str(prog.folder / "RasProcess.exe"), f"-CommandFile={order.resolve()}"], TERRAIN_TIMEOUT_S, cwd=str(prog.folder), env=_env(prog.folder), **QUIET)
     except subprocess.TimeoutExpired:
         raise HecError(f"HEC-RAS did not finish the tables of the mesh in {TERRAIN_TIMEOUT_S // 60} minutes.") from None
     finally:
@@ -183,56 +187,83 @@ def _last(text: str) -> str:
     return " ".join(lines[-3:])[:400] or "it gave no reason"
 
 
+def made(prj: Path, number: int) -> list[Path]:
+    """What HEC-RAS writes about a plan: the results first, then what it said."""
+    plan = prj.with_suffix(f".p{number:02d}")
+    return [*(plan.with_name(plan.name + x) for x in (".hdf", ".computeMsgs.txt", ".data_errors.txt", OWN_TABLES, WINDOWS)), prj.with_suffix(f".bco{number:02d}")]
+
+
+def too_long(took_s: float, timeout_s: float, done: Optional[float], read_s: float) -> str:
+    """Why a flood is stopped after this time, or '' if it may go on. done: the share of it that HEC-RAS had computed when its result file was last read, after read_s, if that is known. A small computer, or one with other work beside
+    it, can need more than the usual limit for a flood that moves on all the time. At a dam in Georgia such a flood was thrown away after six hours."""
+    whole = read_s / done if done else math.inf  # at the pace it has had so far
+    if took_s <= timeout_s or whole <= DAY_S and took_s <= 1.25 * whole + STILL_S:  # near the end the file is not read any more
+        return ""
+    return f"HEC-RAS did not finish the plan in {took_s / 60:.0f} minutes and was stopped." \
+        + (f" It had computed {100 * done:.0f}% of the flood, and at that pace all of it would take {whole / 3600:,.0f} hours." if done else "")
+
+
 def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callable[[str], None] = lambda s: None) -> Path:
     """Compute one plan. Returns its result file (.p##.hdf); raises HecError with HEC-RAS's own words when it fails."""
     if sys.platform != "win32":
         raise HecError(prog.message())
     plan = prj.with_suffix(f".p{number:02d}")
     hdf = plan.with_name(plan.name + ".hdf")
-    msgs = plan.with_name(plan.name + ".computeMsgs.txt")
     _numbers_read_right()
     _fits(prj.parent)
     _line_ends(prj)
-    for old in (hdf, msgs, prj.with_suffix(f".bco{number:02d}"), *(plan.with_name(plan.name + x) for x in (".tmp.hdf", ".data_errors.txt", WINDOWS))):
-        try:
-            old.unlink(missing_ok=True)
-        except PermissionError:
-            raise HecError(f"Another program has {old.name} open, probably HEC-RAS or RAS Mapper with this model. Close it and run again.", f"held open: {old}", "ras") from None
+    try:
+        for old in (*made(prj, number), plan.with_name(plan.name + ".tmp.hdf")):
+            take_away(old)
+    except PermissionError as e:
+        raise held(e, "ras") from None
     env = _env(prog.folder)
     stand_in = _wmic(prj.parent / "wmic")
     if stand_in:
         env["PATH"] = str(stand_in.resolve()) + os.pathsep + env["PATH"]
     t0 = time.time()
     p = subprocess.Popen(_order(prog.folder / "Ras.exe", prj.resolve(), plan.resolve()), cwd=str(prj.parent), env=env)
+    ends_with_us(p)
+    _to_fast_cores(p, plan.read_text(errors="replace"))
     told, shown = t0, say if isinstance(say, Progress) else None
     tells = "HDF Flush=1" in plan.read_text(errors="replace")  # else its results come in lumps, and nothing new does not mean that it is stuck
     hours, looked, done, moved, asked = plan_hours(plan), t0, None, t0, _Windows(p.pid, plan.with_name(plan.name + WINDOWS))
-    while p.poll() is None:
-        now = time.time()
-        time.sleep(0.2 if now - t0 < OPENING_S else 1.0)
-        if asked.terms(say):  # the user is reading
-            t0 += time.time() - now
-            continue
-        _minimize(p.pid)
-        if stop := asked.stopped():
+    read, goes_on = t0, False
+    try:
+        while p.poll() is None:
+            now = time.time()
+            time.sleep(0.2 if now - t0 < OPENING_S else 1.0)
+            if asked.terms(say):  # the user is reading
+                t0 += time.time() - now
+                continue
+            _minimize(p.pid)
+            if stop := asked.stopped():
+                _stop(p)
+                raise HecError(f"HEC-RAS stopped and shows a message: {' '.join(stop.split())[:600]}", words(prj, number), "ras")
+            if late := too_long(now - t0, timeout_s, done, read - t0):
+                _stop(p)
+                raise HecError(f"{late} Larger cells or a longer computation interval make it faster. {messages(prj, number)}", f"{late}\n{words(prj, number)}", "ras")
+            if now - looked > LOOK_EVERY_S and (done or 0.0) < 0.95:  # not at the end, when HEC-RAS renames the file
+                looked, before = now, done
+                if (share := how_far(plan.with_name(plan.name + ".tmp.hdf"), hours)) is not None:  # HEC-RAS may be writing it just now
+                    done, read = share, now
+                moved = now if done != before or done is not None and done >= 0.95 else moved
+            if now - t0 > timeout_s and not goes_on:
+                goes_on = True
+                say(f"HEC-RAS has computed this flood for {spent(now - t0)} and is at {100 * done:.0f}%. It moves on, so OpenEAP lets it go on. At this pace it needs {spent((now - t0) * (1 / done - 1))} more")
+            if tells and now - moved > STILL_S + (0.25 * (read - t0) / done if (done or 0.0) >= 0.95 else 0.0):  # the last part of a long flood takes its time, and its file is not read any more then
+                _stop(p)
+                where = "at the very start" if done is None else f"at {100 * done:.0f}% of the run"
+                raise HecError(f"HEC-RAS has stood still {where} for {(now - moved) / 60:.0f} minutes and was stopped. {messages(prj, number)}", f"stands still: {where}\n{words(prj, number)}", "ras")
+            if shown is not None:
+                shown.at(done)
+            elif now - told > 60:
+                told = now
+                say(f"HEC-RAS is still computing, {spent(now - t0)} so far")
+    except BaseException:  # also Ctrl+C
+        if p.poll() is None:
             _stop(p)
-            raise HecError(f"HEC-RAS stopped and shows a message: {' '.join(stop.split())[:600]}", words(prj, number), "ras")
-        if now - t0 > timeout_s:
-            _stop(p)
-            late = f"HEC-RAS did not finish the plan in {timeout_s / 60:.0f} minutes and was stopped."
-            raise HecError(f"{late} Larger cells or a longer computation interval make it faster. {messages(prj, number)}", f"{late}\n{words(prj, number)}", "ras")
-        if now - looked > LOOK_EVERY_S and (done or 0.0) < 0.95:  # not at the end, when HEC-RAS renames the file
-            looked, before, done = now, done, how_far(plan.with_name(plan.name + ".tmp.hdf"), hours)
-            moved = now if done != before or done is not None and done >= 0.95 else moved
-        if tells and now - moved > STILL_S:
-            _stop(p)
-            where = "at the very start" if done is None else f"at {100 * done:.0f}% of the run"
-            raise HecError(f"HEC-RAS has stood still {where} for {STILL_S / 60:.0f} minutes and was stopped. {messages(prj, number)}", f"stands still: {where}\n{words(prj, number)}", "ras")
-        if shown is not None:
-            shown.at(done)
-        elif now - told > 60:
-            told = now
-            say(f"HEC-RAS is still computing, {spent(now - t0)} so far")
+        raise
     why = verdict(hdf)
     if why and asked.ever and not hdf.exists():
         raise HecError("HEC-RAS did not run, because its terms of use were not accepted. Open HEC-RAS once from the Start menu, read them and answer there, then run this again.",
@@ -240,6 +271,16 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     if why:
         raise HecError(f"HEC-RAS did not finish the plan: {why} {messages(prj, number)}", words(prj, number), "ras")
     return hdf
+
+
+def _to_fast_cores(p: subprocess.Popen, plan: str) -> None:
+    """Keep HEC-RAS on the processor's fast cores, unless the plan asks for more than there are. The programs that it starts to compute with are bound by the same. HEC-RAS 6.7 does this by itself."""
+    fast, bits = fast_cores()
+    asks = re.findall(r"(?m)^UNET D[12] Cores= *(\d+)", plan)  # of a 2D plan the second one counts
+    if bits and asks and 0 < int(asks[-1]) <= fast:
+        import ctypes
+
+        ctypes.windll.kernel32.SetProcessAffinityMask(ctypes.c_void_p(int(p._handle)), ctypes.c_size_t(bits))
 
 
 def _line_ends(prj: Path) -> None:
@@ -252,7 +293,9 @@ def _line_ends(prj: Path) -> None:
 def _fits(folder: Path) -> None:
     """Parts of HEC-RAS cannot open a file whose whole path is longer than Windows' old limit, and then say something misleading, such as that the
     terrain does not cover the model."""
-    longest = max((str(f.resolve()) for f in folder.rglob("*")), key=len, default="")
+    from . import kept_runs, kept_tables
+
+    longest = max((str(f.resolve()) for d in folder.iterdir() if d.name not in (kept_runs.FOLDER, kept_tables.FOLDER) for f in (d, *d.rglob("*"))), key=len, default="")
     if len(longest) > MAX_PATH:
         raise HecError(f"The model's folder has too long a path for HEC-RAS: {len(longest)} characters for {Path(longest).name}, {MAX_PATH} at most. Move the project to a "
                        "shorter place, such as C:\\Dams\\Name, and run it again.", f"path too long: {len(longest)}", "ras")
@@ -379,8 +422,10 @@ def verdict(hdf: Path) -> str:
 def words(prj: Path, number: int) -> str:
     """Everything HEC-RAS said about the last run of a plan: its message windows, what it found wrong with the data, its computation messages and log."""
     plan = prj.with_suffix(f".p{number:02d}")
-    said = [f.read_text(encoding=e, errors="replace") for x, e in ((WINDOWS, "utf-8"), (".data_errors.txt", "cp1252"), (".computeMsgs.txt", "cp1252"), (".comp_msgs.txt", "cp1252"))
+    said = [f.read_text(encoding=e, errors="replace") for x, e in ((WINDOWS, "utf-8"), (".data_errors.txt", "cp1252"), (".computeMsgs.txt", "cp1252"), (".comp_msgs.txt", "cp1252"), (OWN_TABLES, "cp1252"))
             if (f := plan.with_name(plan.name + x)).exists()]
+    if plan.with_name(plan.name + ".data_errors.txt").exists():
+        said.insert(0, "HEC-RAS refused the data:")
     hdf = plan.with_name(plan.name + ".hdf")
     said.append(_hdf_messages(hdf))
     if why := verdict(hdf):

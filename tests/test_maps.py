@@ -2,13 +2,15 @@
 project), county parcel files and the parcels question in guided setup."""
 
 import io
-import json
 import math
+import re
+import types
 import xml.etree.ElementTree as ET
 import zipfile
 
 import numpy as np
 import pytest
+from shapely.geometry import LineString, Polygon, box, mapping
 
 from openeap.eap import gisfiles, imagery as IM, sheets as SH
 from openeap.gates import Status
@@ -215,11 +217,33 @@ def test_the_map_set_from_the_screening_corridor(researched, tmp_path):
     assert "NAIP" in " ".join(ms["credits"])
     html = ms["web"].read_text()
     assert "L.map(" in html and '"Town"' in html and "basemap.nationalmap.gov" in html
+    assert "Leaflet 1.9.4" in html and not re.search(r"<link|<script[^>]+src|url\(images", html)  # it opens without the internet, and runs no program from somebody else's server
+    assert html.count("<script") == html.count("</script>") == 2
+    assert "new ResizeObserver" in html  # behind a tab it has no size at first, and it showed the whole world when the tab was opened
     root = ET.parse(ms["qgis"]).getroot()
     names = [e.text for e in root.iter("layername")]
     assert "Screening corridor (not an inundation map)" in names and "USGS aerial imagery (NAIP)" in names
+    assert root.findtext("properties/SpatialRefSys/ProjectionsEnabled") == "1" and root.find("projectCrs/spatialrefsys") is not None  # without the first QGIS 3.34 passes over the second, and the flood lies in degrees beside imagery in meters
+    x0, y0, x1, y1 = (float(root.findtext(f"mapcanvas/extent/{k}")) for k in ("xmin", "ymin", "xmax", "ymax"))
+    (south, west), (north, east) = (tuple(math.degrees(f) for f in (2 * math.atan(math.exp(y / 6378137)) - math.pi / 2, x / 6378137)) for x, y in ((x0, y0), (x1, y1)))
+    lon, lat = run.project.dam.longitude, run.project.dam.latitude
+    assert west < lon < east < west + 1 and south < lat < north < south + 1
     srcs = [e.text for e in root.iter("datasource")]
     assert all((ms["qgis"].parent / s).exists() for s in srcs if s.startswith("./"))
+
+
+def test_the_map_on_the_page_opens_on_the_flood_and_not_on_the_whole_river(researched):
+    """Above the Hudson a model ends after 3.5 miles, and the river's line goes on for 14.7: the flood lay in a corner of the map, under the legend."""
+    from openeap.eap import webmap
+
+    layer = lambda *g: {"features": [{"geometry": mapping(x)} for x in g]}  # noqa: E731
+    dam = types.SimpleNamespace(longitude=-73.80, latitude=41.12)
+    shown = {"flow_path": layer(LineString([(-73.80, 41.12), (-73.95, 40.90)])), "flood_sdf": layer(box(-73.84, 41.10, -73.81, 41.13), Polygon()), "flood_sunny_day": layer(box(-73.83, 41.09, -73.82, 41.11))}
+    assert webmap.frame(shown, dam) == [[41.09, -73.84], [41.13, -73.80]]
+    first = {"flow_path": shown["flow_path"], "flood_screening": shown["flood_sdf"]}  # before HEC-RAS has run
+    assert webmap.frame(first, dam) == [[40.90, -73.95], [41.13, -73.80]]
+    (south, west), (north, east) = webmap.frame({}, dam)
+    assert south < 41.12 < north and west < -73.80 < east
 
 
 def test_impacted_and_cut_off_homes_go_from_research_to_the_sheets_the_table_and_the_gis_layers(researched):
@@ -250,7 +274,7 @@ def test_impacted_and_cut_off_homes_go_from_research_to_the_sheets_the_table_and
     build._impact_gates(run, ms, rep)
     c = next(c for c in rep.checks if c.id == "eap.impacted_properties")
     assert c.status == Status.INFO and "not a flood limit yet" in c.message  # nothing to sign before HEC-RAS results
-    text = str(build._impact_blocks(ms))
+    text = str(build._impact_blocks(run, ms))
     assert "Screening only" in text and "503.1.1" in text
 
 
@@ -515,7 +539,7 @@ def test_a_property_mostly_off_the_page_gets_no_number_there():
     from openeap.research.downstream import Frame
 
     sheet = SH.Sheet(7, "detail", 300, "landscape", (LON, LAT))
-    fr, (gw, gh) = Frame(LON, LAT), sheet.ground_ft
+    fr, (gw, _) = Frame(LON, LAT), sheet.ground_ft
     # one piece wholly off the page, one with a 4 ft sliver on it, and one on it
     off, sliver, on = (box(-gw / 2 - 900, 0, -gw / 2 - 500, 300), box(gw / 2 - 4, 0, gw / 2 + 300, 300), box(0, 0, 200, 200))
     row = {"no": 474, "status": "impacted", "geometry": mapping(transform(MultiPolygon([off, sliver, on]), fr.lonlat))}
@@ -591,7 +615,7 @@ def test_the_title_block_text_never_overlaps(researched, monkeypatch):
     for orient in ("portrait", "landscape"):
         sheet.orient = orient
         for screening in (True, False):
-            lay = SH.Layers(line=[], floods={}, flood_labels={"screening": "Screening corridor", "sdf": "SDF BREACH LIMIT",
+            lay = SH.Layers(line=[], floods={}, confirmed=False, flood_labels={"screening": "Screening corridor", "sdf": "SDF BREACH LIMIT",
                                                               "sunny_day": "SUNNY DAY BREACH LIMIT", "sdf_no_breach": "SDF, DAM INTACT, LIMIT"},
                             locations=[], screening=screening, printed=[] if screening else ["sdf", "sunny_day", "sdf_no_breach"],
                             buildings=[{"impacted": True}], impacts=Impacts(screening=screening), parcels={"features": []},
@@ -614,7 +638,26 @@ def test_the_title_block_text_never_overlaps(researched, monkeypatch):
                 for b, q in boxes[i + 1:]:
                     assert min(p.x1, q.x1) - max(p.x0, q.x0) <= 1 or min(p.y1, q.y1) - max(p.y0, q.y0) <= 1.5, (orient, screening, a, b)
             assert any("27 had no room here" in t.get_text() for t in ax.texts)
+            said = " ".join(t.get_text() for t in ax.texts)
+            assert ("Both are approximate and not validated. Road crossings" in said and "Field verify structures." in said) != screening  # the whole of it, down to its last word
             plt.close(fig)
+
+
+def test_a_page_that_was_moved_says_what_it_holds():
+    """In a draft for a dam in New Hampshire sheet 6 held river mile 7.62 to 7.65, "most zoomed-in scale that holds a mile of river"."""
+    from openeap.research.downstream import Frame
+
+    fr, st = Frame(LON, LAT), SH.Settings()
+    along = np.arange(-500.0, 30000.0, 50.0)
+    river = np.column_stack([np.zeros(len(along)), -along])  # straight south from the dam
+    page = lambda x, y, **kw: SH.Sheet(1, "detail", 600, "portrait", tuple(ll(x, y)), 1.0, 2.0, 0, **{"why": SH.A_MILE, "moved": True, **kw})  # noqa: E731
+    top = SH._frame_box(page(0, 0), fr)[3]
+    whole = page(0, -9000)
+    corner, fixed, still = (page(0, top - 300, **kw) for kw in ({}, {"why": "scale set in project.yaml"}, {"moved": False}))  # only the first 300 ft below the dam
+    SH._moved_pages([whole, corner, fixed, still], fr, river, along, st)
+    assert whole.why == SH.A_MILE and whole.rm_to - whole.rm_from == pytest.approx(2 * top / 5280, abs=0.03)
+    assert (corner.rm_from, corner.rm_to) == (0.0, pytest.approx(300 / 5280, abs=0.011)) and corner.why == "moved to the part of the flood that only this sheet shows"
+    assert fixed.why == "scale set in project.yaml" and fixed.rm_to == corner.rm_to and (still.rm_from, still.rm_to, still.why) == (1.0, 2.0, SH.A_MILE)
 
 
 def test_a_mostly_empty_sheet_zooms_in():

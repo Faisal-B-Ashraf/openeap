@@ -149,6 +149,16 @@ def _breach(volume, height, over) -> list[tuple[str, float, str]]:
     return out
 
 
+WALL = r"\b(?:concrete|masonry|stone|gravity|buttress|arch|rcc|timber|crib)\b"  # a dam that does not wash away
+
+
+def _wall(height, length, kind) -> list[tuple[str, float, str]]:
+    from ..breach import rigid
+
+    e = rigid(kind, height, length)
+    return [("average breach width", e.bavg_ft, "ft"), ("time to form", e.tf_hr, "hr"), ("largest flow through it", 3.1 * e.bavg_ft * height**1.5, "cfs")]
+
+
 def _normal(q, width, slope, n, side) -> list[tuple[str, float, str]]:
     k = lambda y: 1.486 / n * (width * y + side * y * y) ** (5 / 3) / (width + 2 * y * math.sqrt(1 + side * side)) ** (2 / 3) * math.sqrt(slope)  # noqa: E731
     lo, hi = 0.0, 1.0
@@ -167,8 +177,10 @@ def _runoff(rain, cn, sqmi) -> list[tuple[str, float, str]]:
 
 
 def _lag(length, cn, slope) -> list[tuple[str, float, str]]:
-    lag = length**0.8 * (1000.0 / cn - 9.0) ** 0.7 / (1900.0 * math.sqrt(slope))
-    return [("lag", lag, "hr"), ("lag in HEC-HMS", 60 * lag, "min"), ("time of concentration (lag / 0.6)", lag / 0.6, "hr")]
+    from ..hydrology import lag_cn, scs_lag_hr
+
+    lag = scs_lag_hr(length, cn, slope)
+    return [("lag", lag, "hr"), ("lag in HEC-HMS", 60 * lag, "min"), ("time of concentration (lag / 0.6)", lag / 0.6, "hr"), *([("curve number in the equation", lag_cn(cn), "")] if lag_cn(cn) != cn else [])]
 
 
 LEN, CELL = r"\b(?:long|length|wide|width|crest|weir|spillway|road|dam)\b", r"\b(?:cells?|mesh|grid|spacing|sections?|xs|dx|apart)\b"
@@ -216,11 +228,15 @@ SUMS: tuple[Sum, ...] = (
         "HEC-RAS 1D Technical Reference Manual, modeling steep streams"),
     Sum("breach", "Breach size and peak flow of an earthen dam", r"\bbreach\w*\b|\b(?:dam|embankment)\b.*\b(?:fail\w*|break\w*)\b|\bpeak\b.*\bdam\b", (VOLUME, HEIGHT), lambda volume, height, over=True: _breach(volume, height, over),
         "regression equations on dams that failed; they do not apply to concrete dams", "HEC-RAS 1D Technical Reference Manual, estimating dam breach parameters; Froehlich 1995 and 2008, MacDonald 1984, Von Thun 1990, USBR 1982"),
+    Sum("wall", "Breach of a concrete, masonry or timber dam", WALL + r".*\b(?:breach\w*|fail\w*|break\w*|collaps\w*)\b|\b(?:breach\w*|fail\w*|break\w*|collaps\w*)\b.*" + WALL,
+        (HEIGHT, Need("length", "length of the dam", "length", r"\b(?:long|length|crest)\b", low=5)), lambda height, length, kind="blocks": _wall(height, length, kind),
+        "the wide, fast end of FERC's ranges: half the length of the dam, the whole dam for an arch, four times the height for a timber crib, all within 0.1 hour; 3.1 x width x head^1.5 with the reservoir still full",
+        "FERC Engineering Guidelines Ch. 2, Appendix II-A; HEC-RAS Hydraulic Reference Manual, Estimating Breach Parameters"),
     Sum("opening", "Flow through a breach", r"\bbreach\w*\b.*\b(?:flow|discharge|pass\w*)\b|\b(?:flow|discharge)\b.*\bbreach\w*\b",
         (WIDTH, Need("head", "water over the bottom of the breach", "length", r"\b(?:head|deep|depth|over|above|water)\b", low=1e-3), Need("side", "side slope", "plain", r"\b(?:side slopes?|h:v|z)\b", 1.0, high=5)),
         lambda width, head, side: [("flow", 3.1 * width * head**1.5 + 2.45 * side * head**2.5, "cfs")], "3.1 x bottom width x head^1.5 + 2.45 x side slope x head^2.5, before the water below rises", "Fread 1988, the NWS DAMBRK model"),
     Sum("lag", "Lag of a watershed", r"\b(?:lag|time of concentration|tc)\b", (Need("length", "longest flow path", "length", r"\b(?:long|length|path)\b", low=10), CN, Need("slope", "average slope of the land", "percent", r"\b(?:slope|steep\w*)\b", also=(("slope", 100.0),), low=0.01, high=200)),
-        lambda length, cn, slope: _lag(length, cn, slope), "length^0.8 x (1000/CN - 9)^0.7 / (1900 x slope^0.5)", "HEC-HMS Technical Reference Manual, SCS unit hydrograph; NRCS National Engineering Handbook, Part 630, Chapter 15"),
+        lambda length, cn, slope: _lag(length, cn, slope), "length^0.8 x (1000/CN - 9)^0.7 / (1900 x slope^0.5), with CN from 50 to 95", "HEC-HMS Technical Reference Manual, SCS unit hydrograph; NRCS National Engineering Handbook, Part 630, Chapter 15"),
     Sum("tc", "Lag from the time of concentration", r"\b(?:lag|time of concentration|tc)\b", (Need("tc", "time of concentration", "time", r"\b(?:concentration|tc)\b", low=1),), lambda tc: [("lag", 0.6 * tc / 60, "min")], "0.6 x time of concentration",
         "HEC-HMS Technical Reference Manual, SCS unit hydrograph"),
     Sum("runoff", "Runoff by curve number", r"\b(?:runoff|curve number|cn|excess|loss\w*)\b", (Need("rain", "rainfall", "inches", r"\b(?:rain\w*|storm|precip\w*|falls?)\b", low=0.01), CN, Need("sqmi", "drainage area", "area", r".", 0.0)),
@@ -305,8 +321,11 @@ SAYS: dict[str, Callable[[dict, dict], str]] = {  # the answer as a sentence, fr
     "froude": lambda r, g: f"The Froude number is {fmt(r['Froude number'])}, so the flow is {'supercritical' if r['Froude number'] > 1 else 'subcritical'}",
     "jarrett": lambda r, g: f"Manning's n should be about {fmt(next(iter(r.values())))}",
     "breach": _breach_said,
+    "wall": lambda r, g: f"No formula tells how much of such a dam goes. The wide end of FERC's ranges is a breach {fmt(r['average breach width'])} ft wide on average, open within {fmt(60 * r['time to form'])} minutes. At most "
+                         f"{fmt(r['largest flow through it'])} cfs run through it while the reservoir is still full, less where it is small",
     "opening": lambda r, g: f"About {fmt(r['flow'])} cfs flow through the breach",
-    "lag": lambda r, g: f"The lag is {_time(r['lag'])}, so {fmt(r['lag in HEC-HMS'])} minutes in HEC-HMS. The time of concentration is {_time(r['time of concentration (lag / 0.6)'])}",
+    "lag": lambda r, g: f"The lag is {_time(r['lag'])}, so {fmt(r['lag in HEC-HMS'])} minutes in HEC-HMS. The time of concentration is {_time(r['time of concentration (lag / 0.6)'])}"
+                        + (f". The equation holds for curve numbers from 50 to 95, so {fmt(r['curve number in the equation'])} counts in it" if "curve number in the equation" in r else ""),
     "tc": lambda r, g: f"The lag is {fmt(r['lag'])} minutes",
     "runoff": lambda r, g: f"{fmt(r['runoff'])} of the {fmt(g['rain'])} inches run off" + (f", which is {fmt(r['volume'])} acre-ft" if "volume" in r else ""),
     "volume": lambda r, g: f"That is {fmt(r['volume'])} acre-ft",
@@ -351,7 +370,11 @@ def worked(question: str, known: Optional[dict[str, float]] = None, most: int = 
         got, missing, used = fill(s, question, have, known)
         if missing or not used:
             continue
-        more = {"over": not re.search(r"\b(?:piping|sunny|internal erosion|seepage)\b", question, flags=re.I)} if s.id == "breach" else {}
+        wall = re.search(WALL, question, flags=re.I)
+        if s.id == "breach" and wall:  # its formulas come from banks of earth
+            continue
+        more = {"over": not re.search(r"\b(?:piping|sunny|internal erosion|seepage)\b", question, flags=re.I)} if s.id == "breach" else \
+            {"kind": {"arch": "arch", "timber": "crib", "crib": "crib"}.get(wall.group(0).lower(), "blocks")} if s.id == "wall" else {}
         try:
             found.append((-len(used), k, work(s, got, **more), used))
         except ValueError:

@@ -28,6 +28,7 @@ from test_doctor import page  # noqa: E402, F401 - the web page as a user sees i
     ("How much flow goes over a spillway 100 ft long with 4 ft of head and a coefficient of 2.6?", 2080, 1),
     ("What head does a 200 ft long spillway need to pass 5,000 cfs with a coefficient of 3?", 4.11, 0.02),
     ("tc is 2 hours, what lag do I enter?", 72, 0.01),
+    ("What is the lag of a watershed with a flow path of 10,000 ft, a slope of 4% and a curve number of 35?", 2.234, 0.01),  # as with 50
     ("What is the chance of a 100-year flood in the next 30 years?", 26.0, 0.1),
     ("Critical depth for 2,000 cfs in a 50 ft wide opening", 3.68, 0.02),
     ("Froude number for 15 ft/s and 6 ft deep", 1.08, 0.01),

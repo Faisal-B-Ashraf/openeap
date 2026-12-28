@@ -16,7 +16,7 @@ It knows dam failure studies with HEC-HMS and HEC-RAS and nothing else. A questi
 | | What | Who made it |
 |---|---|---|
 | Sums | 19 of them: Courant number, computation interval, distance between cross sections, weirs, openings, normal and critical depth, breach size and peak, lag, runoff, travel time and others | A formula in OpenEAP, never an AI |
-| Answers | 251 short answers to what comes up in every study, and 208 notes on known troubles | Written with OpenEAP. Each answer about modeling names words that have to stand on a page of HEC's or FEMA's manuals, and a program checks that |
+| Answers | over 260 short answers to what comes up in every study, and over 260 notes on known troubles | Written with OpenEAP. Each answer about modeling names words that have to stand on a page of HEC's or FEMA's manuals, and a program checks that |
 | Your model | The variables on your two lists, the results, and what the [troubleshooter](troubleshooter.md) found | Your own project |
 | Manuals | 16 HEC manuals and guides and FEMA P-946, in 12,168 pieces, each with its link | US government works, in the public domain |
 | Online, with `--online` | HEC's site, USGS and Wikipedia, at the moment you ask | Your question goes there without the names in your project |

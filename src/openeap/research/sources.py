@@ -28,6 +28,7 @@ from typing import Any, Callable, Optional
 import requests
 
 from .. import net
+from ..plain import Said
 
 NLDI = "https://api.water.usgs.gov/nldi/linked-data"
 DEP = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer"
@@ -103,9 +104,15 @@ class Http:
 
 
 def nldi_comid(http: Http, lon: float, lat: float) -> dict:
-    d = http.get_json(f"{NLDI}/comid/position", {"f": "json", "coords": f"POINT({lon} {lat})"})
-    f = d["features"][0]
-    return {"comid": int(f["properties"]["identifier"]), "geometry": f["geometry"]}
+    try:
+        found = http.get_json(f"{NLDI}/comid/position", {"f": "json", "coords": f"POINT({lon} {lat})"}).get("features")
+    except requests.HTTPError as e:
+        if e.response is None or e.response.status_code != 404:
+            raise
+        found = None  # its answer where the map has nothing
+    if not found:
+        raise Said("the national stream map (NHDPlus) has no stream at this place. It covers the 48 contiguous states")
+    return {"comid": int(found[0]["properties"]["identifier"]), "geometry": found[0]["geometry"]}
 
 
 def nldi_navigate(http: Http, comid: int, mode: str, source: str, distance_km: float) -> list[dict]:
@@ -293,6 +300,36 @@ def miles_along(line: list[tuple[float, float]], lon: float, lat: float) -> tupl
             best = (d, cum + t * math.sqrt(L2))
         cum += math.sqrt(L2)
     return best[1] / 1609.344, best[0] / 0.3048
+
+
+def miles_below(line: list[tuple[float, float]], dam_lon: float, dam_lat: float, lon: float, lat: float) -> tuple[float, float]:
+    """(miles of a point below the dam along the flow path, offset distance in ft); less than 0 above the dam. The flow path on file holds the whole reach of the national map
+    on which the dam stands. At 350 dams that reach began up to 6 miles above the dam, at half of them more than a quarter of a mile."""
+    mile, off = miles_along(line, lon, lat)
+    return mile - miles_along(line, dam_lon, dam_lat)[0], off
+
+
+def _steps(line: list[tuple[float, float]]) -> list[float]:
+    """The miles from the start of a line to each of its points."""
+    out = [0.0]
+    for (x1, y1), (x2, y2) in zip(line, line[1:]):
+        out.append(out[-1] + math.hypot((x2 - x1) * math.cos(math.radians(y1)), y2 - y1) * 111_320.0 / 1609.344)
+    return out
+
+
+def length_below(line: list[tuple[float, float]], dam_lon: float, dam_lat: float) -> float:
+    """The miles of the flow path below the dam."""
+    return _steps(line)[-1] - miles_along(line, dam_lon, dam_lat)[0]
+
+
+def point_below(line: list[tuple[float, float]], dam_lon: float, dam_lat: float, miles: float) -> tuple[float, float]:
+    """(longitude, latitude) of the place so many miles below the dam on the flow path."""
+    at, miles = _steps(line), miles + miles_along(line, dam_lon, dam_lat)[0]
+    for a, b, (x1, y1), (x2, y2) in zip(at, at[1:], line, line[1:]):
+        if a <= miles <= b and b > a:
+            f = (miles - a) / (b - a)
+            return x1 + f * (x2 - x1), y1 + f * (y2 - y1)
+    return tuple(line[0] if miles <= 0 else line[-1])
 
 
 # --------------------------------------------------------------------------- 3DEP

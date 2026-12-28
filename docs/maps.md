@@ -37,20 +37,23 @@ a required limit has no results. On the sheets:
   "A clean flood line" below). What was added and left out is in the map notes.
 - **Arrival times** at each labeled place, for each breach: "SDF breach 1:10, 8.1 ft", in h:mm from the start
   of the breach, rounded to 5 minutes. Arrival is 1 ft above the dam-intact water surface (FEMA P-946,
-  Section 11.3.2.5), or for the sunny-day failure 1 ft above the river's level before it. The EAP lists each scenario's critical locations with depth, arrival and peak time.
+  Section 11.3.2.5), or for the sunny-day failure 1 ft above the river's level before it. Further down, where the storm's own flood only comes
+  a few minutes sooner because of the failure, there is no arrival. The EAP lists each scenario's critical locations with depth, arrival and peak time.
 - **Cross sections**: one to three black lines across the flood on each detail sheet, each with a box giving the
   arrival and peak times, the highest water (NAVD88 when the project datum is tied to it), the depth, the rise
   above the same flood with the dam intact, the peak flow, and how many hours the water stays 1 ft up, for each breach. The EAP has a table of them at
   every river mile, and all of them are in `out/maps/layers/cross_sections.geojson`.
 - **Impacted and cut-off properties**, each with a coloured, numbered outline (next section).
 - **The end of the model**: a dark dashed line across the flood where the HEC-RAS model ends. The limits stop there, the flood
-  does not; the gate `hydraulics.model_end` says whether the breach still matters at that point.
+  does not; the gate `hydraulics.model_end` says whether the breach still matters at that point, and offers a longer run where it does. At a large river with room for the flood, and
+  at the sea, the line names what it ends at.
 - **Where a limit is no shore**: the same dashed line along the limit, with *The model ends here, the flood goes on*, wherever the
   model ends beside the river although lower ground lies past it. A 1D model follows a flood up a side valley for 5,000 ft; a 2D mesh or the terrain
   can end too soon. The gate `hydraulics.flood_goes_on` says how much of the water there comes from the dam's failure. The lines are in
   `out/maps/layers/model_ends.geojson`.
 - **Notes**: limits and times are approximate, road crossings within the limits are assumed impassable, and
-  structures are to be field verified.
+  structures are to be field verified. With OpenEAP's own runs the sheets also say that limits and times are not
+  validated, until FEMA's published flood profile of the river confirms them.
 - **GIS deliverable**: each limit as a shapefile in `out/maps/gis/`, in the projection the regulator asks
   for (NYSDEC Class C: UTM zone 18, NAD83, meters), else the dam's UTM zone.
 

@@ -21,10 +21,14 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import substring
 
+from .. import net
+from ..plain import read_kept, whole, write_text
 from ..research import downstream as DS
+from ..research import gaps, overland
 from ..research.terrain import flow_direction
+from ..states import beyond
+from . import dam_line, large_river, own_ground, ras_cover, ras_mesh, river_end, road_files, shore, side_ways
 from . import ground as G
-from . import dam_line, large_river, ras_cover, ras_mesh, side_ways
 from .dam_line import Axis, find_axis
 from .hms_model import HecError
 from .openings import Bank, along
@@ -32,6 +36,7 @@ from .ras_files import OUTLET, Inflow, Outflow, Scene, no_twins
 
 FT_PER_MI = 5280.0
 SQFT_PER_ACRE = 43_560.0
+MAY_MISS = 0.01  # of the design storm's water can have come before the runs begin
 
 
 def folder(run) -> Path:
@@ -52,6 +57,8 @@ class Reach:
     crest_at: Optional[tuple[float, float]] = None  # lon, lat of the crest point lidar found
     cover_source: str = "NLCD 2021"
     own_streams: list[dict] = field(default_factory=list)  # taken out of side_streams: the map leads them through the dam itself
+    over: list[dict] = field(default_factory=list)  # where the flood runs over land because the stream on the map has ended
+    roads_known: bool = True  # False when their look-up failed: then an empty list of crossings says nothing
 
     @classmethod
     def of(cls, run) -> "Reach":
@@ -61,14 +68,16 @@ class Reach:
         line = ev.first("watershed.downstream_flowline") if ev is not None else None
         flood = ev.first("downstream.screening_flood") if ev is not None else None
         if not line or len(line) < 2 or not flood or len(flood.get("sections") or []) < 2:
-            raise HecError("The HEC-RAS model needs the river below the dam and the lidar sections across it. Run the research "
-                           "step first (Look up the dam, or `openeap research`).")
+            lost = (gaps.why(ev, "watershed.downstream_flowline") or gaps.why(ev, "downstream.screening_flood")).rstrip(".")
+            raise HecError(beyond(run.project.dam.state) or "The HEC-RAS model needs the river below the dam and the lidar sections across it"
+                           + (f", and their look-up failed: {lost}. {gaps.AGAIN}" if lost else ". Run the research step first (Look up the dam, or `openeap research`)."))
         at = None
         for f in ev.get("dam.crest_elev_navd88_ft"):
             m = re.search(r"at (-?\d+\.\d+), (-?\d+\.\d+)", f.note or "")
             if m:
                 at = (float(m.group(2)), float(m.group(1)))
-        r = cls(run, line, flood, list(ev.first("downstream.side_streams") or []), list(ev.first("downstream.road_crossings") or []), at)
+        r = cls(run, line, flood, list(ev.first("downstream.side_streams") or []), list(ev.first("downstream.road_crossings") or []), at,
+                over=overland.far((ev.first("downstream.overland") or {}).get("stretches")), roads_known=bool(ev.get("downstream.road_crossings")))
         run.cache["ras_reach"] = r
         return r
 
@@ -94,7 +103,7 @@ class Reach:
         too low without it."""
         from .roads import plain_name
 
-        if self.large_river and self.large_river.ends(miles) or miles > self.length_mi - 0.1:
+        if any(x is not None and x.ends(miles) for x in (self.large_river, self.river_end)) or miles > self.length_mi - 0.1:
             return []
         at, road = min(((float(c["river_mile"]), c) for c in self.crossings if c.get("river_mile") is not None and float(c["river_mile"]) > miles + 0.1), key=lambda q: q[0], default=(math.inf, {}))
         if (at - miles) * FT_PER_MI * self.slope_at(miles) > BANK_FT:
@@ -105,6 +114,14 @@ class Reach:
     @cached_property
     def large_river(self) -> Optional[large_river.LargeRiver]:
         return large_river.find(self.sections, self.side_streams)
+
+    @cached_property
+    def river_end(self) -> Optional[river_end.RiverEnd]:
+        return river_end.of(self.run)
+
+    def over_land(self, miles: float) -> list[tuple[float, float]]:
+        """From where to where, in river miles, a model of this length runs over land because the stream on the map has ended."""
+        return [(x["from_mile"], min(x["to_mile"], miles)) for x in self.over if x["from_mile"] < miles - overland.GAP_MI]
 
     @property
     def dam_lonlat(self) -> tuple[float, float]:
@@ -124,6 +141,21 @@ class Reach:
     def length_mi(self) -> float:
         return float(self.sections[-1]["river_mile"])
 
+    @property
+    def last(self) -> bool:
+        """Whether there is no river below the last section: it ends there, or the mapped stream runs into a hill."""
+        return bool(self.flood.get("hill")) or self.river_end is not None and self.river_end.ends(self.length_mi)
+
+    @property
+    def no_further(self) -> str:
+        """Why a model can't go down the river beyond the last section, and what helps."""
+        end = self.river_end
+        if end is not None and end.ends(self.length_mi):
+            return f"The river {end.says} there"
+        if self.flood.get("hill"):
+            return "There the stream on the map runs into a hill"
+        return f"OpenEAP has looked no further down the river yet. To model more of it, let it do that first, {gaps.further(self.length_mi)}"
+
     def closed_by_hill(self, miles: float) -> bool:
         """Whether a model of this length reaches the place where the mapped stream runs into a hill: there the valley is closed, and the flood stands in it like in a lake."""
         return bool(self.flood.get("hill")) and miles >= self.length_mi - 0.05
@@ -141,9 +173,46 @@ class Reach:
     def corridor_area_sqft(self) -> float:
         return float(self.corridor.area)
 
-    @property
-    def box_sqft(self) -> float:
-        x0, y0, x1, y1 = self.corridor.bounds
+    def upto(self, miles: float) -> list[dict]:
+        """The sections of the screening flood that a model of this length has. Where the length ends between two of them, up to a mile and a half apart, one more stands there."""
+        own = [x for x in self.sections if x["river_mile"] <= miles + 0.05] if miles >= self.sections[1]["river_mile"] else self.sections[:2]
+        after = self.sections[len(own):]
+        return [*own, self._between(own[-1], after[0], miles)] if after and miles > own[-1]["river_mile"] + 0.05 else own
+
+    def _between(self, a: dict, b: dict, mile: float) -> dict:
+        """A section between two of the screening flood's, with the flood as wide and as deep as in between."""
+        d = self.run.project.dam
+        fr = DS.Frame(d.longitude, d.latitude)
+        lxy = fr.xy(self.line)
+        sta = DS._stations(lxy)
+        part = (mile - a["river_mile"]) / (b["river_mile"] - a["river_mile"])
+        x = {**a, **{k: a[k] + part * (b[k] - a[k]) for k in a if k in b and all(isinstance(q[k], (int, float)) and not isinstance(q[k], bool) for q in (a, b))}}
+        at, along = DS._point_at(lxy, sta, float(DS.project(fr.xy([(d.longitude, d.latitude)]), lxy, sta)[0][0]) + x["station_ft"], DS.VALLEY_HALF_FT)
+        left = np.array([-along[1], along[0]])
+        ends = fr.lonlat([at + x["left_ft"] * left, at - x["right_ft"] * left])
+        return {**x, "river_mile": round(mile, 2), "left_edge": ends[0].tolist(), "right_edge": ends[1].tolist()}
+
+    def area_to(self, miles: float) -> float:
+        """Square feet of the screening corridor down to the end of a model of this length. Further down the stream may run into a river whose plain is ten times as wide, and that says nothing about the valley above."""
+        at, wide = np.array([(x["river_mile"], x["left_ft"] + x["right_ft"]) for x in self.sections], float).T
+        end = min(miles, self.length_mi)
+        m = np.r_[0.0, at[(at > 0) & (at < end)], end]
+        area = lambda x, w: float(((w[1:] + w[:-1]) / 2 * np.diff(x)).sum())  # noqa: E731
+        whole = area(np.r_[0.0, at], np.r_[wide[0], wide])
+        return self.corridor_area_sqft * (area(m, np.interp(m, at, wide)) / whole if whole > 0 else end / self.length_mi) * miles / max(end, 0.01)
+
+    def width_to(self, miles: float) -> float:
+        """The mean width of the screening flood down to there, ft."""
+        return self.area_to(miles) / max(miles * FT_PER_MI, 1.0)
+
+    def box_to(self, miles: float) -> float:
+        """Square feet of the box around the valley down to there."""
+        if miles >= self.length_mi - 0.05:
+            x0, y0, x1, y1 = self.corridor.bounds
+        else:
+            d = self.run.project.dam
+            q = DS.Frame(d.longitude, d.latitude).xy([x[k] for x in self.upto(miles) for k in ("left_edge", "right_edge")])
+            (x0, y0), (x1, y1) = q.min(axis=0), q.max(axis=0)
         return float((x1 - x0 + 2000) * (y1 - y0 + 2000))
 
     @property
@@ -172,14 +241,26 @@ class Reach:
             last = x["river_mile"]
         return t
 
-    def flood_start_hr(self) -> float:
-        """Hours into the storm when the flood below the dam begins: before it nothing worth computing happens."""
+    def flood_start_hr(self, miles: Optional[float] = None, calm: Optional[float] = None) -> float:
+        """Hours into the storm when the design flood's runs begin: before more than a hundredth of the water has come that the storm brings to a model of this length, over the dam and from the side streams.
+        The ponds above closed roads fill with that water. At Lake Needwood the side streams had brought 7,900 acre-feet of 60,000 before the dam let any through.
+        calm: also before the dam lets more through than this. A river in 1D settles at the first flow as if it had run like that for ever: below a dam in New Hampshire (NH00354) 8,420 acre-feet stood behind the closed
+        roads at 109 cfs, when the storm had brought less than 90, and 120 stand there at the everyday 5 cfs."""
         rr = self.run.cache.get("sdf_routing")
         if rr is None:
             return 0.0
-        busy = rr.outflow > 0.02 * rr.outflow.max()
-        t = float(rr.t_hr[int(np.argmax(busy))]) if busy.any() else 0.0
-        return float(max(math.floor(t) - 1, 0))
+        t, q, side = np.asarray(rr.t_hr, float), np.array(rr.outflow, float), self.run.cache.get("side_streams") or {}
+        floods = side.get("hydrographs") or {}
+        for x in self.within(side.get("rows") or [], self.length_mi if miles is None else miles):
+            if (h := floods.get(x.get("label"))) is not None:
+                q += np.interp(t, np.arange(len(h)) * side["dt_hr"], h, left=0.0, right=0.0)
+        came = np.r_[0.0, np.cumsum((q[1:] + q[:-1]) / 2 * np.diff(t))]
+        if not came[-1] > 0:
+            return 0.0
+        last = int(np.searchsorted(came, MAY_MISS * came[-1], "right")) - 1
+        if calm is not None and (more := np.asarray(rr.outflow, float) > max(calm, 1.05 * float(rr.outflow[0]))).any():
+            last = min(last, int(more.argmax()) - 1)
+        return float(math.floor(t[max(last, 0)]))
 
     def storm_peak_hr(self, miles: float) -> float:
         """Hours into the storm when the river is highest at the lower end of a model this long: what the dam lets go and the floods of the side streams, each later by the time the water takes from
@@ -211,9 +292,8 @@ class Reach:
         return float(max(math.ceil(wait + form + run_down + 2.0), math.ceil(rivers), 3))
 
     def area_at(self, mile: float) -> float:
-        """Square miles draining to the river at a distance below the dam."""
-        return float(self.run.project.dam.drainage_area_sqmi or 0.0) + sum(
-            float(t.get("drainage_area_sqmi") or 0) for t in self.side_streams if not t.get("receiving_river") and t["river_mile"] <= mile)
+        """Square miles draining to the river at a distance below the dam. Where the dam's stream runs into a larger river, that river's too: from there on it is the one in the valley, and the channel has its width."""
+        return float(self.run.project.dam.drainage_area_sqmi or 0.0) + sum(float(t.get("drainage_area_sqmi") or 0) for t in self.side_streams if t["river_mile"] <= mile)
 
     @cached_property
     def cover_classes(self) -> tuple[Optional[list], str]:
@@ -239,7 +319,7 @@ class Reach:
                 classes = landcover.nlcd_at(Http(), self._sample_points(), used=used)
                 self.cover_source = " and ".join(used)
                 store.parent.mkdir(parents=True, exist_ok=True)
-                store.write_text(json.dumps({"key": key, "source": self.cover_source, "classes": classes}))
+                write_text(store, json.dumps({"key": key, "source": self.cover_source, "classes": classes}))
                 return classes, ""
             except Exception as e:  # noqa: BLE001 (a service that is down must not stop the list)
                 failed = f" ({type(e).__name__})"
@@ -307,6 +387,8 @@ class Built:
     foot_ft: float = math.nan  # the lowest ground or water the lidar shows at the foot of the dam, before the model cuts anything
     sunny: Optional["Built"] = None  # the finer mesh along the river for the sunny-day flood, where it has one of its own
     site: Optional["Site"] = None
+    sea: Polygon = Polygon()  # open water that the 2D mesh reaches into along its shore
+    tide: Optional[float] = None  # the level at which it stands without any flood or storm surge; None: the model ends on the river
 
     def of(self, sid: str) -> "Built":
         """The geometry a run uses."""
@@ -329,7 +411,7 @@ BANK_FT = 15.0  # three of four road banks below 21 real dams are lower, from th
 ROOM_FT = 2500.0  # the terrain, and the mesh of the first look, reach this much further past the screening flood
 LOOK_CELLS = 10_000  # most cells of the first look
 ROOM_CELLS = {False: (2.0, 3.0), True: (2.0, 1.5)}  # the bank of a road gets cell faces of its own this many cells below the foot of the dam and above the lower end; True: in the first look
-FLOOR_CELLS = 3.5  # how many cells down from the dam the ground is cleared for the breach: the second and third row can also lie on the hillside
+SLOT_FT = 30.0  # how wide the slot is that goes down to the bottom of the breach along the foot of the dam. HEC-RAS cannot breach below the lowest ground in the cells there
 STRIP_CELLS = 1.5  # and so many for the water that goes over the ends of the dam: the first row, with the sides between its cells
 BANK_TOP_FT, BANK_SLOPE = 30.0, 2.5  # the top of a road and the feet across for each foot down its side: where its bank begins
 POND_FT = 5.0  # the water behind a blocked road that the flood runs over stands no higher above it than this
@@ -344,20 +426,61 @@ UPHILL_FT = 2.0  # where the lowest ground there is this much higher, the way go
 
 
 @dataclass
+class Highest:
+    """The highest water of a run in each of its cells, and the roads with cell faces along their tops in it: where a flood drowns a road, or the opening of one (road_ground.covered)."""
+    xy: np.ndarray  # the centers of the cells
+    level: np.ndarray  # -inf where a cell stays dry
+    cell_ft: float
+    roads: frozenset[str]  # their keys
+    near: Optional[np.ndarray] = None  # the numbers of the cells beside the roads, in rising order
+    hours: Optional[np.ndarray] = None  # and their water at every output, time by cell
+
+    @classmethod
+    def of(cls, r, b: "Built") -> "Highest":
+        k = np.arange(len(r.top))[r.mesh.real]
+        xy, dry = r.mesh.centers[k], r.mesh.low[k] + 0.1
+        roads = shapely.union_all([LineString(q.line) for q in b.scene.links])
+        near = np.flatnonzero(shapely.distance(shapely.points(xy), roads) < 3 * b.scene.cell_ft)
+        wet = r.wse[:, k[near]]
+        return cls(xy, np.where(r.top[k] > dry, r.top[k], -np.inf).astype(float), b.scene.cell_ft, frozenset(w.road.key for w in b.ways), near, np.where(wet > dry[near], wet, -np.inf).astype(float))
+
+    def at(self, xy: np.ndarray) -> np.ndarray:
+        """The highest water in the cell nearest to each place."""
+        from scipy.spatial import cKDTree
+
+        return self.level[cKDTree(self.xy).query(xy)[1]]
+
+    def across(self, above: np.ndarray, below: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The highest water in the cells at some places above a road, and what stands in those below it at that hour. Below, the flood is often highest later: when the valley has filled, and less
+        water runs over the road."""
+        from scipy.spatial import cKDTree
+
+        tree = cKDTree(self.xy)
+        a, c = (tree.query(p)[1] for p in (above, below))
+        if self.near is None or not np.isin(np.r_[a, c], self.near).all():
+            return self.level[a], self.level[c]
+        up, down = (self.hours[:, np.searchsorted(self.near, i)] for i in (a, c))
+        at = up.argmax(axis=0), np.arange(len(a))
+        return self.level[a], np.where(np.isfinite(up[at]), self.level[a] - np.where(np.isfinite(up[at]), up[at], 0.0) + down[at], self.level[c])
+
+
+@dataclass
 class FirstLook:
     """What a quick run on a wide mesh of large cells shows of the largest flood; or the run on the final mesh, where the flood stood against its edge."""
     wet: Polygon  # the ground it covers
-    mesh: Polygon = Polygon()
+    mesh: Polygon = Polygon()  # with the ground on the reservoir's side of the dam
     edge: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))  # where its water stands against the end of that mesh
     level: np.ndarray = field(default_factory=lambda: np.zeros(0))  # and how high
     cell_ft: float = 0.0
     low: Polygon = Polygon()  # the ground beside it that a slightly higher flood would cover: in small cells the water stands about a foot higher than in these
     bed: Optional[np.ndarray] = None  # only from the final mesh: the lowest ground in the cells at its edge
+    high: Optional[Highest] = None
+    had: Polygon = Polygon()  # what lies past the first terrain and was downloaded for the mesh that this ran on. Its flood may stand there
 
     @property
     def beyond(self) -> Polygon:
-        """Where the water at the edge may run on to: the ground to download too."""
-        return shapely.unary_union(shapely.points(self.edge)).buffer(FAR_FT) if len(self.edge) else Polygon()
+        """The ground to have beside the first terrain: where the water at the edge may run on to, and what an earlier look asked for."""
+        return shapely.union(shapely.unary_union(shapely.points(self.edge)).buffer(FAR_FT) if len(self.edge) else Polygon(), self.had)
 
     def on(self, gr: G.Ground) -> Polygon:
         """The ground it covers, with what the water at the edge would run onto, mostly up side valleys. After a run on the final mesh the water has shown where it goes: it stands level up a side
@@ -384,9 +507,10 @@ class Way:
     secs: list[dict]
     valley: Polygon  # the screening flood and the room beside it
     known: Polygon  # that and ROOM_FT more: the ground to download
-    past: Polygon  # beyond the downstream end of the model
+    past: Polygon  # beyond the downstream end of the model; empty where that is the shore of open water
     whole: tuple = ()  # valley and known before that was taken off
     floods: tuple = ()  # the screening flood itself, above the end and in the next mile beyond it
+    sea: Polygon = Polygon()  # the open water that the river runs into, where its level is given: a 2D mesh ends at its shore
 
 
 def projection(epsg: int):
@@ -401,9 +525,29 @@ def projection(epsg: int):
 
 def datum_of(v: dict) -> float:
     if v["datum_offset_ft"] is None:
-        raise HecError("Enter NAVD88 minus the project's elevations on the HEC-RAS list: the lidar is in NAVD88 and lidar could not find the "
-                       "dam's crest to work it out.")
+        raise HecError("One value is missing on the HEC-RAS list: NAVD88 minus project elevations. The ground comes from the lidar, which has its elevations in NAVD88, the national height system. The lidar does not show the top of this dam, "
+                       "so OpenEAP can't work out how far the project's elevations are from that. Enter how many feet have to be added to them to get NAVD88. It is 0 where they are in NAVD88 already. Where the project has the "
+                       "streambed at 0 ft, it is the streambed's elevation on a topographic map.")
     return float(v["datum_offset_ft"])
+
+
+LEAST_WATER_FT = 0.5  # over the lowest ground at the lower end, where a level that stays is to be above it
+BEACH_FT = 1000.0  # so far past the last cross section the land down to the shore belongs to the valley
+OPEN_WATER_FT = 3.0  # at least so deep is the water that a flood runs into at the lower end
+
+
+def outlet_level(v: dict, low: float, notes: list[str]) -> Optional[float]:
+    """The water level that stays at the lower end of the model, NAVD88, or None where the river's slope sets it. low: the lowest ground there."""
+    if v.get("outlet") != "level":
+        return None
+    level = float(v["outlet_level_ft"])
+    if not math.isfinite(low) or level >= low + LEAST_WATER_FT:
+        return level
+    if level < low - 10.0:
+        raise HecError(f"The water level at the downstream end is {level:g} ft on the HEC-RAS list, but the riverbed there lies at {low:.1f} ft NAVD88. Enter the level in feet NAVD88, or let the "
+                       "river's slope set it.")
+    notes.append(f"The lidar shows the water at the lower end of the model at {low:.1f} ft NAVD88, and the level on the list is {level:g} ft. The model holds {low + LEAST_WATER_FT:.1f} ft there.")
+    return round(low + LEAST_WATER_FT, 2)
 
 
 def valley_of(run, rc: Reach, v: dict, to) -> Way:
@@ -415,13 +559,11 @@ def valley_of(run, rc: Reach, v: dict, to) -> Way:
     lxy = fr.xy(rc.line)
     sta = DS._stations(lxy)
     s0 = float(DS.project(fr.xy([(d.longitude, d.latitude)]), lxy, sta)[0][0])
-    secs = [x for x in rc.sections if x["river_mile"] <= float(v["length_mi"]) + 0.05]
-    if len(secs) < 2:
-        secs = rc.sections[:2]
+    secs = rc.upto(float(v["length_mi"]))
     if rc.closed_by_hill(secs[-1]["river_mile"]):  # the model goes on up the hill, so that water leaves it only over the top
         secs = [*secs, rc.flood["hill"]["top"]]
     margin = float(v["margin_ft"])
-    room = max(margin, 500.0, 0.25 * rc.corridor_area_sqft / max(rc.length_mi * FT_PER_MI, 1.0)) + ROOM_FT  # the same for 1D and 2D: one download
+    room = max(margin, 500.0, 0.25 * rc.width_to(float(v["length_mi"]))) + ROOM_FT  # the same for 1D and 2D: one download
     s_end = s0 + secs[-1]["station_ft"]
     ss = np.unique(np.concatenate([np.arange(s0, s_end, 100.0), [s_end]]))
     river = here(np.column_stack([np.interp(ss, sta, lxy[:, 0]), np.interp(ss, sta, lxy[:, 1])]))
@@ -500,8 +642,9 @@ def _drains(gr: G.Ground, box, step: float, *floods) -> Callable[[np.ndarray], n
     return at
 
 
-def dam_in_ground(run, rc: Reach, way: Way, to, epsg: int, off: float, toe: float, v: dict, http, say, notes: list[str], beyond: Polygon = Polygon()) -> tuple[G.Ground, Axis, float, Way]:
-    """The terrain of the valley and the dam, the dam's line in it, where along that line the river leaves the dam, and the river from there. beyond: more ground the flood may reach."""
+def dam_in_ground(run, rc: Reach, way: Way, to, epsg: int, off: float, toe: float, v: dict, http, say, notes: list[str], beyond: Polygon = Polygon(),
+                  computed: bool = False) -> tuple[G.Ground, Axis, float, Way]:
+    """The terrain of the valley and the dam, the dam's line in it, where along that line the river leaves the dam, and the river from there. beyond, computed: see _further_ground."""
     d = run.project.dam
     at = np.array(to.transform(*rc.dam_lonlat))
     ahead = np.array(to.transform(*_ahead(rc.line, *rc.dam_lonlat)))
@@ -510,7 +653,9 @@ def dam_in_ground(run, rc: Reach, way: Way, to, epsg: int, off: float, toe: floa
     c = np.array(way.past.exterior.coords)
     beside = Polygon([c[0], c[1], *(p + min(ROOM_FT / np.hypot(*(q - p)), 1.0) * (q - p) for p, q in ((c[1], c[2]), (c[0], c[3])))])  # a neighbor valley can go on past the lower end
     area = shapely.unary_union([way.known, Point(at).buffer(L / 2 + toe + 400.0), beside])
-    gr = _further_ground(run, area, beyond, epsg, v, http, say, notes) or _ground(run, area, epsg, v, http, say)
+    gr = _further_ground(run, area, beyond, epsg, v, http, say, notes, computed) or _ground(run, area, epsg, v, http, say)
+    if gr.said:
+        notes.append(gr.said)
     way = _own_end(gr, way, to)
     ax = find_axis(gr, at, down, crest, L, float(d.height_ft), _seen_line(run, to))
     if ax.by == "crest":
@@ -520,15 +665,33 @@ def dam_in_ground(run, rc: Reach, way: Way, to, epsg: int, off: float, toe: floa
     elif ax.by == "seen":
         notes.append("The dam's line is the crest that the research found in the lidar.")
     else:
-        notes.append("The lidar does not show the crest as one straight line, so the dam is drawn square to the river. Check its place on the map.")
+        notes.append(_no_crest(run))
     _own_streams(rc, ax, L, _mapped_streams(rc, to, http, say) if rc.side_streams else {}, notes)
     go = dam_line.start(gr, way.river, ax, L, toe)
-    if go.new[1]:
-        notes.append(f"The stream map crosses the dam {go.away:,.0f} ft from the deepest place at its foot. The breach stands at the deepest place, and the river's line follows the lowest ground from "
-                     f"there to the mapped stream, {go.new[1]:,.0f} ft down the valley. Check both on the map.")
-        room = LineString(go.river[:int(np.searchsorted(DS._stations(go.river), go.new[1])) + 1]).buffer(max(float(v["margin_ft"]), LEAD_FT)).difference(way.past)
-        way = replace(way, river=go.river, secs=[{**x, "station_ft": go.station(float(x["station_ft"]))} for x in way.secs], valley=way.valley.union(room), known=way.known.union(room))
+    below = float((way.river[0] - ax.at) @ ax.down)
+    begins = f"The line of the stream on the map begins {below:,.0f} ft below the dam. " if below > dam_line.BEGINS_FT else ""
+    if go.new[1] and go.old[1]:
+        notes.append((begins or f"The stream map crosses the dam {go.away:,.0f} ft from the deepest place at its foot. ") + "The breach stands at the deepest place at its foot, and the river's line follows the lowest "
+                     f"ground from there to the mapped stream, {go.new[1]:,.0f} ft down the valley. Check both on the map.")
+    elif below > dam_line.NEAR_FT:
+        notes.append(begins + "The river's line goes straight up from there to the breach. Check both on the map.")
+    if go.river is not way.river:
+        room = LineString(go.river[:int(np.searchsorted(DS._stations(go.river), go.new[1])) + 1]).buffer(max(float(v["margin_ft"]), LEAD_FT)).difference(way.past) if go.new[1] else Polygon()
+        secs = [{**x, "station_ft": go.station(float(x["station_ft"]))} for x in way.secs]
+        way = replace(way, river=go.river, secs=[x for x, y in zip(secs, [*secs[1:], None]) if y is None or y["station_ft"] > 0.0], valley=way.valley.union(room), known=way.known.union(room))
     return gr, ax, go.offset, way
+
+
+def _no_crest(run) -> str:
+    """What to say where the terrain shows no crest at the dam's place."""
+    from ..research import place
+
+    d, seen = run.project.dam, place.known(run.evidence())
+    if not (seen and seen.get("clear")):
+        return "The lidar does not show the crest as one straight line, so the dam is drawn square to the river. Check its place on the map."
+    far = place.off_line_ft(seen, d.longitude, d.latitude)
+    return (f"The lidar shows no crest at the dam's place, but one of its length {far:,.0f} ft away. In this model that one stands across the valley as a bank of its own and holds the flood back. "
+            + ("You decided that the dam is at the point given." if d.place == "given" else "Settle first which place is the dam, in step 1, and then run HEC-RAS again."))
 
 
 def _seen_line(run, to) -> Optional[tuple[np.ndarray, np.ndarray]]:
@@ -583,21 +746,23 @@ class Site:
     crests: list
     mapped: dict[str, np.ndarray]  # the side streams' lines
     notes: list[str]
+    lost: list = field(default_factory=list)  # roads that hold the water in the answers and have no room in the mesh: open in the terrain
 
 
 def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, look: bool = False, seen: Optional[FirstLook] = None, case: str = "", sunny: Optional[tuple] = None) -> Built:
     """Everything HEC-RAS needs to know about the ground, the dam and the edges of the model. look: a wide mesh of large cells, for finding
     out how far the flood spreads. seen: what that found; the mesh then covers it and the room beside it, no more. case: blocked or open, where the
-    answer about the roads is to run both. sunny: (the ground of the sunny-day flood, the size of the cells, the room beside it), for a finer mesh of its own."""
-    site = _site(run, sheet, http, say, case, seen.beyond if seen else Polygon())
+    answer about the roads is to run both. sunny: (the ground of the sunny-day flood, the size of the cells, the room beside it, its highest water), for a finer mesh of its own."""
+    site = _site(run, sheet, http, say, case, seen.beyond if seen else Polygon(), seen is not None and seen.bed is not None)
     v, way = site.v, site.way
     cell, margin = float(v["cell_ft"]), float(v["margin_ft"])
     if look:
         return _lay(run, site, way.known, _look_cell(site, cell), margin + ROOM_FT, say, look=True)
-    b = _lay(run, site, way.valley if seen is None else _with_room(site, seen.on(site.gr), margin, cell, low=seen.low), cell, margin, say, flood=seen)
+    b = _lay(run, site, way.valley if seen is None else _with_room(site, seen.on(site.gr), margin, cell, low=seen.low), cell, margin, say, flood=seen, high=seen and seen.high)
     if sunny is not None:
         b.sunny = own_mesh(run, b, *sunny, say)
-    b.cover = _cover(site.rc, site.gr, way.river, Polygon(b.scene.perimeter), b.epsg, v, http, say, b.notes) if str(v["n_by"]) == "cover" else None
+    # both meshes have one land cover. It follows the cells of the larger floods, or other cells for the sunny-day flood would have those floods computed again, too
+    b.cover = _cover(site.rc, site.gr, way.river, Polygon(b.scene.perimeter), b.epsg, v, http, say, b.notes, b.scene.cell_ft) if str(v["n_by"]) == "cover" else None
     return b
 
 
@@ -606,72 +771,122 @@ def _gaps(site: Site, w) -> tuple[float, float]:
     return w.road.s - float(site.v["toe_ft"]), LineString(site.way.river).length - w.road.s
 
 
+def _set_roads(site: Site, ways: list) -> None:
+    """What stands at each road, and the ground there. A road without room in the mesh gets an opening as wide as the stream whatever its answer is: a closed bank that no cell face follows would hold
+    the water in some places and let it through in others. In Nebraska one right below the dam cut the breach's own flow by a half, and the notes said that the water runs through it. The finer
+    mesh of the sunny-day flood stands on the same ground."""
+    from . import road_ground
+
+    site.lost = [w for w in ways if w.how != "open" and w.dam is None and not _has_room(site, w, float(site.v["cell_ft"]))]
+    site.ways = [w for w in ways if all(w is not x for x in site.lost)]
+    site.crests = road_ground.shape(site.gr, site.way.river, site.ways, site.off, True, site.lost)  # before the mesh is laid out: a filled opening is part of the crest
+
+
 def _has_room(site: Site, w, cell: float, look: bool = False) -> bool:
     return all(gap > n * cell for gap, n in zip(_gaps(site, w), ROOM_CELLS[look]))
 
 
 def _look_cell(site: Site, cell: float) -> float:
-    """The size of the first look's cells. A look costs less than the run it is for. But a blocked road that the final mesh has must have room in this one too: without its bank the look does not see the
+    """The size of the first look's cells. A look costs less than the run it is for. But a road that the final mesh has must have room in this one too: without its bank the look does not see the
     water that stands behind it, and the final mesh ends in the middle of that water."""
     most = min(LOOK_CELLS, 0.5 * site.way.valley.area / cell**2)
-    sizes = [math.ceil(math.sqrt(site.way.known.area / most) / 10) * 10.0]
+    sizes = [math.ceil(math.sqrt(site.way.known.difference(site.way.sea).area / most) / 10) * 10.0]
     for w, *_ in site.crests:
-        if w.how != "open" and _has_room(site, w, 2.0 * cell, True):
+        if _has_room(site, w, 2.0 * cell, True):
             sizes += [math.floor((gap / n - 0.1) / 10) * 10.0 for gap, n in zip(_gaps(site, w), ROOM_CELLS[True])]
     return max(2.0 * cell, min(sizes))
 
 
-def own_mesh(run, b: Built, area: Polygon, cell: float, room: float, say: Callable[[str], None]) -> Built:
+def own_mesh(run, b: Built, area: Polygon, cell: float, room: float, high: Optional[Highest], say: Callable[[str], None]) -> Built:
     """The finer mesh for the sunny-day flood, on the ground of the first one."""
-    return _lay(run, b.site, _with_room(b.site, area, room, cell, False), cell, room, say, first=b)
+    return _lay(run, b.site, _with_room(b.site, area, room, cell, False), cell, room, say, first=b, high=high)
 
 
-def _site(run, sheet, http, say, case: str, beyond: Polygon = Polygon()) -> Site:
-    from . import road_ground, roads
+def _site(run, sheet, http, say, case: str, beyond: Polygon = Polygon(), computed: bool = False) -> Site:
+    from . import other_dams, roads
 
     v, rc, notes = sheet.values(), Reach.of(run), []
     epsg, off = int(v["epsg"]), datum_of(v)
     to = projection(epsg)
-    gr, ax, ro, way = dam_in_ground(run, rc, valley_of(run, rc, v, to), to, epsg, off, float(v["toe_ft"]), v, http, say, notes, beyond)
+    gr, ax, ro, way = dam_in_ground(run, rc, valley_of(run, rc, v, to), to, epsg, off, float(v["toe_ft"]), v, http, say, notes, beyond, computed)
     if rc.closed_by_hill(float(v["length_mi"])):
         h = rc.flood["hill"]
         notes.append(f"At river mile {h['river_mile']:g} the stream on the map runs into a hill. The model goes on to the top of that hill, at {h['top_ft']:,.0f} ft, and lets water out only there: the flood stands in the "
                      "valley until it finds a way over the lowest ground around it.")
+    way = _to_the_shore(way, _sea(gr, rc, v, way.river), to, float(v["margin_ft"]))
     ways = roads.decide(sheet, run, rc, roads.measured(run, rc, v, http, say) or [], case)
-    crests = road_ground.shape(gr, way.river, ways, off)  # before the mesh is laid out: a filled opening is part of the crest
+    site = Site(rc, v, to, float(off), gr, ax, ro, way, ways, [], {}, notes)
+    _set_roads(site, ways)
+    other_dams.prepare(gr, way.river, site.crests, off)
     n = _open_crossings(roads.others(rc, ways, v, case, to), gr, way.river, float(v.get("opening_ft") or 0.0))
     if n:
         notes.append(f"{n} more crossing{'s' if n > 1 else ''} on low ground {'were' if n > 1 else 'was'} solid in the lidar and {'are' if n > 1 else 'is'} open in the terrain.")
-    return Site(rc, v, to, float(off), gr, ax, ro, way, ways, crests, _mapped_streams(rc, to, http, say), notes)
+    site.mapped = _mapped_streams(rc, to, http, say)
+    return site
+
+
+def _tide(rc: Reach, v: dict) -> Optional[float]:
+    """How high the open water at the lower end stands without any flood: the sea at high tide, a Great Lake at its ordinary high water mark. A storm surge on the list stands over the land beside the river too, and that belongs to the model and to its maps."""
+    if v.get("outlet") != "level":
+        return None
+    level, end = float(v["outlet_level_ft"]), rc.river_end
+    return min(level, end.level_ft) if end is not None and end.level_ft is not None else level
+
+
+def _sea(gr: G.Ground, rc: Reach, v: dict, river: np.ndarray) -> Polygon:
+    """The open water at the lower end of the model, where its level stays."""
+    level = _tide(rc, v)
+    if level is None:
+        return Polygon()
+    x0, y0, x1, y1 = Point(river[-1]).buffer(shore.WIDE_FT / 2).bounds
+    X, Y = np.meshgrid(np.arange(x0, x1, gr.step), np.arange(y0, y1, gr.step))
+    z = gr.at(np.column_stack((X.ravel(), Y.ravel())))
+    return shore.open_water(gr, max(level, float(np.nanmin(z)) + LEAST_WATER_FT) if np.isfinite(z).any() else level, river)
+
+
+def _to_the_shore(way: Way, sea: Polygon, to, margin: float) -> Way:
+    """The valley where its river runs into open water: not its last cross section is the end of the model, but the shore. The land between the two belongs to the model, as a beach holds the flood back."""
+    way = replace(way, sea=sea)
+    if sea.is_empty or sea.distance(Point(way.river[-1])) > shore.WIDE_FT:
+        return way
+    mid, u, dn, half = _end(way.river, way.secs, to)
+    a, up, down = (half + margin) * u, mid - 50.0 * dn, mid + BEACH_FT * dn  # it overlaps the valley a little
+    return replace(way, valley=way.valley.union(Polygon([up + a, up - a, down - a, down + a])), known=way.known.union(way.past), past=Polygon())
 
 
 def _with_room(site: Site, wet: Polygon, room: float, cell: float, further: bool = True, low: Polygon = Polygon()) -> Polygon:
     """The ground a flood covers and the room beside it, as far as there is terrain, and the river to the end of the model. further: the first look ended before the flood came there,
     so the screening flood's width has to do; False: the flood has ended before. low: ground beside the flood that needs only a few cells of room."""
     way, line = site.way, LineString(site.way.river)
+    wet, low = wet.difference(way.sea), low.difference(way.sea)  # water stands there without any flood
     dry = line.difference(wet.buffer(4 * cell))
     g = shapely.unary_union([wet.buffer(max(room, 3 * cell)), low.buffer(3 * cell), line.buffer(3 * cell),
                              *([way.valley.intersection(dry.buffer(5000.0, cap_style="flat"))] if further and dry.length > 3 * cell else [])])
     return _piece_with(g.intersection(way.known.union(_with_ground(g.difference(way.known), site.gr))).difference(way.past), way.river)
 
 
-def _lay(run, site: Site, valley: Polygon, cell: float, margin: float, say: Callable[[str], None], look: bool = False, first: Optional[Built] = None, flood: Optional[FirstLook] = None) -> Built:
-    """A mesh over part of the valley, with the dam at its upper end. first: the mesh of the larger floods, for the second one on the same ground. flood: what is known of the largest one."""
-    from . import road_ground, roads
+def _lay(run, site: Site, valley: Polygon, cell: float, margin: float, say: Callable[[str], None], look: bool = False, first: Optional[Built] = None, flood: Optional[FirstLook] = None,
+         high: Optional[Highest] = None) -> Built:
+    """A mesh over part of the valley, with the dam at its upper end. first: the mesh of the larger floods, for the second one on the same ground. flood: what is known of the largest one. high: the
+    highest water of the flood that this mesh is for."""
+    from . import other_dams, road_ground, roads
 
     d, v, rc, gr, ax, ro, off, notes = run.project.dam, site.v, site.rc, site.gr, site.ax, site.ro, site.off, [] if first else site.notes
-    river, secs = site.way.river, site.way.secs
+    river, secs, water = site.way.river, site.way.secs, site.way.sea
     toe, L = float(v["toe_ft"]), float(d.crest_length_ft)
+    if not water.is_empty:
+        valley = _piece_with(valley.difference(shore.left_out(water, river, cell)), river)
     lakes = _reservoirs(rc, gr, river, secs, valley, site.mapped, float(v["length_mi"]), ax.at + toe * ax.down, cell)
 
     # the 2D area: the valley from the foot of the dam down
-    behind = _behind(ax, river, L, toe, cell, max(np.hypot(*(np.array(valley.bounds[2:]) - np.array(valley.bounds[:2]))), 2 * L), margin)
+    over = sum(o.length_ft * o.coefficient for o in d.outlets if o.crest_elev_ft < d.crest) / float(d.crest_coefficient)
+    behind = _behind(ax, river, L, over, toe, cell, margin)
+    dam_side = _behind(ax, river, L, over, toe, float(v["cell_ft"]), float(v["margin_ft"])) if look else behind  # the final mesh comes closer to the dam's ends than the wide one of the first look
     foot = ax.at + (toe + 1.0) * ax.down + ro * ax.left
     # the foot of the dam belongs to the area even where the corridor is narrower than the dam
     pad = Polygon([ax.at + a * ax.down + (ax.middle + b * L / 2) * ax.left for a, b in ((toe, 1), (toe, -1), (toe + 3 * cell, -1), (toe + 3 * cell, 1))])
-    held = [w.how != "open" for w in site.ways]  # the first look needs faces on a crest only where the road holds the water back
-    here = [(w, q, i) for (w, q, i), shut in zip(site.crests, held) if _has_room(site, w, cell, look) and (shut or not look)]
-    ponds = [_pond(gr, q, w.road.level + off, pad) for w, q, _ in here if w.how != "open" and not _has_room(site, w, 2.0 * cell, True)]  # the larger cells of the first look do not see these
+    here = [t for t in site.crests if _has_room(site, t[0], cell, look)]  # an open road too: its bank stands on both sides of the opening
+    ponds = [_pond(gr, q, w.road.level + off, pad) for w, q, _ in here if w.how != "open" and (w.dam is not None or not _has_room(site, w, 2.0 * cell, True))]  # the larger cells of the first look do not see these
     area = shapely.unary_union([valley, pad, *ponds]).difference(shapely.unary_union([behind, *(k.area for _, k in lakes)]))
     parts = list(getattr(area, "geoms", [area]))
     area = min(parts, key=lambda g: (g.distance(Point(foot)), -g.area))
@@ -679,8 +894,14 @@ def _lay(run, site: Site, valley: Polygon, cell: float, margin: float, say: Call
         area = max(parts, key=lambda g: g.area)
     area = Polygon(area.exterior)
     tops = [(q, i) for _, q, i in here] if v.get("bank_faces") else []
+    half = max([v[f"{k}_bottom_width_ft"] / 2 + v[f"{k}_side_slope"] * d.height_ft for k in ("sdf", "sunny_day") if v.get(f"{k}_bottom_width_ft") is not None] + [0.0])
+    breach = float(np.clip(ro, ax.middle - max(L / 2 - half, 0.0), ax.middle + max(L / 2 - half, 0.0)))  # the middle of the breach, along the dam
+    # as wide as the water in it is on average while it lets out the most: up to about 0.7 of the dam's height over the breach's bottom, as in ten floods at six dams
+    wide = max([v[f"{k}_bottom_width_ft"] + 0.7 * v[f"{k}_side_slope"] * d.height_ft for k in (("sunny_day",) if first else ("sdf", "sunny_day")) if v.get(f"{k}_bottom_width_ft") is not None], default=0.0)
+    long = float(v.get("breach_cells") or 0.0) * wide
+    mouth = ras_mesh.Mouth(ax.at + toe * ax.down + breach * ax.left, ax.down, wide, long) if long and not look else None
     for k in range(1, 5):
-        P, cells, problems = ras_mesh.build(area, cell, tops)
+        P, cells, problems = ras_mesh.build(area, cell, tops, mouth)
         if _covered(P, gr):
             break
         area = _piece_with(_with_ground(area, gr, 0.5 * k * cell), river)  # rounding the corners took the edge past the terrain, which HEC-RAS refuses
@@ -700,21 +921,19 @@ def _lay(run, site: Site, valley: Polygon, cell: float, margin: float, say: Call
     say(f"2D mesh{' of the sunny-day flood' if first else ''}: {len(cells):,} cells of {cell:g} ft over {mesh.area / SQFT_PER_ACRE:,.0f} acres")
 
     # the dam: its crest and spillways, then the breach where the river leaves
-    half = max([v[f"{k}_bottom_width_ft"] / 2 + v[f"{k}_side_slope"] * d.height_ft for k in ("sdf", "sunny_day") if v.get(f"{k}_bottom_width_ft") is not None] + [0.0])
-    ro = float(np.clip(ro, ax.middle - max(L / 2 - half, 0.0), ax.middle + max(L / 2 - half, 0.0)))
+    ro = breach
     low = foot_ft = _low_ground(gr, mesh, ax, ro, toe, cell)
     if half and v["breach_floor"]:  # before the dam is drawn: it has to stand higher than the ground in the cells below it
-        clear = max(1.25 * cell, FLOOR_CELLS * min(cell, float(v["cell_ft"])))
+        clear = max(SLOT_FT, 3.0 * gr.step)
         bottom = run.project.breach_bottom + float(off)
         above = (first.foot_ft if first else foot_ft) > bottom - 0.1  # HEC-RAS asks for ground below the breach
         banks = [(q, BANK_TOP_FT / 2 + BANK_SLOPE * max(w.road.level + off - bottom, 0.0)) for w, q, _ in site.crests]
         deep = _breach_floor(gr, ax, ro, toe, clear, half, bottom - 0.1 if above else bottom, banks)
         if deep > 2.0:
-            notes.append(f"In the first {clear:.0f} ft below the dam the terrain is cut down to the bottom of the breach, across its top width of {2 * half:.0f} ft "
-                         f"(at most {deep:.0f} ft deep). The cells there would otherwise sit on the hillside, hold water above the pool and upset the flow through the breach.")
+            notes.append(f"Along the foot of the dam a slot {clear:.0f} ft wide is cut into the terrain down to the bottom of the breach, as long as the breach is wide at its top, {2 * half:.0f} ft (at most {deep:.0f} ft "
+                         "deep). HEC-RAS cannot breach below the lowest ground in the cells at the dam. Past the slot the flood runs over the ground that the lidar shows.")
         if foot_ft > bottom + 1.0:
-            notes.append(f"The lowest ground or water that the lidar shows at the foot of the dam is {foot_ft - bottom:.0f} ft above the bottom of the breach ({run.project.breach_bottom:g} ft). The terrain "
-                         "is cut down to that bottom there: HEC-RAS cannot breach below the ground, and the flood would come out too small.")
+            notes.append(f"The lowest ground or water that the lidar shows at the foot of the dam is {foot_ft - bottom:.0f} ft above the bottom of the breach ({run.project.breach_bottom:g} ft).")
         low = min(low, bottom - 0.1) if above else low
     dam = _crossing(d, float(off), gr, mesh, cells, ax, ro, toe, cell, float(run.record.get("sdf.peak_pool_elev_ft") or d.crest), half, clear=bool(v["breach_floor"]) and first is None)
     if dam.cut > 2.0:
@@ -734,30 +953,58 @@ def _lay(run, site: Site, valley: Polygon, cell: float, margin: float, say: Call
                      f"{'less' if dam.capacity < 1 else 'more'} than in HEC-HMS, because of the high ground behind its ends.")
 
     ev = _storage(run, float(off))
-    out_line = _outlet(mesh, river, secs, site.to, cell, margin, gr)
-    inflows = _inflows(rc, gr, mesh, site.to, cell, float(v["inflow_slope"]), out_line, dam.line, ax, toe, L, site.mapped, float(v["length_mi"]), storm=first is None)
-    more_out = _ways_out(gr, mesh, flood, [out_line, *(f.line for f in inflows)], dam.line, cell) if flood is not None and flood.bed is not None else []
+    if site.way.past.is_empty and (shores := _shores(mesh, water, [dam.line], cell)):
+        shores.sort(key=lambda q: LineString(q).distance(Point(river[-1])))
+        out_line = shores.pop(0)
+    else:
+        out_line = _outlet(mesh, river, secs, site.to, cell, margin, gr, dam.line)
+        shores = _shores(mesh, water, [out_line, dam.line], cell)
+    inflows = _inflows(rc, gr, mesh, site.to, cell, float(v["inflow_slope"]), [out_line, *shores], dam.line, ax, toe, L, site.mapped, float(v["length_mi"]), storm=first is None)
+    more_out = _ways_out(gr, mesh, flood, [out_line, *(f.line for f in inflows), *shores], dam.line, cell) if flood is not None and flood.bed is not None else []
+    lowest = lambda line: float(np.nanmin(np.r_[gr.at(shapely.get_coordinates(shapely.segmentize(LineString(line), gr.step))), math.inf]))  # noqa: E731
+    sea = outlet_level(v, lowest(out_line), notes)
+    for o in more_out:
+        o.level = sea if sea is not None and lowest(o.line) < sea else None
+    more_out = [replace(o, name=f"{OUTLET} {n}") for n, o in enumerate([*(Outflow("", q, float(v["outlet_slope"]), sea) for q in shores), *more_out], 2)]
+    if sea is not None:
+        strip = max(0.5 * cell, 3 * gr.step)
+        floor, deep = _open_water(gr, [out_line, *(o.line for o in more_out if o.level is not None)], sea, float(secs[-1]["wse_ft"]) + 3.0, float(secs[-1]["q_cfs"]), strip, water)
+        if shores or site.way.past.is_empty:
+            long = sum(LineString(q).length for q in (out_line, *shores)) / FT_PER_MI
+            notes.append(f"The model ends at the shore of the open water that the river runs into. Open water takes in the flood without rising, so only a strip {shore.CELLS:g} cells wide along the shore belongs to the model, and the "
+                         f"level that stays is given along its edge, on {long:.1f} miles. The lidar shows the surface of that water and not its bottom, so in the model the bottom lies {sea - floor:.0f} ft under that level.")
+        if deep > 1.0:
+            notes.append(f"The water that the river runs into begins at the edge of the model. Along the lower end the terrain is cut down to {floor:.1f} ft NAVD88 over a strip {strip:.0f} ft wide, {sea - floor:.0f} ft "
+                         f"under the level that stays (at most {deep:.0f} ft deep). HEC-RAS lets no water out where the ground at the edge stands higher than that level, so a beach would hold the flood back like a dam.")
     unknown = sum(1 for f in inflows for t in f.streams if str(t.get("comid")) not in site.mapped)
     if unknown:
         notes.append(f"The mapped line of {unknown} side stream{'s' if unknown > 1 else ''} did not arrive (USGS NLDI), so the place where "
                      f"{'they enter' if unknown > 1 else 'it enters'} the mesh is the low ground nearest to the mouth. Run the model again later to use the mapped line.")
-    links, tight = road_ground.links(gr, here, mesh, cells, cell, off) if tops and not look else ([], [])
+    # the first look has the dams that fail and the openings of the open roads, and the closed roads as ground
+    links, tight = road_ground.links(gr, [t for t in here if not look or t[0].dam is not None or t[0].how == "open"], mesh, cells, cell, off) if tops else ([], [])
+    links = road_files.short(links, cell, cells)
+    fills = [i for i in (other_dams.fill(gr, k, mesh, cell) for k in links if k.way.dam is not None) if i is not None]
     for k in links:
         k.most = max(d.crest, float(run.record.get("sdf.peak_pool_elev_ft") or d.crest)) + float(off)
+    notes += road_ground.drowned(links, v, high)
+    links, said = road_ground.squeezed(links, v, high, cell)
+    notes += said
     there = [w for w in site.ways if w.how == "open" or any(w is x for x, *_ in here)]
-    lost = [w for w in site.ways if all(w is not x for x in there)]
+    lost = site.lost
     notes += roads.summary(there, run)
-    if lost:
+    notes += [f"No room in the mesh for {w.road.name} (mile {w.road.mile:g}): it stands within {ROOM_CELLS[False][0]:g} cells of the dam above or {ROOM_CELLS[False][1]:g} of the model's end. It can't fail in this model, "
+              "and its bank holds the water back only as far as the cells see it. Smaller cells have room for it (“Cell size”)." for w in site.ways if w.dam is not None and all(w is not x for x in there)]
+    if lost and not first:
         fits = [math.floor(min(gap / n for gap, n in zip(_gaps(site, w), ROOM_CELLS[False])) / 5) * 5 for w in lost]
         one = len(lost) == 1
         notes.append(f"No room in the mesh for the bank{'' if one else 's'} of " + ", ".join(f"{w.road.name} (mile {w.road.mile:g})" for w in lost) + f": within {ROOM_CELLS[False][0]:g} cells of the dam or "
-                     f"{ROOM_CELLS[False][1]:g} of the model's end. The water runs through {'it' if one else 'them'} here, as if the road{' were' if one else 's were'} open, which makes the flood below the road "
+                     f"{ROOM_CELLS[False][1]:g} of the model's end. So {'it is' if one else 'they are'} open in the terrain, as wide as the stream, which makes the flood below the road "
                      f"larger rather than smaller." + (f" Cells of {min(fits):g} ft have room for {'it' if one else 'them'} (“Cell size”)." if min(fits) >= 20 else "")
                      + (" What was entered for it is not in the model." if any(w.how == "structure" for w in lost) else ""))
     if tight:
         notes.append(f"No room in the mesh for a structure of its own at {', '.join(w.road.name for w in tight)}: another road or the edge of the model is too close. The road stands there as "
                      "high ground, and water runs over it as over any other ground." + (" What was entered for it is not in the model." if any(w.how == "structure" for w in tight) else ""))
-    through = _open_sides(inflows, gr, river, site.to, site.mapped, lakes)
+    through = [] if first else _open_sides(inflows, gr, river, site.to, site.mapped, lakes)  # the sunny-day flood's own mesh lies inside the first one, where these ways are open. One pixel cut for it would have the storm floods computed again
     if through:
         notes.append(f"{len(through)} side stream{'s' if len(through) > 1 else ''} would have been held back by a road bank or a dam that the lidar shows as solid: "
                      + ", ".join(f"{name} ({h:.0f} ft)" for name, h in through) + ". The terrain is cut open there, so that all of the stream's water gets to the river. "
@@ -768,16 +1015,21 @@ def _lay(run, site: Site, valley: Polygon, cell: float, margin: float, say: Call
                      + (f" and {len(shut) - 8} more" if len(shut) > 8 else "") + ".")
     sc = Scene(d.name + (", sunny-day flood" if first else ""), P, cells, cell, float(v["manning_n"]), _pool(ax, mesh, L), ev, dam.line, dam.profile, float(v["dam_width_ft"]),
                float(d.crest_coefficient), out_line, float(v["outlet_slope"]), inflows, float(v["volume_tol"]), float(v["area_fraction"]),
-               float(v["profile_tol"]), float(v["face_area_tol"]), float(v["conveyance_ratio"]), float(v["laminar_depth"]), links, more_out)
+               float(v["profile_tol"]), float(v["face_area_tol"]), float(v["conveyance_ratio"]), float(v["laminar_depth"]), links, more_out, fills, river, sea, dam_side)
     low, foot_ft = (first.low_ground, first.foot_ft) if first else (low, foot_ft)
     if first:  # what the first one has said holds for both
-        notes = [f"In the mesh of the sunny-day flood: {x}" for x in notes if x.startswith(("The mesh still has", "The 2D area ends", "The river's line leaves", "No room in the mesh"))]
+        notes = [f"In the mesh of the sunny-day flood: {x}" for x in notes if x.startswith(("The mesh still has", "The 2D area ends", "The river's line leaves", "No room in the mesh", road_ground.DROWNS))]
     return Built(sc, gr, int(v["epsg"]), off, float(breach_sta), dam_from, dam_from + L, low, river, ax, notes, None, [along(gr, q, i, river) for w, q, i in here if w.how == "open"],
-                 there, secs, foot_ft, site=site)
+                 there, secs, foot_ft, site=site, sea=water, tide=_tide(rc, v))
 
 
-def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int, v: dict, http, say, notes: list[str]) -> Cover:
-    """The land cover over the mesh with the stream channel drawn into it."""
+def _pack(path: Path, codes: np.ndarray) -> None:
+    with open(path, "wb") as f:  # by its name numpy would give the file another ending
+        np.savez_compressed(f, codes=codes)
+
+
+def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int, v: dict, http, say, notes: list[str], cell: float = 0.0) -> Cover:
+    """The land cover over the mesh with the stream channel drawn into it. cell: the size of the cells in 2D, where a stream narrower than that is drawn wider than it is."""
     from ..research import landcover as LC
     from ..research.sources import Http
     from . import ras_cover as RC
@@ -788,9 +1040,15 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
     x0, y1 = math.floor((a - 200) / step) * step, math.ceil((d + 200) / step) * step
     nc, nr = int((c + 200 - x0) / step) + 1, int((y1 - b + 200) / step) + 1
     store = folder(rc.run) / "ground" / f"cover_{hashlib.sha256(json.dumps([epsg, x0, y1, nr, nc, step]).encode()).hexdigest()[:12]}.npz"
-    codes = np.zeros((nr, nc), "uint8")
+    codes, kept = np.zeros((nr, nc), "uint8"), None
     if store.exists():
-        codes = np.load(store)["codes"]
+        try:
+            with np.load(store) as z:
+                kept = z["codes"]
+        except Exception:  # noqa: BLE001 (an older OpenEAP was stopped while it wrote the file)
+            store.unlink(missing_ok=True)
+    if kept is not None:
+        codes = kept
     elif not (getattr(rc.run, "offline", False) and http is None):
         got: dict = {}
         for wait in (5, 15, 40, 90, None):  # the service has breaks of a few minutes
@@ -800,7 +1058,7 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
                 failed, wait = e, None
             if failed is None:
                 store.parent.mkdir(parents=True, exist_ok=True)
-                np.savez_compressed(store, codes=codes)
+                whole(store, lambda f: _pack(f, codes))
                 other = sorted({g.source[0] for g in got.values()} - {LC.MRLC[0]})
                 if other:
                     notes.append(f"MRLC's land cover server was down, so Manning's n uses {other[0]} there, a close relative of NLCD 2021.")
@@ -825,8 +1083,13 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
     codes = np.where(np.isin(codes, list(t)), codes, RC.UNKNOWN).astype("uint8")
     line = RC.channel_line(gr, river)
     own = float(v.get("channel_ft") or 0.0)
-    ft = (lambda s: own) if own else (lambda s: RC.bankfull_width_ft(rc.area_at(s / FT_PER_MI)))
+    wide = (lambda s: own) if own else (lambda s: RC.bankfull_width_ft(rc.area_at(s / FT_PER_MI)))
+    ft = (lambda s: max(wide(s), min(float(v.get("creek_times") or 1.0) * wide(s), cell))) if cell else wide
     codes = RC.draw_channel(codes, line, ft, x0, y1, step)
+    if ft(0.0) > wide(0.0) + 0.5:
+        notes.append(f"HEC-RAS gives each side of a cell one Manning's n and one hydraulic radius, so what grows beside a stream that is narrower than a cell would slow the stream too. The stream is therefore drawn "
+                     f"{ft(0.0):.0f} ft wide in the land cover at the dam, where it is about {wide(0.0):.0f} ft wide (“The stream in the 2D roughness, times its width”). Without that a small flood comes out too low and too late "
+                     "further down.")
     here = [int(k) for k in np.unique(codes) if k in t]
     table = [(RC.UNKNOWN, "NoData", float(v["manning_n"])), (RC.CHANNEL, "Stream channel", float(v["channel_n"]))]
     table += [(k, t[k]["name"], float(v.get(f"n_{k}") or (t[k]["low"] + t[k]["high"]) / 2)) for k in here]
@@ -834,7 +1097,7 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
 
 
 def _brief(e: Exception) -> str:
-    return f"{type(e).__name__}: {e}".split("?")[0][:120]  # without the long web address
+    return net.in_words(e).split("?")[0][:120]  # without the long web address
 
 
 def _ahead(line, lon: float, lat: float) -> tuple[float, float]:
@@ -882,39 +1145,61 @@ NO_FETCH = object()  # in the place of a connection: only what is on disk
 
 
 def _ground(run, area, epsg: int, v: dict, http, say) -> G.Ground:
-    """The terrain, downloaded once for the same area, step and projection."""
-    step = float(v["terrain_ft"])
-    own = str(v["terrain_file"]).strip()
-    if own.lower() != "none":
-        f = Path(own)
-        f = f if f.is_absolute() else run.project.path(own)
-        if not f.exists():
-            raise HecError(f"The terrain file {f} is not there.")
-        return G.from_file(f, area, epsg, step)
+    """The terrain: the user's own file with the national lidar around it, or the lidar alone, downloaded once for the same area, step and projection."""
+    own = own_ground.ground(run, v, area, epsg, lambda: _lidar(run, area, epsg, float(v["terrain_ft"]), http, say))
+    return own if own is not None else _lidar(run, area, epsg, float(v["terrain_ft"]), http, say)
+
+
+def _lidar(run, area, epsg: int, step: float, http, say) -> G.Ground:
     x = [round(float(q) / 50) * 50 for q in area.bounds]
-    key = hashlib.sha256(json.dumps([x, step, epsg]).encode()).hexdigest()[:12]
+    key = hashlib.sha256(json.dumps([x, step, epsg, *(["newest"] if G.old_first(area.bounds, epsg, step) else [])]).encode()).hexdigest()[:12]  # up to 0.12.1 OpenEAP got an old survey there
     f = folder(run) / "ground" / f"lidar_{key}.tif"
     if f.exists():
-        return G.Ground.load(f)
+        try:
+            return G.Ground.load(f)
+        except Exception:  # noqa: BLE001 (an older OpenEAP was stopped while it wrote the file)
+            f.unlink(missing_ok=True)
     if http is NO_FETCH or (getattr(run, "offline", False) and http is None):
         raise HecError("The lidar terrain has not been downloaded yet" + ("." if http is NO_FETCH else ", and this run is offline."))
     from ..research.sources import Http
 
     gr = G.fetch(area, epsg, step, http or Http(), say)
-    gr.save(f)
+    gr.save(f, small=True)
     return gr
 
 
-def _further_ground(run, area, beyond, epsg: int, v: dict, http, say, notes: list[str]) -> Optional[G.Ground]:
-    """The terrain with the ground past its end that the flood backs up into. None where there is no such ground, or where it can't be had: the flood's limit then is cut off there."""
+class NoFurtherGround(HecError):
+    """A finished flood stands at the end of the terrain, and the ground past it can't be had now."""
+
+
+def _further_ground(run, area, beyond, epsg: int, v: dict, http, say, notes: list[str], computed: bool = False) -> Optional[G.Ground]:
+    """The terrain with the ground past its end that the flood backs up into (beyond). None where there is no such ground, or where it can't be had: the flood's limit then is cut off there. computed: the floods
+    have run on what there is. Without more ground they would run into the same end again for hours, so then NoFurtherGround is raised."""
     if beyond.is_empty or shapely.box(*area.bounds).contains(beyond):
         return None
     say("The flood runs on past the end of the terrain, up a side valley or a second river. Getting the terrain there")
     try:
         return _ground(run, area.union(beyond), epsg, v, http, say)
     except (HecError, ValueError, OSError) as e:
-        notes.append(f"The flood runs on past the end of the terrain, and the terrain there did not come ({_brief(e)}). The flood's limit is cut off in a straight line there. Run the model again later.")
-    return None
+        why = f"and the terrain there did not come ({_brief(e)}). The flood's limit is cut off in a straight line there."
+        if computed:
+            raise NoFurtherGround(why) from None
+        notes.append(f"The flood runs on past the end of the terrain, {why} Run the model again later.")
+    return _widest(run, _ground(run, area, epsg, v, http, say))
+
+
+def _widest(run, gr: G.Ground) -> G.Ground:
+    """The largest terrain on disk that goes on past the ends of this one: an earlier look can have got more than the model begins with."""
+    box = lambda g: shapely.box(g.x0, g.y1 - g.z.shape[0] * g.step, g.x0 + g.z.shape[1] * g.step, g.y1)  # noqa: E731
+    first = box(gr).buffer(-2 * gr.step)
+    for f in sorted((folder(run) / "ground").glob("lidar_*.tif")):
+        try:
+            other = G.Ground.load(f)
+        except Exception:  # noqa: BLE001 (an older OpenEAP was stopped while it wrote the file)
+            continue
+        if (other.epsg, other.step) == (gr.epsg, gr.step) and other.z.size > gr.z.size and box(other).contains(first):
+            gr = other
+    return gr
 
 
 def foot_of_dam(gr: G.Ground, ax: Axis, ro: float, L: float, toe: float) -> float:
@@ -928,23 +1213,21 @@ def foot_of_dam(gr: G.Ground, ax: Axis, ro: float, L: float, toe: float) -> floa
     return float(np.percentile(ends, 75)) if ends else toe
 
 
-def _behind(ax: Axis, river: np.ndarray, L: float, toe: float, cell: float, wide: float, margin: float) -> Polygon:
-    """The ground on the reservoir's side of the dam, which the 2D area leaves out: everything behind the line of the dam's foot. Where the
-    river turns back past that line further down the valley, the ground nearer to the river than to the dam stays in."""
-    a, b = ax.at + toe * ax.down + wide * ax.left, ax.at + toe * ax.down - wide * ax.left
-    back = margin + L + 1000.0
-    if back >= 0.5 * np.hypot(*(river[-1] - river[0])):
-        back = 2 * wide
+def _behind(ax: Axis, river: np.ndarray, L: float, over: float, toe: float, cell: float, margin: float) -> Polygon:
+    """The ground on the reservoir's side of the dam, which the 2D area leaves out: behind the line of the dam's foot, and past both ends of the dam as far as the room beside a flood reaches round them.
+    Further off, ground behind that line belongs to another valley or to a bend of this one, and the flood that has come there goes on. (The line once went on to both sides through everything. In Iowa it cut
+    off an arm of a lake a mile beside the dam, in New York a valley with 39 ft of water in it, and at 12 of 64 dams a flood stood against it.) Where the river turns back past the line close to the dam,
+    the ground nearer to the river than to the dam stays in. over: how far the dam's line in the model may reach past the ends of its crest, for the spillways."""
+    half, back = L / 2 + over + max(margin, 3 * cell) + 2 * cell, margin + L + 1000.0
+    a, b = (ax.at + toe * ax.down + (ax.middle + k * half) * ax.left for k in (1, -1))
     behind = Polygon([a, b, b - back * ax.down, a - back * ax.down])
     crest = LineString([ax.at + (ax.middle + k * L / 2) * ax.left for k in (1, -1)])
     near = (river - ax.at) @ ax.down < toe + cell
     first = np.cumsum(~near) == 0  # the river's first steps from the dam to its foot are not a turn: the area starts at the foot there, where the ground is cleared for the breach
     p = river[near & ~(first & (np.abs((river - ax.at) @ ax.left - ax.middle) <= L / 2))]
     far = shapely.distance(shapely.points(p), crest) if len(p) else np.zeros(0)
-    keep = far > 3 * cell
-    if keep.any():
-        r = np.maximum(0.5 * far[keep], 1.6 * cell)
-        behind = behind.difference(shapely.unary_union(shapely.buffer(shapely.points(p[keep]), r)))
+    if (keep := far > 3 * cell).any():
+        behind = behind.difference(shapely.unary_union(shapely.buffer(shapely.points(p[keep]), np.maximum(0.5 * far[keep], 1.6 * cell))))
     return behind
 
 
@@ -1008,15 +1291,12 @@ def _foot(gr: G.Ground, mesh: Polygon, cells: np.ndarray, ax: Axis, toe: float, 
 
 
 def _run_off(gr: G.Ground, ax: Axis, ro: float, toe: float, reach: float, u: np.ndarray, floor: np.ndarray, most: float) -> float:
-    """Cut a strip along the foot of the dam, `reach` feet wide, down to `floor` at each offset u where water goes over the dam (NaN elsewhere), and from there on falling towards the river.
+    """Cut a strip along the foot of the dam, `reach` feet wide, down to `floor` at each offset u where water goes over the dam (NaN elsewhere), and from there on falling towards the river,
+    but never lower than the riverbed: along a dam 1,700 ft long the strip once ended in a pit 14 ft deep where the breach comes out.
     Ground that is more than `most` higher stays, except in the third of the strip next to the dam, so that the water has a way out everywhere.
     A cell on the hillside holds the water until it stands over the lowest of its sides. That can be higher than the pool, and HEC-RAS then sends the flow over the dam back and forth from
     step to step. Returns the deepest cut."""
     low = np.where(np.isnan(floor), np.inf, floor)
-    fall = DOWN_SLOPE * (u[1] - u[0])
-    for side in (np.flatnonzero(u >= ro)[::-1], np.flatnonzero(u < ro)):  # from each end towards the river
-        for i, j in zip(side[:-1], side[1:]):
-            low[j] = min(low[j], low[i] - fall)
     if not np.isfinite(low).any():
         return 0.0
     c = np.array([ax.at + a * ax.down + b * ax.left for a in (toe - 2 * gr.step, toe + reach) for b in (u[0], u[-1])])
@@ -1029,6 +1309,14 @@ def _run_off(gr: G.Ground, ax: Axis, ro: float, toe: float, reach: float, u: np.
     Y, X = np.mgrid[r0:r0 + win.shape[0], c0:c0 + win.shape[1]]
     g = np.stack([gr.x0 + (X + 0.5) * gr.step, gr.y1 - (Y + 0.5) * gr.step], axis=-1) - ax.at
     a, b = g @ ax.down, g @ ax.left
+    at_river = win[(a >= toe) & (a <= toe + reach) & (np.abs(b - ro) <= reach)]
+    bed = float(np.nanmin(at_river)) if np.isfinite(at_river).any() else -np.inf
+    step = u[1] - u[0]
+    low = np.maximum(low, bed)
+    for side in (np.flatnonzero(u >= ro)[::-1], np.flatnonzero(u < ro)):  # from each end towards the river
+        for i, j in zip(side[:-1], side[1:]):
+            if np.isfinite(low[i]):
+                low[j] = min(low[j], low[i] - min(DOWN_SLOPE, (low[i] - bed) / max(abs(u[i] - ro), step)) * step)
     to = low[np.clip(np.rint((b - u[0]) / (u[1] - u[0])).astype(int), 0, len(u) - 1)]
     cut = (b >= u[0]) & (b <= u[-1]) & (a >= toe - 2 * gr.step) & (a <= toe + reach) & (win > to) & ((win <= to + most) | (a <= toe + max(reach / 3, 3 * gr.step)))
     deep = float((win[cut] - to[cut]).max()) if cut.any() else 0.0
@@ -1036,11 +1324,20 @@ def _run_off(gr: G.Ground, ax: Axis, ro: float, toe: float, reach: float, u: np.
     return deep
 
 
+def _alongside(mesh: Polygon, a: np.ndarray, b: np.ndarray) -> bool:
+    """Whether the edge of the mesh runs beside the whole dam, whose line goes from a to b. HEC-RAS looks for the places on the edge that are the nearest to the two ends, and takes what lies between
+    them for the foot of the dam. At a dam in Illinois, where the river turns back past the dam, one end was nearer to the bank over there. HEC-RAS took the whole way round the mesh, past the outlet and
+    the side streams, and refused the run. (At 149 models that it took, that piece was never longer than the line.)"""
+    edge = mesh.exterior
+    way = abs(edge.project(Point(a)) - edge.project(Point(b)))
+    return min(way, edge.length - way) < 1.1 * float(np.hypot(*(b - a)))
+
+
 def _crossing(d, off: float, gr: G.Ground, mesh: Polygon, cells: np.ndarray, ax: Axis, ro: float, toe: float, cell: float, pool: float,
               breach_half: float, clear: bool = False) -> Crossing:
     """Where the spillways sit on the dam's line. Each is a notch, longer or shorter than the real one by the ratio of its weir coefficient to
     the dam's, because HEC-RAS takes one coefficient for the whole dam. The notches go where the ground below the dam is lower than they
-    are, clear of the breach where there is room, and where the lidar shows a gap in the crest if two places are as good. HEC-RAS refuses a dam whose top is
+    are, clear of the breach where there is room, and where the lidar shows a gap in the crest if two places are as good. They make the line longer, on the side where the mesh has its edge beside it. HEC-RAS refuses a dam whose top is
     lower than the ground in the cell below it, so on higher ground the dam or a notch is raised. clear: cut the ground instead where water goes over the dam and the hillside is at most
     HILL_FT higher; past ground that is higher still nothing goes over."""
     crest, L, C = d.crest + off, float(d.crest_length_ft), float(d.crest_coefficient)
@@ -1065,9 +1362,9 @@ def _crossing(d, off: float, gr: G.Ground, mesh: Polygon, cells: np.ndarray, ax:
     own = float((wide * weir(level)).sum())  # what the notches pass at their own level
     top = lambda z, ground: np.where(ground > z + HILL_FT, h, z) if clear else np.maximum(z, ground)  # noqa: E731
 
+    starts = [ax.middle + L / 2 + f * W for f in ((1.0, 0.75, 0.5, 0.25, 0.0) if W else (0.0,))]
     best = None
-    for f in (1.0, 0.75, 0.5, 0.25, 0.0) if W else (0.0,):
-        start = ax.middle + L / 2 + f * W
+    for start in [s for s in starts if _alongside(mesh, ax.at + s * ax.left, ax.at + (s - T) * ax.left)] or starts:
         over = weir(top(crest, np.interp(start - x, u, need)))
         gap = np.interp(start - x, u, np.nan_to_num(seen, nan=crest)) < crest - 2.0
         for at in np.arange(0.0, L + 1e-6, step) if W else (0.0,):
@@ -1138,8 +1435,9 @@ def _low_ground(gr: G.Ground, mesh: Polygon, ax: Axis, ro: float, toe: float, ce
 
 
 def _breach_floor(gr: G.Ground, ax: Axis, ro: float, toe: float, reach: float, half: float, bottom: float, banks: Sequence[tuple[np.ndarray, float]] = ()) -> float:
-    """Cut the ground just below the dam to the breach's bottom, as wide as the breach at its top, so that every cell the breach pours into has room
-    at the river's level. A small cell on the hillside fills in one step and turns the flow back into the reservoir. Returns the deepest cut.
+    """Cut a slot along the foot of the dam to the breach's bottom, `reach` ft wide and as long as the breach is wide at its top. Every cell the breach pours into then has ground at that level, and
+    the water gets from one to the next along the dam. Returns the deepest cut.
+    No more than that: the ground was once cleared over three and a half cells, and in Oklahoma the hole of 21 acre-feet swallowed a quarter of the sunny-day flood of a small dam.
     banks: the crest of each road below the dam and how far its foot lies from it. The cut ends at the first one, or the flood would run through a road that is blocked."""
     c = np.array([ax.at + a * ax.down + (ro + b) * ax.left for a in (toe - 2 * gr.step, toe + reach) for b in (-half, half)])
     r0, r1 = (int((gr.y1 - y) / gr.step) for y in (c[:, 1].max(), c[:, 1].min()))
@@ -1185,10 +1483,13 @@ def _storage(run, off: float) -> list[tuple[float, float]]:
 
 
 def rising(curve: list[tuple[float, float]], least: float = 0.01) -> list[tuple[float, float]]:
-    """A storage curve whose volume grows with every row. HEC-RAS refuses one that stands still ("does not have increasing volume"), as a rounded
-    curve does near the streambed."""
+    """A storage curve whose level and volume grow with every row. HEC-RAS refuses one whose volume stands still ("does not have increasing volume"),
+    as a rounded curve does near the streambed, and one with a level twice ("does not have increasing elevation"): the normal pool and the
+    spillway's crest can be the same to a hundredth of a foot."""
     out = []
     for e, s in curve:
+        if out and e <= out[-1][0]:
+            continue
         out.append((e, round(max(s, out[-1][1] + least), 2) if out else s))
     return out
 
@@ -1245,9 +1546,10 @@ def _goes_on(gr: G.Ground, p: np.ndarray, u: np.ndarray, down: np.ndarray, cell:
     return np.isfinite(here) & np.isfinite(past[0]) & np.all([(q < here + UPHILL_FT) | np.isinf(q) for q in past], axis=0)
 
 
-def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], to, cell: float, room: float, gr: Optional[G.Ground] = None) -> np.ndarray:
+def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], to, cell: float, room: float, gr: Optional[G.Ground] = None, dam_line: Optional[np.ndarray] = None) -> np.ndarray:
     """The downstream edge of the mesh: from where the river leaves it, both ways across the valley, until the edge turns up the valley or
-    has passed the ends of the last section (`room` feet past the screening flood) and the low ground beside them that goes on down the valley."""
+    has passed the ends of the last section (`room` feet past the screening flood) and the low ground beside them that goes on down the valley.
+    A river can come back to the edge that the dam stands on. The line ends short of it: HEC-RAS lets no two of them share a face."""
     mid, u, down, half = _end(river, secs, to)
     edge = mesh.exterior
     inside = np.flatnonzero(shapely.contains_xy(mesh, river[:, 0], river[:, 1]))
@@ -1262,6 +1564,7 @@ def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], to, cell: float,
     step = cell / 5
     at = lambda s: np.array([[g.x, g.y] for g in shapely.line_interpolate_point(edge, np.mod(np.atleast_1d(s), n))])  # noqa: E731
     most = half + room + 0.5 * cell
+    dam = LineString(dam_line).buffer(1.5 * FACE_CELLS * cell) if dam_line is not None else Polygon()
 
     def reach(sign: int) -> float:
         """How far along the edge it still runs across the valley (within 50 degrees of square, over a cell and a half)."""
@@ -1269,7 +1572,7 @@ def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], to, cell: float,
         while s < n / 4:
             q = at([s0 + sign * s, s0 + sign * (s + 1.5 * cell)])
             t = q[1] - q[0]
-            if abs(t @ down) > 0.77 * np.hypot(*t):
+            if abs(t @ down) > 0.77 * np.hypot(*t) or shapely.contains_xy(dam, *q[0]):
                 break
             s += step
             if abs((q[0] - mid) @ u) <= most or gr is not None and gr.at(q[:1])[0] < float(secs[-1]["wse_ft"]) + 3.0 and _goes_on(gr, q[:1], u, down, cell)[0]:
@@ -1282,6 +1585,30 @@ def _outlet(mesh: Polygon, river: np.ndarray, secs: list[dict], to, cell: float,
     return _beside(mesh, lo, hi, 0.1 * cell)
 
 
+def _open_water(gr: G.Ground, lines: Sequence[np.ndarray], level: float, high: float, flow: float, reach: float, water: Polygon = Polygon()) -> tuple[float, float]:
+    """Cut the ground along the lower end of the model down under the level that stays there, `reach` ft to both sides of the line, and under the open water. Returns the level of the new floor and the
+    deepest cut through land.
+
+    HEC-RAS takes the room for the water at a side of a cell from the given level alone. Where the ground there stands higher, nothing leaves, however deep the flood stands on it, and no message says so. At
+    the beach of a bay in Rhode Island, up to 6 ft over high tide, 45 of 50 sides let nothing out, and the flood stood 11 ft too high in the valley behind it.
+    lines: the river's own end first. high: no flood gets to ground above it. flow: the largest one here. It falls into the water at its critical depth, so the floor lies at least that deep."""
+    edge = shapely.get_coordinates(shapely.segmentize(LineString(lines[0]), gr.step))
+    wide = max(float((gr.at(edge) < high).sum()) * gr.step, reach)
+    floor, deep = level - max(OPEN_WATER_FT, ((flow / wide) ** 2 / 32.2) ** (1 / 3)), 0.0
+    shore.deepen(gr, water, floor)
+    for q in lines:
+        area = LineString(q).buffer(reach, cap_style="flat")
+        x0, y0, x1, y1 = area.bounds
+        r0, c0 = max(int((gr.y1 - y1) / gr.step), 0), max(int((x0 - gr.x0) / gr.step), 0)
+        win = gr.z[r0:max(int((gr.y1 - y0) / gr.step) + 1, 0), c0:max(int((x1 - gr.x0) / gr.step) + 1, 0)]
+        if win.size:
+            Y, X = np.mgrid[r0:r0 + win.shape[0], c0:c0 + win.shape[1]]
+            cut = shapely.contains_xy(area, gr.x0 + (X + 0.5) * gr.step, gr.y1 - (Y + 0.5) * gr.step) & (win > floor) & (win < high)
+            deep = max(deep, float((win[cut] - floor).max())) if cut.any() else deep
+            win[cut] = floor
+    return floor, deep
+
+
 def _ways_out(gr: G.Ground, mesh: Polygon, flood: FirstLook, lines: Sequence[np.ndarray], dam_line: np.ndarray, cell: float) -> list[Outflow]:
     """Where the flood runs on over the edge of the mesh, beside the river's own way out, and the ground outside goes on falling: over a low ridge or round the end of a road into another valley.
     A wall there would hold the water back. flood: the run whose water stood against the edge of a smaller mesh. lines: the other boundary lines, which must not share a face of the mesh with these."""
@@ -1291,27 +1618,49 @@ def _ways_out(gr: G.Ground, mesh: Polygon, flood: FirstLook, lines: Sequence[np.
     if could is None:
         return []
     shapely.prepare(could)
-    edge, step = mesh.exterior, cell / 5
+    p, out = _edge(mesh, cell)
+    z = [gr.at(p + k * cell * out) for k in (-0.5, 0.0, 2.0, 3.0)]
+    fall = np.fmin(z[0], z[1]) - np.fmin(z[2], z[3])
+    goes = (fall > 0.5) & np.all([shapely.contains_xy(could, *(p + k * cell * out).T) for k in (0.0, 1.0, 2.0)], axis=0) & _clear(p, lines, cell)
+    goes &= np.hypot(*(p - dam_line[len(dam_line) // 2]).T) > np.hypot(*(dam_line[-1] - dam_line[0])) + 6 * cell
+    slope = lambda k: float(np.median(fall[k])) / (2.75 * cell)  # noqa: E731
+    return [Outflow(f"{OUTLET} {n}", line, float(f"{np.clip(slope(k), 0.0005, 0.02):.2g}")) for n, (line, k) in enumerate(_stretches(mesh, goes, cell), 2)]
+
+
+def _shores(mesh: Polygon, water: Polygon, lines: Sequence[np.ndarray], cell: float) -> list[np.ndarray]:
+    """Lines beside the edge of the mesh wherever it lies in the open water. lines: the dam and the other boundary lines, which must not share a face of the mesh with these."""
+    if water.is_empty:
+        return []
+    shapely.prepare(water)
+    p, out = _edge(mesh, cell)
+    return [line for line, _ in _stretches(mesh, shapely.contains_xy(water, *p.T) & shapely.contains_xy(water, *(p + cell * out).T) & _clear(p, lines, cell), cell)]
+
+
+def _edge(mesh: Polygon, cell: float) -> tuple[np.ndarray, np.ndarray]:
+    """Points along the edge of a mesh, EDGE_POINTS to a cell, and the direction out of the mesh at each."""
+    edge, step = mesh.exterior, cell / EDGE_POINTS
     s = np.arange(0.0, edge.length, step)
     p, back, on = (shapely.get_coordinates(shapely.line_interpolate_point(edge, np.mod(s + k, edge.length))) for k in (0.0, -step, step))
     u = (on - back) * (1.0 if edge.is_ccw else -1.0)
-    out = np.column_stack([u[:, 1], -u[:, 0]]) / np.maximum(np.hypot(*u.T), 1e-9)[:, None]
-    z = [gr.at(p + k * cell * out) for k in (-0.5, 0.0, 2.0, 3.0)]
-    fall = np.fmin(z[0], z[1]) - np.fmin(z[2], z[3])
-    goes = (fall > 0.5) & np.all([shapely.contains_xy(could, *(p + k * cell * out).T) for k in (0.0, 1.0, 2.0)], axis=0)
-    goes &= np.hypot(*(p - dam_line[len(dam_line) // 2]).T) > np.hypot(*(dam_line[-1] - dam_line[0])) + 6 * cell
-    for line in lines:
-        goes &= shapely.distance(shapely.points(p), LineString(line)) > 1.5 * FACE_CELLS * cell
+    return p, np.column_stack([u[:, 1], -u[:, 0]]) / np.maximum(np.hypot(*u.T), 1e-9)[:, None]
+
+
+def _clear(p: np.ndarray, lines: Sequence[np.ndarray], cell: float) -> np.ndarray:
+    """Which points on the edge of a mesh are so far from all these lines that no face there belongs to one of them."""
+    return np.all([shapely.distance(shapely.points(p), LineString(q)) > 1.5 * FACE_CELLS * cell for q in lines], axis=0)
+
+
+def _stretches(mesh: Polygon, goes: np.ndarray, cell: float) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The parts of a mesh's edge whose points (_edge) are marked: a line beside each, and the numbers of its points. Gaps of up to four cells are closed, and no part is shorter than a cell and a half."""
     if not goes.any() or goes.all():
         return []
-    first = int(np.argmin(goes))  # a place where it does not, so that no stretch is cut in two where the edge begins
+    step, got = cell / EDGE_POINTS, []
+    first = int(np.argmin(goes))  # a place that is not marked, so that no stretch is cut in two where the edge begins
     k = np.flatnonzero(np.roll(goes, -first))
-    got = []
-    for q in np.split(k, np.flatnonzero(np.diff(k) > 4 * 5) + 1):
+    for q in np.split(k, np.flatnonzero(np.diff(k) > 4 * EDGE_POINTS) + 1):
         a, b = (first + q[0]) * step, (first + q[-1]) * step
         wide = max(1.5 * cell - (b - a), 0.0) / 2
-        slope = float(np.median(fall[(q + first) % len(s)])) / (2.75 * cell)
-        got.append(Outflow(f"{OUTLET} {len(got) + 2}", _beside(mesh, a - wide, b + wide, 0.1 * cell), float(f"{np.clip(slope, 0.0005, 0.02):.2g}")))
+        got.append((_beside(mesh, a - wide, b + wide, 0.1 * cell), (q + first) % len(goes)))
     return got
 
 
@@ -1320,8 +1669,9 @@ def _mapped_streams(rc: Reach, to, http, say=lambda s: None) -> dict[str, np.nda
     from concurrent.futures import ThreadPoolExecutor
 
     store = folder(rc.run) / "ground" / "side_streams.json"
-    have: dict = json.loads(store.read_text(encoding="utf-8")) if store.exists() else {}
-    want = [str(t["comid"]) for t in rc.side_streams if t.get("comid") and t.get("mouth") and str(t["comid"]) not in have]
+    have: dict = read_kept(store, {})
+    given = {str(t["comid"]): t["line"] for t in rc.side_streams if len(t.get("line") or []) > 1}  # only a part of the mapped piece is a side stream
+    want = [str(t["comid"]) for t in rc.side_streams if t.get("comid") and t.get("mouth") and str(t["comid"]) not in have and str(t["comid"]) not in given]
     if want and not (getattr(rc.run, "offline", False) and http is None):
         from ..research.sources import Http
         from ..research.tributaries import path_to_mouth
@@ -1340,8 +1690,9 @@ def _mapped_streams(rc: Reach, to, http, say=lambda s: None) -> dict[str, np.nda
         if got:
             have.update(got)
             store.parent.mkdir(parents=True, exist_ok=True)
-            store.write_text(json.dumps(have), encoding="utf-8")
-    return {c: np.column_stack(to.transform(*np.array(line).T)) for c, line in have.items()}
+            write_text(store, json.dumps(have))
+    then = {str(t.get("comid")): t.get("then") or [] for t in rc.side_streams}  # on to the flood's way, where that comes over land to the stream that this one runs into
+    return {c: np.column_stack(to.transform(*np.array([*line, *then.get(c, [])[1:]]).T)) for c, line in {**have, **given}.items()}
 
 
 def _reservoirs(rc: Reach, gr: G.Ground, river: np.ndarray, secs: list[dict], valley: Polygon, mapped: dict[str, np.ndarray], miles: float, dam: np.ndarray,
@@ -1381,10 +1732,11 @@ def _way_in(line: np.ndarray, mesh: Polygon) -> tuple[np.ndarray, np.ndarray]:
     return np.array(up.interpolate(end).coords[0]), np.array(substring(up, 0.0, end).coords)[::-1]
 
 
+EDGE_POINTS = 5  # for each cell, when the edge of a mesh is looked at
 FACE_CELLS = 2.0  # a face on the edge of a mesh is up to 1.8 cells long (at PA00331: 509 ft, of cells of 290 ft)
 
 
-def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: float, out_line: np.ndarray, dam_line: np.ndarray, ax: Axis, toe: float, L: float,
+def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: float, outs: Sequence[np.ndarray], dam_line: np.ndarray, ax: Axis, toe: float, L: float,
              mapped: Optional[dict[str, np.ndarray]] = None, miles: float = np.inf, storm: bool = True) -> list[Inflow]:
     """One inflow line per side stream that brings water (storm: in the design flood), on the edge of the mesh where its mapped line crosses it (without a mapped line: at the low ground nearest to its
     mouth). Streams that would share a line are joined into one. A line ends early where it would come so close to the dam, the outlet or the next line that both would lie on one
@@ -1393,7 +1745,7 @@ def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: flo
     s = np.arange(0.0, edge.length, cell / 4)
     q = np.array([[c.x, c.y] for c in (edge.interpolate(x) for x in s)])
     z = gr.at(q)
-    out = LineString(out_line)
+    out = shapely.MultiLineString(list(outs))
     foot = LineString([ax.at + toe * ax.down + (ax.middle + 0.7 * L) * ax.left, ax.at + toe * ax.down + (ax.middle - 0.7 * L) * ax.left])
     pts = shapely.points(q)
     free = (shapely.distance(pts, out) > 3 * cell) & (shapely.distance(pts, foot) > 3 * cell) & ~np.isnan(z)
@@ -1425,7 +1777,7 @@ def _inflows(rc: Reach, gr: G.Ground, mesh: Polygon, to, cell: float, slope: flo
                 break
         else:
             got.append((float(s[i]), [t]))
-    ends = [edge.project(Point(p)) for p in (out_line[0], out_line[-1], dam_line[0], dam_line[-1])]
+    ends = [edge.project(Point(p)) for q in (*outs, dam_line) for p in (q[0], q[-1])]
 
     def room(c: float, way: int) -> float:
         """How far the line at c may run this way along the edge."""
@@ -1631,6 +1983,7 @@ def outline(b: Built, lonlat: bool = True) -> dict:
              *([("Finer mesh of the sunny-day flood", "Polygon", [f(np.vstack([b.sunny.scene.perimeter, b.sunny.scene.perimeter[:1]]))])] if b.sunny is not None else []),
              ("Reservoir", "Polygon", [f(np.vstack([sc.pool_polygon, sc.pool_polygon[:1]]))]),
              ("Dam", "LineString", f(sc.dam_line)), ("Downstream end", "LineString", f(sc.outlet_line)),
+             *([] if one else [("Open water" if o.level is not None else "Second way out", "LineString", f(o.line)) for o in sc.more_out]),
              ("River", "LineString", f(b.river))]
     if b.cover is not None:
         feats.append(("Stream channel in the lidar", "LineString", f(b.cover.line)))

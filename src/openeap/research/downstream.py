@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -46,6 +47,7 @@ HALF_WIDTH_FT = 4000.0
 STEP_FT = 100.0
 MIN_SLOPE = 0.0005
 FIRST_RM = 0.2  # first section, past the dam's toe and spillway outlet
+SHORT_WAY = 0.3  # of the whole way to the sea or the lake: no section stands farther from the dam or from the next one
 VALLEY_HALF_FT = 1320.0  # sections cross the valley: square to the channel's chord over +-0.25 mi, not its meanders
 EDGE_MARGIN_FT = 200.0  # buildings this far past a section edge still count (edges are interpolated)
 EDGE_TOL_FT = 1.0  # and ground up to 1 ft above the screening water surface (listed as at the edge)
@@ -77,21 +79,27 @@ def _stations(line_xy: np.ndarray) -> np.ndarray:
 
 def project(points_xy: np.ndarray, line_xy: np.ndarray, sta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(station along the line, signed offset: + left bank looking downstream) for each point, in ft."""
-    a, b = line_xy[:-1], line_xy[1:]
+    import shapely
+
+    p, a, b = np.asarray(points_xy, float), line_xy[:-1], line_xy[1:]
+    good = np.isfinite(p).all(axis=1)
+    if not good.all():
+        out = np.full((2, len(p)), np.nan)
+        out[:, good] = project(p[good], line_xy, sta)
+        return out[0], out[1]
     d = b - a
     L2 = np.maximum((d ** 2).sum(1), 1e-9)
-    out_s, out_o = np.empty(len(points_xy)), np.empty(len(points_xy))
-    for k in range(0, len(points_xy), 2000):
-        p = points_xy[k:k + 2000, None, :]
-        t = np.clip(((p - a) * d).sum(2) / L2, 0.0, 1.0)
-        q = a + t[..., None] * d
-        dist = np.hypot(*(p - q).transpose(2, 0, 1))
-        j = dist.argmin(1)
-        r = np.arange(len(j))
-        cross = d[j, 0] * (p[r, 0, 1] - a[j, 1]) - d[j, 1] * (p[r, 0, 0] - a[j, 0])
-        out_s[k:k + 2000] = sta[j] + t[r, j] * np.sqrt(L2[j])
-        out_o[k:k + 2000] = np.sign(cross) * dist[r, j]
-    return out_s, out_o
+    if len(p) * len(a) > 20_000:  # the segments nearest to each point, from a search tree: for the ground beside 15 miles of river the direct way took half a minute
+        i, j = shapely.STRtree(shapely.linestrings(np.stack([a, b], axis=1))).query_nearest(shapely.points(p))
+    else:
+        i, j = np.repeat(np.arange(len(p)), len(a)), np.tile(np.arange(len(a)), len(p))
+    t = np.clip(((p[i] - a[j]) * d[j]).sum(1) / L2[j], 0.0, 1.0)
+    dist = np.hypot(*(p[i] - a[j] - t[:, None] * d[j]).T)
+    order = np.lexsort((j, dist, i))
+    k = order[np.diff(i[order], prepend=-1) > 0]  # for each point the nearest one, the first of several as near
+    j = j[k]
+    cross = d[j, 0] * (p[:, 1] - a[j, 1]) - d[j, 1] * (p[:, 0] - a[j, 0])
+    return sta[j] + t[k] * np.sqrt(L2[j]), np.sign(cross) * dist[k]
 
 
 def _point_at(line_xy: np.ndarray, sta: np.ndarray, s: float, half: float = 300.0) -> tuple[np.ndarray, np.ndarray]:
@@ -167,14 +175,17 @@ def flood_day_side_flows(project, streams: list[dict], ddf_loader: Optional[Call
     from ..side_inflows import coincident_inflows
 
     d, h = project.dam, project.hydrology
+    if d.drainage_area_sqmi is None:
+        return [], "side streams not added: nobody knows the dam's drainage area yet", 0.0
     req = sdf_requirement(d.hazard_class, h.hazard_profile, d)
     pmf = req.kind == "pmf_fraction"
     if pmf and h.pmp_24hr_in is None:
         try:
             m = pmp_maps.hmr51_24hr(d.latitude, d.longitude, d.drainage_area_sqmi)
+            h = h.model_copy(update={"pmp_24hr_in": m.depth_in, "pmp_source": m.source})
         except pmp_maps.OutsideHMR51:
-            return [], "side streams not added: HMR-51 does not cover the dam (enter the PMP)", 0.0
-        h = h.model_copy(update={"pmp_24hr_in": m.depth_in, "pmp_source": m.source})
+            if not h.sdf_peak_cfs:  # else the storm of the table gives the flood its shape
+                return [], "side streams not added: HMR-51 does not cover the dam (enter the PMP)", 0.0
     try:
         ddf = ddf_loader() if ddf_loader else None
     except Exception:
@@ -184,7 +195,7 @@ def flood_day_side_flows(project, streams: list[dict], ddf_loader: Optional[Call
         storm, ratio = design_storm(h, ddf, req, dt)
     except ValueError as e:
         return [], f"side streams not added: {e}", dt
-    rows, hydro, _ = coincident_inflows(streams, d, storm.incr_in, storm.label, storm.total_in, ratio, pmf, dt)
+    rows, hydro, _ = coincident_inflows(streams, d, storm.incr_in, storm.label, storm.total_in, ratio, pmf and h.pmp_24hr_in is not None, dt)
     out = []
     for r in rows:
         q = hydro.get(r.get("label"))
@@ -193,8 +204,8 @@ def flood_day_side_flows(project, streams: list[dict], ddf_loader: Optional[Call
                         "storm_in": r["storm_in"], "peak_cfs": r["peak_cfs"], "time_to_peak_hr": r["time_to_peak_hr"],
                         "hydrograph_cfs": [float(v) for v in q]})
     basis = (f"{req.label}, {storm.label}; each side stream's inflow hydrograph from the hydrology stage's method "
-             "(HMR-51 PMP for the combined area at its confluence, or the Atlas 14 depth; CN runoff, SCS lag and unit "
-             "hydrograph), summed in time with the others that join above each section (one storm, so they peak at "
+             "(HMR-51 PMP for the combined area at its confluence, the dam's own PMP where those maps do not reach, or "
+             "the Atlas 14 depth; CN runoff, SCS lag and unit hydrograph), summed in time with the others that join above each section (one storm, so they peak at "
              "different times) and taken at its peak")
     return out, basis, dt
 
@@ -321,7 +332,7 @@ def lake_level(sections: list[Section], stations_ft: list[float], volume_acft: f
 
 def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: float, q_cfs,
                     reach_mi: float = 15.0, volume_acft: Optional[float] = None, base_cfs: float = 0.0,
-                    side_flows: Optional[list[dict]] = None, cascade: Optional[list[dict]] = None) -> dict[str, Any]:
+                    side_flows: Optional[list[dict]] = None, cascade: Optional[list[dict]] = None, to_the_end: bool = False, also: Optional[float] = None) -> dict[str, Any]:
     """Lidar sections across the flow path below the dam, each with the normal-depth water surface for the
     breach peak there. q_cfs is one peak or {name: peak}; with the reservoir volume each peak's hydrograph is
     routed down the valley and the largest routed peak governs at each section. base_cfs is added everywhere
@@ -329,7 +340,9 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
     water stands in the valley like in a lake ("hill" in the result). Each side stream's flood peak ({river_mile, peak_cfs})
     below its confluence: the flood-day envelope, which covers the sunny-day breach. cascade lists the dams on the
     way that fail too ({key, name, river_mile, peaks: {name: cfs}, volume_acft}): from each one down, its own routed
-    breach peak is added to the flood (peaks taken to coincide, and no storage counted for its reservoir)."""
+    breach peak is added to the flood (peaks taken to coincide, and no storage counted for its reservoir).
+    to_the_end: the river itself ends where its line does, as at the sea, so the last section stands there, and on a short way the others stand closer. also: a river mile at which a section stands too, as where
+    the stream runs into open tidal water."""
     fr = Frame(dam_lon, dam_lat)
     lxy = fr.xy(line)
     sta = _stations(lxy)
@@ -338,10 +351,16 @@ def screening_flood(sampler: Callable, line: list, dam_lon: float, dam_lat: floa
     end = min(sta[-1], s0 + reach_mi * FT_PER_MI)
     hill = into_a_hill(sampler, fr, lxy, sta, s0 + FIRST_RM * FT_PER_MI, end)
     end = hill["at"] - 300.0 if hill else end
-    rms, s = [], s0 + FIRST_RM * FT_PER_MI  # past the embankment toe, spillway channel and stilling basin
+    whole = to_the_end and not hill and end == sta[-1]
+    part = SHORT_WAY * (end - s0) if whole else math.inf
+    rms, s = [], s0 + min(FIRST_RM * FT_PER_MI, part)  # past the embankment toe, spillway channel and stilling basin
     while s < end:
         rms.append(s)
-        s += (0.25 if s - s0 < 3 * FT_PER_MI else 0.5) * FT_PER_MI
+        s += min((0.25 if s - s0 < 3 * FT_PER_MI else 0.5) * FT_PER_MI, part)
+    if whole:
+        rms = [s for s in rms if s < end - min(500.0, part / 2)] + [end - 50.0]
+    if also is not None and rms and rms[0] + 500.0 < (x := s0 + also * FT_PER_MI) < rms[-1] - 500.0:
+        rms = sorted([s for s in rms if abs(s - x) > 500.0] + [x])
     rms += [hill["at"]] if hill else []
     offs = np.arange(-HALF_WIDTH_FT, HALF_WIDTH_FT + 1, STEP_FT)
     pts, frames = [], []
@@ -654,7 +673,7 @@ def crossings(http: S.Http, line: list, dam_lon: float, dam_lat: float, reach_mi
             mtfcc = str(_attr(f, "MTFCC") or "")
             if kind == "road" and mtfcc and mtfcc not in ROAD_MTFCC:
                 continue
-            name = _attr(f, "NAME", "FULLNAME", "BASENAME") or ("Railroad" if kind == "railroad" else "Unnamed road")
+            name = re.sub(r"\bI- (?=\d)", "I-", str(_attr(f, "NAME", "FULLNAME", "BASENAME") or ("Railroad" if kind == "railroad" else "Unnamed road")))  # the Census writes "I- 85"
             for part in (f.get("geometry") or {}).get("paths") or []:
                 rxy = fr.xy([p[:2] for p in part])
                 along = _stations(rxy)
@@ -683,11 +702,12 @@ def crossings(http: S.Http, line: list, dam_lon: float, dam_lat: float, reach_mi
     for o in out:
         names = o.pop("names")
         specific = [n for n in names if n not in ("Railroad", "Unnamed road")] or names
-        o["name"] = " / ".join(specific) + (" rail crossing" if o["kind"] == "railroad crossing" else " crossing")
+        o["name"] = " / ".join(specific) + (" rail crossing" if o["kind"] == "railroad crossing" and specific != ["Railroad"] else " crossing")
         o.pop("road", None)
         o.pop("_ft")
         if o["river_mile"] < 0.1:
-            o["note"] = "at the dam (within 500 ft of the NID point): probably the crest or toe road; closes in an emergency"
+            o["note"] = "at the dam (within 500 ft of the NID point): " + ("trains have to stop in an emergency" if o["kind"] == "railroad crossing" else
+                                                                             "probably the crest or toe road; closes in an emergency")
     return out
 
 

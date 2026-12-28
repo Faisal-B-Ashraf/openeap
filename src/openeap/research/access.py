@@ -21,6 +21,7 @@ from typing import Any, Optional
 
 import numpy as np
 
+from ..plain import take_away, write_text
 from . import downstream as DS
 
 ROAD_MARGIN_FT = 2 * 5280.0
@@ -176,18 +177,18 @@ def gather(http, floods: list, dam: tuple[float, float], outdir: Path, cor: Opti
         zone = shapely.union_all([wide, shapely.union_all(shapely.buffer(cl.cut, FLOOD_MARGIN_FT))])
     feet = footprints(http, zone, fr)
     outdir.mkdir(parents=True, exist_ok=True)
-    (outdir / ROAD_FILE).write_text(json.dumps({"type": "FeatureCollection", "features": [
+    write_text(outdir / ROAD_FILE, json.dumps({"type": "FeatureCollection", "features": [
         {"type": "Feature", "geometry": {"type": "LineString", "coordinates": r["coords"]},
          "properties": {"name": r["name"], "mtfcc": r["mtfcc"]}} for r in roads]}))
-    (outdir / FOOTPRINT_FILE).write_text(json.dumps({"type": "FeatureCollection", "features": [
+    write_text(outdir / FOOTPRINT_FILE, json.dumps({"type": "FeatureCollection", "features": [
         {"type": "Feature", "geometry": f["geometry"], "properties": {k: v for k, v in f.items() if k != "geometry"}}
         for f in feet]}))
     back = lambda g: json.loads(json.dumps(mapping(shapely.transform(g.simplify(20.0), lambda a: np.round(fr.lonlat(a), 6)))))  # noqa: E731
     got = {"file": ROAD_FILE, "count": len(roads), "area": back(area)}
-    (outdir / HIGH_FILE).unlink(missing_ok=True)
+    take_away(outdir / HIGH_FILE)
     if cor is not None and sampler is not None:
         high = high_stretches(roads, cor, sampler, fr)
-        (outdir / HIGH_FILE).write_text(json.dumps({"type": "FeatureCollection", "features": [
+        write_text(outdir / HIGH_FILE, json.dumps({"type": "FeatureCollection", "features": [
             {"type": "Feature", "geometry": {"type": "LineString", "coordinates": c}, "properties": {}} for c in high]}))
         got["high"] = HIGH_FILE
     return {"roads": got,

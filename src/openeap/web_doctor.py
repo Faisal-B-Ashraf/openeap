@@ -62,24 +62,30 @@ def typed(path: Path, run, program: str, flash: Callable[..., None]) -> None:
                 st.rerun()
 
 
-def _open(path: Path, run, outdir: Path, f, head: str, flash) -> None:
+def body(f, head: str = "") -> None:
+    """What was found, where, what it means, and HEC's pages about it."""
     c = cards.card(f)
+    st.markdown(f"{c['mark']} **{head}{c['title']}**" + (f"  \n<small>{', '.join(c['floods'])}</small>" if c["floods"] else ""), unsafe_allow_html=True)
+    st.write(c["says"])
+    for x in c["evidence"][:4]:
+        st.caption(x)
+    if c["where"]:
+        st.caption("Where: " + "; ".join(c["where"][:4]))
+    with st.expander("What it means, where it comes from, and HEC's page about it"):
+        st.write(c["means"])
+        if c["causes"]:
+            st.markdown("**Usual causes**\n" + "\n".join(f"- {x}" for x in c["causes"]))
+        if c["look"]:
+            st.markdown(f"**See it yourself.** {c['look']}")
+        for book, url in c["pages"][:3]:
+            st.markdown(f"[{book}]({url})")
+
+
+def _open(path: Path, run, outdir: Path, f, head: str, flash) -> None:
+    c, name = cards.card(f), doctor.name_of(f)
     with st.container(border=True):
-        st.markdown(f"{c['mark']} **{head}{c['title']}**" + (f"  \n<small>{', '.join(c['floods'])}</small>" if c["floods"] else ""), unsafe_allow_html=True)
-        st.write(c["says"])
-        for x in c["evidence"][:4]:
-            st.caption(x)
-        if c["where"]:
-            st.caption("Where: " + "; ".join(c["where"][:4]))
-        with st.expander("What it means, where it comes from, and HEC's page about it"):
-            st.write(c["means"])
-            if c["causes"]:
-                st.markdown("**Usual causes**\n" + "\n".join(f"- {x}" for x in c["causes"]))
-            if c["look"]:
-                st.markdown(f"**See it yourself.** {c['look']}")
-            for book, url in c["pages"][:3]:
-                st.markdown(f"[{book}]({url})")
-        if st.button("Ask about this", key=f"doc-ask-{f.id}"):
+        body(f, head)
+        if st.button("Ask about this", key=f"doc-ask-{name}"):
             ss["ask_next"] = web_advisor.about(f)
             st.rerun()
         for x in c["by_hand"][:1]:
@@ -89,26 +95,28 @@ def _open(path: Path, run, outdir: Path, f, head: str, flash) -> None:
             return
         st.markdown(f"**{c['question'] or 'Is this right for your dam?'}**")
         first = c["recommended"] if c["question"] else None
-        pick = st.radio("Your answer", range(len(opts)), index=first, captions=[o.means for o in opts], key=f"doc-{f.id}", label_visibility="collapsed",
+        pick = st.radio("Your answer", range(len(opts)), index=first, captions=[o.means for o in opts], key=f"doc-{name}", label_visibility="collapsed",
                         format_func=lambda k: opts[k].label + ("  (OpenEAP suggests this one)" if k == first and "OpenEAP's" not in opts[k].label else ""))
         if pick is None:
             return
         o = opts[pick]
-        reason = st.text_input("Why is it right as it is? The report carries your words.", key=f"doc-why-{f.id}") if not o.changes else ""
+        reason = st.text_input("Why is it right as it is? The report carries your words.", key=f"doc-why-{name}") if not o.changes else ""
         program = "HEC-HMS and HEC-RAS" if o.changes.get("hms") else "HEC-RAS"
-        if st.button(f"Change it and run {program} again" if o.changes else "Keep it", type="primary", key=f"doc-go-{f.id}", disabled=not o.changes and len(reason.strip()) < 3):
+        takes, mile = bool(o.changes.get("run", {}).get("take")), cards.to_mile(o)
+        if st.button("Take that run" if takes else "Look further, then run again" if mile else f"Change it and run {program} again" if o.changes else "Keep it", type="primary", key=f"doc-go-{name}", disabled=not o.changes and len(reason.strip()) < 3):
             try:
-                said, need = cards.answer(path, run, f, o, reason)
+                with st.spinner("Reading that run's floods, about a minute"):
+                    said, need = cards.answer(path, run, f, o, reason)
                 for x in said:
                     flash(x)
                 if need:
-                    HS.start(path, need, outdir)
+                    HS.start(path, need, outdir, to_mile=mile)
             except (HecError, ValueError) as e:
                 flash(str(e), "error")
             ss.pop("hec", None)
             ss.pop("run", None)
             st.rerun()
-        if o.changes:
+        if o.changes and not takes:
             st.caption("The numbers before and after stand here when the run is over. You can change more than one thing first: use the list below, then run.")
 
 
@@ -120,7 +128,7 @@ def _log(run) -> None:
     if done:
         table = doctor.compare(done[-1].get("before") or {}, done[-1]["after"])
         if table:
-            st.markdown("**What the last change did.** " + doctor.in_words(table))
+            st.markdown("**What the last change did.** " + doctor.what_it_did(done[-1]))
     with st.expander(f"Everything that was changed or kept ({len(rows)})"):
         for r in reversed(rows):
             who = "OpenEAP by itself" if r["who"] == "OpenEAP" else "you"

@@ -15,6 +15,12 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable, Iterable, Optional
 
+from .. import states
+from ..data.atlas14 import ELSEWHERE, missing
+from ..hydrology import LAG_CN, lag_cn
+from ..plain import figures, number
+from ..research import gaps
+
 HMS_STEPS = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60]
 
 
@@ -40,6 +46,9 @@ class Var:
     source: str = ""
     check: Optional[Callable[[str], Any]] = None  # of a text: raises ValueError with what is wrong with it
     link: str = ""  # a web page that shows the thing itself
+    unsaid: bool = False  # OpenEAP suggests no answer: `suggested` is only what it takes until the user has said it
+    zero: str = ""  # what 0 stands for where it is no size
+    beyond: str = ""  # why it can't be more than `high`, and what helps
 
     @property
     def shown(self) -> str:
@@ -48,6 +57,23 @@ class Var:
     @property
     def shown_suggestion(self) -> str:
         return show(self, self.suggested)
+
+    @property
+    def besides(self) -> str:
+        """Of a value that the user changed: what OpenEAP would take."""
+        if self.unsaid:
+            return f"Your answer. Until somebody answers, OpenEAP takes {self.shown_suggestion}."
+        return f"You changed it. {'0 leaves it to OpenEAP' if self.zero and self.suggested == 0 else f'OpenEAP suggests {said(self, self.suggested)}'}."
+
+
+def bare(v: Var, x: Any) -> str:
+    """The value without its units, or what it stands for."""
+    return v.zero if v.zero and x == 0 else show(v, x)
+
+
+def said(v: Var, x: Any) -> str:
+    """The value with its units, as a sentence has it."""
+    return bare(v, x) if v.zero and x == 0 else f"{show(v, x)} {v.units}".strip()
 
 
 def show(v: Var, x: Any) -> str:
@@ -66,6 +92,14 @@ def show(v: Var, x: Any) -> str:
     return str(x)
 
 
+def _equal(typed: str, choice: Any) -> bool:
+    """5.0 is the choice 5, and so is 5,0 where people write it like that."""
+    try:
+        return float(typed.replace(",", ".")) == float(choice)
+    except (TypeError, ValueError):
+        return False
+
+
 def coerce(v: Var, raw: Any) -> Any:
     """The typed value, or ValueError with what is wrong."""
     if v.kind == "note":
@@ -73,7 +107,7 @@ def coerce(v: Var, raw: Any) -> Any:
     if v.kind == "choice":
         t = str(raw).strip().lower()
         for k, text in v.choices.items():
-            if t in (str(k).lower(), str(text).lower()):
+            if t in (str(k).lower(), str(text).lower()) or _equal(t, k):
                 return k
         raise ValueError(f"{v.label}: choose one of " + "; ".join(str(x) for x in v.choices.values()))
     if v.kind == "yesno":
@@ -91,13 +125,13 @@ def coerce(v: Var, raw: Any) -> Any:
             v.check(t)
         return t
     try:
-        x = float(str(raw).replace(",", "").strip())
-    except ValueError:
-        raise ValueError(f"{v.label}: '{raw}' is not a number") from None
-    if x != x or (v.low is not None and x < v.low) or (v.high is not None and x > v.high):
+        x = number(raw)
+    except ValueError as e:
+        raise ValueError(f"{v.label}: {e}") from None
+    if (v.low is not None and x < v.low) or (v.high is not None and x > v.high):
         lo, hi = v.low, v.high
         lim = f"between {lo:g} and {hi:g}" if lo is not None and hi is not None else f"at least {lo:g}" if lo is not None else f"at most {hi:g}"
-        raise ValueError(f"{v.label}: {x:g} is out of range, it must be {lim}{' ' + v.units if v.units else ''}")
+        raise ValueError(f"{v.label}: {x:g} is out of range, it must be {lim}{' ' + v.units if v.units else ''}{'. ' + v.beyond if v.beyond and hi is not None and x > hi else ''}")
     return int(x) if x.is_integer() and isinstance(v.suggested, int) and not isinstance(v.suggested, bool) else x
 
 
@@ -195,6 +229,7 @@ class Sheet:
     def __init__(self, run, program: str):
         self.run, self.program = run, program
         self.vars: list[Var] = []
+        self.refused: dict[str, str] = {}  # values in project.yaml that the list can't take, and why
         self._own = getattr(run.project.models, program)
         self._before = run.project.models.before
         self._data = run.project.model_dump(mode="json")
@@ -207,8 +242,8 @@ class Sheet:
         if key in self._own and v.kind != "note":
             try:
                 v.value = coerce(v, self._own[key])
-            except ValueError:
-                v.value = suggested  # an old or hand-typed value that no longer fits
+            except ValueError as e:  # an old value that no longer fits, or one typed into the file by hand
+                v.value, self.refused[key] = suggested, str(e)
             v.changed = not same(v.value, suggested)
         self.vars.append(v)
         return v.value
@@ -234,6 +269,15 @@ class Sheet:
                 return v
         raise KeyError(key)
 
+    def own(self, key: str) -> Any:
+        """What stands in project.yaml for a variable, whether the list can take it or not."""
+        return self._own.get(key)
+
+    @property
+    def astray(self) -> dict[str, Any]:
+        """The values in project.yaml under names that this list doesn't have."""
+        return {k: x for k, x in self._own.items() if k not in {v.key for v in self.vars}}
+
     @property
     def open(self) -> list[Var]:
         """The questions the user has not answered yet."""
@@ -242,7 +286,7 @@ class Sheet:
     def unanswered(self) -> str:
         """What the user has to choose before a run, or ''."""
         return " ".join(f"{v.label.rstrip('?.')}{'?' if '?' in v.label else '.'} Choose first, on the HEC models page or with `openeap models`: "
-                        + (f"{' or '.join(map(str, v.choices))}. OpenEAP suggests {v.suggested}. " if v.choices else "") + v.why for v in self.open)
+                        + (f"{' or '.join(map(str, v.choices))}. " if v.choices else "") + (f"OpenEAP suggests {v.suggested}. " if v.suggested in v.choices else "") + v.why for v in self.open)
 
     @property
     def groups(self) -> list[str]:
@@ -256,12 +300,20 @@ class Sheet:
         return {v.key: v.value for v in self.vars}
 
 
-STORMS = {"atlas14_balanced": "Atlas 14 balanced storm", "scs_type_ii": "SCS Type II", "scs_type_iii": "SCS Type III"}
+STORMS = {"atlas14_balanced": "Atlas 14 balanced storm", "scs_type_i": "SCS Type I", "scs_type_ia": "SCS Type IA", "scs_type_ii": "SCS Type II", "scs_type_iii": "SCS Type III"}
+PACIFIC = ("AK", "CA", "HI", "OR", "WA")  # where the NRCS uses types I and IA (TR-55, Figure B-2)
 LOSS = {"scs": "SCS curve number", "initial_constant": "Initial and constant", "green_ampt": "Green and Ampt"}
 TRANSFORM = {"scs": "SCS unit hydrograph", "clark": "Clark unit hydrograph", "snyder": "Snyder unit hydrograph"}
 PRF = {484: "484, standard", 284: "284, Delmarva", **{k: str(k) for k in range(100, 650, 50)}}
 # Infiltration by hydrologic soil group, in/hr: midpoints of the ranges in the HEC-HMS Technical Reference Manual
 CONSTANT_RATE = {"A": 0.375, "B": 0.225, "C": 0.10, "D": 0.025}
+
+
+def _storms(state: Optional[str], now: str, table: bool) -> dict[str, str]:
+    """The storm types to choose from at a place, and the one that is chosen. table: there is a NOAA Atlas 14 table to make a storm of."""
+    leave = {"scs_type_i", "scs_type_ia"} if states.code(state) not in PACIFIC else set()
+    leave |= set() if table else {"atlas14_balanced"}
+    return {k: x for k, x in STORMS.items() if k == now or k not in leave}
 
 
 def _soils(run) -> dict[str, float]:
@@ -284,19 +336,23 @@ def hms(run) -> Sheet:
     profs = {k: profs.get(k, k) for k in load_profiles() if k != "state_template" or h.hazard_profile == k}
     s.input("hydrology.hazard_profile", "Design flood rule", f"Sets the design flood from the hazard class: {req.label} for this dam. "
             f"{req.reference}", kind="choice", choices=profs)
-    method = s.input("hydrology.storm_method", "Storm type", "Atlas 14 gives today's rainfall at the dam for every duration, and the "
-                     "balanced storm holds all of them at once (the HEC-HMS Frequency Storm idea). SCS Type II and III are older 24-hour "
-                     "shapes; some states still ask for them." + (" With a PMP depth this sets the shape only." if req.kind != "ari" else ""),
-                     kind="choice", choices=STORMS)
+    where = None if h.atlas14_csv else missing(d.state)
+    method = s.input("hydrology.storm_method", "Storm type", (
+                     f"NOAA Atlas 14, which OpenEAP makes its usual storm of, does not cover {states.name(d.state)}. The NRCS uses type IA from the Cascades to the "
+                     "ocean and type II east of them (TR-55). Ask the state's dam safety office which one it wants." if where else
+                     "Atlas 14 gives today's rainfall at the dam for every duration, and the balanced storm holds all of them at once (the HEC-HMS Frequency "
+                     "Storm idea). The SCS types are older 24-hour shapes; some states still ask for them.")
+                     + (" With a PMP depth this sets the shape only." if req.kind != "ari" else ""),
+                     kind="choice", choices=_storms(d.state, h.storm_method, where is None))
     if req.kind == "ari":
         ddf = run.ddf()
         dur = h.storm_duration_hr if method == "atlas14_balanced" else 24.0
         if method == "atlas14_balanced":
             s.input("hydrology.storm_duration_hr", "Storm duration", "24 hours is the usual design duration. Go longer than the time "
                     "the watershed takes to respond (its lag).", units="hr", kind="choice", choices={6.0: "6", 12.0: "12", 24.0: "24", 48.0: "48", 72.0: "72"})
-        s.input("hydrology.storm_depth_in", f"Storm depth ({req.value:g}-year)", "NOAA Atlas 14 at the dam.", units="in", low=0.1, high=60,
+        s.input("hydrology.storm_depth_in", f"Storm depth ({req.value:g}-year)", f"{ELSEWHERE[where]}." if where else "NOAA Atlas 14 at the dam.", units="in", low=0.1, high=60,
                 computed=round(ddf.depth(int(req.value), dur), 2) if ddf is not None else None)
-    else:
+    elif h.pmp_24hr_in or rec.get("pmp.p24_in"):  # there is none where a study gives the flood's peak and no map the PMP
         s.input("hydrology.pmp_24hr_in", "PMP depth, 24 hours", f"{rec.get('pmp.p24_in') and _pmp_source(run) or 'HMR-51 at the dam'}.",
                 units="in", low=1, high=60, computed=rec.get("pmp.p24_in"))
     if method == "atlas14_balanced":
@@ -305,8 +361,10 @@ def hms(run) -> Sheet:
     s.input("hydrology.areal_reduction", "Areal reduction factor", "1 keeps the full point depth over the whole watershed, the safe "
             "side." + (" The PMP is already read for this watershed's size." if req.kind != "ari" else
                        " Rain averaged over more than about 10 sq mi is a little less (TP-40)."), low=0.3, high=1.0)
-    s.input("hydrology.flow_ratio", "Ratio applied to the flood", f"From the design flood rule ({req.label}). It multiplies the flow, not "
-            "the rain.", low=0.05, high=3.0, computed=req.flow_ratio)
+    study = rec.get("sdf.study_ratio") if h.sdf_peak_cfs else None
+    s.input("hydrology.flow_ratio", "Ratio applied to the flood", (
+            f"Brings OpenEAP's flood to the study's peak of {h.sdf_peak_cfs:,.0f} cfs. The side streams {'get the whole storm' if req.kind != 'ari' and not (h.pmp_24hr_in or rec.get('pmp.p24_in')) else f'keep the {req.flow_ratio:g} of the design flood rule ({req.label})'}." if study else
+            f"From the design flood rule ({req.label}).") + " It multiplies the flow, not the rain.", low=0.005 if study else 0.05, high=100.0 if study else 3.0, computed=study or req.flow_ratio)
 
     s.group = "Watershed above the dam"
     s.input("dam.drainage_area_sqmi", "Drainage area", "Watershed that drains to the dam.", units="sq mi", low=0.001, high=100000)
@@ -338,7 +396,8 @@ def hms(run) -> Sheet:
     lag = rec.get("sdf.lag_hr") or h.lag_hr or 1.0
     if tr == "scs":
         s.input("hydrology.lag_hr", "Lag time", "NRCS lag equation (NEH 630 Ch. 15) from the longest flow path, the land slope and "
-                "the curve number.", units="hr", low=0.05, high=200, computed=lag)
+                "the curve number" + (f". It holds for curve numbers from {LAG_CN[0]:g} to {LAG_CN[1]:g}, so {lag_cn(h.curve_number):g} counts in it." if lag_cn(h.curve_number) != h.curve_number else "."),
+                units="hr", low=0.05, high=200, computed=lag)
         s.input("hydrology.peak_rate_factor", "Peak rate factor", "484 is the NRCS standard. Flat, swampy land is lower (284 on the "
                 "Delmarva Peninsula), steep land up to 600.", kind="choice", choices=PRF)
     elif tr == "clark":
@@ -360,6 +419,10 @@ def hms(run) -> Sheet:
             "HEC-RAS manual gives 2.6 to 3.1 for a broad crest).", low=1.5, high=4.0)
     for i, o in enumerate(d.outlets):
         s.input(f"dam.outlets.{i}.crest_elev_ft", f"{o.name}: crest elevation", f"Source: {o.source}.", units="ft")
+        if o.flow_at_top_cfs is not None:  # a pipe or gates: the length of the weir that stands for them follows
+            s.input(f"dam.outlets.{i}.flow_at_top_cfs", f"{o.name}: flow with the water at the top of the dam", f"A pipe or gates. The model has a weir {figures(o.length_ft)} ft long that lets out as much there. Source: {o.source}.",
+                    units="cfs", low=0.1)
+            continue
         s.input(f"dam.outlets.{i}.length_ft", f"{o.name}: length", f"Source: {o.source}.", units="ft", low=0)
         s.input(f"dam.outlets.{i}.coefficient", f"{o.name}: weir coefficient", "3.0 suits a broad earth or concrete spillway; an ogee "
                 "crest is higher, near 3.9.", low=1.5, high=4.5)
@@ -378,6 +441,12 @@ def hms(run) -> Sheet:
                   "Land cover and soils over its basin.", low=30, high=100)
             s.add(f"{k}_lag_hr", f"{nm}: lag time", r.get("suggested_lag_hr") or r["lag_hr"],
                   f"NRCS lag equation. Its basin is {r['drainage_area_sqmi']:g} sq mi.", units="hr", low=0.05, high=200)
+
+    if gaps.why(run.evidence(), "downstream.side_streams"):
+        s.group = "Side streams below the dam"
+        s.add("without_side_streams", "The side streams below the dam are not known, because their look-up failed. Go on without their water?", None, "Better look them up again first, with \"Refresh research\" in the "
+              "guided setup or `openeap research`. The flood at the dam itself stays the same, but further down the storm floods lack the water of every stream that joins, and come out too low.", kind="choice",
+              choices={"go_on": "Go on without it"}, ask=True)
 
     s.group = "Run"
     s.input("hydrology.timestep_min", "Time step", "HEC asks for five to ten points on the rising limb of the unit hydrograph, so a fifth of the lag or less. HEC-HMS "

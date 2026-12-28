@@ -172,7 +172,7 @@ def clean(question: str, private: Iterable[str] = ()) -> str:
     q = " ".join(question.split())
     for w in sorted({x.strip() for x in private if x and len(x.strip()) > 2}, key=len, reverse=True):
         q = re.sub(rf"\b{re.escape(w)}\b", " ", q, flags=re.I)
-    q = re.sub(r"\S+@\S+|https?://\S+|[A-Z]{2}\d{5}\b|-?\d{1,3}\.\d{4,}|\(?\d{3}\)?[ -]\d{3}-\d{4}|[A-Za-z]:\\\S+|/(?:home|Users)/\S+", " ", q)
+    q = re.sub(r"\S+@\S+|https?://\S+|[A-Z]{2}\d{5,6}(?:S\d{3})?\b|-?\d{1,3}\.\d{4,}|\(?\d{3}\)?[ -]\d{3}-\d{4}|[A-Za-z]:\\\S+|/(?:home|Users)/\S+", " ", q)
     return " ".join(q.split())[:LONGEST]
 
 

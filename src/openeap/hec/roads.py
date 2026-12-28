@@ -20,12 +20,13 @@ from typing import Optional
 
 import numpy as np
 
-from . import banks
+from ..plain import read_kept, write_text
+from . import banks, own_ground
 from .hms_model import HecError
 from .settings import Sheet, Var
 
 FT_PER_MI = 5280.0
-SURVEY = 5  # counts up when the banks are measured another way
+SURVEY = 8  # counts up when the banks are measured another way
 LEAST_FT = 3.0  # a lower bank holds nothing back
 UNNAMED_FT = 6.0  # a bank that no map names has to be this high to be asked about
 APART_FT = 150.0  # two lanes of one road
@@ -67,7 +68,7 @@ class Road:
     """A bank across the valley. Levels are on the terrain's datum."""
     key: str
     name: str
-    kind: str  # road | railroad | bank (one that no map names)
+    kind: str  # road | railroad | bank (one that no map names) | dam (another one on the stream, other_dams.py)
     s: float  # where the river passes it, feet below the dam
     at: tuple[float, float]
     angle: float  # of the valley there
@@ -81,6 +82,7 @@ class Road:
     real: bool = False  # it has more than a small culvert: a bridge on record, a railroad, or a large stream
     crest: list[tuple[float, float]] = field(default_factory=list)  # from left to right looking downstream, on into the valley sides
     mid: int = 0  # the number of the point at the stream
+    dam: Optional[dict] = None  # of another dam: its key in cascade.py, and the water behind it that the lidar shows
 
     @property
     def mile(self) -> float:
@@ -177,13 +179,14 @@ def _store(run) -> Path:
 def measured(run, reach, v: dict, http=None, say=lambda s: None) -> Optional[list[Road]]:
     """The banks below the dam as the lidar shows them, on the project's elevations, kept on disk. http: ras_scene.NO_FETCH to look only at a terrain that is here already; then
     None when it is not."""
+    from . import other_dams
     from . import ras_scene as S
 
     if v.get("datum_offset_ft") is None:
         return None
-    rows = reach.within(reach.crossings, float(v["length_mi"]))
-    key = hashlib.sha256(json.dumps([SURVEY, rows, reach.dam_lonlat, *(v[k] for k in ("epsg", "datum_offset_ft", "length_mi", "margin_ft", "terrain_ft", "terrain_file", "toe_ft"))], default=str)
-                         .encode()).hexdigest()[:16]
+    rows, dams = reach.within(reach.crossings, float(v["length_mi"])), other_dams.below(run, float(v["length_mi"]))
+    key = hashlib.sha256(json.dumps([SURVEY, rows, *([other_dams.identity(dams)] if dams else []), reach.dam_lonlat, *(v[k] for k in ("epsg", "datum_offset_ft", "length_mi", "margin_ft", "terrain_ft", "terrain_file", "toe_ft")),
+                                     *([v.get("terrain_use"), own] if (own := own_ground.mark(run, v)) else [])], default=str).encode()).hexdigest()[:16]
     try:
         old = json.loads(_store(run).read_text(encoding="utf-8"))
         if old["key"] == key:
@@ -198,17 +201,26 @@ def measured(run, reach, v: dict, http=None, say=lambda s: None) -> Optional[lis
         if http is S.NO_FETCH:
             return None
         raise
-    out, none = survey(gr, way.river, way.secs, rows, to, reach.area_at, float(v["toe_ft"]), float(way.secs[-1]["station_ft"]))
+    ends = float(v["toe_ft"]), float(way.secs[-1]["station_ft"])
+    out, none = survey(gr, way.river, way.secs, rows, to, reach.area_at, *ends)
+    out, gone = other_dams.among(gr, way, dams, to, out, *ends) if dams else (out, [])
     for r in out:
         r.level, r.over, r.bed = (round(x - off, 2) for x in (r.level, r.over, r.bed))
+        if r.dam and r.dam["water"] is not None:
+            r.dam["water"] = round(r.dam["water"] - off, 2)
     _store(run).parent.mkdir(parents=True, exist_ok=True)
-    _store(run).write_text(json.dumps({"key": key, "roads": [asdict(r) for r in out], "none": none}))
+    write_text(_store(run), json.dumps({"key": key, "roads": [asdict(r) for r in out], "none": none, "dams_not_found": gone}))
     return out
 
 
+def not_found(run) -> list[dict]:
+    """The other dams that the lidar did not show when the banks were measured, and why."""
+    return read_kept(_store(run), {}).get("dams_not_found") or []
+
+
 def waiting(sheet: Sheet) -> bool:
-    """Whether the banks have to be measured before each road can be asked about."""
-    return any(x.key == "roads_wait" for x in sheet.vars)
+    """Whether the banks have to be measured before the roads can be asked about. Nothing can be measured while the list lacks what ties the project's elevations to the lidar's."""
+    return any(x.key == "roads_wait" for x in sheet.vars) and sheet.get("datum_offset_ft") is not None
 
 
 def one_by_one(sheet: Sheet) -> list[tuple[Var, list[Var]]]:
@@ -229,7 +241,7 @@ def measure(run, say=lambda s: None, http=None) -> list[Road]:
     from .ras_settings import ras
 
     out = measured(run, Reach.of(run), ras(run).values(), http, say) or []
-    say(f"{len(out)} bank{'' if len(out) == 1 else 's'} of roads and railroads can hold the flood back")
+    say(f"{len(out) or 'No'} bank{'' if len(out) < 2 else 's'} across the valley can hold the flood back")
     return out
 
 
@@ -289,12 +301,15 @@ def without_bank(run) -> str:
             f"lie{'s' if one else ''} on the valley floor, so nothing in the model holds the water back at {'it' if one else 'them'}.")
 
 
+def photo(lon: float, lat: float) -> str:
+    return f"https://www.google.com/maps/@?api=1&map_action=map&center={lat:.6f}%2C{lon:.6f}&zoom=19&basemap=satellite"
+
+
 def from_above(epsg: int, at) -> str:
     """The place on satellite imagery, where a culvert or bridge can often be seen."""
     from pyproj import Transformer
 
-    lon, lat = Transformer.from_crs(int(epsg), 4326, always_xy=True).transform(*at)
-    return f"https://www.google.com/maps/@?api=1&map_action=map&center={lat:.6f}%2C{lon:.6f}&zoom=19&basemap=satellite"
+    return photo(*Transformer.from_crs(int(epsg), 4326, always_xy=True).transform(*at))
 
 
 def stream_ft(run, reach, r: Road) -> float:
@@ -304,24 +319,36 @@ def stream_ft(run, reach, r: Road) -> float:
 
 
 def add(s: Sheet, run, reach, one: bool) -> None:
-    """The question about the roads, and with "road by road" one for each bank and the variables of the structures."""
+    """The question about the roads, and with "road by road" one for each bank and the variables of the structures. The other dams on the stream come first."""
+    from . import other_dams
     from .ras_scene import NO_FETCH
 
-    s.group = GROUP
     own, v = s._own, s.values()
     if "roads" not in own and "culverts" in own:  # what a project of an older OpenEAP says
         own["roads"] = {"closed": "blocked"}.get(own["culverts"], own["culverts"])
     rows = measured(run, reach, v, NO_FETCH)
+    other_dams.add(s, run, rows or [])
+    rows = None if rows is None else [r for r in rows if r.kind != other_dams.KIND]
+    s.group = GROUP
     n = len(reach.within(reach.crossings, float(v["length_mi"])))
+    if not reach.roads_known:
+        s.add("without_roads", "The roads below the dam are not known, because their look-up failed. Go on without them?", None, "Better look them up again first, with \"Refresh research\" in the guided setup or "
+              "`openeap research`. Without them OpenEAP sees only the banks that the lidar shows. It has no names for them, and where the lidar shows an opening in a bank it can't tell a bridge that debris may close, "
+              "so the opening stays. The plan then names no flooded road either.", kind="choice", choices={"go_on": "Go on without them"}, ask=True)
+    none = "No road or railroad on the map crosses the river in the modeled reach." if reach.roads_known else "The roads below the dam are not known, because their look-up failed."
     if rows is not None and not rows:
-        s.add("roads", "Bridges and culverts under the roads", "none of the roads stands on a bank" if n else "no road crosses", without_bank(run) or "No road or railroad on the map crosses the river in "
-              "the modeled reach.", kind="note")
+        s.add("roads", "Bridges and culverts under the roads", "none of the roads stands on a bank" if n else "no road crosses" if reach.roads_known else "none found", without_bank(run) or
+              f"{none} The lidar shows no bank across the valley that could hold the flood back.", kind="note")
+        return
+    if rows is None and not n and "roads" not in own:
+        s.add("roads_wait", "Banks across the valley", "after a look at the lidar", f"{none} The lidar may still show a bank that no map names. OpenEAP looks for one before the run, and asks only if there is one.", kind="note")
         return
     state = STATE_SAYS.get((run.project.dam.state or "").upper(), ("", ""))[0]
     high = sorted(rows or [], key=lambda r: r.over - r.bed, reverse=True)
     told = ((f"{len(rows)} banks across the valley can hold the flood back: " if len(rows) > 1 else "One bank across the valley can hold the flood back: ")
             + ", ".join(f"{r.name} (mile {r.mile:g}, {r.over - r.bed:.0f} ft above the stream)" for r in high[:4]) + (f" and {len(rows) - 4} lower ones" if len(rows) > 4 else "") + ". "
-            + (without_bank(run) + " ").lstrip() + next((d for r in rows for d in [drowns(r, run)] if d and not no_room(r, v)), "") if rows else f"{n} roads and railroads cross the river below the dam. ")
+            + (without_bank(run) + " ").lstrip() + next((d for r in rows for d in [drowns(r, run)] if d and not no_room(r, v)), "") if rows else
+            f"{n} roads and railroads cross the river below the dam. " if n > 1 else "One road or railroad crosses the river below the dam. " if n else f"{none} ")
     way = s.add("roads", "What does the flood find at the roads: are the bridges and culverts open or blocked?", "blocked", told + "Nobody can tell beforehand whether trees, cars and sheds in the "
                 "flood close what is under a road. Blocked makes the water deeper above it, and the flood later and lower below it. Open sends more water down the valley, sooner. Which one is "
                 "worse depends on where the people are, so running both is the full answer." + (" " + state if state else ""), kind="choice", choices=ALL, ask=True)
@@ -430,12 +457,14 @@ class Way:
     road: Road
     how: str  # wall | open | structure
     width: float = 0.0  # of an open one, ft
+    stream: float = 0.0  # how wide the stream is there by its drainage area, 20 to 200 ft
     parts: dict = field(default_factory=dict)  # of a structure, by the short names of its variables; what debris closes is taken off
     said: str = ""  # what stands there, in words
     by: str = ""  # who says how large it is
     guesses: list[str] = field(default_factory=list)  # what about it is OpenEAP's guess
     keep: bool = True  # an open one stays as the lidar shows it
     top: Optional[float] = None  # the lowest place of the road in the model, once it is built
+    dam: Optional[object] = None  # another dam that fails too: other_dams.Fails
 
     @property
     def over(self) -> float:
@@ -451,8 +480,13 @@ def cases(v: dict, rows: list[Road]) -> list[str]:
 
 def decide(s: Sheet, run, reach, rows: list[Road], case: str = "") -> list[Way]:
     """What stands at each road, from the answers. case: which of two models this is, where the answer is to run both."""
+    from . import other_dams
+
     v, out = s.values(), []
     for r in rows:
+        if r.kind == other_dams.KIND:
+            out.append(other_dams.way(s, run, reach, r))
+            continue
         k, way = f"road_{r.key}", str(v.get("roads", "blocked"))
         one = str(v.get(k, "blocked")) if way == "each" else ("open" if r.real else "blocked") if way == "bridges" else way
         one = (case or "blocked") if one == "both" else one
@@ -468,6 +502,7 @@ def decide(s: Sheet, run, reach, rows: list[Road], case: str = "") -> list[Way]:
             out.append(Way(r, "open", w, said=f"open, {r.gap if shown else w:,.0f} ft wide", by="the lidar" if shown else by, guesses=[] if typed or shown or by == "National Bridge Inventory" else ["width"], keep=shown))
         else:
             out.append(Way(r, "wall", said="blocked: water gets past only by running over it", by="you"))
+        out[-1].stream = float(np.clip(stream_ft(run, reach, r), 20.0, 200.0))
     return out
 
 
@@ -549,7 +584,11 @@ def curve_of(text: str, name: str) -> list[tuple[float, float]]:
 
 def summary(ways: list[Way], run=None) -> list[str]:
     """One sentence for each kind of answer, for the notes of the run."""
+    from .ras_scene import Reach
+
     out = [without_bank(run)] if run is not None and without_bank(run) else []
+    if run is not None and not Reach.of(run).roads_known:
+        out.append("The roads below the dam were not known, because their look-up failed. So the model has only the banks that the lidar shows across the valley, and leaves every opening in them as it is.")
     walls = [w for w in ways if w.how == "wall"]
     if walls:
         names = ", ".join(f"{w.road.name} (mile {w.road.mile:g})" for w in walls[:8]) + (f" and {len(walls) - 8} more" if len(walls) > 8 else "")

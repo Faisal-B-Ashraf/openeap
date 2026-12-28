@@ -490,6 +490,13 @@
   "words": "2D Flow Area: 'Valley' has external boundary conditions 'BCLine: Outlet' and 'BCLine: Outlet' that use the same face (1870). Boundary conditions cannot overlap on the same mesh face.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: 2D Flow Area: 'Valley' has external boundary conditions 'BCLine: Outlet' and 'BCLine: Outlet' that use the same face (1870). Boundary conditions cannot overlap on the same mesh face."
  },
  {
+  "case": "2d_dam_line_round_the_mesh",
+  "of": "ras",
+  "means": "ras_line_round_the_mesh",
+  "also": [],
+  "words": "HEC-RAS refused the data:\nSA/2D Connection: Dam\n       Computed weir stationing on the Tailwater side is not increasing, check the structure data (weir stationing and centerline) and 2d mesh in this area to fix this problem.\n2D Flow Area: 'Valley' has external boundary conditions 'BCLine: Outlet' and 'Conn: Dam' that use the same face (2884). Boundary conditions cannot overlap on the same mesh face.\n2D Flow Area: 'Valley' has external boundary conditions 'BCLine: Side 1' and 'Conn: Dam' that use the same face (4391). Boundary conditions cannot overlap on the same mesh face.\n\nit wrote no results."
+ },
+ {
   "case": "2d_units_si",
   "of": "ras",
   "means": null,
@@ -702,7 +709,7 @@
  {
   "case": "hms_curve_one_point",
   "of": "hms",
-  "means": "hms_table_gone",
+  "means": "hms_tables_apart",
   "also": [],
   "words": "ERROR 41603:  Could not interpolate elevation-storage curve \"Elevation Storage\" for primary table values for reservoir \"Scnoname 19032\".\nERROR 41593:  Could not load one or more storage tables for reservoir \"Scnoname 19032\" in basin model \"Design flood\".\nERROR 41587:  Elevation-discharge table \"\" for reservoir \"Scnoname 19032\" must contain at least two rows.\nERROR 41585:  Storage-discharge table \"Storage Outflow\" for reservoir \"Scnoname 19032\" must contain at least two rows.\nERROR 41552:  Table length does not match for elevation or storage or discharge data for reservoir \"Scnoname 19032\".\nERROR 40052:  Found \"4\" errors in basin model \"Design flood\".\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:28:21.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/curve_one_point/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:28:21 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/curve_one_point/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
  },
@@ -846,7 +853,7 @@
  {
   "case": "hms_metric_basin",
   "of": "hms",
-  "means": "hms_table_top",
+  "means": "hms_start_top",
   "also": [
    "hms_abstraction_tiny"
   ],
@@ -904,7 +911,7 @@
  {
   "case": "hms_pool_above_curve",
   "of": "hms",
-  "means": "hms_table_top",
+  "means": "hms_start_top",
   "also": [],
   "words": "ERROR 41345:  Specified condition for reservoir \"Scnoname 19032\" is above maximum table value.\nWARNING 15303:  Aborted run \"Design flood\" at time 23Dec2026, 07:27:52.\n{'error': None, 'runs': {'Design flood': 'Traceback (most recent call last):\n  File \"C:/Dams/pool_above_curve/openeap_script.py\", line 76, in <module>\n    JythonHms.ComputeRun(run[\"name\"])\nValueError: Simulation run \"Design flood\" failed.\n'}}\nDec 23, 2026 7:27:53 AM hms.model.JythonHms runScript\nTraceback (most recent call last):\n  File \"C:/Dams/pool_above_curve/openeap_script.py\", line 86, in <module>\n    JythonHms.Exit(0)"
  },
@@ -1211,10 +1218,332 @@
   "words": "Overall Volume Accounting Error in Acre Feet:     -2.9490242968\nOverall Volume Accounting Error as percentage:          0.000391\nPlease review \"Computational Log File\" output for volume accounting details\n\nWriting Results to DSS\n\nThe maximum xsec wsel error was     0.027\nBald Eagle Cr.  Lock Haven  19487  at  03JAN1999 03:36:20\n\nThe maximum storage area wsel error was     0.091\n255  at  02JAN1999 19:32:40\n\nFinished Unsteady Flow Simulation\n\nReading Unsteady Data for Post Process...\nSimulation went unstable at: \n(Simulation ended in warmup period)\nNo data for post processing\n\nGenerating Time Series Post Process File ...\nWriting 1D Data: Water-Surface\nWARNING: Warning: Unsteady XS Water-Surface dataset not found.\nWriting 1D Data: Flow\nWARNING: Warning: Unsteady XS Flow dataset not found."
  },
  {
+  "case": "2d_weir_600_points",
+  "of": "ras",
+  "means": "ras_weir_many",
+  "also": [],
+  "words": "SA/2D Connection: 1 W Martintown R\n - Weir data has more than 500 points the station elevation points. There is a limit of 500 points.\nHEC-RAS did not finish the plan: it wrote no results. It refused the data: SA/2D Connection: 1 W Martintown R | Weir data has more than 500 points the station elevation points. There is a limit of 500 points."
+ },
+ {
   "case": "2d_profile_ends_before_the_line",
   "of": "ras",
   "means": "ras_weir_length",
   "also": [],
   "words": "Geometric Preprocessor HEC-RAS 6.6 September 2024\n\nFor the SA Connection Dam\nbetween Reservoir        and Valley\nthere is an error with the model data.\nThere are too many 2D face (or 1D XS) intersections\non the TW side.  Try adjusting the weir length so that\nthe Weir Length is exactly equal to the Centerline Length.\n\n\nPerforming Unsteady Flow Simulation  HEC-RAS 6.6 September 2024\nHDF5-DIAG: Error detected in HDF5 (1.8.11) thread 0:\nHDF_ERROR with the Geometry\nThe geometry is missing or incomplete.\n  #000: ..\\..\\src\\H5G.c line 463 in H5Gopen2(): unable to open group\nTry saving/fixing the geometry file\nAnd re-running the Geometry Preprocessor.\n\n    major: Symbol table\nHDF_ERROR trying to close HDF output file:\n    minor: Can't open object\n  #001: ..\\..\\src\\H5Gint.c line 320 in H5G__open_name(): group not found\n    major: Symbol table\n    minor: Object not found\n  #002: ..\\..\\src\\H5Gloc.c line 430 in H5G_loc_find(): can't find object\n    major: Symbol table\n    minor: Object not found\n  #003: ..\\..\\src\\H5Gtraverse.c line 861 in H5G_traverse(): internal path traversal failed\n    major: Symbol table\n    minor: Object not found\n  #004: ..\\..\\src\\H5Gtraverse.c line 641 in H5G_traverse_real(): traversal operator failed"
+ },
+ {
+  "case": "1d_road_in_the_bed",
+  "of": "ras",
+  "means": "ras_bridge_in_ground",
+  "also": [],
+  "words": "HEC-RAS did not finish the plan: Unsteady failed to run. It says: ERROR  AT  BRIDGE | Error starting unsteady simulation - Stopping compute process"
+ },
+ {
+  "case": "2d_name_with_slash",
+  "of": "ras",
+  "means": "ras_name_slash",
+  "also": [],
+  "words": "HEC-RAS did not finish the plan: it wrote no results. It refused the data: SA/2D Connection: 1 Co Rte 28/7 | the connection name has fore slashes(/) in it."
+ },
+ {
+  "case": "hms_other_loss_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 40580:  Constant loss rate is not set for subbasin \"Subbasin-3\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:42:44."
+ },
+ {
+  "case": "hms_other_loss_minus",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 40581:  Invalid constant loss rate (-0.1) for subbasin \"Subbasin-3\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:42:49."
+ },
+ {
+  "case": "hms_other_loss_first_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 40582:  Initial loss is not set for subbasin \"Subbasin-3\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:42:55."
+ },
+ {
+  "case": "hms_other_tp_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41940:  Snyder lag is not set for subbasin \"Subbasin-3\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:06."
+ },
+ {
+  "case": "hms_other_tp_zero",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41941:  Invalid Snyder lag for subbasin \"Subbasin-3\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:11."
+ },
+ {
+  "case": "hms_other_cp_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41942:  Snyder peaking coefficient is not set for subbasin \"Subbasin-3\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:15."
+ },
+ {
+  "case": "hms_other_cp_two",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41943:  Invalid Snyder peaking coefficient for subbasin \"Subbasin-3\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:19."
+ },
+ {
+  "case": "hms_other_tc_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 45900:  No time of concentration set for subbasin \"Spring Creek\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:46:48."
+ },
+ {
+  "case": "hms_other_tc_zero",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 45901:  Invalid time of concentration for subbasin \"Spring Creek\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:47:05."
+ },
+ {
+  "case": "hms_other_r_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 45902:  No storage coefficient set for subbasin \"Spring Creek\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:47:21."
+ },
+ {
+  "case": "hms_other_r_zero",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 45903:  Invalid storage coefficient for subbasin \"Spring Creek\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:47:37."
+ },
+ {
+  "case": "hms_other_base_factor_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 41460:  No baseflow recession constant is set for subbasin \"Spring Creek\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:47:53."
+ },
+ {
+  "case": "hms_other_base_factor_two",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 41461:  Invalid baseflow recession constant for subbasin \"Spring Creek\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:48:09."
+ },
+ {
+  "case": "hms_other_base_start_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 41464:  No initial baseflow is set for subbasin \"Spring Creek\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:48:26."
+ },
+ {
+  "case": "hms_other_base_ratio_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 41467:  No baseflow recession threshold is set for subbasin \"Spring Creek\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:48:42."
+ },
+ {
+  "case": "hms_other_k_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41160:  Muskingum K is not set for reach \"Reach-1\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:24."
+ },
+ {
+  "case": "hms_other_k_zero",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41161:  Invalid Muskingum K for reach \"Reach-1\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:29."
+ },
+ {
+  "case": "hms_other_x_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41162:  Muskingum X is not set for reach \"Reach-1\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:33."
+ },
+ {
+  "case": "hms_other_x_big",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41163:  Invalid Muskingum X for reach \"Reach-1\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:38."
+ },
+ {
+  "case": "hms_other_steps_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41164:  Number of subreaches is not set for reach \"Reach-1\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:43."
+ },
+ {
+  "case": "hms_other_steps_zero",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nERROR 41165:  Invalid number of subreaches for reach \"Reach-1\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:47."
+ },
+ {
+  "case": "hms_other_puls_empty",
+  "of": "hms",
+  "means": "hms_table_gone",
+  "also": [],
+  "words": "ERROR 40944:  Could not load storage-outflow table for reach \"Reach-2\" in basin model \"Castro 1\".\nERROR 40052:  Found \"1\" errors in basin model \"Castro 1\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:43:56."
+ },
+ {
+  "case": "hms_other_pool_table_empty",
+  "of": "hms",
+  "means": "hms_table_gone",
+  "also": [],
+  "words": "WARNING 41597:  Elevation-storage table name is not set for reservoir \"Sayers Dam\".\nWARNING 41565:  Could not load elevation-storage table for reservoir \"Sayers Dam\" in basin model \"PMF_IDFStage\".\nERROR 41593:  Could not load one or more storage tables for reservoir \"Sayers Dam\" in basin model \"PMF_IDFStage\".\nERROR 41586:  Elevation-storage table \"\" for reservoir \"Sayers Dam\" must contain at least two rows.\nERROR 41556:  Number of elevation values does not match number of storage values for elevation-storage table \"\" for reservoir \"Sayers Dam\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:49:00."
+ },
+ {
+  "case": "hms_other_pool_table_flat",
+  "of": "hms",
+  "means": "hms_table_falls",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 41557:  Values in elevation-storage table \"Sayers Dam Elev-Stor\" are not ascending for reservoir \"Sayers Dam\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:58:55."
+ },
+ {
+  "case": "hms_other_pool_start_high",
+  "of": "hms",
+  "means": "hms_start_top",
+  "also": [],
+  "words": "ERROR 40252:  Specified initial condition for reservoir \"Sayers Dam\" is above maximum table value.\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:50:03."
+ },
+ {
+  "case": "hms_other_spill_length_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 42200:  Crest length is not set for spillway 1 in reservoir \"Sayers Dam\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:50:21."
+ },
+ {
+  "case": "hms_other_spill_crest_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 42202:  Crest elevation is not set for spillway 1 in reservoir \"Sayers Dam\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:50:40."
+ },
+ {
+  "case": "hms_other_spill_head_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 41260:  Design head is not set for spillway 1 in reservoir \"Sayers Dam\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:50:58."
+ },
+ {
+  "case": "hms_other_top_length_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 40840:  Length is not set for dam top 1 in reservoir \"Sayers Dam\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:51:16."
+ },
+ {
+  "case": "hms_other_top_level_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 40842:  Top elevation is not set for dam top 1 in reservoir \"Sayers Dam\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:51:33."
+ },
+ {
+  "case": "hms_other_top_coef_empty",
+  "of": "hms",
+  "means": "hms_not_set",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 40310:  No weir coefficient set for dam top 1 in reservoir \"Sayers Dam\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:51:49."
+ },
+ {
+  "case": "hms_other_gage_empty",
+  "of": "hms",
+  "means": "hms_no_rain",
+  "also": [],
+  "words": "ERROR 20358:  Found \"1\" errors in meteorologic model \"GageWts\".\nERROR 21355:  No temporal weights specified for subbasin \"Subbasin-3\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:44:06."
+ },
+ {
+  "case": "hms_other_gage_unknown",
+  "of": "hms",
+  "means": "hms_no_rain",
+  "also": [],
+  "words": "ERROR 21351:  Precipitation gage \"Old gage\" does not exist.\nERROR 20358:  Found \"1\" errors in meteorologic model \"GageWts\".\nERROR 21355:  No temporal weights specified for subbasin \"Subbasin-3\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:44:11."
+ },
+ {
+  "case": "hms_other_window_backwards",
+  "of": "hms",
+  "means": "hms_window",
+  "also": [],
+  "words": "ERROR 15257:  Simulation end time 31Dec1998, 00:00 is not an even number of intervals after the start time 01Jan1999, 00:00 given the interval of 15 minutes.\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:54:07."
+ },
+ {
+  "case": "hms_other_step_7",
+  "of": "hms",
+  "means": "hms_window",
+  "also": [],
+  "words": "ERROR 14953:  Invalid time interval for \"PMF_IDFStage\".\nERROR 14957:  Invalid time window for \"PMF_IDFStage\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:54:24."
+ },
+ {
+  "case": "hms_other_rain_mm",
+  "of": "hms",
+  "means": "hms_table_top",
+  "also": [],
+  "words": "ERROR 40253:  Computed pool elevation, 683.26 ft, is above maximum table value for reservoir \"Sayers Dam\".\nERROR 40261:  Reservoir routing failed at simulation time \"1Jan1999, 23:45\" for reservoir \"Sayers Dam\".\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:34:31."
+ },
+ {
+  "case": "hms_other_rain_mm_2",
+  "of": "hms",
+  "means": "hms_reach_top",
+  "also": [],
+  "words": "ERROR 40949:  Computed storage in reach \"Reach-2\" fell outside the range in storage-outflow table \"Table 1\".\nWARNING 15303:  Aborted run \"Current\" at time 24Dec2026, 23:34:36."
+ },
+ {
+  "case": "hms_other_loss_first_mm",
+  "of": "hms",
+  "means": "hms_invalid",
+  "also": [],
+  "words": "ERROR 40052:  Found \"3\" errors in basin model \"Bald Eagle Creek 2004\".\nERROR 40583:  Invalid initial loss (43.18) for subbasin \"Spring Creek\".\nERROR 40583:  Invalid initial loss (43.18) for subbasin \"Bald Eagle HW\".\nERROR 40583:  Invalid initial loss (43.18) for subbasin \"Reservoir Local\".\nWARNING 15303:  Aborted run \"2004 calibration event\" at time 24Dec2026, 23:37:39."
+ },
+ {
+  "case": "hms_other_spill_over_top",
+  "of": "hms",
+  "means": "hms_spill_off_table",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 42205:  Elevation for spillway 1 in reservoir \"Sayers Dam\" is above maximum elevation.\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:45:55."
+ },
+ {
+  "case": "hms_other_spill_meters",
+  "of": "hms",
+  "means": "hms_spill_off_table",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 42206:  Elevation for spillway 1 in reservoir \"Sayers Dam\" is below minimum elevation.\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:46:14."
+ },
+ {
+  "case": "hms_other_no_way_out",
+  "of": "hms",
+  "means": "hms_no_outlet",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 40256:  Reservoir \"Sayers Dam\" contains no outlet structures.\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:47:06."
+ },
+ {
+  "case": "hms_other_start_meters",
+  "of": "hms",
+  "means": "hms_table_bottom",
+  "also": [],
+  "words": "ERROR 40251:  Specified initial condition for reservoir \"Sayers Dam\" is below minimum table value.\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:47:41."
+ },
+ {
+  "case": "hms_other_store_short",
+  "of": "hms",
+  "means": "hms_spill_off_table",
+  "also": [],
+  "words": "ERROR 40052:  Found \"1\" errors in basin model \"PMF_IDFStage\".\nERROR 40844:  Elevation for dam top 1 in reservoir \"Sayers Dam\" is above maximum elevation.\nWARNING 15303:  Aborted run \"PMF_IDFStage\" at time 24Dec2026, 23:58:04."
  }
 ]

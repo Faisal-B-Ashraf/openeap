@@ -3,6 +3,8 @@ what the dam's own data gives. A run takes such a value without a word and gives
 
 from __future__ import annotations
 
+import copy
+import difflib
 import math
 from typing import Iterator, Optional
 
@@ -19,18 +21,72 @@ SLIPS = {
     "in/hr": (("millimeters per hour", 25.4), ("centimeters per hour", 2.54)), "sq mi": (("acres", 640.0), ("square kilometers", 2.589988)), "cfs": (("cubic meters per second", 0.0283168),),
     "%": (("a fraction", 0.01),), "": (("a value with the decimal point one place off", 10.0), ("a value with the decimal point one place off", 0.1), ("percent", 100.0)),
 }
+PAIRS = ("breach_no_bottom", "courant_pair")  # findings about two values together, which the checks of a finished run know as well
 NEAR = 0.04  # a slip fits when the value is this close to the converted suggestion (the user's own number differs a little from OpenEAP's)
 
 
 def look(sheets: dict[str, ST.Sheet], datum: float = 0.0, height: float = math.nan) -> list[Finding]:
     """One finding for every value that looks like a slip. datum: NAVD88 minus the project's elevations; height: of the dam."""
-    return [f for s in sheets.values() for v in s.vars if v.changed and v.kind == "number" and not v.key.startswith("road_") for f in _one(v, datum, height)] + (
-        road_entries.look(sheets["ras"], datum) if "ras" in sheets else [])  # what stands under a road is held against the road, not against OpenEAP's guess
+    return [f for s in sheets.values() for f in _astray(s)] + [f for s in sheets.values() for v in s.vars if v.changed and v.kind == "number" and not v.key.startswith("road_") for f in _one(v, datum, height)] + (
+        [*road_entries.look(sheets["ras"], datum), *_pairs(sheets["ras"], height)] if "ras" in sheets else [])  # what stands under a road is held against the road, not against OpenEAP's guess
+
+
+def _pairs(s: ST.Sheet, height: float) -> Iterator[Finding]:
+    """Values that are fine one by one and wrong together. After a run the checks see the same, but with these two HEC-RAS can go unstable first, and it does not say why."""
+    has, typed = s.values(), {v.key for v in s.changed}
+    for sid, flood in (("sdf", "design flood"), ("sunny_day", "sunny-day failure")):
+        width, slope = (f"{sid}_{x}" for x in ("bottom_width_ft", "side_slope"))
+        if has.get(f"{sid}_mode") != "piping" or not {width, slope, f"{sid}_mode"} & typed or not height > 0 or width not in has:
+            continue
+        w, wide = float(has[width]), float(has[width]) + float(has[slope]) * height
+        if w < 0.25 * wide:
+            yield Finding("breach_no_bottom", "check", f"In the {flood} the dam fails by piping, and the breach is {w:,.1f} ft wide at its bottom, but about {wide:,.0f} ft on average. As long as the hole has a roof, HEC-RAS lets water "
+                          "through only over the bottom width. So hardly anything runs out at first, and then the whole flood comes at once, or HEC-RAS goes unstable.", confidence=0.9, source="entry", run=sid, about=width,
+                          numbers={"has": w, "expected": 0.5 * wide})
+    low, high = (float(has.get(k) or math.nan) for k in ("courant_min", "courant_max"))
+    if low > 0.5 * high and {"courant_min", "courant_max"} & typed:
+        yield Finding("courant_pair", "check", f"HEC-RAS is to halve its interval above a Courant number of {high:g} and to double it below {low:g}. A step that is halved then falls below the lower number at once, so the interval goes up and "
+                      "down without end.", confidence=0.9, source="entry", about="courant_min", numbers={"has": low, "expected": float(f"{0.4 * high:.2g}")})
 
 
 def one(v: ST.Var, datum: float = 0.0, height: float = math.nan) -> Optional[Finding]:
     """The same for a value that has just been typed."""
     return next(_one(v, datum, height), None) if v.changed and v.kind == "number" else None
+
+
+def _astray(s: ST.Sheet) -> Iterator[Finding]:
+    """What was typed into the project file by hand and is used nowhere: a value that its line can't take, and a name that is written wrong."""
+    where = f"models.{s.program}"
+    for key, why in s.refused.items():
+        v = s.var(key)
+        yield _asked("entry_refused", v, f"The project file has {s.own(key)!r} for {v.label} ({where}.{key}), and the list can't take it. {why}. So the run would use OpenEAP's value, {v.shown_suggestion}{_u(v)}, and not yours.",
+                     [Fix(f"{v.label}: {v.shown_suggestion}{_u(v)} (OpenEAP's value)", {s.program: {key: None}}, v.why, kind=kind_of(key), sure=0.7)], "Which value should the runs use?")
+    for key, x in s.astray.items():
+        if key.startswith(("road_", "cascade_", "above_")):  # of a road or another dam that is no longer in the model
+            continue
+        near = difflib.get_close_matches(key, [v.key for v in s.vars if v.kind != "note" and v.key not in s.refused], 1, 0.75)
+        if near and key not in _other_kind(s):
+            v = s.var(near[0])
+            yield _asked("entry_unknown", v, f"The project file has a value for {key} ({x}) under {where}. The list has no line of that name, so nothing uses it. The nearest one is {near[0]}: {v.label}, now {v.shown}{_u(v)}.",
+                         [Fix(f"{v.label}: {x}{_u(v)}", {s.program: {key: None, near[0]: x}}, "Your value under the right name.", kind=kind_of(near[0]), sure=0.8),
+                          Fix(f"Take {key} out", {s.program: {key: None}}, f"{v.label} stays at {v.shown}{_u(v)}.", kind="solver", sure=0.5)], f"Did you mean {near[0]}?", key)
+
+
+def _other_kind(s: ST.Sheet) -> set[str]:
+    """The names on the list of the other kind of HEC-RAS model. A value for 2D waits in the project file while 1D is chosen."""
+    if s.program != "ras":
+        return set()
+    from ..hec import session
+
+    run = copy.copy(s.run)
+    run.project = s.run.project.model_copy(deep=True)
+    run.project.models.ras["method"] = "1d" if s.get("method") == "2d" else "2d"
+    return {v.key for v in session.sheet(run, "ras").vars}
+
+
+def _asked(id: str, v: ST.Var, says: str, fixes: list[Fix], question: str, about: str = "") -> Finding:
+    options = [Option(f.label, f.effect, f.changes) for f in fixes] + [Option(KEEP, "The runs use OpenEAP's value, and the report says so.", {})]
+    return Finding(id, "check", says, confidence=0.95, source="entry", fixes=fixes, question=Question(id, question, options, 0, ""), about=about or v.key)
 
 
 def _level(v: ST.Var) -> bool:

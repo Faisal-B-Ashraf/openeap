@@ -43,9 +43,8 @@ MIN_EFFECT = 0.10
 SIZE_REF = "33 CFR 222.6, Appendix D, Table 1"
 REF = ("FERC Engineering Guidelines Ch. 2, Sections 2-3.1.4 and 2-4.1.5, and Ch. 6, Section 6-3.2.2 H; "
        "FEMA P-946 (2013), Sections 4.5 and 5.1")
-FERC_BREACH = "FERC Engineering Guidelines Ch. 2, Appendix II-A, Table 1 (p. 2-A-8)"
-EMBANKMENT = ("earth", "rockfill")
-FIELDS = ("name", "position", "river_mile", "latitude", "longitude", "dam_type", "height_ft", "crest_length_ft",
+POND_REF = "USDA NRCS Agriculture Handbook 590 (Ponds: Planning, Design, Construction), p. 12"
+FIELDS = ("name", "position", "river_mile", "distance_mi", "latitude", "longitude", "dam_type", "height_ft", "crest_length_ft",
           "normal_storage_acft", "max_storage_acft", "surface_area_acres", "max_discharge_cfs", "breach_width_ft",
           "breach_time_hr")
 
@@ -76,6 +75,11 @@ def storage(row: dict) -> float:
     return float(max(row.get("max_storage_acft") or 0.0, row.get("normal_storage_acft") or 0.0))
 
 
+def pond_acft(height_ft: float, acres: float) -> float:
+    """The water behind a small dam: 0.4 times the depth at the dam times the surface of its pond (POND_REF). A rough number."""
+    return 0.4 * height_ft * acres
+
+
 def room(row: dict) -> float:
     """Storage between normal pool and the top of the dam; none when the record lacks either."""
     if not (row.get("max_storage_acft") and row.get("normal_storage_acft") is not None):
@@ -94,16 +98,7 @@ def usable(row: dict) -> bool:
 
 def is_embankment(row: dict) -> bool:
     """Earth and rockfill; also when the record gives no type, or one with no breach guidance."""
-    t = (row.get("dam_type") or "").lower()
-    return t in EMBANKMENT or _rigid(t) is None
-
-
-def _rigid(t: str) -> Optional[str]:
-    if t in ("arch", "multi-arch"):
-        return "arch"
-    if t in ("gravity", "roller-compacted concrete", "concrete", "masonry", "stone", "buttress"):
-        return "gravity"
-    return "crib" if t == "timber crib" else None
+    return br.rigid_kind(row.get("dam_type")) is None
 
 
 # ------------------------------------------------------------------ its breach
@@ -123,11 +118,11 @@ def geometry(row: dict) -> br.BreachEstimate:
 
 
 def _estimate(row: dict) -> br.BreachEstimate:
-    """Overtopped with its pool at the crest: Froehlich (2008) for an embankment, the FERC table for concrete,
-    masonry and timber (the wide, fast end of each range)."""
+    """Overtopped with its pool at the crest: Froehlich (2008) for an embankment, the agencies' ranges for concrete,
+    masonry and timber (breach.rigid: the wide, fast end of each range)."""
     h, vol = float(row["height_ft"]), storage(row)
     crest = float(row.get("crest_length_ft") or 0.0)
-    kind = None if is_embankment(row) else _rigid(row["dam_type"].lower())
+    kind = br.rigid_kind(row.get("dam_type"))
     if kind is None:
         e = br.froehlich_2008(br.BreachInputs("overtopping", h, h, vol, crest or 5 * h))
         why = [] if row.get("dam_type") else ["NID gives no dam type: taken as an embankment"]
@@ -138,14 +133,9 @@ def _estimate(row: dict) -> br.BreachEstimate:
             why.append(f"side slopes steepened to {e.z:g}:1, so that the breach has a bottom")
         e.notes = "; ".join(why)
         return e
-    w = crest or 5 * h
-    width, tf, what = {"arch": (w, 0.1, "arch dam: the whole crest, in 0.1 hour"),
-                       "gravity": (0.5 * w, 0.1, "gravity, masonry or buttress dam: half the crest length (the usual "
-                                                 "upper bound), in 0.1 hour"),
-                       "crib": (min(4 * h, w), 0.1, "timber crib dam: four times the height, in 0.1 hour")}[kind]
-    e = br.BreachEstimate("ferc_table", width, 0.0, tf, FERC_BREACH,
-                          what + ("" if crest else "; NID gives no crest length, taken as 5 times the height"))
-    e._hb = h
+    e = br.rigid(kind, h, crest or 5 * h)
+    if not crest:
+        e.notes += "; NID gives no crest length, taken as 5 times the height"
     return e
 
 
@@ -159,7 +149,19 @@ def simulate(row: dict) -> br.BreachHydrograph:
             crest_length_ft=float(row.get("crest_length_ft") or 5 * h), max_storage_acft=vol,
             normal_storage_acft=min(float(row.get("normal_storage_acft") or 0.0), vol),
             surface_area_acres=float(row.get("surface_area_acres") or 0.001), drainage_area_sqmi=1.0)
-    return br.simulate_breach(geometry(row), Reservoir(d), h, 0.0, h)
+    return br.simulate_breach(geometry(row), Reservoir(d), h, 0.0, h, **({} if is_embankment(row) else {"dt_s": 3.0, "wall": True}))
+
+
+def own_peaks(dam, volume_acft: float) -> dict[str, tuple[float, str]]:
+    """The breach peak(s) of the project's own dam with the pool at its top, for the rough flood of the research: {name: (cfs, how)}. The formulas from past failures for an embankment, the
+    simulated breach for a dam of concrete, masonry or timber."""
+    from .research.downstream import screening_peaks
+
+    if br.rigid_kind(getattr(dam, "dam_type", None)) is None:
+        return screening_peaks(float(dam.height_ft), volume_acft)
+    row = {k: getattr(dam, k, None) for k in ("name", "dam_type", "height_ft", "crest_length_ft", "normal_storage_acft", "surface_area_acres")}
+    row["max_storage_acft"] = volume_acft
+    return {"simulated": (float(simulate(row).peak_cfs), f"OpenEAP's quick calculation with {geometry(row).notes}, after FERC's ranges")}
 
 
 def breach_peaks(row: dict) -> dict[str, float]:
@@ -171,7 +173,7 @@ def breach_peaks(row: dict) -> dict[str, float]:
         return {"engineer": float(simulate(row).peak_cfs)}
     if is_embankment(row):
         return {k: v for k, (v, _) in screening_peaks(float(row["height_ft"]), storage(row)).items()}
-    return {"ferc_table_weir": float(simulate(row).peak_cfs)}
+    return {"simulated": float(simulate(row).peak_cfs)}
 
 
 def breach_peak(row: dict) -> float:
@@ -183,6 +185,11 @@ def breach_peak(row: dict) -> float:
 def held_back(volume_acft: float, qb: float, passes: float) -> float:
     """The part of a triangular flood (peak qb, volume) above what the spillway passes: what must be stored."""
     return volume_acft * (1.0 - passes / qb) if qb > passes > 0 else (volume_acft if qb > 0 >= passes else 0.0)
+
+
+def before_the_flood(row: dict) -> dict:
+    """The row of a dam below while nobody knows the breach flood that reaches it: every sizeable one is asked about."""
+    return {**row, "position": "downstream", "sizeable": sizeable(row), "ask": sizeable(row) and usable(row), "overtops": None}
 
 
 def screen_downstream(row: dict, qb: float, storm: float, volume_acft: float, end_mi: Optional[float] = None) -> dict:
@@ -211,8 +218,6 @@ def screen_downstream(row: dict, qb: float, storm: float, volume_acft: float, en
 def screen_upstream(row: dict, dam) -> dict:
     """The row with the verdict for a dam upstream: its whole breach peak is taken to reach this dam (no valley
     storage in between), and its reservoir adds to the volume this dam's breach releases."""
-    from .research.downstream import screening_peaks
-
     r = {**row, "position": "upstream", "sizeable": sizeable(row)}
     vol = float(dam.max_storage_acft or dam.normal_storage_acft or 0.0)
     if not r["sizeable"] or not usable(row) or not (dam.height_ft and vol):
@@ -220,8 +225,8 @@ def screen_upstream(row: dict, dam) -> dict:
     own, add = breach_peak(row), storage(row)
     cap = float(dam.nid_max_discharge_cfs or 0.0)
     free = max(vol - float(dam.normal_storage_acft or vol), 0.0)
-    # Froehlich (1995a): the regression whose peak grows with the volume (USBR 1982 uses the height alone)
-    base, more = (screening_peaks(float(dam.height_ft), v)["froehlich_1995a"][0] for v in (vol, vol + add))
+    # Froehlich (1995a): the formula whose peak grows with the volume (USBR 1982 uses the height alone)
+    base, more = (p.get("froehlich_1995a", next(iter(p.values())))[0] for p in (own_peaks(dam, v) for v in (vol, vol + add)))
     fair = held_back(add, own, cap)
     r.update(arriving_cfs=round(own), volume_acft=round(add), breach_peak_cfs=round(own), room_acft=round(free),
              to_store_acft=round(fair), effect_pct=round(100 * add / vol), peak_up_pct=round(100 * (more / base - 1)),
@@ -234,8 +239,8 @@ def screen_upstream(row: dict, dam) -> dict:
 
 def rows(project, ev) -> list[dict]:
     """Every other dam research screened, with the engineer's decisions and values laid over it, then the dams the
-    engineer entered. `include` is True, False or None (not decided); `state` is one of small, holds, ask, fails,
-    no_data."""
+    engineer entered (guide/other_dam.py). `include` is True, False or None (not decided); `state` is one of small, holds,
+    ask, fails, no_data."""
     said = dict(getattr(project, "cascade_dams", None) or {})
     out = []
     for fact in ("watershed.cascade_downstream", "watershed.cascade_upstream"):
@@ -246,8 +251,28 @@ def rows(project, ev) -> list[dict]:
         if c.get("height_ft"):
             r = {"key": key, "nid_id": key if re.fullmatch(r"[A-Z]{2}\d{5}.*", key) else None, "by_hand": True,
                  "position": "downstream", "ask": True, "sizeable": True, "name": key}
-            out.append(overlay(r, c))
+            out.append(_held_against(overlay(r, c), getattr(project, "dam", None), ev))
     return sorted(out, key=lambda r: (r["position"] != "downstream", r.get("river_mile") or r.get("distance_mi") or 0))
+
+
+def _held_against(r: dict, dam, ev) -> dict:
+    """A dam that the engineer entered, with its place on the stream and the same screen as the others, as far as the research on
+    file goes. It is asked about whatever the screen says: somebody thought it worth entering."""
+    from .research import sources as S
+    from .research.downstream import flood_at
+
+    line = ev.first("watershed.downstream_flowline") if ev is not None else None
+    mile = r.get("river_mile")
+    if line and mile and r["position"] == "downstream" and r.get("latitude") is None and dam is not None and dam.latitude is not None:
+        r["longitude"], r["latitude"] = (round(x, 6) for x in S.point_below(line, dam.longitude, dam.latitude, float(mile)))
+    if r["position"] == "upstream":
+        got = screen_upstream(r, dam) if dam is not None else r
+    else:
+        flood = ev.first("downstream.screening_flood") if ev is not None else None
+        if not flood or not mile or any(c["key"] == r["key"] for c in flood.get("cascade") or []):
+            return r  # that flood has its breach in it already
+        got = screen_downstream(r, *flood_at(flood, float(mile)), float(flood["volume_acft"] or 0.0), flood["sections"][-1]["river_mile"])
+    return {**got, "ask": True, "sizeable": True}
 
 
 def overlay(row: dict, said) -> dict:
@@ -277,16 +302,26 @@ def stale(project, ev) -> bool:
     fl = ev.first("downstream.screening_flood") if ev is not None else None
     if not fl:
         return False
-    return (sorted((c["key"], c["volume_acft"]) for c in fl.get("cascade") or [])
-            != sorted((r["key"], round(storage(r))) for r in failing(project, ev)))
+    had = {c["key"]: (c["volume_acft"], c.get("peak_cfs"), c.get("river_mile")) for c in fl.get("cascade") or []}
+    now = {}
+    for r in failing(project, ev):
+        below = r["position"] == "downstream"
+        if below and r.get("river_mile") is None:
+            continue  # nobody knows where on the stream it stands, so the corridor can't carry it
+        now[r["key"]] = (round(storage(r)), round(breach_peak(r)) if below else None, float(r["river_mile"]) if below else None)
+    return had != now
 
 
 # ------------------------------------------------------------------ in words
 
+def _miles(x: float) -> str:
+    return f"{x:g} mile{'' if x == 1 else 's'}"
+
+
 def where(r: dict) -> str:
     if r["position"] == "upstream":
-        return f"about {r['distance_mi']:g} miles upstream" if r.get("distance_mi") else "upstream"
-    return f"{r['river_mile']:g} miles below the dam" if r.get("river_mile") is not None else "downstream"
+        return f"about {_miles(r['distance_mi'])} upstream" if r.get("distance_mi") else "upstream"
+    return f"{_miles(r['river_mile'])} below the dam" if r.get("river_mile") is not None else "downstream"
 
 
 def title(r: dict) -> str:
@@ -298,7 +333,9 @@ def describe(r: dict) -> str:
     if r.get("height_ft"):
         bits.append(f"{r['height_ft']:g} ft high")
     if storage(r):
-        bits.append(f"{storage(r):,.0f} ac-ft at the top of dam")
+        h, acres, acft = (float(r.get(k) or 0.0) for k in ("height_ft", "surface_area_acres", "max_storage_acft"))
+        rough = r.get("by_hand") and acft and abs(acft - pond_acft(h, acres)) <= 0.1
+        bits.append(f"{storage(r):,.0f} ac-ft at the top of dam" + (f" (a rough number: 0.4 x height x {acres:g} acres of pond, {POND_REF})" if rough else ""))
     if r.get("hazard_class"):
         bits.append(f"{r['hazard_class']} hazard")
     return ", ".join(bits)
@@ -318,8 +355,10 @@ def finding(r: dict, dam_name: str = "this dam") -> str:
         return f"below the size OpenEAP asks about ({MIN_HEIGHT_FT:g} ft or {MIN_STORAGE_ACFT:g} ac-ft; {SIZE_REF})"
     if not usable(r):
         return "the NID gives no height or no storage, so it could not be screened"
-    if r.get("by_hand"):
+    if r.get("by_hand") and "arriving_cfs" not in r:
         return "entered by the engineer"
+    if r["position"] == "downstream" and "arriving_cfs" not in r:
+        return "the breach flood that reaches it is not known, because the look-up of the ground below this dam failed"
     cap = r.get("max_discharge_cfs") if r["position"] == "downstream" else None
     if r["position"] == "upstream":
         s = (f"If it fails, up to {r['volume_acft']:,} ac-ft arrives at up to {r['arriving_cfs']:,} cfs. {dam_name} has "
@@ -335,18 +374,20 @@ def finding(r: dict, dam_name: str = "this dam") -> str:
     s = f"The breach flood reaches it at about {r['arriving_cfs']:,} cfs"
     if r["storm_cfs"]:
         s += f", on top of {r['storm_cfs']:,} cfs already in the river on the flood day"
-    s += (f". Its spillway passes {cap:,.0f} cfs" if cap else ". The NID gives no spillway capacity, so none is counted")
-    s += f" and it has {r['room_acft']:,} ac-ft of room above normal pool, so it "
+    s += (f". Its spillway passes {cap:,.0f} cfs" if cap else f". {'No spillway capacity was entered' if r.get('by_hand') else 'The NID gives no spillway capacity'}, so none is counted")
+    s += (f" and it has {r['room_acft']:,} ac-ft of room above normal pool, so it " if r.get("normal_storage_acft") is not None or not r.get("by_hand") else
+          ". Without its storage on a normal day no room above the pool is counted either. It ")
     if not r["overtops"]:
         return s + "should pass the flood without being overtopped"
     s += "would likely be overtopped" + (", on a fair-weather day too" if r["overtops_fair"] else " on the flood day")
     s += f". If it fails, it adds up to {r['breach_peak_cfs']:,} cfs"
-    if _rigid(str(r.get("dam_type") or "").lower()) == "gravity" and not is_embankment(r) and not r.get("breach_width_ft"):
-        s += " (an upper bound: half its crest gone at once)"
+    if br.rigid_kind(r.get("dam_type")) == "blocks" and not r.get("breach_width_ft"):
+        s += " (an upper bound: half its length gone at once)"
     s += ", "
-    wet = f"{r['effect_pct']}% of the flood-day flow there"
+    much = lambda pct: f"{pct}% of" if pct < 200 else f"{pct / 100:.1f} times" if pct < 1000 else f"{pct / 100:,.0f} times"  # noqa: E731
+    wet = f"{much(r['effect_pct'])} the flood-day flow there"
     if r["overtops_fair"] or not r["storm_cfs"]:
-        s += f"{r['effect_fair_pct']}% of the breach flood there" + (f" ({wet})" if r["storm_cfs"] else "")
+        s += f"{much(r['effect_fair_pct'])} the breach flood there" + (f" ({wet})" if r["storm_cfs"] else "")
     else:
         s += wet
     return s + ("" if r["ask"] else ", too little to change the maps")

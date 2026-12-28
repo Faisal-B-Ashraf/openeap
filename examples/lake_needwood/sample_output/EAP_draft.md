@@ -2,7 +2,20 @@
 
 **DRAFT prepared with OpenEAP. Not for use until reviewed, revised as needed, and sealed by the Professional Engineer of record. Automated checks do not replace engineering judgment.**
 
-NID ID MD00046 | Prepared by OpenEAP demo | Draft 2026-12-25
+NID ID MD00046 | Prepared by OpenEAP demo | Draft 2026-12-28
+
+## EAP Signatures
+
+Everyone with a part in this plan signs it, and so shows that they know the plan and what it asks of them.
+
+| Part in the plan | Organization and name | Signature | Date |
+|---|---|---|---|
+| Dam owner | MNCPPC-Upper Rock Creek |  |  |
+| Professional Engineer of record |  |  |  |
+| County Emergency Management | County Office of Emergency Management (example) |  |  |
+| State Dam Safety | State Dam Safety Program (example) |  |  |
+| National Weather Service | NWS Weather Forecast Office (example) |  |  |
+| Downstream Facility Manager | Park facility D (example) |  |  |
 
 ## 1. Notification Flowcharts
 
@@ -33,7 +46,7 @@ Lake Needwood Dam is a high hazard earthen dam on Rock Creek.
 | Dam name | Lake Needwood Dam |
 | NID ID | MD00046 |
 | Owner | MNCPPC-Upper Rock Creek |
-| Location | Montgomery County, Maryland (39.1140, -77.1295) |
+| Location | Montgomery County, Maryland (39.1140° N, 77.1295° W) |
 | Stream | Rock Creek |
 | Year completed | 1965 |
 | Dam type | earthen |
@@ -41,12 +54,12 @@ Lake Needwood Dam is a high hazard earthen dam on Rock Creek.
 | Dam height | 65 ft |
 | Crest length | 426 ft |
 | Crest elevation (project datum) | 65.0 ft |
-| Normal pool elevation (project datum) | 11.5 ft |
+| Normal pool elevation (project datum) | 28.6 ft (an estimate: no record gives it) |
 | Normal storage | 600 ac-ft |
 | Storage at top of dam | 7,023 ac-ft |
 | Surface area at normal pool | 74 acres |
 | Drainage area | 12.8 sq mi |
-| Outlet: Emergency spillway | crest 51.9 ft, length 180 ft |
+| Outlet: Emergency spillway | crest 51.9 ft (estimated from the largest discharge on record, 25,652 cfs), length 180 ft |
 
 ### Downstream area
 
@@ -80,12 +93,12 @@ Make notifications in the order shown on the flowchart for the assigned level (S
 
 ### Step 3: Emergency actions
 
-Emergency management authorities decide on warnings and evacuation. The dam owner takes actions to reduce the threat where it is safe to do so: lower the pool through the outlet, place sandbags or riprap at a seepage exit, and keep observers at the dam. Expected peak breach outflows and failure times used for planning are:
+Emergency management authorities decide on warnings and evacuation. The dam owner takes actions to reduce the threat where it is safe to do so: lower the pool through the outlet, place sandbags or riprap at a seepage exit, and keep observers at the dam. If the dam fails, expect this:
 
-| Scenario | Peak breach outflow (screening) | Breach formation time |
+| Failure | Largest flow at the dam | From the first breach until it is fully open |
 |---|---|---|
-| Sunny-day (fair weather) piping failure at normal pool | 4,611 cfs | 0.24 hr |
-| Hydrologic overtopping failure during the SDF | 174,474 cfs | 0.86 hr |
+| Sunny-day (fair weather) piping failure at normal pool | 19,275 cfs | 14 minutes |
+| Hydrologic overtopping failure during the SDF | 223,828 cfs | 52 minutes |
 
 ### Step 4: Termination and follow-up
 
@@ -93,7 +106,18 @@ Emergency management authorities terminate the emergency response. The dam owner
 
 ## 5. Roles and Responsibilities
 
-General responsibilities under this EAP:
+Who does what under this EAP (after FEMA P-64, General Responsibilities):
+
+| Who | Responsibility |
+|---|---|
+| Dam owner | Finds out what is happening at the dam and judges it, sets the emergency level (Section 4), makes the calls on the flowchart, takes the measures at the dam and writes down what was done. After every emergency, goes through it with everyone who took part. |
+| Emergency management of the county or city, reached through 911 | Warns the people in the flooded area and moves them out, closes roads, opens shelters, and ends the emergency response. The dam owner does not take over the evacuation. Where a house or a campground right below the dam would be flooded within minutes, both agree beforehand that the owner calls there directly. |
+| Monitor at the dam, named by the dam owner | Stays in sight of the dam from the beginning of an incident to its end, and reports every change. |
+| Dam safety office of the state | Advises the dam owner and the emergency managers on the condition of the dam. |
+| National Weather Service | Issues flash flood warnings, and gives the forecast of rain and river levels. |
+| EAP coordinator, named by the dam owner | Keeps this plan up to date and sends out revisions, sets up training and exercises, and answers questions about the plan. |
+
+The people and offices on the flowcharts:
 
 | Role | Organization | Responsibility |
 |---|---|---|
@@ -116,9 +140,15 @@ General responsibilities under this EAP:
 
 The limits this EAP maps are set by Maryland Department of the Environment, Dam Safety Permits Division for a high hazard dam: SDF breach; Sunny-day breach (MDE Dam Safety, Instructions and Helpful Tips for Preparation of Emergency Action Plans; Step 2b (p. 4): maps show the areas inundated in the "sunny day" and design storm events, with travel times of the leading edge and peak, peak water surface, incremental rise, peak discharge and duration at selected cross sections).
 
-Each limit is the ground where the maximum depth in the engineer-supplied HEC-RAS results is over 0.1 ft, drawn as its own line on one map set. Arrival is when the water rises 1 ft above the dam-intact run at the same time (for the sunny-day failure: above the river's level before it), measured from the start of the breach and rounded to 5 minutes (FEMA P-946, Section 11.3.2.5). Structures inside a breach limit are marked as impacted. The map set is an index sheet and 4 detail sheets on 11 x 17 paper, each at its own scale (1 in = 500 to 800 ft): maps/inundation_maps.pdf, with the limits as shapefiles (maps/gis), the GIS layers, an interactive map and a QGIS project in the same folder.
+Each limit is the ground where the maximum depth in the engineer-supplied HEC-RAS results is over 0.1 ft, drawn as its own line on one map set. Arrival is when the water rises 1 ft above the dam-intact run at the same time, and not only because the storm's flood comes a few minutes sooner (for the sunny-day failure: above the river's level before it), measured from the start of the breach and rounded to 5 minutes (FEMA P-946, Section 11.3.2.5). Structures inside a breach limit are marked as impacted. The map set is an index sheet and 5 detail sheets on 11 x 17 paper, each at its own scale (1 in = 300 to 800 ft): maps/inundation_maps.pdf, with the limits as shapefiles (maps/gis), the GIS layers, an interactive map and a QGIS project in the same folder.
+
+These floods are not validated: nothing in this project shows that an official source has confirmed them. OpenEAP's checks find mistakes that they know, and a flood can be wrong without one of these. FEMA's published model or flood profile of this river at the same flow, a stream gauge or high water marks of a real flood can confirm the model.
 
 Note: The limits end at river mile 6.5 because the HEC-RAS model ends there. The flood goes on down the river.
+
+In the design flood, the dam's failure raises the water by 1 ft or more along the whole length of the maps, to river mile 5.2. The sunny-day failure raises the stream by 1 ft or more along the whole length of the maps, to river mile 5.2.
+
+The incremental rise is how much higher the design flood gets because the dam fails: the highest water with the failure, less that of the same flood with the dam intact. The dam's failure raises the design flood by up to 14.6 ft, right below the dam. At river mile 5.2, where the model ends, it is still 10.0 ft. FEMA P-946 lets a study end where the dam's failure raises the design flood by 2 ft or less, and by 1 ft or less near towns and where people cannot be warned in time.
 
 ![Index sheet](figures/sheets/maps_index.jpg)
 
@@ -140,55 +170,60 @@ Note: The limits end at river mile 6.5 because the HEC-RAS model ends there. The
 
 *Sheet 4*
 
-SDF breach: critical locations (times from the start of the breach)
+![Sheet 5](figures/sheets/maps_sheet05.jpg)
+
+*Sheet 5*
+
+SDF breach: critical locations (times from the start of the breach).
 
 | Location | River mile | Max depth (ft) | Arrival (h:mm) | Peak (h:mm) |
 |---|---|---|---|---|
-| Road crossing A | 1.00 | 17.8 | 0:05 | 1:00 |
-| Residential area B | 2.20 | 16.7 | 0:15 | 1:10 |
-| Road crossing C | 3.40 | 15.6 | 0:25 | 1:20 |
-| Park facility D | 4.60 | 14.6 | 0:30 | 1:30 |
+| Road crossing A | 1.00 | 20.4 | 0:05 | 1:00 |
+| Residential area B | 2.20 | 19.1 | 0:15 | 1:10 |
+| Road crossing C | 3.40 | 17.9 | 0:25 | 1:20 |
+| Park facility D | 4.60 | 16.8 | 0:30 | 1:30 |
 
-Sunny-day breach: critical locations (times from the start of the breach)
-
-| Location | River mile | Max depth (ft) | Arrival (h:mm) | Peak (h:mm) |
-|---|---|---|---|---|
-| Road crossing A | 1.00 | 0.1 | 0:10 | 0:25 |
-| Residential area B | 2.20 | 0.0 | not reached | not reached |
-| Road crossing C | 3.40 | 0.0 | not reached | not reached |
-| Park facility D | 4.60 | 0.0 | not reached | not reached |
-
-SDF, dam intact: critical locations (times on the same clock as the breach run, for comparison)
+Sunny-day breach: critical locations (times from the start of the breach).
 
 | Location | River mile | Max depth (ft) | Arrival (h:mm) | Peak (h:mm) |
 |---|---|---|---|---|
-| Road crossing A | 1.00 | 7.6 | 0:15 | 6:20 |
-| Residential area B | 2.20 | 7.4 | 0:35 | 6:45 |
-| Road crossing C | 3.40 | 7.2 | 0:50 | 7:05 |
-| Park facility D | 4.60 | 7.0 | 1:10 | 7:30 |
+| Road crossing A | 1.00 | 3.8 | 0:10 | 0:25 |
+| Residential area B | 2.20 | 3.1 | 0:20 | 0:45 |
+| Road crossing C | 3.40 | 2.4 | 0:35 | 1:00 |
+| Park facility D | 4.60 | 1.8 | 0:45 | 1:15 |
 
-SDF breach down the valley, times from the start of the breach. Rise is above the same flood with the dam intact.
+SDF, dam intact: critical locations (times on the same clock as the breach run, for comparison).
+
+| Location | River mile | Max depth (ft) | Peak (h:mm) |
+|---|---|---|---|
+| Road crossing A | 1.00 | 6.8 | 6:20 |
+| Residential area B | 2.20 | 6.6 | 6:45 |
+| Road crossing C | 3.40 | 6.5 | 7:05 |
+| Park facility D | 4.60 | 6.3 | 7:30 |
+
+SDF breach down the valley, times from the start of the breach. Rise is the incremental rise, above the same flood with the dam intact.
 
 | River mile | Arrival (h:mm) | Peak (h:mm) | Highest water (ft, NAVD88) | Depth (ft) | Rise (ft) | Peak flow (cfs) |
 |---|---|---|---|---|---|---|
-| 0 | 0:00 | 0:50 | 623.4 | 22.8 | 11.1 | 174,474 |
-| 1 | 0:05 | 1:00 | 610.4 | 21.8 | 10.3 | 157,871 |
-| 4 | 0:25 | 1:25 | 571.7 | 19.1 | 8.0 | 116,953 |
+| 0 | 0:00 | 0:50 | 626.2 | 25.6 | 14.6 | 223,828 |
+| 1 | 0:05 | 1:00 | 613.0 | 24.4 | 13.6 | 202,528 |
+| 4 | 0:25 | 1:25 | 573.9 | 21.3 | 11.0 | 150,036 |
 
 Sunny-day breach down the valley, times from the start of the breach.
 
 | River mile | Arrival (h:mm) | Peak (h:mm) | Highest water (ft, NAVD88) | Depth (ft) | Peak flow (cfs) |
 |---|---|---|---|---|---|
-| 0 | 0:00 | 0:15 | 605.0 | 4.5 | 4,611 |
-| 1 | 0:10 | 0:25 | 592.7 | 4.1 | 3,851 |
-| 4 | 0:40 | 1:05 | 555.8 | 3.2 | 2,244 |
+| 0 | 0:00 | 0:15 | 609.1 | 8.5 | 19,275 |
+| 1 | 0:10 | 0:25 | 596.4 | 7.8 | 16,100 |
+| 4 | 0:40 | 1:05 | 558.7 | 6.1 | 9,382 |
 
 | Sheet | River miles | Scale (1 in =) | Why this scale |
 |---|---|---|---|
-| 1 | 0 to 1.27 | 500 ft | most zoomed-in scale that holds a mile of river |
-| 2 | 0.95 to 2.65 | 600 ft | most zoomed-in scale that holds a mile of river |
-| 3 | 2.48 to 4.74 | 600 ft | most zoomed-in scale that holds a mile of river |
-| 4 | 4.29 to 6.58 | 800 ft | holds the rest of the flood rather than leave a sliver |
+| 1 | 0 to 1.76 | 600 ft | most zoomed-in scale that holds a mile of river |
+| 2 | 0.98 to 2.67 | 600 ft | most zoomed-in scale that holds a mile of river |
+| 3 | 2.65 to 3.26 | 300 ft | zoomed in on the flood that only this sheet shows |
+| 4 | 3.24 to 5.49 | 800 ft | most zoomed-in scale that holds a mile of river |
+| 5 | 5.34 to 6.58 | 500 ft | most zoomed-in scale that holds a mile of river |
 
 ## 8. Appendices
 
@@ -198,204 +233,188 @@ Sunny-day breach down the valley, times from the start of the breach.
 |---|---|
 | Spillway design flood | PMF |
 | Design storm | PMP 34.7 in, Atlas 14 balanced shape |
+| Flood computed with | OpenEAP's own calculation |
 | Peak inflow | 42,655 cfs |
-| Peak outflow | 39,631 cfs |
-| Peak pool | 67.82 ft |
-| Overtopping depth | 2.82 ft |
+| Peak outflow | 34,109 cfs |
+| Peak pool | 66.86 ft |
+| Overtopping depth | 1.86 ft |
 
-| Scenario | Method | hw (ft) | Vw (ac-ft) | Avg width (ft) | tf (hr) | Peak (cfs) |
-|---|---|---|---|---|---|---|
-| Sunny-day (fair weather) piping failure at normal pool | froehlich_2008 | 11.5 | 600 | 80 | 0.24 | 4,611 |
-| Hydrologic overtopping failure during the SDF | froehlich_2008 | 67.8 | 7,461 | 241 | 0.86 | 174,474 |
+| Breach | Its size by | Water over its bottom (ft) | Water behind it (ac-ft) | Average width (ft) | Time to open (hr) | Peak, quick estimate (cfs) | Peak, HEC-RAS (cfs) |
+|---|---|---|---|---|---|---|---|
+| Sunny-day (fair weather) piping failure at normal pool | Froehlich (2008) | 28.6 | 600 | 80 | 0.24 | 19,275 | 19,275 |
+| Hydrologic overtopping failure during the SDF | Froehlich (2008) | 66.9 | 7,643 | 243 | 0.87 | 223,828 | 223,828 |
 
 Full inputs, intermediate values and references are in calc_record.json.
 
-### Appendix B: Validation gate report and engineer sign-offs
+### Appendix B: What the checks found, and the engineer's sign-offs
 
-| Check | Status | Finding | Sign-off |
-|---|---|---|---|
-| intake.demo_data | WARN | Project is flagged as a demonstration; some inputs are assumed and marked as such. | approve by Test Engineer, PE 2026-12-25 |
-| intake.hazard_class | SIGNOFF | Confirm hazard potential classification: High. This is an engineering and regulatory determination the agent cannot make. | approve by Test Engineer, PE 2026-12-25 |
-| intake.coordinates | PASS | Dam location 39.1140, -77.1295 is inside the U.S. and territories |  |
-| intake.storage_order | PASS | Normal storage is less than or equal to max storage. |  |
-| intake.mean_depth | PASS | Mean depth at normal pool = 8.1 ft is plausible |  |
-| intake.stage_storage | WARN | No stage-storage table; using power-law fit S = 18.48(h - 0)^1.423 through normal pool and top of dam (no stage-storage table). Replace with a survey-based curv | approve by Test Engineer, PE 2026-12-25 |
-| intake.outlet.Emergency spillway | WARN | Outlet 'Emergency spillway' crest 51.9 ft, length 180 ft is back-calculated from NID maxDischarge (25,652 cfs) at top of dam, C = 3.0 (ASSUMED). Verify against  | approve by Test Engineer, PE 2026-12-25 |
-| intake.spillway_vs_nid | PASS | Spillway capacity at crest / NID max discharge = 1 : within the typical range |  |
-| intake.downstream_dams | SIGNOFF | Confirm which NID dams lie downstream within the study reach: none listed. Nearby dams are not necessarily downstream; this needs a map review. | approve by Test Engineer, PE 2026-12-25 |
-| intake.downstream_structures | PASS | 4 downstream locations listed. |  |
-| hydrology.sdf_requirement | SIGNOFF | Spillway design flood for a High hazard dam under profile 'fema_p94': PMF. Profile is a default; confirm against the governing regulation. | approve by Test Engineer, PE 2026-12-25 |
-| hydrology.atlas14_monotonic | PASS | Atlas 14 depths increase with duration and recurrence interval |  |
-| hydrology.curve_number | PASS | Curve number = 75 : within the typical range |  |
-| hydrology.pmp_caveat_1 | WARN | The dam is at the edge of a stippled region of the HMR-51 maps (Sec 1.4.2, terrain effects not evaluated, estimates might be deficient). Look at the printed fig | approve by Test Engineer, PE 2026-12-25 |
-| hydrology.pmp_vs_atlas14 | PASS | PMP / 1000-yr 24-hr rainfall = 2.53 : within the typical range |  |
-| hydrology.pmp_source | SIGNOFF | Confirm PMP depth 34.7 in from: NOAA HMR-51 (1978), 24-hr all-season PMP: Fig 20 (10 sq mi, report p. 50) and Fig 25 (200 sq mi, report p. 55) read at the dam,  | approve by Test Engineer, PE 2026-12-25 |
-| hydrology.uh_volume | PASS | Discretized SCS unit hydrograph holds 1.002 in before normalization (0.2% error). |  |
-| hydrology.runoff_le_rain | PASS | Runoff 31.00 in <= rainfall 34.70 in. |  |
-| hydrology.mass_balance | PASS | Routing volume balance error -0.000% (inflow - outflow - change in storage). |  |
-| hydrology.attenuation | PASS | Peak outflow 39,631 cfs <= peak inflow 42,655 cfs. |  |
-| hydrology.side_streams | INFO | Side streams below the dam were not identified (Look up official sources finds them from NHDPlus). Add their inflows in HEC-RAS yourself. |  |
-| hydrology.hms | WARN | HEC-HMS has not run yet. Until it does, OpenEAP's own calculation of the design flood stands in: peak inflow 42,655 cfs, peak pool 67.82 ft. Look over the HEC-H | approve by Test Engineer, PE 2026-12-25 |
-| hydrology.overtopping | WARN | The SDF (PMF) overtops the dam by 2.82 ft. Spillway capacity is inadequate for the SDF; the hydrologic breach is modeled as overtopping. | approve by Test Engineer, PE 2026-12-25 |
-| breach.sunny_day.froehlich_2008.width | WARN | Sunny-day (fair weather) piping failure at normal pool / froehlich_2008: average breach width / dam height = 1.23 : below the typical range (>= 2.0) | approve by Test Engineer, PE 2026-12-25 |
-| breach.sunny_day.froehlich_2008.z | PASS | Sunny-day (fair weather) piping failure at normal pool / froehlich_2008: breach side slope (H:1V) = 0.7 : within the typical range |  |
-| breach.sunny_day.froehlich_2008.tf | PASS | froehlich_2008: breach formation time = 0.243 hr: within the typical range |  |
-| breach.sunny_day.froehlich_1995.width | INFO | Sunny-day (fair weather) piping failure at normal pool / froehlich_1995: average breach width / dam height = 1.21 : below the typical range (>= 2.0) (alternativ |  |
-| breach.sunny_day.froehlich_1995.z | PASS | Sunny-day (fair weather) piping failure at normal pool / froehlich_1995: breach side slope (H:1V) = 0.8 : within the typical range |  |
-| breach.sunny_day.froehlich_1995.shape | INFO | Sunny-day (fair weather) piping failure at normal pool / froehlich_1995: Side slopes of 0.9:1 over 65 ft leave an average width of 79 ft only 20 ft at the botto |  |
-| breach.sunny_day.froehlich_1995.tf | PASS | froehlich_1995: breach formation time = 0.223 hr: within the typical range |  |
-| breach.sunny_day.macdonald_1984.z | PASS | macdonald_1984: breach side slope (H:1V) = 0.5 : within the typical range |  |
-| breach.sunny_day.macdonald_1984.tf | PASS | macdonald_1984: breach formation time = 0.297 hr: within the typical range |  |
-| breach.sunny_day.von_thun_1990.width | INFO | Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: average breach width / dam height = 0.752 : below the range agencies give (>= 1.0). Keep |  |
-| breach.sunny_day.von_thun_1990.z | PASS | Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: breach side slope (H:1V) = 0.5 : within the typical range |  |
-| breach.sunny_day.von_thun_1990.shape | INFO | Sunny-day (fair weather) piping failure at normal pool / von_thun_1990: Side slopes of 1:1 over 65 ft leave an average width of 49 ft no bottom. The breach keep |  |
-| breach.sunny_day.von_thun_1990.tf | INFO | von_thun_1990: breach formation time = 0.0528 hr: below the range agencies give (>= 0.1). Keep it with a reason in the sign-off, or change it (alternative metho |  |
-| breach.sunny_day.width_spread | PASS | Sunny-day (fair weather) piping failure at normal pool: breach widths differ by a factor of 1.64 across methods. |  |
-| breach.sunny_day.tf_spread | WARN | Sunny-day (fair weather) piping failure at normal pool: failure times differ by a factor of 5.62 across methods. | approve by Test Engineer, PE 2026-12-25 |
-| breach.sunny_day.peak_vs_regression | PASS | Sunny-day (fair weather) piping failure at normal pool: simulated peak (froehlich_2008) / regression median = 0.667 : within the typical range |  |
-| breach.sunny_day.selection | SIGNOFF | Sunny-day (fair weather) piping failure at normal pool: approve breach parameters from froehlich_2008: average width 80 ft, bottom width 35 ft, side slope 0.7:1 | approve by Test Engineer, PE 2026-12-25 |
-| breach.sdf.froehlich_2008.width | PASS | Hydrologic overtopping failure during the SDF / froehlich_2008: average breach width / dam height = 3.71 : within the typical range |  |
-| breach.sdf.froehlich_2008.z | PASS | Hydrologic overtopping failure during the SDF / froehlich_2008: breach side slope (H:1V) = 1 : within the typical range |  |
-| breach.sdf.froehlich_2008.tf | PASS | froehlich_2008: breach formation time = 0.858 hr: within the typical range |  |
-| breach.sdf.froehlich_1995.width | PASS | Hydrologic overtopping failure during the SDF / froehlich_1995: average breach width / dam height = 3.8 : within the typical range |  |
-| breach.sdf.froehlich_1995.z | INFO | Hydrologic overtopping failure during the SDF / froehlich_1995: breach side slope (H:1V) = 1.4 : above the typical range (<= 1.0) (alternative method, not selec |  |
-| breach.sdf.froehlich_1995.tf | PASS | froehlich_1995: breach formation time = 0.848 hr: within the typical range |  |
-| breach.sdf.macdonald_1984.z | PASS | macdonald_1984: breach side slope (H:1V) = 0.5 : within the typical range |  |
-| breach.sdf.macdonald_1984.tf | PASS | macdonald_1984: breach formation time = 0.986 hr: within the typical range |  |
-| breach.sdf.von_thun_1990.width | INFO | Hydrologic overtopping failure during the SDF / von_thun_1990: average breach width / dam height = 4.76 : above the typical range (<= 4.0) (alternative method,  |  |
-| breach.sdf.von_thun_1990.z | PASS | Hydrologic overtopping failure during the SDF / von_thun_1990: breach side slope (H:1V) = 1 : within the typical range |  |
-| breach.sdf.von_thun_1990.tf | PASS | von_thun_1990: breach formation time = 0.31 hr: within the typical range |  |
-| breach.sdf.width_spread | PASS | Hydrologic overtopping failure during the SDF: breach widths differ by a factor of 1.28 across methods. |  |
-| breach.sdf.tf_spread | PASS | Hydrologic overtopping failure during the SDF: failure times differ by a factor of 3.18 across methods. |  |
-| breach.sdf.peak_vs_regression | PASS | Hydrologic overtopping failure during the SDF: simulated peak (froehlich_2008) / regression median = 1.66 : within the typical range |  |
-| breach.sdf.selection | SIGNOFF | Hydrologic overtopping failure during the SDF: approve breach parameters from froehlich_2008: average width 241 ft, bottom width 176 ft, side slope 1.0:1, forma | approve by Test Engineer, PE 2026-12-25 |
-| hydraulics.map_rule | INFO | Limits the EAP must map, from Maryland Department of the Environment, Dam Safety Permits Division, high hazard: SDF breach, Sunny-day breach (MDE Dam Safety, In |  |
-| hydraulics.synthetic | WARN | These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model. Do not use for an actual EAP. | approve by Test Engineer, PE 2026-12-25 |
-| hydraulics.sunny_day.arrival_order | PASS | sunny_day: arrival times increase downstream. |  |
-| hydraulics.sunny_day.attenuation | PASS | sunny_day: largest downstream increase in peak flow is 0.0% |  |
-| hydraulics.sunny_day.peak_vs_screening | PASS | sunny_day: HEC-RAS peak at dam / OpenEAP screening peak = 1 : within the typical range |  |
-| hydraulics.sunny_day.volume | PASS | sunny_day: breach outflow volume 600 ac-ft vs available 600 ac-ft (storage plus inflow), ratio 1.00. |  |
-| hydraulics.sdf.arrival_order | PASS | sdf: arrival times increase downstream. |  |
-| hydraulics.sdf.attenuation | PASS | sdf: largest downstream increase in peak flow is 0.0% |  |
-| hydraulics.sdf.peak_vs_screening | PASS | sdf: HEC-RAS peak at dam / OpenEAP screening peak = 1 : within the typical range |  |
-| hydraulics.sdf.volume | PASS | sdf: breach outflow volume 7,461 ac-ft vs available 28,622 ac-ft (storage plus inflow), ratio 0.26. |  |
-| hydraulics.sdf_no_breach.arrival_order | PASS | sdf_no_breach: arrival times increase downstream. |  |
-| hydraulics.sdf_no_breach.attenuation | PASS | sdf_no_breach: largest downstream increase in peak flow is 0.0% |  |
-| hydraulics.structures_covered | PASS | All 4 downstream locations have results. |  |
-| hydraulics.incremental_consequence | PASS | Largest incremental depth at a listed structure is 10.3 ft. |  |
-| hydraulics.model_end | WARN | At the last cross section with results, river mile 5.2, the dam's failure still raises the design flood by 7.2 ft and the sunny-day breach flood still raises th | approve by Test Engineer, PE 2026-12-25 |
-| hydraulics.fema_validation | WARN | FEMA has an effective 1% profile on this reach (121 lettered cross sections) but no 100-yr no-breach run was imported. Add scenario 'q100_no_breach' to validate | approve by Test Engineer, PE 2026-12-25 |
-| hydraulics.model_review | SIGNOFF | Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters. | approve by Test Engineer, PE 2026-12-25 |
-| research.provenance | PASS | All 42 facts have a source link and retrieval date. |  |
-| research.drainage_area | PASS | Drainage area: project value 12.8 sq mi agrees with 12.8 (USACE National Inventory of Dams); 12.76 (USGS NLDI basin). |  |
-| research.height | PASS | Dam height: project value 65.0 ft agrees with 65.0 (USACE National Inventory of Dams). |  |
-| research.height_lower_bound | PASS | Lidar shows the crest 62.9 ft above the lowest surface downstream (ground or water at the toe (lidar does not see below water)). Lidar cannot see the streambed  |  |
-| research.normal_pool | WARN | Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest: project uses 11.5 ft, but 23.9 ft (USGS 3DEP  | approve by Test Engineer, PE 2026-12-25 |
-| research.crest_low_point | WARN | Lidar crest profile: lowest point 357.7 ft NAVD88 is 7.9 ft below the crest at the valley centerline (365.6 ft), +150 ft from the valley centerline (a spillway  | approve by Test Engineer, PE 2026-12-25 |
-| research.upstream_dams | PASS | No dams found upstream on the mainstem (USGS NLDI). |  |
-| research.downstream_dams | PASS | Dams on the downstream flow path (USGS NLDI): none |  |
-| research.fema_study | PASS | FEMA effective study 24031C, FIRM panel 24031C0332D effective 2006-09-29; 121 lettered cross sections with 1% water-surface elevations on the flow path. The hyd |  |
-| research.storage_survey | WARN | No stage-storage table and no reservoir survey found for a dam completed in 1965. Sediment may have reduced storage; consider a bathymetric survey or the latest | approve by Test Engineer, PE 2026-12-25 |
-| research.pmp_study | INFO | No state or site-specific PMP study recorded. OpenEAP reads HMR-51 at the dam (the hydrology gate shows the depth and figures); a state or site-specific study,  |  |
-| research.update.datum_offset_ft | SIGNOFF | Proposed project update: datum_offset_ft = 300.6. The lidar crest tied to the project top of dam gives the NAVD88 offset; needed to compare with FEMA. Approve,  | approve by Test Engineer, PE 2026-12-25 |
-| research.update.dam.normal_pool_elev_ft | SIGNOFF | Proposed project update: dam.normal_pool_elev_ft = 23.9. Pool on the lidar date (23.9 ft on the project datum, tied through the dam crest) differs from the norm | approve by Test Engineer, PE 2026-12-25 |
+OpenEAP held the inputs and the results of every stage against 87 checks, and 53 of them passed. The rest needs the eye of an engineer. The whole report, with every check, its value and its reference, is gate_report.json.
+
+What the engineer decides:
+
+| To approve or decide | Decision |
+|---|---|
+| Confirm hazard potential classification: High | approved by Test Engineer, PE, 2026-12-28 |
+| Approve the level of the normal pool, 28.6 ft, or enter the real one: nothing on the record gives it | approved by Test Engineer, PE, 2026-12-28 |
+| Confirm which other dams stand on the stream below, within the study reach: none known | approved by Test Engineer, PE, 2026-12-28 |
+| Spillway design flood for a High hazard dam: PMF | approved by Test Engineer, PE, 2026-12-28 |
+| Confirm PMP depth 34.7 in from: NOAA HMR-51, 24-hr all-season PMP | approved by Test Engineer, PE, 2026-12-28 |
+| Sunny-day (fair weather) piping failure at normal pool: approve the breach after Froehlich (2008) | approved by Test Engineer, PE, 2026-12-28 |
+| Approve that the sunny-day failure starts from the normal pool, with about 19,300 cfs at the dam: from the spillway's crest it would be 84,100 | approved by Test Engineer, PE, 2026-12-28 |
+| Hydrologic overtopping failure during the SDF: approve the breach after Froehlich (2008) | approved by Test Engineer, PE, 2026-12-28 |
+| Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters | approved by Test Engineer, PE, 2026-12-28 |
+| Proposed project update: Offset from the project datum to NAVD88: 300.6 ft | approved by Test Engineer, PE, 2026-12-28 |
+| Proposed project update: Normal pool elevation (project datum): 23.9 ft | approved by Test Engineer, PE, 2026-12-28 |
+
+What the checks found:
+
+| Stage | Finding | Sign-off |
+|---|---|---|
+| Intake | Project is flagged as a demonstration; some inputs are assumed and marked as such | approved by Test Engineer, PE, 2026-12-28 |
+| Intake | There is no stage-storage table | approved by Test Engineer, PE, 2026-12-28 |
+| Intake | Outlet 'Emergency spillway' crest 51.9 ft, length 180 ft is back-calculated from NID maxDischarge (25,652 cfs) at top of dam, C = 3.0 (ASSUMED) | approved by Test Engineer, PE, 2026-12-28 |
+| Hydrology | The dam is at the edge of a stippled region of the HMR-51 maps (Sec 1.4.2, terrain effects not evaluated, estimates might be deficient) | approved by Test Engineer, PE, 2026-12-28 |
+| Hydrology | HEC-HMS has not run yet | approved by Test Engineer, PE, 2026-12-28 |
+| Hydrology | The SDF, PMF, overtops the dam by 1.86 ft | approved by Test Engineer, PE, 2026-12-28 |
+| Breach | Sunny-day (fair weather) piping failure at normal pool, Froehlich (2008): average breach width / dam height = 1.23: below the typical range (>= 2.0) | approved by Test Engineer, PE, 2026-12-28 |
+| Breach | Hydrologic overtopping failure during the SDF: simulated peak (Froehlich (2008)) / regression median = 2.12: above the typical range (<= 2.0) | approved by Test Engineer, PE, 2026-12-28 |
+| Hydraulics | These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model | approved by Test Engineer, PE, 2026-12-28 |
+| Hydraulics | The model ends too early | approved by Test Engineer, PE, 2026-12-28 |
+| Hydraulics | FEMA has an effective 1% profile on this reach (121 lettered cross sections) but no 100-yr no-breach run was imported | approved by Test Engineer, PE, 2026-12-28 |
+| Research | Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest: project uses 28.6 ft, but 23.9 ft | approved by Test Engineer, PE, 2026-12-28 |
+| Research | No stage-storage table and no reservoir survey found for a dam completed in 1965 | approved by Test Engineer, PE, 2026-12-28 |
+
+Checks by stage:
+
+| Stage | Passed | For information |
+|---|---|---|
+| Intake | 5 | 0 |
+| Hydrology | 7 | 1 |
+| Breach | 22 | 6 |
+| Hydraulics | 12 | 2 |
+| Research | 7 | 1 |
 
 ### Appendix C: Revision record
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-25 | Initial draft (OpenEAP 0.12.1) | OpenEAP demo |
+| 0 | 2026-12-28 | Initial draft (OpenEAP 0.13.0) | OpenEAP demo |
+
+Reviews of this plan, at least once a year:
+
+| Date | Reviewed by | What was changed | Next review |
+|---|---|---|---|
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |
 
 ### Appendix D: Distribution list and resources
 
-| Holder | Organization | Copies |
+| Copy | Holder | Organization |
 |---|---|---|
-| Dam Owner / Operator | Dam owner (example) | 1 |
-| 911 Emergency Dispatch | County 911 Center | 1 |
-| County Emergency Management | County Office of Emergency Management (example) | 1 |
-| State Dam Safety | State Dam Safety Program (example) | 1 |
-| National Weather Service | NWS Weather Forecast Office (example) | 1 |
-| Downstream Facility Manager | Park facility D (example) | 1 |
+| 1 | Dam Owner / Operator | Dam owner (example) |
+| 2 | 911 Emergency Dispatch | County 911 Center |
+| 3 | County Emergency Management | County Office of Emergency Management (example) |
+| 4 | State Dam Safety | State Dam Safety Program (example) |
+| 5 | National Weather Service | NWS Weather Forecast Office (example) |
+| 6 | Downstream Facility Manager | Park facility D (example) |
+
+Where the notification flowcharts are posted:
+
+| Place | Posted by | Date |
+|---|---|---|
+|  |  |  |
+|  |  |  |
+|  |  |  |
+
+Supplies and equipment for an emergency, and where they are:
+
+| What | Where it is | Who to call for it |
+|---|---|---|
+| Sandbags |  |  |
+| Riprap and gravel |  |  |
+| Lighting and generator |  |  |
+| Excavator with driver |  |  |
+|  |  |  |
 
 ### Appendix E: Research sources
 
-| Fact | Value | Source | Link | Retrieved |
-|---|---|---|---|---|
-| dam.height_ft | 65.0 ft | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| dam.crest_length_ft | 426.0 ft | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| dam.max_storage_acft | 7023.0 ac-ft | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| dam.normal_storage_acft | 600.0 ac-ft | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| dam.surface_area_acres | 74.0 acres | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| dam.drainage_area_sqmi | 12.8 sq mi | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| dam.nid_max_discharge_cfs | 25652.0 cfs | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| dam.year_completed | 1965 | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| dam.hazard_class | High | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| dam.dam_type | earthen | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.dam_type | Earth | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.core | Earth | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.foundation | Rock | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.spillway_type | Uncontrolled | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.purposes | Recreation; Flood Risk Reduction | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.designerNames | URS Consultants (2007 repair);USDA NRCS;USDA SCS (1965 orig design) | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.eapLastRevDate | 2024-04-30T12:00:00.000Z | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.inspectionDate | 2024-06-20T12:00:00.000Z | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.conditionAssessDetail | FAIR | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.stateRegulatoryAgency | Maryland Dam Safety | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.spillwayWidth | 180 | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| nid.dataUpdated | 2026-10-06T19:30:46.000Z | USACE National Inventory of Dams | https://nid.sec.usace.army.mil/api/dams/MD00046/inventory | 2026-12-21 |
-| watershed.nhdplus_comid | 22337357 | USGS NLDI | https://api.water.usgs.gov/nldi/linked-data/comid/position?f=json&coords=POINT%28-77.1295+ | 2026-12-21 |
-| watershed.downstream_flowline | 360 items | USGS NLDI | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/flowlines?distanc | 2026-12-21 |
-| watershed.downstream_dams | 0 items | USGS NLDI / geoconnex reference dams | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/ref_dams?distance | 2026-12-21 |
-| watershed.upstream_dams | 0 items | USGS NLDI / geoconnex reference dams | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/UM/ref_dams?distance | 2026-12-21 |
-| watershed.downstream_gages | 25 items | USGS NLDI / NWIS | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/nwissite?distance | 2026-12-21 |
-| dam.drainage_area_sqmi | 12.76 sq mi | USGS NLDI basin | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/basin?f=json | 2026-12-21 |
-| hydrology.hydraulic_length_ft | 37070.0 ft | USGS NLDI | https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/UM/flowlines?distanc | 2026-12-21 |
-| hydrology.watershed_slope_pct | 7.7 % | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| dam.lidar_crest_check | resolved | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| reservoir.water_surface_navd88_ft | 324.5 ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| dam.crest_elev_navd88_ft | 365.6 ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| dam.toe_surface_navd88_ft | 302.7 ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| dam.crest_above_toe_ft | 62.9 ft | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| dam.crest_low_point_navd88_ft | 357.7 ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| dam.crest_profile | 36 items ft, ft NAVD88 | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| project.datum_offset_ft | 300.6 ft | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| reservoir.water_surface_project_datum_ft | 23.9 ft | USGS 3DEP lidar (bare earth) | https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSample | 2026-12-21 |
-| fema.effective_study | study_id: 24031C, firm_panel: 24031C0332D, panel_effective: 2006-09-29 | FEMA National Flood Hazard Layer | https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/3/query?geometry=-77.1 | 2026-12-21 |
-| fema.lettered_xs | 121 items ft | FEMA National Flood Hazard Layer (S_XS) | https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/14/query | 2026-12-21 |
-| downstream.fema_zones | 4 items | FEMA National Flood Hazard Layer (S_FLD_HAZ_AR) | https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28/query | 2026-12-21 |
+| Fact | Value | Source | Retrieved |
+|---|---|---|---|
+| Dam height (streambed to crest) | 65 ft | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| Crest length | 426 ft | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| Storage at top of dam | 7,023 ac-ft | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| Storage at normal pool | 600 ac-ft | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| Surface area at normal pool | 74 acres | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| Drainage area | 12.8 sq mi | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID maximum discharge | 25,652 cfs | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| Year completed | 1965 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| Hazard potential classification | High | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| Dam type | earthen | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: dam type | Earth | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: core | Earth | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: foundation | Rock | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: spillway type | Uncontrolled | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: purposes | Recreation; Flood Risk Reduction | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: designer names | URS Consultants (2007 repair);USDA NRCS;USDA SCS (1965 orig design) | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: EAP last rev date | 2024-04-30 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: inspection date | 2024-06-20 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: condition assess detail | FAIR | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: state regulatory agency | Maryland Dam Safety | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: spillway width | 180 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: data updated | 2026-10-06 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| Stream reach at the dam (number in the NHDPlus map) | 22337357 | USGS NLDI (https://api.water.usgs.gov/nldi/linked-data/comid/position?f=json&coords=POINT%28-77.1295+39.114%29) | 2026-12-21 |
+| Stream below the dam | 360 entries | USGS NLDI (https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/flowlines?distance=24) | 2026-12-21 |
+| Watershed: downstream dams | none | USGS NLDI / geoconnex reference dams (https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/ref_dams?distance=24) | 2026-12-21 |
+| Watershed: upstream dams | none | USGS NLDI / geoconnex reference dams (https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/UM/ref_dams?distance=80) | 2026-12-21 |
+| Watershed: downstream gages | 25 entries | USGS NLDI / NWIS (https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/DM/nwissite?distance=24) | 2026-12-21 |
+| Drainage area | 12.76 sq mi | USGS NLDI basin (https://api.water.usgs.gov/nldi/linked-data/comid/22337357/basin?f=json) | 2026-12-21 |
+| Hydraulic length of the watershed | 37,070 ft | USGS NLDI (https://api.water.usgs.gov/nldi/linked-data/comid/22337357/navigation/UM/flowlines?distance=1000) | 2026-12-21 |
+| Average watershed land slope | 7.7% | USGS 3DEP lidar (bare earth) (https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples) | 2026-12-21 |
+| Dam: can its crest be told from the ground in the lidar | resolved | USGS 3DEP lidar (bare earth) (https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples) | 2026-12-21 |
+| Reservoir: water surface on the lidar's flight date | 324.5 ft NAVD88 | USGS 3DEP lidar (bare earth) (https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples) | 2026-12-21 |
+| Dam: its top in the lidar | 365.6 ft NAVD88 | USGS 3DEP lidar (bare earth) (https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples) | 2026-12-21 |
+| Dam: ground or water at its foot in the lidar | 302.7 ft NAVD88 | USGS 3DEP lidar (bare earth) (https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples) | 2026-12-21 |
+| Dam: its top above that ground or water | 62.9 ft | USGS 3DEP lidar (bare earth) (https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples) | 2026-12-21 |
+| Level of the project's zero (NAVD88) | 300.6 ft | USGS 3DEP lidar (bare earth) (https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples) | 2026-12-21 |
+| Reservoir: water surface on the lidar's flight date (project datum) | 23.9 ft | USGS 3DEP lidar (bare earth) (https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples) | 2026-12-21 |
+| FEMA: flood insurance study in force | study id 24031C, firm panel 24031C0332D, panel effective 2006-09-29 | FEMA National Flood Hazard Layer (https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/3/query?geometry=-77.1295,39.114) | 2026-12-21 |
+| FEMA: lettered cross sections | 121 entries | FEMA National Flood Hazard Layer (S_XS) (https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/14/query) | 2026-12-21 |
+| Downstream: FEMA flood zones | 4 entries | FEMA National Flood Hazard Layer (S_FLD_HAZ_AR) (https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28/query) | 2026-12-21 |
 
 Project inputs and where each came from (recorded by guided setup):
 
 | Input | Source |
 |---|---|
-| project.name | user: demo project |
-| project.prepared_by | user: demo project |
-| project.pe_of_record | assumed: Left blank; the draft cover says the PE of record is to be determined. |
-| dam.name | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.nid_id | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.latitude | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.longitude | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.hazard_class | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.year_completed | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.dam_type | nid: National Inventory of Dams MD00046, dam type Earth (NID code table d_dam_type) (2026-12-21) |
-| dam.height_ft | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.crest_length_ft | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.streambed_elev_ft | assumed: A local datum with streambed = 0 ft; elevations are heights above the streambed. |
-| dam.normal_storage_acft | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.max_storage_acft | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.surface_area_acres | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.drainage_area_sqmi | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.nid_max_discharge_cfs | nid: National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
-| dam.outlets | assumed: back-calculated from the NID max discharge (25,652 cfs) and spillway width (180 ft) at top of dam, C = 3.0 (screening only) |
-| dam.stage_storage | assumed: Power-law curve through the normal pool and the top of dam (screening only). |
-| hydrology.curve_number | assumed: CN 75 (a mixed suburban watershed), not area-weighted. |
-| hydrology.lag_hr | assumed: 2.0 hr, illustrative. |
-| hydrology.atlas14_csv | file: NOAA Atlas 14 Volume 2 PFDS precipitation-depth CSV for 39.114, -77.1295 (2026-12-19) |
-| hydrology.hazard_profile | assumed: FEMA P-94 default (High = PMF, Significant = 0.5 PMF, Low = 100-yr), with a sign-off. |
-| downstream | user: placeholder locations for the demo |
-| downstream_dams_reviewed | user: map review; Lake Frank (MD00050) is on a tributary |
-| contacts | user: placeholder contacts (555 numbers) for the demo |
-| ras_results_dir | file: SYNTHETIC results from make_synthetic_ras_results.py |
+| Project name | Given by the user: demo project |
+| Prepared by (firm or office) | Given by the user: demo project |
+| Professional Engineer of record | Assumed: Left blank; the draft cover says the PE of record is to be determined. |
+| Dam name | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Dam: number in the national inventory | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Latitude of the dam (crest center) | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Longitude of the dam (crest center) | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Hazard potential classification | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Year completed | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Dam type | National Inventory of Dams MD00046, dam type Earth (NID code table d_dam_type) (2026-12-21) |
+| Dam height (streambed to crest) | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Crest length | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Streambed elevation at the dam (project datum) | Assumed: A local datum with streambed = 0 ft; elevations are heights above the streambed. |
+| Storage at normal pool | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Storage at top of dam | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Surface area at normal pool | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Drainage area | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| NID maximum discharge | National Inventory of Dams MD00046, https://nid.sec.usace.army.mil/api/dams/MD00046/inventory (2026-12-19) |
+| Spillways (name, crest elevation, length, weir coefficient) | Assumed: back-calculated from the NID max discharge (25,652 cfs) and spillway width (180 ft) at top of dam, C = 3.0 (screening only) |
+| Stage-storage table (elevation vs storage) | Assumed: Power-law curve through the normal pool and the top of dam (screening only). |
+| SCS runoff curve number | Assumed: CN 75 (a mixed suburban watershed), not area-weighted. |
+| Watershed lag time | Assumed: 2.0 hr, illustrative. |
+| NOAA Atlas 14 rainfall table (CSV) | From a file: NOAA Atlas 14 Volume 2 PFDS precipitation-depth CSV for 39.114, -77.1295 (2026-12-19) |
+| Spillway design flood rule | Assumed: FEMA P-94 default (High = PMF, Significant = 0.5 PMF, Low = 100-yr), with a sign-off. |
+| Downstream locations (roads, homes, facilities) | Given by the user: placeholder locations for the demo |
+| Dams downstream on the flow path | Given by the user: map review; Lake Frank (MD00050) is on a tributary |
+| Notification contacts (role, organization, phone, levels, who they notify) | Given by the user: placeholder contacts (555 numbers) for the demo |
+| Results of your own HEC-RAS model (only if you have one) | From a file: SYNTHETIC results from make_synthetic_ras_results.py |
 
 ### Appendix F: Contact log
 
@@ -407,3 +426,20 @@ Project inputs and where each came from (recorded by guided setup):
 |  |  |  |  |  |
 |  |  |  |  |  |
 |  |  |  |  |  |
+|  |  |  |  |  |
+|  |  |  |  |  |
+|  |  |  |  |  |
+
+What was seen and done at the dam:
+
+| Date/time | What was seen or done | Emergency level | Noted by |
+|---|---|---|---|
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |

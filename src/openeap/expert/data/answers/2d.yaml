@@ -85,7 +85,7 @@
   proof: (SA/2D|SA.2D).{0,300}(connection)
 - id: weir_2d
   ask: Weir equation or 2D equation for water that runs over a dam or road? | overflow computation method
-  say: The weir equation where the water falls freely over the crest, as at a dam or a high road. The normal 2D equation where the bank is low and soon deep under water. At a dam with a breach OpenEAP uses the weir equation.
+  say: HEC's rule of thumb is the weir equation where the water passes through critical depth over the crest, as at a dam or a high road, and the 2D equations where the structure stands deep under water on both sides. Each is off by up to several feet in the other's place, and HEC-RAS does not say so. At a dam with a breach OpenEAP takes the weir equation. At a blocked road it decides from the first look at the flood and takes the 2D equations where the water below stands at 70% or more of the height above, both measured from the top of the road.
   proof: (weir equation).{0,600}(2D equation|normal 2D|highly submerged|free fall|falls)
 - id: weir_coef_2d
   ask: Which weir coefficient do I enter in a 2D connection? | coefficient for a dam crest

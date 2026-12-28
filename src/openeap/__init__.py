@@ -1,6 +1,6 @@
-"""OpenEAP: a validation-first agent for drafting dam Emergency Action Plans."""
+"""OpenEAP: an agent for drafting dam Emergency Action Plans, with checks at every stage."""
 
-__version__ = "0.12.1"
+__version__ = "0.13.0"
 
 DISCLAIMER = (
     "DRAFT prepared with OpenEAP. Not for use until reviewed, revised as needed, and sealed by "

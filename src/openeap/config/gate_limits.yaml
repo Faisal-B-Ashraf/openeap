@@ -1,4 +1,4 @@
-# Numeric limits used by the validation gates. Every limit carries its source.
+# Numeric limits used by the gates. Every limit carries its source.
 # Edit a copy and pass it with --limits to apply your agency's criteria.
 # warn_*: unusual, sign it off. guide_*: outside the agency's guide, sign it off with a reason. fail_*: the stage stays closed.
 
@@ -14,6 +14,25 @@ breach_earthen_non_engineered:
   side_slope_z: {warn_below: 1.0, warn_above: 2.0}
   failure_time_hr: {guide_below: 0.1, warn_above: 0.5, guide_above: 4.0}
 
+# Dams that are no embankment (breach.RIGID): masonry, concrete gravity and buttress dams lose blocks or slabs, an arch goes as a whole, a timber crib like an embankment but upright
+breach_blocks:
+  source: "FERC Engineering Guidelines Ch. 2, Appendix II-A, Table 1; HEC-RAS Hydraulic Reference Manual, Estimating Breach Parameters"
+  width_over_length: {warn_above: 0.5, fail_above: 1.0}
+  side_slope_z: {warn_above: 0.0}
+  failure_time_hr: {guide_below: 0.1, warn_above: 0.3, guide_above: 0.5}
+
+breach_arch:
+  source: "FERC Engineering Guidelines Ch. 2, Appendix II-A, Table 1; HEC-RAS Hydraulic Reference Manual, Estimating Breach Parameters"
+  width_over_length: {guide_below: 0.8, fail_above: 1.0}
+  side_slope_z: {}   # from 0 to the slope of the valley's walls
+  failure_time_hr: {guide_above: 0.1}
+
+breach_crib:
+  source: "FERC Engineering Guidelines Ch. 2, Appendix II-A, Table 1"
+  width_over_height: {guide_below: 1.0, warn_below: 2.0, warn_above: 4.0, guide_above: 5.0}
+  side_slope_z: {warn_above: 0.0}
+  failure_time_hr: {guide_below: 0.1, warn_above: 0.5, guide_above: 1.0}
+
 breach_method_spread:
   source: "OpenEAP default; Froehlich (2008) reports roughly +/-30-60% prediction intervals"
   width_ratio_warn: 2.5
@@ -22,6 +41,7 @@ breach_method_spread:
 peak_flow:
   source: "OpenEAP default; regression scatter in Wahl (2004) J. Hydraul. Eng. 130(5) is about +/- one order of magnitude"
   sim_vs_regression_median: {guide_below: 0.1, warn_below: 0.5, warn_above: 2.0, guide_above: 10.0, guide: the scatter of the formulas}
+  sim_vs_smpdbk: {warn_below: 0.6, warn_above: 1.4}
   ras_vs_screening: {fail_below: 0.33, warn_below: 0.7, warn_above: 1.3, fail_above: 3.0}
 
 hydrology:
@@ -46,10 +66,9 @@ research:
   drainage_area_tolerance_pct: 10.0
   height_tolerance_ft: 5.0
   pool_tolerance_ft: 3.0
-  crest_low_spot_ft: 1.0
   storage_curve_age_years: 30
 
 fema_validation:
   source: "OpenEAP defaults; FEMA FIS profiles are typically reported to 0.1 ft"
-  wsel_diff_warn_ft: 1.0
+  wsel_diff_warn_ft: 0.5   # up to here at every one of FEMA's cross sections, the river in the model counts as validated
   wsel_diff_fail_ft: 3.0

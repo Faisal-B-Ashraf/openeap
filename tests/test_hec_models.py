@@ -1,6 +1,8 @@
 """HEC-HMS and HEC-RAS run by OpenEAP: the variable lists, the model files, the runs and what comes back.
 The programs themselves are stood in for here (fake_ras.py); test_hec_live.py runs the real ones."""
 
+import csv
+import ctypes
 import json
 import re
 import shutil
@@ -14,6 +16,7 @@ import h5py
 import numpy as np
 import pytest
 import shapely
+import shapely.affinity
 import shapely.ops
 import yaml
 from click.testing import CliRunner
@@ -23,7 +26,8 @@ import fake_ras
 import test_research as TR
 import valley
 from openeap.cli import main
-from openeap.gates import GateReport, Status
+from openeap.eap import words
+from openeap.gates import GateReport, Status, mark
 from openeap.hec import ground, hms_model, programs, ras_cover, ras_files, ras_mesh, ras_model, ras_read, ras_run, ras_scene, session, timing
 from openeap.hec import ras_settings as RS
 from openeap.hec import settings as HV
@@ -43,7 +47,7 @@ def dem(area, epsg, step, http, say=lambda s: None, workers=4):
     x0, y0, x1, y1 = area.bounds
     X, Y = np.meshgrid(np.arange(x0, x1, step) + step / 2, np.arange(y1, y0, -step) - step / 2)
     lon, lat = Transformer.from_crs(epsg, 4326, always_xy=True).transform(X.ravel(), Y.ravel())
-    z = np.array([TR.dem_ft(a, b) for a, b in zip(lon, lat)]).reshape(X.shape)
+    z = TR.dem_ft(lon, lat).reshape(X.shape)
     return ground.Ground(z.astype("float32"), x0, y1, step, epsg)
 
 
@@ -136,6 +140,8 @@ def test_a_change_is_saved_and_undone(dam):
     assert y["models"]["ras"] == {"method": "2d", "roads": "blocked", "cell_ft": 75, "manning_n": 0.1}
     s = session.sheet(dam.hms_run(dam()), "ras")
     assert s.get("cell_ft") == 75 and {v.key for v in s.changed} == {"cell_ft", "manning_n"}
+    v = s.var("cell_ft")
+    assert v.why.startswith(f"{v.suggested:g} ft gives about") and "; your 75 ft gives about" in v.why  # "OpenEAP's reason for its own number" had the cells of the user's
     # a project input: the change goes into the project itself, with who made it, and the old value comes back
     session.edit(dam.path, dam.hms_run(dam()), "hms", {"hydrology.curve_number": "80"})
     p = Project.load(dam.path)
@@ -146,11 +152,56 @@ def test_a_change_is_saved_and_undone(dam):
     assert y["hydrology"]["curve_number"] == 75 and y["models"] == {"ras": {"method": "2d", "roads": "blocked"}}
 
 
+def test_a_pipe_stands_on_the_list_with_its_flow(dam):
+    """The length of the weir that stands for it follows, so only the flow can be changed."""
+    y = yaml.safe_load(dam.path.read_text())
+    y["dam"]["outlets"].append(dict(name="Riser", crest_elev_ft=30.0, flow_at_top_cfs=150.0, source="drawings"))
+    dam.path.write_text(yaml.safe_dump(y))
+    s, height = session.sheet(dam(), "hms"), Project.load(dam.path).dam.crest - 30.0
+    v = s.var("dam.outlets.1.flow_at_top_cfs")
+    assert v.value == 150 and "The model has a weir" in v.why and not {"dam.outlets.1.length_ft", "dam.outlets.1.coefficient"} & {x.key for x in s.vars} and "dam.outlets.0.length_ft" in {x.key for x in s.vars}
+    session.edit(dam.path, dam(), "hms", {"dam.outlets.1.flow_at_top_cfs": "300"})
+    o = Project.load(dam.path).dam.outlets[1]
+    assert o.flow_at_top_cfs == 300 and o.length_ft == pytest.approx(300 / 3 / height**1.5, abs=0.001)
+
+
+def test_side_streams_that_nobody_knows_are_asked_about(dam):
+    """Their look-up failed, so the storm floods would lack their water without a word."""
+    run = dam()
+    ev = run.evidence()
+    assert "without_side_streams" not in {v.key for v in session.sheet(run, "hms").vars}
+    ev.facts[:] = [f for f in ev.facts if f.key != "downstream.side_streams"]
+    ev.note("Side streams below the dam (NHDPlus) failed: api.water.usgs.gov did not answer in time")
+    ev.save()
+    run = dam()
+    s = session.sheet(run, "hms")
+    assert [v.key for v in s.open] == ["without_side_streams"] and "their look-up failed" in s.open[0].label and "come out too low" in s.unanswered()
+    ras = session.sheet(run, "ras").var("side_inflows")
+    assert ras.value == "not known" and "their look-up failed" in ras.why.lower()
+    session.edit(dam.path, dam(), "hms", {"without_side_streams": "go_on"})
+    assert not session.sheet(dam(), "hms").open
+
+
 @pytest.mark.parametrize("key,raw,says", [("cell_ft", "big", "not a number"), ("cell_ft", "1", "between 5 and 2000"), ("equation", "magic", "choose one of"),
                                           ("side_inflows", "1", "changed"), ("no_such", "1", "There is no variable")])
 def test_a_bad_value_is_refused_in_words(dam, key, raw, says):
     with pytest.raises(ValueError, match=says):
         session.edit(dam.path, dam.hms_run(dam()), "ras", {key: raw})
+
+
+def test_a_change_may_bring_others_onto_the_list(dam):
+    """2D has cells and 1D has a solver, so the two in one call need the list again in between."""
+    run = dam.hms_run(dam())
+    was = session.sheet(run, "ras").get("method")
+    one, two = {"method": "1d", "solver": "fd"}, {"method": "2d", "cell_ft": 75}
+    for changes in (one, two, one) if was == "2d" else (two, one, two):
+        session.edit(dam.path, dam(), "ras", changes)
+        now = session.sheet(dam(), "ras").values()
+        assert {k: now[k] for k in changes} == changes
+    before = dam.path.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="no variable 'cell_foot'"):
+        session.edit(dam.path, dam(), "ras", {"method": "2d", "cell_foot": 75})
+    assert dam.path.read_text(encoding="utf-8") == before
 
 
 def test_openeaps_own_value_is_still_known_after_the_user_changed_a_computed_one(dam):
@@ -180,13 +231,54 @@ def test_breach_numbers_changed_on_the_ras_list_count_in_the_breach_gate(dam):
 
 
 def test_the_list_stands_without_a_breach(dam):
-    """A dam that is no embankment has no breach formula, and the rest of the list is still there."""
+    """OpenEAP can't tell how a dam of an unusual kind fails, and the rest of the list is still there."""
     y = yaml.safe_load(dam.path.read_text())
-    y["dam"]["dam_type"] = "concrete_gravity"
+    y["dam"]["dam_type"] = "other"
     dam.path.write_text(yaml.safe_dump(y))
     run = dam()
-    assert "structure-specific" in session.prepare(run)
+    assert "choose the kind that comes closest" in session.prepare(run)
     assert session.sheet(run, "ras").get("mapping_min") == 5
+
+
+@pytest.mark.parametrize("kind, share, coef", [("masonry", 0.5, 2.6), ("concrete_arch", 0.8, 3.1), ("timber_crib", None, 2.6)])
+def test_a_wall_loses_blocks_instead_of_washing_away(dam, kind, share, coef):
+    y = yaml.safe_load(dam.path.read_text())
+    y["dam"]["dam_type"] = kind
+    dam.path.write_text(yaml.safe_dump(y))
+    run = dam()
+    assert not session.prepare(run)
+    d, rec, s = run.project.dam, run.record, session.sheet(run, "ras")
+    for sid in ("sunny_day", "sdf"):
+        g = lambda k: rec.get(f"breach.{sid}.{k}")  # noqa: E731, B023
+        assert g("selected_method") == "agency_ranges" and g("mode") == "overtopping" and g("selected_tf_hr") == 0.1  # HEC-RAS lets an opening grow from the top down only when overtopped
+        assert g("selected_bavg_ft") == pytest.approx(share * d.crest_length_ft if share else 4 * d.height_ft, abs=0.1)
+        assert g("selected_bavg_ft") + g("selected_z") * d.height_ft <= d.crest_length_ft + 1
+        assert g("qp_regression_median_cfs") is None and 0.6 < g("peak_outflow_cfs") / g("qp_smpdbk_cfs") < 1.4
+        assert s.get(f"{sid}_weir_coef") == coef and s.get(f"{sid}_mode") == "overtopping"
+        ask = next(c for c in run.reports["breach"].checks if c.id == f"breach.{sid}.selection")
+        less = [x["peak_cfs"] for x in g("milder")]
+        assert ask.status.value == "SIGNOFF" and (f"{less[0]:,} cfs" in ask.message and max(less) < g("peak_outflow_cfs") if share != 0.8 else "goes as a whole" in ask.message and less == [])
+    assert "structural failure" in rec.get("breach.sunny_day.label") and not [c.message for c in run.reports["breach"].checks if c.status.value == "FAIL"]
+    assert "breach.selected_method" not in s.values() and "breach_ranges" in [v.key for v in s.vars]
+    assert s.get("toe_ft") == pytest.approx(d.height_ft + 5, abs=5) and s.get("dam_width_ft") == 10
+    session.edit(dam.path, run, "ras", {"sdf_bottom_width_ft": d.crest_length_ft * 0.7, "sdf_side_slope": 0, "sdf_formation_hr": 0.6})
+    run = dam()
+    assert not session.prepare(run)
+    own = {c.id: c.status.value for c in run.reports["breach"].checks if ".own." in c.id}
+    assert own["breach.sdf.own.tf"] == "WARN" and own["breach.sdf.own.width"] == "WARN"
+
+
+def test_the_maps_are_written_as_often_as_the_flood_is_fast(dam):
+    """A reservoir that runs out in 15 minutes has its peak between two outputs that stand 5 minutes apart, also where its breach takes half an hour to form."""
+    for acft, high, every in ((20000, 60.0, 5), (900, 40.0, 2), (300, 30.0, 1)):
+        y = yaml.safe_load(dam.path.read_text())
+        y["dam"].update(normal_storage_acft=acft, max_storage_acft=2 * acft, height_ft=high, crest_elev_ft=high)
+        y["dam"].pop("storage_table", None)
+        dam.path.write_text(yaml.safe_dump(y))
+        run = dam()
+        session.prepare(run)
+        s = session.sheet(run, "ras")
+        assert s.get("mapping_min") == every and min(s.get("sunny_day_formation_hr"), s.get("sdf_formation_hr")) * 60 > 28
 
 
 def test_a_small_reservoir_behind_a_high_dam_gets_a_breach_that_can_be(dam):
@@ -200,8 +292,8 @@ def test_a_small_reservoir_behind_a_high_dam_gets_a_breach_that_can_be(dam):
     s, rep = session.sheet(run, "ras"), {c.id: c for c in run.reports["breach"].checks}
     w, z = s.get("sunny_day_bottom_width_ft"), s.get("sunny_day_side_slope")
     assert w > 0 and 0.1 < z < 0.7 and w == pytest.approx((w + 62 * z) / 3, rel=0.1)  # HEC-RAS lets water through a piping hole only over its bottom: a V stayed shut until its roof fell in
-    assert "leave an average width" in s.var("sunny_day_bottom_width_ft").why and "piping hole only over its bottom width" in s.var("sunny_day_bottom_width_ft").why
-    assert s.get("mapping_min") == 1 and "miss its peak" in s.var("mapping_min").why  # it forms within minutes
+    assert "With side slopes of" in s.var("sunny_day_bottom_width_ft").why and "piping hole only over its bottom width" in s.var("sunny_day_bottom_width_ft").why
+    assert s.get("mapping_min") == 1 and "runs out, within a minute. Longer steps between the outputs would miss the flood's peak" in s.var("mapping_min").why
     assert s.get("hydrograph_s") * 30 <= min(s.get("sunny_day_formation_hr"), s.get("sdf_formation_hr")) * 3600 < 1800
     mine = "breach.sunny_day.froehlich_2008"
     assert rep[f"{mine}.shape"].status == rep[f"{mine}.width"].status == rep[f"{mine}.data"].status == Status.WARN
@@ -257,6 +349,56 @@ def test_mesh_has_whole_cells_with_few_sides():
         _, cells = ras_mesh.cells_of(area, pts)
         assert sum(c.area for c in cells) == pytest.approx(area.area, rel=1e-6)
         assert max(ras_mesh.sides(c, area) for c in cells) <= ras_mesh.MAX_SIDES
+
+
+def _at_the_breach(P, pts, at):
+    """(the cell that the breach pours into, all cells) in the mesh, both as HEC-RAS makes them."""
+    area = Polygon(P)
+    _, cells = ras_mesh.cells_of(area, pts)
+    assert sum(c.area for c in cells) == pytest.approx(area.area, rel=1e-6) and all(len(shapely.get_parts(c)) == 1 for c in cells)
+    assert max(ras_mesh.sides(c, area) for c in cells) <= ras_mesh.MAX_SIDES
+    return cells[np.argmin(shapely.distance(cells, shapely.Point(at)))], cells
+
+
+@pytest.mark.parametrize("wide, cell", [(87.0, 100.0), (240.0, 100.0), (60.0, 40.0), (190.0, 40.0), (83.0, 75.0)])
+@pytest.mark.parametrize("turned", [0.0, 0.4, 0.8])
+def test_the_cells_that_a_breach_pours_into_reach_as_far_as_they_should(turned, wide, cell):
+    """HEC-RAS holds a breach back for the water in the cells that it pours into. In ordinary cells it piled up by 6 ft at a dam in Nebraska, and the flow through the breach came out 8% too low."""
+    R = np.array([[np.cos(turned), np.sin(turned)], [-np.sin(turned), np.cos(turned)]])
+    area, at, down = Polygon(np.array([(0, 0), (4000, 0), (4000, 2000), (0, 2000)]) @ R), np.array([0.0, 1010.0]) @ R, np.array([1.0, 0.0]) @ R
+    mouth = ras_mesh.Mouth(at, down, wide, 1.6 * wide)
+    P, plain, _ = ras_mesh.build(area, cell)
+    P, pts, problems = ras_mesh.build(area, cell, mouth=mouth)
+    assert not problems
+    now, cells = _at_the_breach(P, pts, at + 2 * down)
+    assert ras_mesh.reach(Polygon(P), cell, cells, mouth) == pytest.approx(1.6 * wide, rel=0.17)
+    a, b = (np.ptp(np.array(now.exterior.coords) @ x) for x in (down, [-down[1], down[0]]))
+    assert len(ras_mesh.mouth_cells(Polygon(P), cell, cells, mouth)) == 1 and 1.0 * wide < a < 2.2 * wide and b < 2.2 * wide  # one cell, with the breach in its middle
+    far = np.hypot(*(plain - at).T) > 5 * wide + 3 * cell
+    assert set(map(tuple, plain[far])) <= set(map(tuple, pts))  # and the rest of the mesh is what it was
+
+
+def test_no_cell_below_a_breach_gets_smaller_than_the_others():
+    """A breach 40 ft wide in a mesh of 100 ft cells: smaller cells would cost run time. One cell takes it instead of two."""
+    area, at, down = Polygon([(0, 0), (6000, 0), (6000, 2000), (0, 2000)]), np.array([0.0, 1000.0]), np.array([1.0, 0.0])
+    mouth = ras_mesh.Mouth(at, down, 40.0, 64.0)
+    P, plain, _ = ras_mesh.build(area, 100.0)
+    P, pts, _ = ras_mesh.build(area, 100.0, mouth=mouth)
+    cells = [_at_the_breach(P, q, at + [2.0, 0.0])[1] for q in (plain, pts)]
+    assert [len(ras_mesh.mouth_cells(Polygon(P), 100.0, g, mouth)) for g in cells] == [2, 1]
+    assert min(g.area for g in cells[1] if g.centroid.x < 1000 and 500 < g.centroid.y < 1500) > 0.6 * 100**2
+
+
+def test_a_road_close_below_the_dam_keeps_the_faces_on_its_bank():
+    area, at = Polygon([(0, 0), (6000, 0), (6000, 2000), (0, 2000)]), np.array([0.0, 1000.0])
+    for gap, large in ((260.0, True), (120.0, False)):
+        line = np.array([(gap, y) for y in np.arange(0.0, 2001.0, 20.0)])
+        P, plain, _ = ras_mesh.build(area, 100.0, [(line, 50)])
+        P, pts, problems = ras_mesh.build(area, 100.0, [(line, 50)], ras_mesh.Mouth(at, np.array([1.0, 0.0]), 80.0, 128.0))
+        assert not problems
+        cell, cells = _at_the_breach(P, pts, at + [2.0, 0.0])
+        assert (cell.area > 1.5 * 100**2) == large and cell.bounds[2] < gap + 5
+        assert max(min(gap - c.bounds[0], c.bounds[2] - gap) for c in cells if 200 < c.centroid.y < 1800) < 5  # no cell lies on both sides of the bank
 
 
 def test_numbers_fit_their_columns():
@@ -341,6 +483,20 @@ def test_on_a_plain_the_way_out_goes_across_all_of_it_but_not_up_a_neighbor_vall
     assert np.ptp(ends()) == pytest.approx(1500, abs=100)
     got = ends(gr)
     assert got.min() == pytest.approx(-750, abs=60) and got.max() == pytest.approx(2850, abs=100)
+
+
+def test_the_way_out_ends_short_of_the_dam_where_the_river_comes_back_beside_it():
+    """Watson Reservoir, Rhode Island: the river goes round a hill and reaches the sea west of the dam. The plain there falls to the sea all along the south edge of the mesh, the dam's own place included, and
+    HEC-RAS refused the model: "external boundary conditions 'BCLine: Outlet' and 'Conn: Dam' that use the same face"."""
+    x, y = np.meshgrid(np.arange(-2000.0, 6000.0, 20.0) + 10.0, np.arange(4500.0, -3000.0, -20.0) - 10.0)
+    gr = ground.Ground(100.0 + 0.0005 * y, -2000.0, 4500.0, 20.0, 26918)
+    river = np.array([[3500.0, k] for k in range(0, 2000, 100)] + [[k, 2000.0] for k in range(3500, 0, -100)] + [[0.0, k] for k in range(2000, -201, -100)])
+    secs = [{"left_edge": [400.0, 0.0], "right_edge": [-400.0, 0.0], "wse_ft": 108.0}]
+    to, mesh = SimpleNamespace(transform=lambda a, b: (a, b)), shapely.box(-1000, 0, 4500, 3000)
+    ends = lambda *more: ras_scene._outlet(mesh, river, secs, to, 100.0, 300.0, gr, *more)[:, 0]  # noqa: E731
+    assert ends().max() > 4000  # past the dam
+    got = ends(np.array([[3200.0, -30.0], [3800.0, -30.0]]))
+    assert got.max() == pytest.approx(2900, abs=30) and got.min() < -900
 
 
 @pytest.mark.parametrize("side", [1, -1])
@@ -458,6 +614,23 @@ def test_a_spillway_at_the_end_of_the_dam_stays_above_the_next_cell_too(turn):
     assert Z.min() == 120.0 and c.capacity == pytest.approx(1.0, abs=0.02)  # there is room for it on the valley floor
 
 
+def test_the_dams_line_keeps_away_from_a_river_that_turns_back_past_it():
+    """The width of a spillway makes the line longer than the dam. Its end stood closer to the river's next bend than to the foot of the dam, and HEC-RAS refused the sunny-day flood of a dam in Illinois."""
+    from openeap.hec.dam_line import Axis
+
+    x, y = np.arange(-1500.0, 1500.0, 10.0) + 5.0, np.arange(1000.0, -1500.0, -10.0) - 5.0
+    gr = ground.Ground(np.where(np.meshgrid(x, y)[0] > -420, 100.0, 140.0), -1500.0, 1000.0, 10.0, 26918)  # the dam runs along y = 0; the river leaves it to -y and comes back past it at x = 700 to 1,300
+    mesh = Polygon([(-430, -100), (430, -100), (430, -1000), (700, -1000), (700, 600), (1300, 600), (1300, -1400), (-430, -1400)])
+    cells = np.array([(a, b) for a in np.arange(-380.0, 1300.0, 100.0) for b in np.arange(-150.0, -1400.0, -100.0) if mesh.contains(shapely.Point(a, b))])
+    ax = Axis(np.zeros(2), np.array([1.0, 0.0]), np.array([0.0, -1.0]), 0.0, 1.0)
+    dam = SimpleNamespace(crest=150.0, crest_length_ft=800.0, crest_coefficient=2.6, outlets=[SimpleNamespace(length_ft=600.0, coefficient=2.6, crest_elev_ft=120.0)])
+    cross = lambda mesh: ras_scene._crossing(dam, 0.0, gr, mesh, cells, ax, 0.0, 100.0, 100.0, 125.0, 60.0)  # noqa: E731
+    c, straight = cross(mesh), cross(shapely.box(-430, -1400, 1300, -100))
+    assert straight.start == 1000.0 and ras_scene._alongside(shapely.box(-430, -1400, 1300, -100), straight.line[0], straight.line[-1])  # clear of the breach, over the low ground on that side
+    assert not ras_scene._alongside(mesh, straight.line[0], straight.line[-1])
+    assert c.start == 400.0 and ras_scene._alongside(mesh, c.line[0], c.line[-1]) and c.capacity == pytest.approx(1.0, abs=0.02)
+
+
 def test_a_dam_that_is_longer_than_the_mesh_stays_above_the_cell_nearest_to_its_end():
     """HEC-RAS ties the end of the dam to the nearest place on the mesh's edge, not to the one straight below. At a dam in Illinois that was a cell on the hill, 27 ft higher than the dam's top as
     OpenEAP had drawn it for the side valley behind the hill, and HEC-RAS refused the design flood."""
@@ -503,6 +676,21 @@ def test_water_over_the_end_of_the_dam_finds_a_way_down_to_the_river(hill, cut):
         assert c.cut == 0.0 and (gr.z == was).all() and (np.minimum(Z[1:], Z[:-1])[np.abs(at) > 260] > 132.0).all()  # no way over a hill
 
 
+def test_the_strip_at_the_foot_of_a_long_dam_ends_at_the_riverbed_not_in_a_pit():
+    """It fell by 2% all the way along a dam in Pennsylvania 1,700 ft long and ended 14 ft under the riverbed, where the breach comes out."""
+    x = np.arange(-1500, 1500, 10.0) + 5.0
+    z = np.tile(np.where(np.abs(x) < 50, 95.0, 100.0 + np.maximum(np.abs(x) - 900, 0.0) * 0.1), (100, 1))  # a plain 1,800 ft wide with a riverbed 5 ft deep
+    gr = ground.Ground(z.copy(), -1500.0, 500.0, 10.0, 26918)
+    ax = ras_scene.Axis(np.array([0.0, 0.0]), np.array([1.0, 0.0]), np.array([0.0, -1.0]), 0.0, 1.0)
+    u = np.arange(-1000, 1001, 20.0)
+    deep = ras_scene._run_off(gr, ax, 0.0, 40.0, 200.0, u, np.where(np.abs(u - 950) <= 30, 101.0, np.nan), 10.0)
+    row = gr.at(np.column_stack((u, np.full(len(u), -150.0))))
+    assert gr.z.min() == 95.0 and deep > 4.0
+    way = row[(u >= 50) & (u <= 940)]
+    assert (np.diff(way) >= -1e-9).all() and way[0] < 95.5 and way[-1] == pytest.approx(101.0, abs=0.5)  # down to the river all the way
+    assert np.array_equal(row[u < -60], gr.at(np.column_stack((u[u < -60], np.full((u < -60).sum(), 400.0)))))  # nothing goes over the other half of the dam: its ground stays
+
+
 def test_the_mesh_starts_at_the_foot_of_the_dam_where_the_ground_is_cleared_for_the_breach():
     """At a dam in West Virginia with a wide foot the river's first steps opened the area up to 85 ft closer, onto ground 9 ft higher than the breach."""
     from openeap.hec.dam_line import Axis
@@ -510,10 +698,10 @@ def test_the_mesh_starts_at_the_foot_of_the_dam_where_the_ground_is_cleared_for_
     ax = Axis(np.zeros(2), np.array([1.0, 0.0]), np.array([0.0, -1.0]), 0.0, 1.0)
     down = np.column_stack([np.zeros(200), -np.arange(0.0, 8000.0, 40.0)])
     for cell in (50.0, 75.0, 150.0):
-        assert ras_scene._behind(ax, down, 900.0, 215.0, cell, 9000.0, 500.0).covers(shapely.box(-600, -214, 600, 0))
+        assert ras_scene._behind(ax, down, 900.0, 0.0, 215.0, cell, 500.0).covers(shapely.box(-600, -214, 600, 0))
     along = np.vstack([np.column_stack([np.arange(0.0, 1500.0, 40.0), np.full(38, -100.0)]), down - [-1500.0, 0.0]])  # a stream that leaves round the end of the dam keeps its ground
-    b = ras_scene._behind(ax, along, 900.0, 215.0, 50.0, 9000.0, 500.0)
-    assert b.contains(shapely.Point(0, -150)) and not b.contains(shapely.Point(1200, -100))
+    b = ras_scene._behind(ax, along, 900.0, 0.0, 215.0, 50.0, 500.0)
+    assert b.contains(shapely.Point(0, -150)) and not b.contains(shapely.Point(900, -100))
 
 
 def test_wmic_stand_in_answers_and_escapes():
@@ -525,9 +713,36 @@ def test_wmic_stand_in_answers_and_escapes():
 def test_programs_are_found_and_missing_ones_say_where_to_get_them(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENEAP_HMS", str(tmp_path / "none"))
     p = programs.find_hms()
-    assert not p.usable and programs.HMS_URL in p.message()
+    assert not p.usable and programs.HMS_URL in p.message() and "2025" not in p.message()
+    assert "but not HEC-RAS 2025" in programs.Program("HEC-RAS", programs.RAS_URL, "OPENEAP_RAS", programs.MIN_RAS).message()
     old = programs.Program("HEC-RAS", programs.RAS_URL, "OPENEAP_RAS", (6, 0), tmp_path, "5.0.7")
     assert not old.usable and "too old" in old.message()
+
+
+def test_a_processor_with_slow_cores_is_used_only_for_its_fast_ones(dam, monkeypatch):
+    """HEC-RAS waits for the slowest core at every step: on a laptop with 4 fast and 4 slow ones the same flood took 141 seconds on all 8 and 96 on 4."""
+    def told(kinds, bits=1, group=0):
+        whole = lambda x, n: int(x).to_bytes(n, "little")  # noqa: E731
+        return b"".join(whole(0, 4) + whole(48, 4) + bytes([bits > 1, k]) + bytes(20) + whole(1, 2) + whole((2**bits - 1) << (bits * i), 8) + whole(group, 2) + bytes(6) for i, k in enumerate(kinds))
+
+    assert programs._fastest(told([1, 1, 1, 1, 0, 0, 0, 0])) == (4, 0b1111) and programs._fastest(told([0, 0, 1, 1], bits=2)) == (2, 0b11110000)
+    assert programs._fastest(told([0] * 12)) == (12, 0)  # a processor with cores of one kind: Windows chooses
+    assert programs._fastest(told([1, 0], group=1)) == (1, 0)  # more than 64 logical processors
+    assert programs._fastest(b"") == (0, 0) == programs._fastest(bytes(100))
+    run = dam.hms_run(dam())
+    for fast, suggested in ((4, 4), (24, 8), (0, 0)):
+        monkeypatch.setattr(programs, "fast_cores", lambda: (fast, 0))
+        cores = session.sheet(run, "ras").var("cores")
+        assert cores.suggested == cores.value == suggested and ("This computer has" in cores.why) == bool(fast)
+    bound = []
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=SimpleNamespace(SetProcessAffinityMask=lambda process, bits: bound.append((process.value, bits.value)))), raising=False)
+    monkeypatch.setattr(ras_run, "fast_cores", lambda: (4, 0b1111))
+    # 1D on one core; 1D on all; four; all; more than there are fast ones
+    for plan in ("UNET D1 Cores= 1 \r\n", "UNET D1 Cores= 0 \r\n", "UNET D1 Cores= 0 \r\nUNET D2 Cores= 4 \r\n", "UNET D1 Cores= 0 \r\nUNET D2 Cores= 0 \r\n", "UNET D1 Cores= 0 \r\nUNET D2 Cores= 8 \r\n"):
+        ras_run._to_fast_cores(SimpleNamespace(_handle=77), plan)
+    monkeypatch.setattr(ras_run, "fast_cores", lambda: (12, 0))
+    ras_run._to_fast_cores(SimpleNamespace(_handle=77), "UNET D2 Cores= 4 ")
+    assert bound == [(77, 0b1111)] * 2
 
 
 def test_scene_follows_the_dam_and_the_valley(dam):
@@ -613,8 +828,9 @@ def test_where_the_stream_runs_into_a_hill_the_valley_is_closed_and_the_user_is_
     last = reach.sections[-1]
     top = {**last, "river_mile": last["river_mile"] + 0.3, "station_ft": last["station_ft"] + 1500.0, "ground_ft": 480.0, "wse_ft": 480.0, "depth_ft": 0.0}
     reach.flood["hill"] = {"river_mile": last["river_mile"], "floor_ft": 262.0, "top_ft": 480.0, "lake_ft": 291.0, "top": top}
-    how, why = ras_settings.suggest_method(run, reach)
+    how, why = ras_settings.suggest_method(reach, reach.length_mi)
     assert how == "2d" and "runs into a hill, so the valley is closed there" in why
+    assert "runs into a hill" not in ras_settings.suggest_method(reach, reach.length_mi - 0.4)[1]  # a model that ends above the hill
     sheet = session.sheet(run, "ras")
     v, to = sheet.values(), ras_scene.projection(int(sheet.values()["epsg"]))
     whole, part = (ras_scene.valley_of(run, reach, {**v, "length_mi": n}, to) for n in (reach.length_mi, reach.length_mi - 0.4))
@@ -623,6 +839,66 @@ def test_where_the_stream_runs_into_a_hill_the_valley_is_closed_and_the_user_is_
         ras1d.build(run, sheet, http=object())
     asked = next(g for g in stage_research(run).checks if g.id == "research.stream_into_hill")
     assert asked.status is Status.SIGNOFF and "rises from 262 to 480 ft" in asked.message and "stand at about 291 ft, higher in a storm" in asked.message
+
+
+def test_the_valley_below_the_end_of_the_model_does_not_count_for_its_cells(dam):
+    """Pocantico Lake Dam in Westchester County, New York: the model ends 3.5 miles down at the Hudson, and with the Hudson's width in the mean the creek's narrow valley got cells of 150 ft."""
+    run = dam.hms_run(dam())
+    reach = ras_scene.Reach.of(run)
+    whole, half = reach.length_mi, reach.length_mi / 2
+    assert reach.area_to(whole) == pytest.approx(reach.corridor_area_sqft) and reach.width_to(whole) == pytest.approx(reach.corridor_area_sqft / whole / 5280)
+    assert reach.area_to(whole + 1) == pytest.approx(reach.corridor_area_sqft * (whole + 1) / whole)  # nobody has looked further
+    run.project.models.ras.update(method="2d", length_mi=round(half, 2))
+    keys = ("cell_ft", "margin_ft", "terrain_ft")
+    before = {k: session.sheet(run, "ras").var(k).suggested for k in keys}
+    area = lambda s: sum((a["left_ft"] + a["right_ft"] + b["left_ft"] + b["right_ft"]) / 2 * (b["river_mile"] - a["river_mile"]) for a, b in zip(s, s[1:]))  # noqa: E731
+    plain = [{**x, **{k: x[k] * 12 for k in ("left_ft", "right_ft")}} if x["river_mile"] > half + 0.3 else x for x in reach.sections]  # of a large river
+    reach.corridor = shapely.affinity.scale(reach.corridor, area(plain) / area(reach.sections))
+    reach.flood["sections"] = plain
+    assert reach.width_to(whole) > 4 * reach.width_to(half)
+    sheet = session.sheet(run, "ras")
+    assert {k: sheet.var(k).suggested for k in keys} == before and f"over {half:.1f} miles" in sheet.var("method").why
+    run.project.models.ras.pop("length_mi")
+    assert session.sheet(run, "ras").var("cell_ft").suggested > before["cell_ft"]
+
+
+def test_a_model_ends_where_its_user_says(dam):
+    """The sections of the screening flood stand up to a mile and a half apart. At a dam in Kentucky a model of 4.1 miles ended at the section at mile 3.2, without a word, and a river that comes in between was missing."""
+    run = dam.hms_run(dam())
+    reach = ras_scene.Reach.of(run)
+    n = next(i for i, x in enumerate(reach.sections) if x["river_mile"] > 1.0)
+    a, b = reach.sections[n:n + 2]
+    mile = a["river_mile"] + 0.6 * (b["river_mile"] - a["river_mile"])
+    *own, last = reach.upto(mile)
+    assert own == reach.sections[:n + 1] == reach.upto(a["river_mile"]) == reach.upto(a["river_mile"] + 0.04) and last["river_mile"] == pytest.approx(mile, abs=0.006)
+    assert all(last[k] == pytest.approx(0.4 * a[k] + 0.6 * b[k]) for k in ("left_ft", "right_ft", "wse_ft", "depth_ft", "q_cfs"))
+    v = session.sheet(run, "ras").values()
+    to = ras_scene.projection(int(v["epsg"]))
+    way = ras_scene.valley_of(run, reach, {**v, "length_mi": mile}, to)
+    assert shapely.LineString(way.river).length / 5280 == pytest.approx(mile, abs=0.02) and way.secs[-1]["station_ft"] == pytest.approx(5280 * mile, rel=0.01)
+    ends = shapely.LineString([to.transform(*last[k]) for k in ("left_edge", "right_edge")])
+    assert ends.length == pytest.approx(last["left_ft"] + last["right_ft"], rel=0.01) and ends.distance(shapely.Point(way.river[-1])) < 5
+    assert reach.upto(reach.length_mi) == reach.sections
+
+
+def test_a_model_is_no_longer_than_the_river_that_openeap_looked_at(dam):
+    """A longer one was taken, and the model ended where the look-up had ended, without a word."""
+    from openeap.expert import entries
+
+    run = dam.hms_run(dam())
+    reach = ras_scene.Reach.of(run)
+    far = reach.length_mi + 5
+    with pytest.raises(ValueError) as e:
+        session.edit(dam.path, run, "ras", {"length_mi": far})
+    assert f"must be between 0.25 and {reach.length_mi:g} miles. OpenEAP has looked no further down the river yet." in str(e.value) and f"--miles {reach.length_mi + 10:g}" in str(e.value)
+    with pytest.raises(ValueError) as e:
+        session.edit(dam.path, run, "ras", {"length_mi": 0.1})
+    assert "looked no further" not in str(e.value)
+    run.project.models.ras["length_mi"] = far  # from an older project file
+    s = session.sheet(run, "ras")
+    assert s.get("length_mi") == reach.length_mi and [f.id for f in entries.look({"ras": s})] == ["entry_refused"]
+    reach.flood["hill"] = {"river_mile": reach.length_mi}
+    assert reach.no_further == "There the stream on the map runs into a hill"
 
 
 def test_a_storm_run_lasts_until_the_side_streams_have_peaked_at_the_lower_end(dam):
@@ -674,6 +950,10 @@ def test_ras_results_reach_the_hydraulics_gate_and_go_stale(dam, fake):
     # water surfaces go back to the project's elevations
     first = next(r for r in run.cache["ras"].scenarios["sdf"] if r["xs"] == "Dam")
     assert 5 < first["peak_wse_ft"] < 20
+    assert "not validated" in by["hydraulics.model_review"].message and "19% of the cross sections were within 0.5 ft and 60% within 2 ft" in by["hydraulics.model_review"].message
+    assert "60% within 2 ft" not in by["hydraulics.validated"].message  # these words go into the plan, where such a comparison would only puzzle
+    review = by["hydraulics.model_review"].value
+    assert review["software"].startswith("HEC-RAS") and review["model"] == mark(meta["fingerprint"])  # the approval is for this run
     session.edit(dam.path, run, "ras", {"manning_n": 0.12})
     run = dam.hms_run(dam())
     c = next(c for c in stage_hydraulics(run).checks if c.id == "hydraulics.results")
@@ -748,8 +1028,10 @@ def test_the_breach_opens_down_to_the_streambed_where_the_lidar_shows_higher_gro
     want = y["dam"]["streambed_elev_ft"] + b.datum
     assert {p.breach.bottom_elev for p in plans if p.breach} == {round(want, 2)} and b.low_ground == pytest.approx(want - 0.1) and b.foot_ft > want + 3
     assert sum("ft above the bottom of the breach" in n for n in notes) == 1 and not any("breach stops" in n for n in notes)
-    below = b.axis.at + (float(session.sheet(run, "ras").get("toe_ft")) + 60.0) * b.axis.down
-    assert np.nanmin(b.ground.at(np.array([below + k * b.axis.left for k in range(-300, 301, 20)]))) == pytest.approx(want - 0.1, abs=0.02)
+    toe = float(session.sheet(run, "ras").get("toe_ft"))
+    lowest = lambda s: np.nanmin(b.ground.at(np.array([b.axis.at + (toe + s) * b.axis.down + k * b.axis.left for k in range(-300, 301, 20)])))  # noqa: E731
+    assert lowest(15.0) == pytest.approx(want - 0.1, abs=0.02) and lowest(70.0) > want + 3  # a slot at the foot of the dam. A wider hole swallowed a quarter of a small flood in Oklahoma
+    assert [n for n in notes if "a slot 30 ft wide" in n]
     # and where the user keeps the ground as it is, it stops at the ground
     session.edit(dam.path, run, "ras", {"breach_floor": False})
     run = dam.hms_run(dam())
@@ -907,15 +1189,44 @@ def test_water_made_after_the_flood_has_left_the_dam_is_told_apart():
     assert np.isnan(ras_read.made_early(pl, ev, into))
 
 
-@pytest.mark.parametrize("error, early, status, said", [(0.4, 0.2, "PASS", None), (2.1, 0.3, "PASS", "when the flood had left the dam"), (2.1, 1.6, "WARN", "Shorten"), (2.1, None, "WARN", "Shorten"),
-                                                        (7.0, 0.3, "WARN", "Shorten")])
-def test_the_gate_on_the_volume_error_asks_when_the_water_was_made(error, early, status, said):
+@pytest.mark.parametrize("method, error, early, status, said", [
+    ("2d", 0.4, 0.2, "PASS", None), ("2d", 2.1, 0.3, "PASS", "when the flood had left the dam"), ("2d", 2.1, 1.6, "WARN", "Shorten"), ("2d", 2.1, None, "WARN", "Shorten"), ("2d", 7.0, 0.3, "WARN", "Shorten"),
+    ("1d", 0.4, 0.2, "PASS", None), ("1d", 1.1, 0.5, "WARN", "put the cross sections closer together")])  # in Indiana the water came out of the river, below a road, while the flood passed
+def test_the_gate_on_the_volume_error_asks_when_the_water_was_made(method, error, early, status, said):
     from openeap.pipeline import _ras_run_checks
 
     rep = GateReport("hydraulics")
-    _ras_run_checks(rep, {"method": "2d", "summary": {"sdf": {"volume_error_pct": 0.9 if early == 0.3 and error < 5 else 0.1}, "sunny_day": {"volume_error_pct": error, **({} if early is None else {"volume_error_early_pct": early})}}})
+    _ras_run_checks(rep, {"method": method, "summary": {"sdf": {"volume_error_pct": 0.9 if early == 0.3 and error < 5 else 0.1}, "sunny_day": {"volume_error_pct": error, **({} if early is None else {"volume_error_early_pct": early})}}})
     item = next(c for c in rep.checks if c.id == "hydraulics.volume_error")
-    assert item.status == Status[status] and f"{error:.2f}% (sunny_day)" in item.message and (said is None or said in item.message)
+    assert item.status == Status[status] and f"{error:.2f}% (sunny_day)" in item.message and (said is None or said in item.message) and (method == "2d" or "later" not in item.message)
+
+
+@pytest.mark.parametrize("method, left, status, says", [  # left: share of the steps, furthest off, share without the three cells that are off most often, how many cells
+    ("2d", (0.0, 0.01, 0.0, 0), "PASS", "solved each step of its runs"),
+    ("2d", (0.0, 0.46, 0.0, 0), "PASS", "(at most 0.46 ft)"),
+    ("2d", (48.4, 4.4, 0.1, 7), "PASS", "In 48% of its steps (sdf) HEC-RAS went on while the water level in one of a few cells was still more than half a foot off, by 4.4 ft at most"),
+    ("2d", (25.4, 8.8, 0.0, 1), "PASS", "in one and the same cell"),
+    ("2d", (23.9, 10.2, 6.1, 10), "WARN", "at 10 different cells in turn"),
+    ("2d", (89.2, 15.5, 26.4, 31), "WARN", "much of what it wrote down does not solve"),
+    ("1d", (0.6, 0.7, 0.0, 1), "PASS", "In 0.6% of its steps (sdf) HEC-RAS went on while the water level in some cross section"),
+    ("1d", (0.02, 3.0, 0.0, 1), "WARN", "In less than 0.1% of its steps"),  # one step is enough to set the highest water of a cross section
+    ("1d", (6.7, 0.9, 0.0, 1), "WARN", "Shorten the computation interval"),
+    ("2d", 0.0001, None, ""),  # results of OpenEAP 0.12: HEC-RAS's summary leaves out the cells, so its small number says nothing
+    ("1d", 0.9, "WARN", "0.900 ft (sdf)"),
+])
+def test_the_gate_on_unsolved_steps_reads_them_and_not_hec_ras_s_summary(method, left, status, says):
+    from openeap.hec.ras_read import Unsolved, left_row
+    from openeap.pipeline import _ras_run_checks
+
+    old = isinstance(left, float)
+    row = lambda x: {"ws_error_ft": 0.0 if old else x.ft, **({} if old else left_row(x))}  # noqa: E731
+    rep = GateReport("hydraulics")
+    _ras_run_checks(rep, {"method": method, "summary": {"sunny_day": row(Unsolved(0.0, 0.0, 0.0, 0)), "sdf": {"ws_error_ft": left} if old else row(Unsolved(*left))}})
+    item = next((c for c in rep.checks if c.id == "hydraulics.ws_error"), None)
+    assert (item is None) == (status is None)
+    if item:
+        assert item.status == Status[status] and says in item.message and ("Shorten" in item.message) == (status == "WARN")
+        assert old or item.value == round(left[0 if method == "1d" else 2], 1) and item.expected.startswith("<= 2% of the steps")
 
 
 def test_the_gate_tells_the_error_that_hec_ras_names_from_the_water_that_is_missing():
@@ -933,6 +1244,84 @@ def test_hec_ras_is_never_asked_to_wait_longer_than_it_can():
     text = ras_files.plan(pl, 1, "6.60")
     assert "Computation Time Step Count To Double=100\n" in text and "UNET WFX= 3 " in text
     assert "UNET ZSATol= 0.0001 " in text and "UNET ZTol= 0.02 " in text  # or a small reservoir gives the valley 3% more water than it loses
+
+
+def test_hec_ras_can_take_the_interval_of_the_plan():
+    """HEC-RAS lets its longest interval end on every map. Where three doublings do not, it takes an interval of its own: 2.5 seconds instead of 4 with maps every 2 minutes."""
+    for step, every, times in ((3, 2, 3), (4, 2, 1), (6, 2, 2), (3, 5, 2), (4, 5, 0), (6, 5, 1), (0.5, 1, 3)):
+        pl = ras_files.Plan("sdf", "Design flood breach", datetime(2030, 1, 1), 10.0, 100.0, (60, np.zeros(11)), interval=f"{step:g}SEC", mapping_interval=f"{every}MIN", courant=(1.0, 0.1))
+        assert f"Computation Time Step Max Doubling={times}\n" in ras_files.plan(pl, 1, "6.60") and (every * 60 / (step * 2**times)).is_integer()
+
+
+def test_the_design_flood_starts_before_the_storm_has_filled_the_ponds(dam):
+    """At Lake Needwood the side streams had brought an eighth of the storm's water before the dam let any through."""
+    run = dam.hms_run(dam())
+    reach, side, rr = ras_scene.Reach.of(run), run.cache["side_streams"], run.cache["sdf_routing"]
+    row = next(r for r in side["rows"] if r.get("peak_cfs"))
+    q, near = side["hydrographs"][row["label"]], float(row["river_mile"])
+    came = np.cumsum(rr.outflow) / rr.outflow.sum()
+    side["hydrographs"] = {}
+    alone = reach.flood_start_hr()
+    before, after = np.interp([alone, alone + 1.5], rr.t_hr, came)
+    assert before < 0.012 and after > 0.01
+    side["hydrographs"] = {row["label"]: 20000.0 * np.interp(np.arange(len(q)) * side["dt_hr"], [0.0, 2.0, 8.0, 30.0], [0.0, 1.0, 3.0, 0.0])}
+    assert reach.flood_start_hr() == 1.0 < alone < rr.t_hr[int(rr.outflow.argmax())] and reach.flood_start_hr(near - 0.2) == alone  # a stream below the model's end does not count
+    run.cache.pop("sdf_routing")
+    assert reach.flood_start_hr() == 0.0
+
+
+def test_a_river_in_1d_starts_before_the_dam_lets_more_through_than_on_any_day(dam):
+    """HEC-RAS settles a river in 1D at its first flow. At 109 cfs instead of the everyday 5 the ponds above the closed roads below a dam in New Hampshire were full before the storm: 8,420 acre-feet."""
+    run = dam.hms_run(dam())
+    reach, rr = ras_scene.Reach.of(run), run.cache["sdf_routing"]
+    run.cache["side_streams"]["hydrographs"] = {}
+
+    def lets(before, then=8000.0):
+        """A little water over the spillway from the fourth hour on, and the flood in the tenth."""
+        run.cache["sdf_routing"] = replace(rr, outflow=np.where(rr.t_hr < 4, before, np.where(rr.t_hr < 10, before + 60.0, then)))
+
+    lets(1.0)
+    assert (reach.flood_start_hr(), reach.flood_start_hr(calm=14.0), reach.flood_start_hr(calm=100.0)) == (10.0, 3.0, 9.0)
+    lets(50.0)  # a dam that always lets 50 cfs through: from the first moment on, the river has never carried less
+    assert reach.flood_start_hr(calm=14.0) == 3.0
+    lets(1.0)
+    starts = {}
+    for way in ("1d", "2d"):
+        run.project.models.ras["method"] = way
+        x = session.sheet(run, "ras").var("sdf_start_hr")
+        starts[way] = x.suggested
+        assert ("as if its first flow had run for ever" in x.why) == (way == "1d")
+    assert starts == {"1d": 3.0, "2d": 10.0}
+
+
+def test_a_storm_flood_that_comes_minutes_sooner_is_not_the_failures_flood(dam, fake, monkeypatch):
+    """Two dams in South Carolina: the maps said that their failure raises the design flood by 1 ft or more down to mile 10.2. It did so down to mile 1.7. At mile 10.2 the storm's own flood came
+    ten minutes sooner, its highest water was the same."""
+    t = np.arange(0.0, 12.0, 1 / 12)
+    storm = 100.0 + 12.0 * np.exp(-(((t - 6.5) / 1.5) ** 2))  # rises by up to 7 ft an hour
+    plan = lambda w: SimpleNamespace(t_hr=t, wse=w[:, None], breach_hr=0.0)  # noqa: E731
+    ahead, wave = 0.2 + np.interp(t + 1 / 6, t, storm), storm + 3.0 * ((t > 2.0) & (t < 3.0))
+    assert ras_read.arrival(plan(ahead), plan(storm), np.array([0]), np.array([95.0]))[0] > 4.0 and ras_read.only_sooner(plan(ahead), plan(storm), 0, 95.0)
+    assert not ras_read.only_sooner(plan(wave), plan(storm), 0, 95.0) and not ras_read.only_sooner(plan(wave), plan(storm), 0, np.nan)
+    assert not ras_read.only_sooner(plan(0.2 + np.interp(t + 25 / 60, t, storm)), plan(storm), 0, 95.0)  # 25 minutes sooner is more than the added volume alone does
+
+    real, n = ras_read._stay, [0]
+
+    def stay(pl, base, cells, ground, since=None):
+        a, up = real(pl, base, cells, ground, since)
+        if base is not None and len(cells) == 1:
+            n[0] += 1
+            a[:] = np.nan if n[0] == 3 else 0.1 * n[0]
+        return a, up
+
+    asked = []
+    monkeypatch.setattr(ras_read, "_stay", stay)
+    monkeypatch.setattr(ras_read, "only_sooner", lambda pl, base, cell, ground: asked.append(cell) or len(asked) != 2)
+    run = dam.hms_run(dam())
+    ras_model.run_model(run, lambda s: None, PROG, http=object())
+    with open(ras_model.results(run) / "profiles.csv", newline="", encoding="utf-8") as f:
+        got = [bool(r["arrival_hr"]) for r in csv.DictReader(f) if r["scenario"] == "sdf"]
+    assert got[:6] == [True, True, False, False, True, False] and not any(got[6:])  # down to the first place without it nobody asks, below it only a flood of its own counts
 
 
 def test_a_side_stream_filling_the_bed_is_not_the_arrival_of_the_flood():
@@ -1003,6 +1392,34 @@ def test_the_stream_is_found_where_the_lidar_has_it_and_drawn_into_the_land_cove
     assert 25 < ras_cover.bankfull_width_ft(12.8) < 35
 
 
+def test_a_stream_narrower_than_a_2d_cell_is_drawn_wider_in_the_land_cover(tmp_path):
+    """HEC-RAS gives each side of a cell one Manning's n and one hydraulic radius. Two miles below a dam in Oklahoma, with woods beside a creek 16 ft wide, a small flood came out at 450 cfs in 2D and at 810 in
+    1D. With the creek drawn 40 ft wide it was 608."""
+    from types import SimpleNamespace
+
+    from shapely.geometry import box
+
+    from openeap.hec import ras_scene
+
+    g = ground.Ground((300 + 0.01 * np.abs(np.arange(400) * 5.0 - 997.5))[:, None].repeat(1200, axis=1).astype("float32"), 0.0, 1000.0, 5.0, 2248)
+    river, rc = np.array([[v, 0.0] for v in np.arange(0, 5001, 100.0)]), SimpleNamespace(run=SimpleNamespace(offline=True, project=SimpleNamespace(root=str(tmp_path)), outdir=tmp_path), area_at=lambda m: 2.0)
+    creek = ras_cover.bankfull_width_ft(2.0)
+
+    def drawn(cell, **v):
+        notes = []
+        c = ras_scene._cover(rc, g, river, box(0, -500, 5000, 500), 2248, {"manning_n": 0.08, "channel_n": 0.045, "creek_times": 2.5, **v}, None, print, notes, cell)
+        return (c.codes == ras_cover.CHANNEL).sum() * c.step**2 / 5000.0, notes
+
+    assert 12.0 < creek < 25.0
+    wide, notes = drawn(100.0)
+    assert wide == pytest.approx(2.5 * creek, rel=0.25) and f"drawn {2.5 * creek:.0f} ft wide in the land cover at the dam, where it is about {creek:.0f} ft wide" in notes[-1]
+    assert drawn(30.0)[0] == pytest.approx(30.0, rel=0.25)  # never wider than a cell
+    for cell, v in ((0.0, {}), (100.0, {"creek_times": 1.0})):  # a cross section keeps stream and plain apart by itself
+        wide, notes = drawn(cell, **v)
+        assert wide <= 20.5 and not any("drawn" in n for n in notes)  # one or two pixels of 10 ft
+    assert drawn(100.0, channel_ft=150.0)[0] == pytest.approx(150.0, rel=0.1)  # a river wider than the cells stays as it is
+
+
 def test_the_streams_line_keeps_out_of_a_quarry_beside_it():
     """Below a dam in Ohio the ground 100 ft beside the creek falls 95 ft into a quarry. The lowest way down the valley leads through it, and the 1D model had its riverbed there."""
     x, y = np.arange(2000) * 5.0 + 2.5, 1000 - np.arange(400) * 5.0 - 2.5
@@ -1063,50 +1480,76 @@ def test_a_first_look_with_large_cells_sizes_the_mesh(dam, fake, monkeypatch):
     assert wide.area > 1.5 * narrow.area and narrow.difference(wide.buffer(cell)).area < 0.02 * narrow.area
     # everything the flood reached in the look is inside, with the room beside it
     pl = ras_read.read(Path(meta["project"]).with_suffix(".p02.hdf"), "sdf")
-    assert len(ras_read.touches_edge(pl, real)) <= 3 and meta["cells"] == len(real.cells)
+    assert len(ras_read.touches_edge(pl, real)) <= 3 and meta["cells"] == len(real.cells) and real.dam_side.equals(look.dam_side)
     assert computed[0][1] != computed[-1][1] == Path(meta["project"]).with_suffix(".p02").read_text()
 
 
-@pytest.mark.parametrize("deep", [60.0, 6.0])
-def test_a_flood_that_stands_against_the_edge_of_the_final_mesh_gets_a_wider_one(dam, fake, monkeypatch, deep):
-    """At a dam in Ohio the final flood stood a foot higher than in the first look and met the edge of the mesh in a side valley."""
+@pytest.mark.parametrize("deep,which,more", [(60.0, 2, True), (6.0, 2, True), (60.0, 1, True), (60.0, 2, False)])
+def test_a_flood_that_stands_against_the_edge_of_the_final_mesh_gets_a_wider_one(dam, fake, monkeypatch, deep, which, more):
+    """At a dam in Ohio the final flood stood a foot higher than in the first look and met the edge of the mesh in a side valley. which: the design flood with the breach (2), or with the dam standing (1), which is nowhere
+    else in the valley here. more: whether the terrain past the edge, where the model has none yet, can be had."""
     session.edit(dam.path, dam(), "ras", {"cell_ft": 200})
     run = dam.hms_run(dam())
     computed, said, scenes, fake_run, place = [], [], [], ras_run.compute, []
+    kept, stood, asked, look, spot = [], ras_model.stood, [], ras_model._first_look, lambda b: Point(b.river[0]).buffer(50.0)
+    monkeypatch.setattr(ras_model, "stood", lambda r, b, had: (kept.append(r), asked.append(had), stood(r, b, had))[2])
+    monkeypatch.setattr(ras_model, "_first_look", lambda sheet, plans, b, *a: (lambda seen, hours: (replace(seen, had=spot(b)), hours))(*look(sheet, plans, b, *a)))
 
     def compute(prog, prj, i, limit, say):
         hdf, b = fake_run(prog, prj, i, limit, say), fake["built"]
         computed.append(i)
         scenes.append(b)
-        if i == 2 and computed.count(2) == 2:  # the design flood on the final mesh, the first time
+        if i == which and computed.count(which) == 2:  # the design flood on the final mesh, the first time
             import h5py
 
             with h5py.File(hdf, "r+") as f:
                 top = f[f"{ras_read.BASE}/Summary Output/2D Flow Areas/{ras_files.AREA}/Maximum Water Surface"]
-                edge = Polygon(b.scene.perimeter).exterior
-                mid = np.array(edge.interpolate(edge.project(Point(b.river[len(b.river) // 2]))).coords[0])
+                edge, lines = Polygon(b.scene.perimeter).exterior, shapely.MultiLineString([x.line for x in b.scene.inflows])
+                e = shapely.get_coordinates(shapely.line_interpolate_point(edge, np.arange(0.0, edge.length, 100.0)))
+                by = np.hypot(*(e[:, None] - b.river[None]).transpose(2, 0, 1)).argmin(axis=1)
+                e, by = (q[(by > len(b.river) // 4) & (by < 3 * len(b.river) // 4) & (lines.distance(shapely.points(e)) > 1500)] for q in (e, by))  # water this high beside an inflow line would be that stream's own flood
+                out = (e - b.river[by]) / np.hypot(*(e - b.river[by]).T)[:, None]
+                rise = b.ground.at(e + 500.0 * out) - b.ground.at(e)
+                mid = e[np.nanargmin(rise) if deep > 6 else np.nanargmax(rise)]  # where the valley goes on past the edge, or where the hillside begins there
                 place.append(mid)
                 c = f[f"{ras_read.GEO}/Cells Center Coordinate"][()][: len(b.scene.cells)]
                 k = np.flatnonzero(np.hypot(*(c - mid).T) < 1200)
                 z = top[()]
+                if which == 1:
+                    z[0, : len(c)] = f[f"{ras_read.GEO}/Cells Minimum Elevation"][()][: len(c)]
                 z[0, k] = np.maximum(z[0, k], b.ground.at(c[k]) + deep)
                 top[...] = z
         return hdf
 
     monkeypatch.setattr(ras_run, "compute", compute)
+    if not more:
+        def none(run, area, beyond, epsg, v, http, say, notes, computed=False):
+            if computed:
+                raise ras_scene.NoFurtherGround("and the terrain there did not come (no answer). The flood's limit is cut off in a straight line there.")
+
+        monkeypatch.setattr(ras_scene, "_further_ground", none)
     meta = ras_model.run_model(run, said.append, PROG, http=object())
+    if not more:  # the floods are not run once more into the same end
+        assert computed == [2, 3, 1, 3, 3, 1, 2] and meta["cells"] == len(scenes[-1].scene.cells) and Path(meta["project"]).with_suffix(".p02.hdf").exists()
+        assert any("design flood breach runs on past the end of the terrain, and the terrain there did not come (no answer)" in x and "Run HEC-RAS again later" in x for x in meta["notes"])
+        assert any("touches the edge of the mesh" in x for x in meta["notes"])
+        return
     if deep == 6.0:  # the hillside right behind the edge is higher than that water: a wider mesh would show the same flood
         assert computed == [2, 3, 1, 3, 3, 1, 2] and not any("reaches the edge" in str(x) for x in said) and not any("touches the edge" in x for x in meta["notes"])
         return
-    # as before, then the floods of that mesh once more after their land cover. The sunny-day flood on its own mesh too, if the spillway changed ends with the wider mesh
+    # as before, then the floods of that mesh once more after their land cover. The sunny-day flood on its own mesh too, if the spillway moved with the wider mesh, and the strip below it in the ground
     a, b = scenes[6], scenes[-1]
-    stays = np.array_equal(a.sunny.scene.dam_profile, b.sunny.scene.dam_profile)
+    stays = all(np.array_equal(x.scene.dam_profile, y.scene.dam_profile) for x, y in ((a, b), (a.sunny, b.sunny)))
     assert computed == [2, 3, 1, 3, 3, 1, 2, 1, *([] if stays else [3, 3]), 1, 2] and any("reaches the edge of the mesh" in str(x) for x in said)
     first, wider = Polygon(a.scene.perimeter), Polygon(b.scene.perimeter)
     at = Point(place[0])
     assert first.exterior.distance(at) < 1 and wider.contains(at) and wider.exterior.distance(at) > 200 and meta["cells"] == len(b.scene.cells)
     assert wider.area < 1.6 * first.area
     assert not any("touches the edge" in x for x in meta["notes"])
+    m, wet = kept[0].mesh, kept[0].top > kept[0].mesh.low + 0.5  # both design floods count for the new mesh, the one here and the one all along the valley
+    far = np.hypot(*(m.centers - place[0]).T)
+    assert len(kept) == 1 and wet[m.real & (far < 600)].all() and wet[m.real & (far > 2_000)].sum() > 100
+    assert asked[0].covers(spot(b))  # the terrain that the first look asked for stays in the wider mesh's
 
 
 def test_a_finished_flood_holds_on_a_mesh_that_is_still_the_same():
@@ -1175,12 +1618,62 @@ def test_what_leaves_by_a_second_way_is_in_the_files_and_told():
     assert not ras_model._second_ways(b, {"sdf": pl(0.004)})
 
 
+def test_a_first_look_that_is_made_again_for_more_hours_counts_for_as_many(monkeypatch):
+    """Lake Needwood on an ordinary computer: 6 minutes for 24 hours, then 13 for 48. OpenEAP held all 19 against the 24 hours, took the computer for seven times as slow, and promised 5 hours 40 minutes more."""
+    from openeap.hec.ras_files import Plan
+
+    began, rising = [], iter([True, False])
+    flood = Plan("sunny_day", "Sunny-day breach", datetime(2030, 1, 1), 24.0, 330.0, (15, np.array([20.0, 20.0])))
+    monkeypatch.setattr(ras_model.progress, "of", lambda say: SimpleNamespace(start=lambda key, base_s: began.append((key, base_s))))
+    monkeypatch.setattr(timing, "plan_s", lambda b, pl, look: 7 * pl.hours)
+    monkeypatch.setattr(ras_files, "write_plan", lambda *a, **k: None)
+    monkeypatch.setattr(ras_run, "compute", lambda *a: None)
+    for name, x in {"read": lambda *a: None, "still_rising": lambda r, river: next(rising), "flood_ground": lambda *a: None}.items():
+        monkeypatch.setattr(ras_model.ras_read, name, x)
+    sheet = SimpleNamespace(var=lambda key: SimpleNamespace(changed=False))
+    b = SimpleNamespace(scene=SimpleNamespace(cell_ft=280.0), ground=None)
+    ras_model._sunny_look(sheet, [flood], b, {"cell_ft": 100.0, "sunny_day_cell_ft": 0.0, "step_s": 5.0}, Path("openeap.prj"), PROG, 1, lambda s: None)
+    assert began == [("sunny_look", 168.0), ("sunny_look", 336.0)] and flood.hours == 24.0
+
+
+@pytest.mark.parametrize("mine", [False, True])
+def test_the_first_look_says_how_long_the_storm_runs_have_to_be(monkeypatch, mine):
+    """At Lake Needwood blocked roads held the flood up. The real run in 2D stopped after 13 hours, with the breach flood 11 miles down the valley and 4 to go, and only the checks said so, an hour later."""
+    from openeap.hec.ras_files import Plan
+
+    n, looked, said = 100, [], []
+    mesh = ras_read.Mesh(np.zeros((n, 2)), np.full(n, 100.0), np.zeros((0, 2), int), np.zeros(0), np.ones(n, bool), np.full(n, 280.0**2))
+
+    def look(quick, *a):
+        t = np.arange(0.0, quick.hours + 1e-9, 1 / 6)
+        water = 100.0 + 20.0 * np.clip((t[:, None] - np.linspace(8.0, 15.6, n)) / 2.0, 0.0, 1.0)  # the flood needs 17.6 hours to the last cell
+        looked.append(quick.hours)
+        return SimpleNamespace(mesh=mesh, t_hr=t, wse=water, top=water.max(axis=0), dam_flow=np.array([0.0, 90_000.0]))
+
+    flood = Plan("sdf", "Design flood breach", datetime(2030, 1, 1), 13.0, 330.0, (15, np.full(200, 20.0)))
+    monkeypatch.setattr(ras_model.progress, "of", lambda say: SimpleNamespace(start=lambda key, base_s: None))
+    monkeypatch.setattr(timing, "plan_s", lambda b, pl, look: 60.0)
+    monkeypatch.setattr(ras_model, "_largest", lambda plans, v, longer: (2, replace(plans[0]), 5.0))
+    monkeypatch.setattr(ras_files, "write_plan", lambda scene, pl, *a, **k: monkeypatch.setattr(ras_run, "compute", lambda *a: pl))
+    for name, x in {"read": look, "touches_edge": lambda *a, **k: np.array([], int), "own_floods": lambda *a: None, "flood_ground": lambda *a, **k: None, "wet_ground": lambda *a, **k: None}.items():
+        monkeypatch.setattr(ras_model.ras_read, name, x)
+    monkeypatch.setattr(ras_model.Highest, "of", lambda r, b: None)
+    sheet = SimpleNamespace(var=lambda key: SimpleNamespace(changed=mine and key == "sdf_hours"))
+    b = SimpleNamespace(scene=SimpleNamespace(cell_ft=280.0, perimeter=[(0, 0), (1, 0), (1, 1)], dam_side=None), ground=None, river=None)
+    seen, hours = ras_model._first_look(sheet, [flood], b, {"cell_ft": 100.0}, Path("openeap.prj"), PROG, 1, said.append)
+    assert flood.hours == 13.0 and seen.cell_ft == 280.0
+    assert (looked, hours) == (([13.0], 0.0) if mine else ([13.0, 26.0], np.ceil(ras_model.SLOWER * 18.0) + 1.0))  # the user's own length stays, and the checks ask about it
+    assert mine or any("Looking again for 26 hours" in x for x in said)
+
+
 def test_the_narrow_sunny_day_flood_gets_a_finer_mesh_of_its_own(dam, fake, monkeypatch):
     """At two real dams it was three cells wide, and its water came out 1.4 and 2.0 ft lower than with smaller cells."""
     session.edit(dam.path, dam(), "ras", {"cell_ft": 200})
     run = dam.hms_run(dam())
     computed, said, fake_run = [], [], ras_run.compute
     monkeypatch.setattr(ras_run, "compute", lambda prog, prj, i, limit, say: (computed.append((i, prj.with_suffix(f".p{i:02d}").read_text())), fake_run(prog, prj, i, limit, say))[1])
+    cover, drawn = ras_scene._cover, []
+    monkeypatch.setattr(ras_scene, "_cover", lambda *a: (drawn.append(a[-1]), cover(*a))[1])
     keys = [s.key for s in timing.ras_steps(run, session.sheet(run, "ras"))]
     assert keys.index("look") < keys.index("sunny_look") < keys.index("mesh")
     meta = ras_model.run_model(run, said.append, PROG, http=object())
@@ -1188,6 +1681,8 @@ def test_the_narrow_sunny_day_flood_gets_a_finer_mesh_of_its_own(dam, fake, monk
     assert [p.geometry for p in plans] == [1, 1, 2] and b.of("sunny_day") is b.sunny and b.of("sdf") is b
     wide, own = b.scene, b.sunny.scene
     assert own.cell_ft <= 0.75 * wide.cell_ft and meta["sunny_day_cells"] == len(own.cells) and meta["cells"] == len(wide.cells)
+    stage_hydraulics(run)
+    assert ["Cells for the sunny-day flood", f"{own.cell_ft:g} ft, picked by OpenEAP"] in words.model_rows(run)  # the draft said 0 ft
     assert Polygon(own.perimeter).area < 0.7 * Polygon(wide.perimeter).area  # along the river only, and from the dam to the end
     assert LineString(b.river).difference(Polygon(own.perimeter)).length < 1.05 * LineString(b.river).difference(Polygon(wide.perimeter)).length + 2 * wide.cell_ft
     assert float(plans[2].interval[:-3]) < float(plans[0].interval[:-3])  # smaller cells, shorter steps
@@ -1209,14 +1704,17 @@ def test_the_narrow_sunny_day_flood_gets_a_finer_mesh_of_its_own(dam, fake, monk
     computed.clear()
     assert "sunny_look" not in [s.key for s in timing.ras_steps(run, session.sheet(run, "ras"))]
     meta = ras_model.run_model(run, said.append, PROG, http=object())
-    assert [i for i, _ in computed] == [2, 1, 3, 1, 2] and "sunny_day_cells" not in meta and "Geom File=g02" not in Path(meta["project"]).read_text()
+    assert [i for i, _ in computed] == [1, 3]  # the land cover and the sunny-day flood. The first look and the two design floods are those from before
+    alone = fake["built"]  # because the finer mesh had left the ground and the stream in the land cover as they were
+    assert alone.sunny is None and np.array_equal(alone.ground.z, b.ground.z, equal_nan=True) and set(drawn) == {200.0}
+    assert "sunny_day_cells" not in meta and "Geom File=g02" not in Path(meta["project"]).read_text()
 
 
 def test_the_sunny_day_floods_own_mesh_gets_wider_where_the_water_reaches_its_edge(dam, fake, monkeypatch):
     session.edit(dam.path, dam(), "ras", {"cell_ft": 200})
     run = dam.hms_run(dam())
     real = ras_read.flood_ground  # what the mesh is laid on, not what the width of the flood is taken from
-    monkeypatch.setattr(ras_read, "flood_ground", lambda pl, scene, gr, more: LineString(fake["built"].river).buffer(10.0) if more else real(pl, scene, gr, more))
+    monkeypatch.setattr(ras_read, "flood_ground", lambda pl, scene, gr, more, own=None: LineString(fake["built"].river).buffer(10.0) if more else real(pl, scene, gr, more))
     monkeypatch.setattr(ras_model.RS, "sunny_room", lambda cell, width: 0.0)
     made, own_mesh = [], ras_scene.own_mesh
     monkeypatch.setattr(ras_scene, "own_mesh", lambda *a: (made.append(own_mesh(*a)), made[-1])[1])
@@ -1289,9 +1787,10 @@ def test_background_run_reports_its_end(dam, tmp_path, monkeypatch):
     import time
 
     monkeypatch.setenv("OPENEAP_RAS", str(tmp_path / "none"))
+    monkeypatch.setenv("OPENEAP_OFFLINE", "1")
     assert session.state(tmp_path / "out")["what"] is None
     session.start(dam.path, "ras", tmp_path / "out")
-    for _ in range(200):
+    for _ in range(900):
         s = session.state(tmp_path / "out")
         if not s["running"]:
             break
@@ -1374,6 +1873,8 @@ def test_a_gap_in_the_first_looks_flood_does_not_cut_the_mesh_short(dam):
     wet = ras_read.wet_ground(SimpleNamespace(mesh=m, top=np.r_[np.where(gap, 0.0, 9.0), 9.0, 9.0]), SimpleNamespace(cell_ft=cell), river)
     has = lambda x, y: wet.buffer(1).contains(shapely.Point(x, y))  # noqa: E731
     assert up.any() and has(350, 6500) and has(350, 500) and not has(350, 3100) and not has(9100, 9000)
+    beside = ras_read.wet_ground(SimpleNamespace(mesh=m, top=np.r_[np.where(gap, 0.0, 9.0), 9.0, 9.0]), SimpleNamespace(cell_ft=cell, dam_line=np.array([(0.0, 7300.0), (8800.0, 9200.0)])), river)
+    assert beside.contains(shapely.Point(9100, 9000)) and beside.contains(shapely.Point(350, 500))  # there the water comes over the dam's spillway, at the far end of the dam
 
     # and where the first look's flood never came, the mesh is as wide as the screening flood
     run = dam.hms_run(dam())
@@ -1384,6 +1885,19 @@ def test_a_gap_in_the_first_looks_flood_does_not_cut_the_mesh_short(dam):
     b = ras_scene.build(run, sheet, http=object(), seen=ras_scene.FirstLook(half))
     below = shapely.ops.substring(way, 0.6 * way.length, 0.9 * way.length).buffer(3000, cap_style="flat")
     assert Polygon(b.scene.perimeter).intersection(below).area > 0.95 * area.intersection(below).area
+
+
+def test_a_flood_that_backs_up_another_valley_past_the_line_of_the_dam_keeps_it(dam):
+    """Below a dam in Iowa the flood fills a lake with two arms. The 2D area ended in a straight line across one of them, because the line of the dam's foot went on through it."""
+    run = dam.hms_run(dam())
+    sheet = session.sheet(run, "ras")
+    first = ras_scene.build(run, sheet, http=object(), look=True)
+    (east, foot), (_, south) = first.river[0], LineString(first.river).interpolate(0.4, normalized=True).coords[0]  # runs north and south
+    arm = shapely.box(east - 3000, south - 400, east, south + 400).union(shapely.box(east - 3000, south - 400, east - 2200, foot + 600))
+    b = ras_scene.build(run, sheet, http=object(), seen=ras_scene.FirstLook(LineString(first.river).buffer(200).union(arm)))
+    area = Polygon(b.scene.perimeter)
+    assert area.buffer(b.scene.cell_ft).covers(arm) and first.scene.dam_side.equals(b.scene.dam_side)  # the wide mesh of the first look stays further away, but the water there is followed up to this line
+    assert not area.buffer(-1.0).intersects(LineString(b.scene.dam_line).buffer(0.9 * float(b.site.v["toe_ft"]), cap_style="flat"))  # at the dam it ends at the foot, as before
 
 
 def test_more_terrain_is_fetched_where_the_flood_runs_on_past_its_end(dam, monkeypatch):
@@ -1417,9 +1931,20 @@ def test_more_terrain_is_fetched_where_the_flood_runs_on_past_its_end(dam, monke
     assert Polygon(b.scene.perimeter).bounds[0] < west - 0.8 * ras_scene.FAR_FT < first.x0 < Polygon(dry.scene.perimeter).bounds[0]
     assert not np.isnan(b.ground.at(np.array(Polygon(b.scene.perimeter).segmentize(50.0).exterior.coords))).any()
     assert not any("cut off in a straight line" in x for x in b.notes)
-
-    # and where USGS does not answer, the model is made as far as the terrain goes, and says so
+    # on that mesh a finished flood stands up the side valley and meets the edge at another place. The valley's terrain has to stay
+    arm = Polygon(b.scene.perimeter).buffer(-b.scene.cell_ft)
+    side = np.array([(east - 2000.0, north)])
+    then = ras_scene.FirstLook(arm, Polygon(b.scene.perimeter), side, first.at(side) + 1.0, b.scene.cell_ft, bed=first.at(side), had=seen.beyond)
+    c = ras_scene.build(run, sheet, http=object(), seen=then)
+    assert len(fetched) == 2 and c.ground.z.shape == b.ground.z.shape and Polygon(c.scene.perimeter).covers(arm.buffer(-b.scene.cell_ft))
+    # where still more is needed and doesn't come, a look goes on with the most there is, and finished floods stay as they are
     monkeypatch.setattr(ground, "fetch", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("no answer")))
+    past = np.array([(b.ground.x0 - 500.0, north)])
+    d = ras_scene.build(run, sheet, http=object(), seen=ras_scene.FirstLook(arm, Polygon(b.scene.perimeter), past, np.array([500.0]), b.scene.cell_ft, had=seen.beyond))
+    assert d.ground.z.shape == b.ground.z.shape and any("cut off in a straight line" in x for x in d.notes)
+    with pytest.raises(ras_scene.NoFurtherGround, match="did not come"):
+        ras_scene.build(run, sheet, http=object(), seen=ras_scene.FirstLook(arm, Polygon(b.scene.perimeter), past, np.array([500.0]), b.scene.cell_ft, bed=np.array([490.0]), had=seen.beyond))
+    # and where USGS does not answer from the start, the model is made as far as the terrain goes, and says so
     lidar()[-1].unlink()
     b = ras_scene.build(run, sheet, http=object(), seen=seen)
     assert b.ground.z.shape == first.z.shape and any("cut off in a straight line" in x for x in b.notes)
@@ -1432,6 +1957,39 @@ def test_a_2d_area_without_a_part_of_the_river_is_named():
     assert "ends 1.13 miles down the river, not after the 1.89 miles" in say(shapely.box(-500, -6000, 500, -100))[0]
     bent = shapely.box(-500, -10000, 500, -100).difference(shapely.box(-300, -5000, 500, -4000))
     assert len(say(bent)) == 1 and "between mile 0.76 and mile 0.95" in say(bent)[0]
+
+
+def test_the_mesh_ends_where_a_side_valley_holds_only_its_own_streams_flood():
+    from types import SimpleNamespace as NS
+
+    # a river that runs south at x = 500 in a valley 1,400 ft wide, 1 ft lower every 1,000 ft, and a side valley 800 ft wide that comes in from the east at y = 5,000 and falls 1 ft in 100
+    cell = 200.0
+    cx, cy = (a.ravel() for a in np.meshgrid(np.arange(100, 6000, cell), np.arange(100, 10000, cell)))
+    keep = (cx < 1400) | (abs(cy - 5000) < 400)
+    cx, cy = cx[keep], cy[keep]
+    at, n = np.column_stack((cx, cy)), len(cx)
+    main, no = cx < 1400, {tuple(p): i for i, p in enumerate(at)}
+    low = np.where(main, 92.0 + cy / 1000, 97.0 + (cx - 1400) / 100)
+    pairs = [(i, no[q]) for i, (x, y) in enumerate(at) for q in ((x + cell, y), (x, y + cell)) if q in no]
+    ghosts = np.array([i for i, (x, y) in enumerate(at) if any(q not in no for q in ((x + cell, y), (x - cell, y), (x, y + cell), (x, y - cell)))])
+    m = ras_read.Mesh(np.vstack([at, at[ghosts]]), np.r_[low, low[ghosts]], np.vstack([pairs, np.column_stack((ghosts, n + np.arange(len(ghosts))))]), np.ones(len(pairs) + len(ghosts)),
+                      np.r_[np.ones(n, bool), np.zeros(len(ghosts), bool)])
+    main, low = np.r_[main, main[ghosts]], m.low
+    river = np.array([(500.0, 10000.0), (500.0, 0.0)])
+    sc = NS(cell_ft=cell, perimeter=np.array([(0, 0), (1400, 0), (1400, 4600), (6000, 4600), (6000, 5400), (1400, 5400), (1400, 10000), (0, 10000)], float), more_out=[], river=river,
+            inflows=[NS(line=np.array([(6000, 4800), (6000, 5200)], float))], outlet_line=np.array([(0, 0), (1000, 0)], float), dam_line=np.array([(0, 10000), (500, 10000), (1000, 10000)], float), dam_side=None)
+    stands = 100.0 + m.centers[:, 1] / 1000
+    pl = NS(mesh=m, top=np.where(main, stands, np.maximum(105.0, low + 4)))  # the river backs up to where its 105 ft meet the side stream, about x = 1,800
+    own, x = ras_read.own_floods(pl, sc), m.centers[:, 0]
+    assert own[~main & (x > 2500) & m.real].all() and not own[main | (x < 2100)].any()  # 3 ft above the river's 105 ft; the river itself stands higher than that further up
+    reach = lambda **k: ras_read.wet_ground(pl, sc, river, **k).bounds[2]  # noqa: E731
+    assert reach() > 5900 and 2100 < reach(own=own) < 2600
+    at_line = lambda e: (x[e] > 5800).any()  # noqa: E731
+    assert not at_line(ras_read.touches_edge(pl, sc, inflows=False))
+    pl.top = np.where(main, stands + 45, np.maximum(150.0, low + 4))  # a flood that backs up all the way to the inflow line
+    assert not ras_read.own_floods(pl, sc).any() and at_line(ras_read.touches_edge(pl, sc, inflows=False))
+    pl.top = np.where(main, stands, low)  # a day on which that stream brings nothing
+    assert not ras_read.own_floods(pl, sc).any() and not ras_read.own_floods(pl, NS(**{**vars(sc), "river": None})).any()
 
 
 def test_the_mesh_goes_up_a_side_valley_that_the_flood_backs_into():
@@ -1452,7 +2010,7 @@ def test_the_mesh_goes_up_a_side_valley_that_the_flood_backs_into():
                       np.column_stack((ghosts, n + np.arange(len(ghosts)))), np.ones(len(ghosts)), np.r_[np.ones(n, bool), np.zeros(len(ghosts), bool)])
     top = np.where(m.low < 150, 110.0, m.low)
     sc = NS(cell_ft=cell, perimeter=np.array([(0, 0), (1400, 0), (1400, 10000), (0, 10000)], float), inflows=[NS(line=np.array([(1400, 4600), (1400, 5400)], float))], more_out=[],
-            outlet_line=np.array([(0, 0), (1000, 0)], float), dam_line=np.array([(0, 10000), (500, 10000), (1000, 10000)], float))
+            outlet_line=np.array([(0, 0), (1000, 0)], float), dam_line=np.array([(0, 10000), (500, 10000), (1000, 10000)], float), dam_side=None)
     pl = NS(mesh=m, top=top)
     got = ras_read.backwater(pl, sc, g)
     x0, y0, x1, y1 = got.bounds
@@ -1462,6 +2020,11 @@ def test_the_mesh_goes_up_a_side_valley_that_the_flood_backs_into():
     free = NS(**{**vars(sc), "inflows": []})
     want, all_ = {(1300.0, y) for y in (4700.0, 4900.0, 5100.0, 5300.0, 5500.0)}, ras_read.touches_edge(pl, free)
     assert {tuple(p) for p in m.centers[ras_read.short_of_room(pl, free, g)]} == want and len(all_) > 30
+    # the same valley close beside the dam: once nobody looked for it as far from the dam as the dam is long. Only the ground on the reservoir's side is left out
+    beside = lambda side: NS(**{**vars(free), "dam_line": np.array([(0, 6500), (500, 6500), (1000, 6500)], float), "dam_side": side})  # noqa: E731
+    short = lambda side: want & {tuple(p) for p in m.centers[ras_read.short_of_room(pl, beside(side), g)]}  # noqa: E731
+    assert not short(None) and short(shapely.box(-600, 6300, 1600, 9000)) == want and not short(shapely.box(-600, 4400, 1600, 9000))
+    assert ras_read.backwater(pl, beside(shapely.box(1800, 4400, 5100, 9000)), g).bounds[2] == pytest.approx(1800, abs=40)
     dark = ground.Ground(np.where(X > 1400, np.nan, z).astype("float32"), -3000.0, 10000.0, 20.0, 2263)  # no lidar behind the edge: nobody knows
     assert want <= {tuple(p) for p in m.centers[ras_read.short_of_room(pl, free, dark)]}
     pl.top = np.where(m.low < 101, 101.0, m.low)  # lower than the floor of the side valley
@@ -1497,8 +2060,43 @@ def test_a_pond_that_a_brook_fills_does_not_make_the_run_longer():
     assert ras_read.still_rising(pl) == 0
     water[:, :20] = 100.0 + 4.0 * t[:, None]  # 222 cfs, 2% of the peak: the flood itself is still on its way there
     assert ras_read.still_rising(pl) == 20 and ras_read.still_rising(pl, river=150.0) == 0  # unless the river brings most of it
-    water[:, 2:20] = 103.0  # two cells are too few to say anything
-    assert ras_read.still_rising(pl) == 0
+    water[:, :2] = 100.0 + 60.0 * t[:, None]
+    water[:, 2:20] = 103.0  # two cells are too few to say anything in 2D. In 1D they are two cross sections, and 333 cfs still go into the pond there
+    assert ras_read.still_rising(pl) == 0 and ras_read.still_rising(pl, few=0) == 0  # 2 of 400
+    k = SimpleNamespace(**{**vars(pl), "mesh": ras_read.Mesh(np.zeros((120, 2)), np.full(120, 100.0), np.zeros((0, 2), int), np.zeros(0), np.ones(120, bool), np.full(120, 10_000.0)),
+                           "wse": water[:, :120], "top": water[:, :120].max(axis=0)})
+    assert ras_read.still_rising(k) == 0 and ras_read.still_rising(k, few=0) == 2
+
+
+def test_the_last_water_of_a_flood_that_rises_a_little_does_not_make_a_1d_run_longer():
+    """At a dam in New York one cross section rose by 0.24 ft in the last of 27 hours, 14 ft below the flood's highest water and with less water coming every hour. The run was made again for 54 hours, and nothing changed."""
+    t, n = np.linspace(0.0, 27.0, 163), 80
+    q = np.tile(42_000.0 * np.exp(-((t - 12.0) / 5.0) ** 2)[:, None], n) + 100.0
+    water = 280.0 + 26.0 * (q / 42_100.0) ** 0.4
+    water[:, 30] = np.where(t > 25.0, water[t <= 25.0, 30][-1] + 0.24 * (t - 25.0), water[:, 30])
+    m = ras_read.Mesh(np.zeros((n, 2)), np.full(n, 279.0), np.zeros((0, 2), int), np.zeros(0), np.ones(n, bool))
+    pl = SimpleNamespace(mesh=m, t_hr=t, wse=water, top=water.max(axis=0), dam_flow=q[:, 0], face_flow=q)
+    assert water[-1, 30] - water[-7, 30] > 0.2 and ras_read.still_rising(pl, few=0) == 0
+    assert ras_read.still_rising(pl, few=0, at=11.0) == n  # while the flood comes, everything rises
+    more = np.array(q)
+    more[:, 30] += np.where(t > 25.0, 600.0 * (t - 25.0), 0.0)  # a second flood is on its way there: more water comes than an hour ago
+    pl.face_flow = more
+    assert ras_read.still_rising(pl, few=0) == 1
+    pl.face_flow = np.zeros((len(t), 190))  # a 2D result without the cells' areas: its flows belong to the sides of the cells
+    assert ras_read.still_rising(pl, few=0) == 1
+    pl.face_flow, pl.wse = q, np.where(np.arange(n) == 30, 290.0 + 0.24 * t[:, None], water)  # a pond above a closed road that has never stood so high
+    assert ras_read.still_rising(pl, few=0) == 1
+
+
+def test_the_hour_when_a_flood_is_through():
+    t, n = np.linspace(0.0, 10.0, 61), 400
+    m = ras_read.Mesh(np.zeros((n, 2)), np.full(n, 100.0), np.zeros((0, 2), int), np.zeros(0), np.ones(n, bool), np.full(n, 10_000.0))
+    water = 100.0 + 5.0 * np.clip(t[:, None] - np.linspace(1.0, 5.0, n), 0.0, 1.0)  # it comes to the last cell at hour 5 and has its highest water there at hour 6
+    pl = SimpleNamespace(mesh=m, t_hr=t, wse=water, top=water.max(axis=0), dam_flow=np.array([0.0, 11_000.0, 500.0]))
+    assert ras_read.still_rising(pl) == 0 and ras_read.still_rising(pl, at=4.0) > 100
+    assert ras_read.through_hr(pl) == 7.0
+    pl.wse = np.full((61, n), 103.0)
+    assert ras_read.through_hr(pl) == 0.0  # nothing ever rose
 
 
 def test_the_mesh_stays_on_the_terrain(dam, monkeypatch):
@@ -1684,7 +2282,7 @@ def test_an_inflow_line_keeps_a_whole_face_of_the_mesh_from_the_dam_and_from_the
     places = {"1": -1450.0, "2": -2660.0, "3": 1420.0}  # the first and the third 3.1 cells from the end of the dam, the second 4.03 cells from the first
     rc = SimpleNamespace(joining=lambda miles, storm: rc.side_streams, side_streams=[{"comid": int(k), "mouth": (x, -1000.0), "name": k} for k, x in places.items()])
     mapped = {k: np.array([(x, 1500.0), (x, -1000.0)]) for k, x in places.items()}
-    got = ras_scene._inflows(rc, g, mesh, _Same(), cell, 0.01, np.array([[4030.0, -1700.0], [4030.0, -300.0]]), dam, ax, 100.0, 1000.0 / 1.4, mapped)
+    got = ras_scene._inflows(rc, g, mesh, _Same(), cell, 0.01, [np.array([[4030.0, -1700.0], [4030.0, -300.0]])], dam, ax, 100.0, 1000.0 / 1.4, mapped)
     ends = {f.streams[0]["name"]: (np.array(f.line)[:, 0].min(), np.array(f.line)[:, 0].max()) for f in got}
     assert len(got) == 3 and all(LineString(f.line).distance(Point(f.at)) < 0.2 * cell for f in got)
     assert -500 - ends["1"][1] >= 2 * cell - 1 and ends["3"][0] - 500 >= 2 * cell - 1  # before: 1.7 cells, and at PA00331 one face with the dam
@@ -1820,6 +2418,21 @@ def test_a_side_stream_comes_in_over_the_dam_of_its_reservoir(dam, monkeypatch):
     assert b.ground.z.max() > 391  # which stands as it is
 
 
+def test_the_cells_below_the_breach_reach_further_than_the_others_unless_somebody_wants_none(dam):
+    run = dam.hms_run(dam())
+    size = {}
+    assert session.sheet(run, "ras").get("breach_cells") == RS.BREACH_CELLS
+    for how, look in ((2.5, False), (0, False), (2.5, True)):
+        sheet = session.sheet(run, "ras")
+        sheet.var("breach_cells").value = how
+        b = ras_scene.build(run, sheet, http=object(), look=look)
+        X = np.array(b.scene.dam_profile).T[0]
+        u = (b.scene.dam_line[-1] - b.scene.dam_line[0]) / X[-1]
+        foot = shapely.shortest_line(shapely.Point(b.scene.dam_line[0] + b.breach_sta * u + float(sheet.get("toe_ft")) * b.axis.down), Polygon(b.scene.perimeter)).coords[-1]
+        size[how, look] = _at_the_breach(b.scene.perimeter, b.scene.cells, foot)[0].area / b.scene.cell_ft**2
+    assert size[2.5, False] > 3 * size[0, False] and size[2.5, True] < 1.6, "the first look only asks how far the flood spreads"
+
+
 def test_the_dams_own_stream_is_not_counted_again_below_it(dam):
     """Two branches meet right below a dam in Arkansas: the river's line began on the small one, and the dam's own stream came in a second time."""
     run = dam.hms_run(dam())
@@ -1860,3 +2473,16 @@ def test_water_that_the_river_feeds_is_told_from_a_side_streams_pond():
     parts = [box(-50, -2500, 50, -1500), box(300, -2040, 500, -1960), box(1200, -2040, 1400, -1960)]  # at the river; beside it; behind the bank
     dep = NS(surface=lambda p: np.where(p[:, 0] < 900, 112.0, 118.0))
     assert ras_read.fed(parts, dep, g, river).tolist() == [True, True, False]
+
+
+def test_results_of_an_older_openeap_are_out_of_date(dam, fake):
+    """One geometry of a dam, two versions of OpenEAP: the newer one gave over 40% less flow below a closed railroad. The inputs had not changed, so nothing said that the maps were old."""
+    run = dam.hms_run(dam())
+    ras_model.run_model(run, lambda s: None, PROG, http=object())
+    f = ras_scene.folder(run) / "openeap_run.json"
+    meta = json.loads(f.read_text(encoding="utf-8"))
+    assert ras_model.current(run)[0] and meta["built"] == ras_model.BUILT
+    for old in ({k: v for k, v in meta.items() if k != "built"}, {**meta, "built": ras_model.BUILT - 1}):
+        f.write_text(json.dumps(old), encoding="utf-8")
+        now, why = ras_model.current(run)
+        assert now is None and why.startswith("An older OpenEAP made these HEC-RAS results.") and why.endswith("Run HEC-RAS again.")

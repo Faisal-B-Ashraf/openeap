@@ -28,6 +28,7 @@ from typing import Any, Callable, Optional
 
 import requests
 
+from ..computer import awake
 from .catalog import Catalog, Requirement, load_catalog
 from .engine import ItemState, Suggestion, coerce
 
@@ -139,6 +140,7 @@ def _error(r) -> str:
         return str(r.reason)
 
 
+@awake()
 def pull(model: str, say: Callable[[float, str], None] = lambda share, words: None, base_url: Optional[str] = None) -> None:
     """Let Ollama download a model. say() hears the share that is there and how much that is in words. A stopped download goes on where it was."""
     total: dict[str, float] = {}
@@ -187,6 +189,8 @@ class ClaudeProvider(Provider):
             raise RuntimeError("Claude declined this request.")
         if resp.stop_reason == "max_tokens":
             raise RuntimeError("The answer was cut off; try a shorter document.")
+        if resp.stop_reason == "schema_enforcement_failed":
+            raise RuntimeError("Claude's answer did not fit the form that OpenEAP asked for. Try again.")
         text = next(b.text for b in resp.content if b.type == "text")
         return json.loads(text)
 
@@ -398,8 +402,9 @@ Rules:
 
 def _item_text(s: ItemState) -> str:
     r = s.req
+    fallback = f"none for this dam. {s.message}" if r.fallback.kind == "compute" and s.status == "missing" else f"{r.fallback.kind} {r.fallback.text}"
     return (f"{r.path} ({r.label}{', ' + r.units if r.units else ''}); status {s.status}; need {s.need}; "
-            f"why: {r.why} get: {r.get} fallback: {r.fallback.kind} {r.fallback.text}")
+            f"why: {r.why} get: {r.get} fallback: {fallback}")
 
 
 def chat(provider: Provider, message: str, states: list[ItemState], current: Optional[ItemState] = None,

@@ -10,9 +10,11 @@ import math
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 import numpy as np
+
+from ..plain import take_away
 
 CHANNEL, UNKNOWN = 1, 0  # class numbers that the National Land Cover Database does not use
 STEPS = 4  # in so many steps Manning's n comes back to normal below the dam
@@ -182,6 +184,11 @@ def draw_channel(cover: np.ndarray, line: np.ndarray, width_at, x0: float, y1: f
     return rasterize(shapes, out=cover, transform=from_origin(x0, y1, step, step))
 
 
+def near_dam(times: float) -> list[float]:
+    """How many times the normal Manning's n each of the STEPS steps right below the dam has."""
+    return [1.0 + (times - 1.0) * (1.0 - (j + 0.5) / STEPS) for j in range(STEPS)]
+
+
 def below_dam(cover: np.ndarray, x0: float, y1: float, step: float, table: list[tuple[int, str, float]], river: np.ndarray, first: float, times: float,
               reach_ft: float) -> tuple[np.ndarray, list[tuple[int, str, float]]]:
     """The classes with Manning's n raised right below the dam: `times` as much at `first` feet down the river and normal again `reach_ft` further on, as in the cross sections of a 1D model.
@@ -212,7 +219,7 @@ def below_dam(cover: np.ndarray, x0: float, y1: float, step: float, table: list[
         for k in np.unique(was[ring]):
             name, n = rows[int(k)]
             part[ring & (was == k)] = free
-            table.append((free, f"{name}, {lo:,.0f} to {hi:,.0f} ft below the dam", round(n * (1.0 + (times - 1.0) * (1.0 - (j + 0.5) / STEPS)), 4)))
+            table.append((free, f"{name}, {lo:,.0f} to {hi:,.0f} ft below the dam", round(n * near_dam(times)[j], 4)))
             free += 1
     return cover, table
 
@@ -228,7 +235,7 @@ def write_layer(folder: Path, cover: np.ndarray, x0: float, y1: float, step: flo
     folder.mkdir(parents=True, exist_ok=True)
     tif, hdf = folder / f"{LAYER}.tif", folder / f"{LAYER}.hdf"
     for f in (tif, hdf):
-        f.unlink(missing_ok=True)
+        take_away(f)
     with rasterio.open(tif, "w", driver="GTiff", height=cover.shape[0], width=cover.shape[1], count=1, dtype="int32", crs=f"EPSG:{epsg}",
                        transform=from_origin(x0, y1, step, step), tiled=True, blockxsize=256, blockysize=256, compress="deflate") as f:
         f.write(cover.astype("int32"), 1)
@@ -243,6 +250,18 @@ def write_layer(folder: Path, cover: np.ndarray, x0: float, y1: float, step: flo
         f.create_dataset("Variables", data=np.array([(n.encode(), v, 0.0) for _, n, v in table],
                                                     dtype=[("Name", f"S{w}"), ("ManningsN", "<f4"), ("Percent Impervious", "<f4")]), **kw)
     return hdf
+
+
+def content(folder: Path) -> Iterator[bytes]:
+    """What the layer in this folder says, without the number of its own that the file gets whenever it is written."""
+    import h5py
+
+    tif, hdf = folder / f"{LAYER}.tif", folder / f"{LAYER}.hdf"
+    if not hdf.exists():
+        return
+    yield tif.read_bytes()
+    with h5py.File(hdf, "r") as f:
+        yield from (f[x][()].tobytes() for x in ("Raster Map", "Variables"))
 
 
 def associate(geometry: Path, layer: Path) -> None:

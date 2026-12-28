@@ -10,18 +10,22 @@ The checks (checks.py) put these numbers to the rules an experienced modeler use
 from __future__ import annotations
 
 import math
+from datetime import datetime
 from typing import Any, Optional, Sequence
 
 import numpy as np
 
 from ..hec import ras_settings as RS
-from ..hec.ras_read import FLIPS, off_the_pool, steps_to_compare
+from ..hec.ras_read import FLIPS, by_the_pool, off_the_pool, steps_to_compare
 from ..hec.road_tables import SMALL_FLOW, Step
-from .case import Case, _acft
+from .case import Case, _acft, above_weir, over_weir
 
 G = 32.174
 MILE = 5280.0
-SWINGS = 1.0  # quick ups and downs of the flow, added up, as a part of its peak. Sound runs reach 0.9, a 1D run on a stream like a waterfall 14
+PAST_END_MI = 0.1  # a model takes in a side stream that joins the river this far below its end (ras_scene.Reach.within)
+SWINGS = 1.0  # quick ups and downs of the flow, added up, as a part of its peak. Unaltered runs reach 0.9, a 1D run on a stream like a waterfall 14
+FLIPPED = 0.1  # how far the flow that a 2D run wrote at the dam is from what the pool lost, as a part of the peak. Up to 0.09 in 54 unaltered runs, where the flood stands behind a blocked road and the flow stops within a minute
+FLOW_COUNTS = 0.005  # of the largest flow in the river: what is less makes no difference to the flood
 NAN = float("nan")
 FROEHLICH = lambda v, h: 35.3147 * 0.607 * (v * 1233.48) ** 0.295 * (h * 0.3048) ** 1.24  # noqa: E731  acre-feet, feet -> cfs (1995a)
 
@@ -82,6 +86,14 @@ class Look:
         self.known_curve = np.array(self.k["curve"], float) if self.k.get("curve") else None
         self.peak = most([self.q.max(), num((d.get("often") or {}).get("peak_cfs"))]) if len(self.q) else NAN  # the outputs for the maps can miss it
         self.i_peak = int(self.q.argmax()) if len(self.q) else 0
+        self.often = _often(self)
+        self.jumps_from = self.jumps_drowned = NAN  # the hour from which on the flow that a 2D run wrote at the dam jumps from step to step, and _drowned just before it
+        if c.kind == "2d" and self.often is not None and self.sug:  # its own reservoir has no other way out
+            t, q, _, pool, left = self.often
+            flow, off, first = by_the_pool(t, q, left, steps_to_compare(t, pool, q, self.curve))
+            if off > FLIPPED:  # the peak is then what the falling pool says, as in OpenEAP's own results
+                self.jumps_from, self.peak, self.i_peak = float(t[first]), float(flow.max()), int(np.abs(self.t - t[int(flow.argmax())]).argmin())
+                self.jumps_drowned = _drowned(self, float(t[first]))
         self.flood = self.k.get("flood")
         b = d.get("breach_hr")
         self.t_breach = float(b) if b is not None else NAN
@@ -98,7 +110,7 @@ class Look:
             free &= np.cumprod(free | (np.arange(n) < 3)).astype(bool)
             if free.sum() >= 3:
                 self.calm = free
-        alone = self.calm.sum() >= 3
+        self.alone = alone = bool(self.calm.sum() >= 3)
         if not alone:  # a river several times its size comes in right at the dam: nowhere is the dam's flood the only one
             self.calm = np.ones(n, bool)
         qp = np.asarray(a.get("q_peak", np.zeros(n)), float)
@@ -108,9 +120,48 @@ class Look:
         # where a good part of that flood goes by, and not a river several times its size: a bank across the valley can hold it back, and a river can run right beside the dam's stream
         self.passes = self.calm & (qp - first >= 0.1 * self.peak) & (qp <= 1.5 * self.peak) if n and alone and self.peak == self.peak else np.zeros(n, bool)
 
+    @property
+    def into_storm(self) -> float:
+        """Hours of HEC-HMS's storm that had passed when this run began: by the dates of both, else by the list."""
+        try:
+            by_date = (datetime.strptime(self.c.plan["begins"], "%d%b%Y %H:%M:%S") - datetime.fromisoformat(self.storm["begins"])).total_seconds() / 3600.0
+        except (KeyError, TypeError, ValueError):
+            by_date = NAN
+        return by_date if 0.0 <= by_date < self.storm["t"][-1] else float(self.storm["start_hr"])
+
     def volume(self, h: float) -> float:
         """Acre-feet below level h on the model's own storage curve."""
         return curve_at(self.curve, h)
+
+
+def _often(x: Look) -> Optional[tuple[np.ndarray, ...]]:
+    """At the finest outputs of the dam: their times, the written flow, its average between each two, the pool, and what the pool lost between each two. The flood of a small reservoir is over within a
+    few outputs for the maps."""
+    s = x.c.series
+    if not len(s.get("often_t", ())) or x.curve is None:
+        return None
+    t, q, mean, pool = (s[k] for k in ("often_t", "often_flow", "often_mean", "often_pool"))
+    into = np.interp(t, x.t, x.c.comes_in) if "pool_in" in s else np.zeros(len(t))
+    v = np.array([x.volume(h) for h in pool])
+    return t, q, mean, pool, -np.diff(v) * 43560.0 / 3600.0 / np.maximum(np.diff(t), 1e-9) + (into[1:] + into[:-1]) / 2
+
+
+def _drowned(x: Look, hour: float) -> float:
+    """The water below the dam over that above it, both from the breach's bottom, at the last output for the maps before this hour."""
+    s, i = x.c.series, max(int(np.searchsorted(x.t, hour)) - 1, 0)
+    low, tail = (float(s[k][i]) if len(s.get(k, ())) == len(x.pool) > 0 else NAN for k in ("breach_bottom", "tail"))
+    return part(tail - low, float(x.pool[i]) - low) if len(x.pool) else NAN
+
+
+def widening(curve, low: float, top: float, bed: float = -math.inf) -> float:
+    """How fast a reservoir widens between two levels of its storage curve (rows of level and volume): b in volume = a depth^b, 1 for a box and 3 for a cone. The depth counts from the lowest level of the
+    curve, or from `bed` where that is higher. nan where the curve begins with water in it: then nobody knows how far down it goes."""
+    z, v = np.asarray(curve, float).T[:2]
+    normal, full = (float(np.interp(h, z, v)) for h in (low, top))
+    if len(z) < 3 or not low < top or not v[0] <= 0.02 * normal or not full > normal > 0:
+        return NAN
+    floor = max(float(z[1] if z[1] - z[0] > 0.5 * (z[-1] - z[0]) else z[0]), bed if math.isfinite(bed) else -math.inf)  # a first row far below the others only says "no water"
+    return math.log(full / normal) / math.log((top - floor) / (low - floor)) if floor < low else NAN
 
 
 def curve_at(curve, h) -> float:
@@ -192,15 +243,14 @@ def _gone(q: np.ndarray) -> int:
 
 def _flow_and_pool(x: Look, c: Case, o: dict, t: np.ndarray, q: np.ndarray, v: np.ndarray, into: Optional[np.ndarray]) -> None:
     """The flow written at the dam against what the pool lost. t in hours, q and into in cfs, v in acre-feet."""
-    mean, pool = (q[1:] + q[:-1]) / 2, x.pool
-    if len(c.series.get("often_t", ())) and x.curve is not None:  # the flood of a small reservoir is over within a few outputs for the maps
-        often = c.series["often_t"]
-        into = np.interp(often, t, into) if into is not None else None
-        t, q, mean, pool = often, c.series["often_flow"], c.series["often_mean"], c.series["often_pool"]
-        v = np.array([x.volume(h) for h in pool])
-    hours = np.maximum(np.diff(t), 1e-9)
-    left = -np.diff(v) * 43560.0 / 3600.0 / hours + ((into[1:] + into[:-1]) / 2 if into is not None else 0.0)
-    if len(q) > FLIPS and c.kind == "2d":  # a 1D model solves the dam together with the sections beside it, and those hold water of their own
+    if x.often is not None:
+        t, q, mean, pool, left = x.often
+        hours = np.maximum(np.diff(t), 1e-9)
+    else:
+        mean, pool, hours = (q[1:] + q[:-1]) / 2, x.pool, np.maximum(np.diff(t), 1e-9)
+        left = -np.diff(v) * 43560.0 / 3600.0 / hours + ((into[1:] + into[:-1]) / 2 if into is not None else 0.0)
+    counts = not q.max() < FLOW_COUNTS * np.nanmax(np.abs(c.flow), initial=0.0)  # a dam can hold a whole storm back, and the river beside it be in flood
+    if len(q) > FLIPS and c.kind == "2d" and counts:  # a 1D model solves the dam together with the sections beside it, and those hold water of their own
         o["dam.flips"] = float(off_the_pool(q, left, mean, steps_to_compare(t, pool, q, x.curve) if x.curve is not None and len(pool) == len(q) else FLIPS).max())
     n = _gone(q)
     if x.broke and q[n - 1] <= 0.1 * q.max() and (q[:n] > 0.5 * q.max()).sum() >= 5:  # what was made or lost by the time the flood had left the dam; from fewer outputs around the peak the sum is not good to 1%
@@ -211,8 +261,11 @@ def _flow_and_pool(x: Look, c: Case, o: dict, t: np.ndarray, q: np.ndarray, v: n
 def _water(x: Look, c: Case, o: dict) -> None:
     q, t = x.q, x.t
     o["water.error_pct"] = abs(num(c.quality.get("volume_error_pct")))
+    o["water.stood"] = part(num(c.quality.get("stood_acft")), num(c.quality.get("came_acft")))
+    if len(q) != len(t):  # HEC-RAS broke off before it wrote the flow at the dam
+        return
     left = _acft(t, q)
-    into = c.series.get("pool_in")
+    into = c.comes_in
     v = c.series.get("pool_volume")
     if v is not None and len(v):
         o["water.dam_balance"] = part(left - ((v[0] - v[-1]) + (_acft(t, into) if into is not None else 0.0)), max(abs(left), 1.0))
@@ -234,17 +287,23 @@ def _water(x: Look, c: Case, o: dict) -> None:
 # ------------------------------------------------------------------ the reservoir
 
 
+def starts_from(kd: dict) -> float:
+    """The level of the reservoir from which the project's sunny-day failure starts."""
+    return num(kd.get("fails_from_ft") if kd.get("fails_from_ft") is not None else kd.get("pool_ft"))
+
+
 def _pool(x: Look, c: Case, o: dict) -> None:
     H, kd = x.sane, x.kd
     pool, crest, bed = num(kd.get("pool_ft")), num(kd.get("crest_ft")), num(kd.get("bed_ft"))
     if len(x.pool):
-        o["pool.start_gap"] = (x.pool[0] - pool) / H
+        o["pool.start_gap"] = (x.pool[0] - (starts_from(kd) if c.known.get("flood") == "sunny_day" else pool)) / H
         o["pool.start_share"] = part(x.pool[0] - bed, crest - bed) if math.isfinite(crest) else part(x.pool[0] - x.bed, x.crest - x.bed)
+        o["pool.ran_down"] = (num(c.reservoir.get("given_ft")) - x.pool[0]) / H
         o["pool.peak_over_crest"] = (x.pool.max() - (crest if math.isfinite(crest) else x.crest)) / H
         o["pool.rise"] = (x.pool.max() - x.pool[0]) / H
         if x.storm:
             o["pool.peak_vs_hms"] = (x.pool.max() - max(x.storm["pool"])) / H
-            o["pool.start_vs_hms"] = (x.pool[0] - float(np.interp(x.storm["start_hr"], x.storm["t"], x.storm["pool"]))) / H
+            o["pool.start_vs_hms"] = (x.pool[0] - float(np.interp(x.into_storm, x.storm["t"], x.storm["pool"]))) / H
     v = x.curve
     if v is not None and len(v) > 1:
         o["storage.at_pool"] = log(curve_at(v, pool), kd.get("normal_acft"))
@@ -277,7 +336,7 @@ def slower(t: np.ndarray, q: np.ndarray, ht: np.ndarray, hq: np.ndarray) -> floa
 
 
 def _storm(x: Look, c: Case, o: dict) -> None:
-    into, t = c.series.get("pool_in"), x.t
+    into, t = c.comes_in, x.t
     sqmi = num(x.kd.get("sqmi"))
     side = c.series.get("in_flow")
     if into is not None and len(into):
@@ -286,7 +345,7 @@ def _storm(x: Look, c: Case, o: dict) -> None:
         o["storm.peak_per_sqmi"] = log(into.max(), sqmi)
         o["storm.creager"] = part(into.max(), 46 * sqmi ** (0.894 * sqmi**-0.048)) if sqmi > 0 else NAN  # Creager's C: above 100 no flood on record
         if x.storm:
-            ht, hq = np.asarray(x.storm["t"]) - x.storm["start_hr"], np.asarray(x.storm["inflow"])
+            ht, hq = np.asarray(x.storm["t"]) - x.into_storm, np.asarray(x.storm["inflow"])
             here = (ht >= 0) & (ht <= t[-1])
             if here.sum() > 1:
                 o["storm.volume_vs_hms"] = log(vol, _acft(ht[here], hq[here]))
@@ -302,26 +361,35 @@ def _storm(x: Look, c: Case, o: dict) -> None:
     if side is not None and into is not None and x.storm and here:
         expected = _acft(t, into) * sum(s["sqmi"] for s in here) / max(sqmi, 1e-6)
         o["sides.volume_vs_area"] = log(max(_acft(t, side), 1e-3 * expected), expected)
-    sides = (x.storm or {}).get("sides")
-    if side is not None and sides:  # what HEC-HMS sends down the same streams in the same hours
-        ht, end = np.asarray(x.storm["t"]) - x.storm["start_hr"], num(x.reach.get("modeled_mi"))
-        each = [(w["mile"], _acft(t, np.interp(t, ht, w["q"])) if w["q"] else (w["mean_cfs"] or 0.0) * t[-1] * 3600 / 43560) for w in sides]
+    each = from_the_sides(x)
+    if side is not None and each:
+        end = num(x.reach.get("modeled_mi"))
         least, all_ = (sum(v for mile, v in each if mile < end + more) for more in (-0.25, 0.25))  # one that joins right at the model's end can be in it or not
         has = _acft(t, side)
         if all_ > 0:
-            o["sides.volume_vs_hms"] = log(max(has, 1e-3 * all_), min(max(has, least), all_))
+            fits = min(max(has, least), all_)
+            o["sides.volume_vs_hms"] = log(max(has, 1e-3 * fits), fits) if fits > 0 else 0.0
     if len(x.q):
         least = np.min(c.flow[1:3][:, x.calm]) if c.flow.size and len(c.flow) > 2 else x.q[:3].min()
         o["flow.least_share"] = part(max(least - _by_nature(x, c), 0.0), x.peak)
-        o["flow.base_vs_mean"] = log(max(x.base, 1e-3), x.reach.get("mean_cfs")) if x.flood == "sunny_day" else NAN
+        o["flow.base_vs_mean"] = log(max(x.base, 1e-3), np.fmax(num(x.reach.get("mean_cfs")), x.reach.get("held_cfs") or NAN)) if x.flood == "sunny_day" else NAN
+
+
+def from_the_sides(x: Look) -> list[tuple[float, float]]:
+    """[(river mile, acre-feet), …]: what HEC-HMS sends down each side stream in the hours of this run."""
+    t, storm = x.t, x.storm or {}
+    if not storm.get("sides") or len(t) < 2:
+        return []
+    ht = np.asarray(storm["t"]) - x.into_storm
+    return [(float(w["mile"]), _acft(t, np.interp(t, ht, w["q"])) if w["q"] else (w["mean_cfs"] or 0.0) * t[-1] * 3600 / 43560) for w in storm["sides"]]
 
 
 def _by_nature(x: Look, c: Case) -> float:
     """The flow that a storm run begins with anyway, cfs: a run can start in the middle of the storm. From HEC-HMS, else what the reservoir gets first where a flood follows."""
     if x.storm:
-        return max(float(np.interp(x.storm["start_hr"], x.storm["t"], x.storm[k])) for k in ("inflow", "outflow"))
-    into = c.series.get("pool_in")
-    return float(into[0]) if into is not None and len(into) and into.max() > 2 * into[0] else 0.0
+        return max(float(np.interp(x.into_storm, x.storm["t"], x.storm[k])) for k in ("inflow", "outflow"))
+    into = c.comes_in
+    return float(into[0]) if into is not None and len(into) and into.max() > 2 * into[0] else x.reach.get("held_cfs") or 0.0
 
 
 # ------------------------------------------------------------------ the dam and its breach
@@ -382,7 +450,7 @@ def level_pool(curve, pool: float, bottom: float, width: float, slope: float, ho
 
 def alone(x: Look, coef: float = 2.6) -> tuple[float, float]:
     """(peak cfs, hours to it) that the model's own reservoir and breach give without HEC-RAS. 2.6 is a sound weir coefficient, whatever the model has."""
-    d, own, into = x.c.dam, x.c.dam.get("set") or {}, x.c.series.get("pool_in")
+    d, own, into = x.c.dam, x.c.dam.get("set") or {}, x.c.comes_in
     if not x.broke:
         return NAN, NAN
     bottom, slope, p = num(d.get("bottom_ft")), middle([num(d.get("left_slope")), num(d.get("right_slope"))]), x.pool_at_breach
@@ -402,6 +470,60 @@ def _hole(x: Look, c: Case, own: dict, crest: float, bottom: float) -> Optional[
     if not math.isfinite(at) and len(seen):
         at = float(top[seen[0]] + low[seen[0]]) / 2  # it grows up and down at one pace
     return (at, 0.5) if bottom <= at < x.pool_at_breach else None
+
+
+def _open_breach(x: Look, c: Case, i: int) -> Optional[tuple]:
+    """The open breach at one output: (water above it, water below it, the lowest of its shape, its stations and their heights). None while it is a hole, which follows another law, or where something isn't known."""
+    s = c.series
+    low, wide, tail, top = (float(s[k][i]) if len(s.get(k, ())) == len(x.q) > 0 else NAN for k in ("breach_bottom", "breach_width", "tail", "breach_top"))
+    if not x.broke or len(x.pool) != len(x.q) or math.isfinite(top):
+        return None
+    above = float(x.pool[i])
+    up = max((x.crest if math.isfinite(x.crest) else above) - low, 1.0)
+    left, right = (max(num(c.dam.get(k)), 0.001) * up for k in ("left_slope", "right_slope"))
+    if not (above > tail and above > low + 1.0 and wide >= 0.0 and num(c.plan.get("submergence")) >= 1.0 and math.isfinite(left + right)):
+        return None
+    sta = np.linspace(-left, wide + right, 400)
+    return above, tail, low, sta, np.interp(sta, (-left, 0.0, wide, wide + right), (low + up, low, low, low + up))
+
+
+def held_up(x: Look, c: Case, below: float = math.inf) -> tuple[float, float]:
+    """At the largest flow through the open breach: how many feet higher the reservoir stands than it would for the same flow by HEC's own curve for a drowned weir, and the height of the water below over
+    that above, both from the breach's bottom. The plan's submergence exponent makes the difference. `below`: with the water below no higher than this."""
+    b, exponent = _open_breach(x, c, x.i_peak) if len(x.q) else None, num(c.plan.get("submergence"))
+    if b is None:
+        return NAN, NAN
+    above, tail, low, sta, z = b
+    tail = min(tail, below)
+    share = max(tail - low, 0.0) / (above - low)
+    if share <= 0.76 or exponent == 1.0:
+        return 0.0, share
+    return max(above - above_weir(over_weir(above, tail, sta, z, 1.0, exponent), tail, sta, z, 1.0), 0.0), share
+
+
+def piled_up(x: Look, c: Case) -> tuple[float, float, int]:
+    """In 2D, while the breach lets out the most: how far the water in the cell below it stands above the cells around, the part of the flow that this keeps back by HEC-RAS's formula for a drowned weir, and
+    at which output."""
+    around, hour = num(c.dam.get("around_ft")), num(c.dam.get("around_hr"))
+    if not (math.isfinite(around) and len(x.t)):
+        return NAN, NAN, -1
+    i = int(np.argmin(np.abs(x.t - hour)))
+    b, exponent = _open_breach(x, c, i), num(c.plan.get("submergence"))
+    if b is None:
+        return NAN, NAN, -1
+    above, tail, _, sta, z = b
+    return tail - around, 1.0 - over_weir(above, tail, sta, z, 1.0, exponent) / max(over_weir(above, min(tail, around), sta, z, 1.0, exponent), 1e-9), i
+
+
+def cells_reach(x: Look, c: Case, i: int) -> float:
+    """In 2D: how far the cells that the breach pours into reach beyond it, downstream and to both sides, in widths of the water in the breach at this output. ras_settings.BREACH_CELLS tells how far they should."""
+    b, edge = _open_breach(x, c, i) if i >= 0 else None, num(c.dam.get("breach_edge_ft"))
+    if b is None:
+        return NAN
+    above, tail, low, sta, z = b
+    deep = max(tail - low, 0.7 * (above - low))
+    wide = float(np.trapezoid(np.maximum(low + deep - z, 0.0), sta)) / deep
+    return (edge / wide - 1.0) / 2 if wide > 0 else NAN
 
 
 def pace(x: Look, c: Case) -> tuple[float, float, int]:
@@ -426,12 +548,24 @@ def pace(x: Look, c: Case) -> tuple[float, float, int]:
     return float(off[np.argmax(np.abs(off))]), float(more.max()), int(np.argmax(more))
 
 
+def _held(x: Look) -> bool:
+    """Whether the flow shows that no breach opened: at the same levels of the pool the dam lets out as much after the peak as before it."""
+    i = int(x.pool.argmax()) if len(x.pool) else 0
+    low = max(x.pool[0], x.pool[-1]) if len(x.pool) else NAN
+    if not len(x.pool) or len(x.q) != len(x.pool) or not x.pool[i] - low > 0.5:
+        return False
+    at = np.linspace(low, x.pool[i], 7)[1:-1]
+    before, after = (np.interp(at, np.maximum.accumulate(h), q) for h, q in ((x.pool[:i + 1], x.q[:i + 1]), (x.pool[i:][::-1], x.q[i:][::-1])))
+    return bool(np.median(after) < 1.25 * np.median(before))
+
+
 def _breach(x: Look, c: Case, o: dict) -> None:
     H, d, kb = x.sane, c.dam, x.kb
     wanted = x.flood in ("sunny_day", "sdf") if x.flood else bool(d.get("breach"))
     at = num((d.get("set") or {}).get("trigger_ft"))
     # the plan has a breach, but the result file says nothing about it, or not even about the dam
-    untold = not d.get("breach") and (bool(d.get("set")) or not d.get("name")) and not (len(x.pool) and x.pool.max() < at - 0.05)
+    near = float(np.fmin(x.pool.max(), num(d.get("above_ft")))) if len(x.pool) else NAN
+    untold = not d.get("breach") and (bool(d.get("set")) or not d.get("name")) and not (near < at - 0.05 or _held(x))
     o["breach.wanted"], o["breach.happened"] = float(wanted), NAN if untold else float(x.broke)
     crest, bed = num(x.kd.get("crest_ft")), num(x.kd.get("bed_ft"))
     o["dam.crest_gap"] = (x.crest - crest) / H
@@ -468,6 +602,7 @@ def _breach(x: Look, c: Case, o: dict) -> None:
     o["breach.slope"] = slope
     down = next((z for z in (num(x.kd.get("bottom_ft")), bed, x.bed) if math.isfinite(z)), NAN)  # as far as the breach should go: where the user has said, or to the streambed
     o["breach.depth_share"] = part(top - bottom, top - down)
+    o["breach.water_share"] = part(p - bottom, p - down)  # of the water that stands in the reservoir when the dam fails: on a sunny day it can be a small part of the dam's height
     o["breach.bottom_vs_bed"] = (bottom - down) / H
     o["breach.in_ground"] = (num(d.get("breach_ground_ft")) - bottom) / H  # 2D: HEC-RAS lets no water out below the ground of the cells there
     o["breach.feet_per_hour"] = log(depth, max(formed, 0.5 * x.dt if math.isfinite(x.dt) else 0.02))  # downward erosion; embankments seldom exceed 300 ft/h
@@ -502,7 +637,12 @@ def _breach(x: Look, c: Case, o: dict) -> None:
         o["peak.vs_smallest_known"] = log(x.peak, min((num(v) for v in r.values() if v), default=NAN))
         if x.storm:
             i = int(np.argmax(x.storm["pool"]))
-            o["breach.hours_before_peak_pool"] = x.storm["t"][i] - x.storm["start_hr"] - x.t_breach
+            o["breach.hours_before_peak_pool"] = x.storm["t"][i] - x.into_storm - x.t_breach
+    o["breach.held_up"] = held_up(x, c)[0] / H
+    if c.kind == "2d":
+        o["breach.piled_ft"], o["breach.piled_share"], i = piled_up(x, c)
+        o["breach.piled_ft"] /= H
+        o["breach.cells_reach"] = cells_reach(x, c, i)
     b = c.series.get("breach_flow")
     if b is not None and b.max() > 0:  # the coefficient that the flow through the full breach points to, while the water below does not hold it back
         tail = c.series.get("tail", np.full(len(x.t), -np.inf))
@@ -562,7 +702,16 @@ def rocks(c: Case, i: int) -> float:
         return NAN
     h = c.level[:, i]
     even = _evened(h, float(np.median(np.diff(c.t))), num(c.plan.get("step_s")))
-    return 2 * float(np.nanpercentile(np.abs(h - even), 95)) if len(even) else NAN
+    return 2 * float(np.nanpercentile(np.abs(h - even), 95)) if len(even) and np.isfinite(h - even).any() else NAN
+
+
+def flickers(c: Case, i: int) -> bool:
+    """Whether only the flow at a place goes up and down from one result to the next: the level there moves no more than above and below it, or by less than 0.3 ft, and the largest flow is theirs too."""
+    move, beside = rocks(c, i), [rocks(c, k) for k in (i - 1, i + 1)]
+    if c.kind == "1d":
+        return move < 0.3
+    top = c.flow.max(axis=0)
+    return move < max([0.3, *(1.5 * b for b in beside if b == b)]) and top[i] <= 1.05 * max(top[i - 1], top[i + 1])
 
 
 def between_banks(s: np.ndarray, roads: Sequence[float], near: float = 2640.0) -> np.ndarray:
@@ -574,10 +723,25 @@ def between_banks(s: np.ndarray, roads: Sequence[float], near: float = 2640.0) -
     return out
 
 
+def in_ponds(c: Case, over: float = 2000.0, deep: float = 5.0) -> np.ndarray:
+    """The places where the highest water stands level over 2,000 ft and more, as in the pond above a closed road. A flood that runs into such a pond makes its water rock to and fro like a lake's.
+    In South Carolina it did so above a bank, 70 ft deep and 1.3 miles long, with levels that moved by half an inch: no fault of the computation."""
+    top, bed = (np.asarray(c.along.get(k, ()), float) for k in ("top", "bed"))
+    out = np.zeros(len(c.s), bool)
+    if not len(top) == len(bed) == len(out):
+        return out
+    for i in np.flatnonzero(top - bed > deep):
+        away = np.flatnonzero(~(np.abs(top - top[i]) < 0.1))  # the places that stand at another level. Between the two next to this one lies its pond
+        k = int(np.searchsorted(away, i))
+        first, last = away[k - 1] + 1 if k else 0, away[k] - 1 if k < len(away) else len(top) - 1
+        out[i] = c.s[last] - c.s[first] >= over and rocks(c, i) < 0.3
+    return out
+
+
 def _moves(x: Look, c: Case) -> np.ndarray:
-    """The places where enough water comes by to judge how it moves, and where no wave between two banks makes it move."""
+    """The places where enough water comes by to judge how it moves, and where no wave between two banks or in a pond makes it move."""
     back = between_banks(c.s, [r["s_ft"] for r in c.mesh.get("roads") or ()])
-    return (c.flow.max(axis=0) >= 0.1 * max(x.peak, 10.0)) & (~back | back[x.calm].all())
+    return (c.flow.max(axis=0) >= 0.1 * max(x.peak, 10.0)) & (~back | back[x.calm].all()) & ~in_ponds(c)
 
 
 def quick_by_place(x: Look, c: Case) -> np.ndarray:
@@ -585,6 +749,28 @@ def quick_by_place(x: Look, c: Case) -> np.ndarray:
     too, more than once where it winds, and at a dam in Kansas the stream's own small jumps added up to the flood's peak that way."""
     step = num(c.plan.get("step_s"))
     return np.array([quick_wiggle(c.flow[:, j], x.dt, step) * (1.0 if x.calm[j] or c.kind == "1d" else 0.5) if on else NAN for j, on in enumerate(_moves(x, c))])
+
+
+def swings_without_the_flood(x: Look, c: Case, i: int) -> bool:
+    """Whether the flow at a place goes up and down quickly only while the flood is not there: before it comes or after it has passed."""
+    q = c.flow[:, i]
+    there = np.flatnonzero(q >= 0.4 * q.max())
+    return len(there) > 0 and quick_wiggle(q[there[0]:there[-1] + 1], x.dt, num(c.plan.get("step_s"))) < 0.3
+
+
+def still_rises(x: Look, c: Case) -> tuple[float, int]:
+    """How many feet the water rose in the last tenth of the run at a place where it stands highest at the very end, and which place: the pond behind a closed road goes on filling for hours after the flow
+    into it has peaked. The water has to stand 2 ft over its first level and 1% of the dam's peak has to come still, so a stream that fills a pond for days does not count."""
+    t, f, h = x.t, c.flow, np.nan_to_num(c.level, nan=-1e9)
+    if h.shape != f.shape or f.shape[0] < 4 or not f.size:
+        return NAN, 0
+    since = x.t_breach if math.isfinite(x.t_breach) else float(t[0])
+    k = min(int(np.searchsorted(t, t[-1] - max(0.1 * (t[-1] - since), x.dt) - 1e-9)), len(t) - 2)
+    more = f[-1] - f[0]
+    comes = np.array([more[max(i - 4, 0):i + 1].max() for i in range(len(more))])  # at the place itself, or a little above it: nothing runs through a pond that is still filling
+    up = np.where((h.argmax(axis=0) >= len(t) - 2) & (h[-1] - h[0] > 2.0) & (comes >= 0.01 * max(x.peak, 10.0)), h[-1] - h[k], 0.0)
+    i = int(up.argmax())
+    return float(up[i]), i
 
 
 def _shape(x: Look, c: Case, o: dict) -> None:
@@ -622,11 +808,32 @@ def _shape(x: Look, c: Case, o: dict) -> None:
         o["run.hours"] = float(t[-1])
         o["run.after_last_peak"] = part(t[-1] - t[at], max(t[at] - (x.t_breach if math.isfinite(x.t_breach) else 0.0), x.dt))
         o["run.still_high"] = float(g[-1] - g[0] >= 0.5 * (top - g[0]))
+        o["run.level_rising"] = still_rises(x, c)[0]
         side = c.series.get("in_flow")
         if side is not None and len(side) and side.max() > 0:
             o["run.sides_at_end"] = part(side[-1], side.max())
+        o["run.starts_at"] = _starts_at(c)
+        o["run.missed"] = part(*came_before(x))
         end = c.flow[:, -1]  # the river's own flood at the lower end, which can come long after the dam's
         o["run.end_rising"] = part(end[-1] - end[-1 - max(len(end) // 10, 1)], max(float(end.max()), 1.0)) if end.argmax() >= len(end) - 2 and end[-1] - end[0] >= 0.1 * x.peak else 0.0
+
+
+def came_before(x: Look) -> tuple[float, float]:
+    """(what the storm had brought to the model's valley before the run began, all that it brings), acre-feet, over the dam and from the side streams that the model takes in, by HEC-HMS."""
+    if not x.storm:
+        return NAN, NAN
+    t, q = np.asarray(x.storm["t"], float), np.array(x.storm["outflow"], float)
+    for w in x.storm.get("sides") or []:
+        if w["q"] and not w["mile"] > num(x.reach.get("modeled_mi")) + PAST_END_MI:
+            q += np.interp(t, t[:len(w["q"])], w["q"][:len(t)], right=0.0)
+    before = np.append(t[t < x.into_storm], x.into_storm)
+    return _acft(before, np.interp(before, t, q)), max(_acft(t, q), 1.0)
+
+
+def _starts_at(c: Case) -> float:
+    """The flows that come into the model at its first moment, against the largest they get: 0 for a flood from its beginning. NaN where they hardly change."""
+    q = sum((v for v in (c.comes_in, c.series.get("in_flow")) if v is not None and len(v) == len(c.t)), np.zeros(len(c.t)))
+    return part(q[0], q.max()) if len(q) and q.max() > 1.5 * max(q[0], 1.0) else NAN
 
 
 # ------------------------------------------------------------------ the flood on its way down the valley
@@ -634,9 +841,13 @@ def _shape(x: Look, c: Case, o: dict) -> None:
 
 def start_wave(x: Look, c: Case) -> np.ndarray:
     """By place: how much more the river carries in the first minutes, before the dam lets go, than at its lowest in the first hour. HEC-RAS guesses the water at the start; where the
-    guess is too high that water runs down the valley as a flood of its own, and the level falls behind it. Where the level does not fall, a river further down backs up instead."""
+    guess is too high that water runs down the valley as a flood of its own, and the level falls behind it. Where the level does not fall, a river further down backs up instead.
+
+    The hydrograph at the dam that HEC-RAS writes more often counts too: a small reservoir can run out between two outputs. In West Virginia 56 acre-feet did in 3 minutes."""
     t = c.t - c.t[0]
     up = x.q > x.base + 0.05 * x.peak if len(x.q) == len(t) else np.zeros(len(t), bool)
+    if (peak := num((c.dam.get("often") or {}).get("peak_hr"))) == peak:
+        up |= c.t >= peak
     till = min(1 / 6, float(t[max(int(up.argmax()) - 1, 0)]) if up.any() else 1.0)
     q, h, at = np.abs(c.flow), c.level, np.arange(c.flow.shape[1])
     high = q[t <= till].argmax(axis=0)
@@ -691,11 +902,16 @@ def _moving(along: dict, what: str) -> np.ndarray:
 
 
 def _start(x: Look, c: Case, o: dict) -> None:
-    if not c.flow.size or len(c.t) < 4 or not x.peak > 0:
+    if not c.flow.size or len(c.t) < 4 or not x.peak > 0 or not c.t[-1] - c.t[0] > 1 / 6:  # a run that broke off within its first ten minutes shows no start of its own
         return
     w = start_wave(x, c)
     later = np.abs(c.flow)[c.t - c.t[0] > 1 / 6].max(axis=0)
     o["start.wave"] = most(w / np.maximum(later, 0.1 * x.peak))
+
+
+def part_of_road(c: Case) -> tuple[float, dict]:
+    """(feet, the road) where HEC-RAS counts only a part of a road's crest and the water above it stands too high by the most: case._part_of_road. Only where a good part of the flood runs over the road."""
+    return max(((q["part"]["high_ft"], q) for q in c.mesh.get("roads") or () if q.get("part") and q["part"]["cfs"] > 0.25 * q["flow_cfs"]), key=lambda x: x[0], default=(0.0, {}))
 
 
 def odd_section(c: Case, beside: float = 100.0) -> tuple[float, int, bool]:
@@ -714,8 +930,8 @@ def odd_section(c: Case, beside: float = 100.0) -> tuple[float, int, bool]:
 
 def steepest(along: dict, over: float = 200.0, most: float = 0.1) -> tuple[float, float, float, float]:
     """Where the bed of a 1D model is steepest over at least `over` feet: (its fall per foot there; where the reach around it that is steeper than `most` begins and ends, in feet below the dam; how
-    far the bed falls over that reach)."""
-    s, z = (np.asarray(along.get(k, ()), float) for k in ("path_s", "path_bed"))
+    far the bed falls over that reach). The bed is the lowest ground between the bank stations: in Ohio a quarry 78 ft deep lies in the cross sections beside a creek."""
+    s, z = (np.asarray(along.get(k, ()), float) for k in ("path_s", "path_channel" if "path_channel" in along else "path_bed"))
     ends = np.searchsorted(s, s + over - 0.5)
     got = [((z[i] - z[j]) / (s[j] - s[i]), i, j) for i, j in enumerate(ends) if i < j < len(s)]
     if not got:
@@ -726,6 +942,34 @@ def steepest(along: dict, over: float = 200.0, most: float = 0.1) -> tuple[float
     while j < len(s) - 1 and z[j] - z[j + 1] > most * (s[j + 1] - s[j]):
         j += 1
     return float(fall), float(s[i]), float(s[j]), float(z[i] - z[j])
+
+
+def against_cover(held: Sequence, table: Sequence, area: Sequence = ()) -> float:
+    """ln(Manning's n of a 2D model / what the land cover gives there), over the water of the flood and class by class. A small flood stays in the stream and in the woods beside it, so the one value
+    for the whole valley says nothing about it. held: [n, share of the water that stands on it]; table: [n that the project gives a class, n that OpenEAP suggests for that class]; area: [n, share of
+    the whole 2D area]. NaN where the model's values are not those of the table, all of them times the same number: it has one value for the whole valley then, or another map of the land.
+
+    That number comes from the whole area where it is known. The few values under a small flood fit the table with one number or another by chance: in Pennsylvania four did that were 0.43 times what they should be."""
+    if len(held) < 2 or not len(table):
+        return NAN
+    own, ours = np.asarray(table, float).T
+
+    def fits(some: Sequence, k: float) -> tuple[float, float, int]:
+        """(ln against what OpenEAP suggests, the share of these values that are the table's times k, how many of them)."""
+        n, w = np.asarray(some, float).T
+        off = np.abs(np.log(n[:, None] / (k * own[None]))) - 6e-5 * (1 / n[:, None] + 1 / own[None])  # both are written with four decimals
+        j = off.argmin(axis=1)
+        ok = off[np.arange(len(n)), j] < 2e-4
+        return float((w[ok] * np.log(n[ok] / ours[j[ok]])).sum() / max(w[ok].sum(), 1e-9)), float(w[ok].sum() / w.sum()), int((ok & (w > 0.002)).sum())
+
+    known = area if len(area) > 1 else held
+    best, got = NAN, 0.7
+    for k in sorted((1.0, *(np.asarray(known, float)[:3, :1] / own[None]).ravel()), key=lambda k: abs(math.log(k))):
+        _, share, many = fits(known, k)
+        if share > got + 0.002 and many >= (2 if k == 1.0 else 4):  # two or three numbers fit some class or other by chance
+            best, got = k, share
+    said, share, _ = fits(held, best) if best == best else (NAN, 0.0, 0)
+    return said if share > 0.7 else NAN
 
 
 def _valley(x: Look, c: Case, o: dict) -> None:
@@ -767,7 +1011,8 @@ def _valley(x: Look, c: Case, o: dict) -> None:
     o["rough.n_low"] = float(np.nanpercentile(n, 10)) if np.isfinite(n).any() else NAN
     o["rough.back_n"] = middle(back)
     o["rough.back_ratio"] = middle(np.log(np.where(ok, back, np.nan) / n))
-    o["rough.vs_suggested"] = log(middle(n), x.sug.get("n"))
+    by_class = against_cover(c.mesh.get("n_held") or [], x.sug.get("n_table") or [], c.mesh.get("n_area") or [])
+    o["rough.vs_suggested"] = by_class if by_class == by_class else log(middle(n), x.sug.get("n"))
     froude = v / np.sqrt(G * np.maximum(R, 0.05))
     o["speed.mid"], o["speed.most"] = middle(v[A > 1]), most(v[A > 1])
     o["speed.froude"], o["speed.froude_most"] = middle(froude[A > 1]), most(froude[A > 1])
@@ -842,9 +1087,14 @@ def _edges(x: Look, c: Case, o: dict) -> None:
     o["edge.wet_share"] = part(m.get("edge_wet"), m.get("edge_cells"))
     o["edge.deepest"] = part(m.get("edge_deepest_ft"), H)
     slopes = [v for v in c.ends.get("normal_depth_slopes") or [] if v]
+    if (c.ends.get("outlet") or {}).get("kind") in ("stage hydrograph", "rating curve"):  # then a slope belongs to a place beside the river's end
+        slopes, o["outlet.given"] = [], 1.0
+    shut = c.ends.get("shut") or {}
+    o["outlet.shut"], o["outlet.shut_deep"] = num(shut.get("share")), part(shut.get("deep_ft"), H)
     ways = c.ends.get("lines") or []
     if c.kind == "2d":
-        o["outlet.ways_out"] = float(sum(1 for w in ways if w.get("kind") != "flow hydrograph"))
+        by = [w.get("kind") for w in ways if w.get("kind") != "flow hydrograph"]
+        o["outlet.ways_out"] = float(sum(k != "stage hydrograph" for k in by) + ("stage hydrograph" in by))  # the sea is one way out, on however many lines its level is given
         o["outlet.kept"] = part(num(sum(w.get("acft") or 0.0 for w in ways if w.get("kind") != "flow hydrograph")), max(_acft(x.t, x.q), 1.0)) if len(x.q) else NAN
     s, bed, top = (c.along.get(k, np.zeros(0)) for k in ("path_s", "path_bed", "path_top"))
     if len(s) > 8:
@@ -859,7 +1109,7 @@ def _edges(x: Look, c: Case, o: dict) -> None:
             o["outlet.slope"] = log(out)
         deep = top - bed
         o["outlet.depth_vs_above"] = log(max(middle(deep[end]), 0.05), max(middle(deep[last & ~end]), 0.05))
-        if last.sum() > 3 and end.sum() > 1:
+        if (last & ~end).sum() > 1 and end.sum() > 1:
             w1 = (top[last & ~end][0] - top[last & ~end][-1]) / max(s[last & ~end][-1] - s[last & ~end][0], 1.0)
             w2 = (top[end][0] - top[end][-1]) / max(s[end][-1] - s[end][0], 1.0)
             o["outlet.water_slope"] = log(max(w2, 1e-6), max(w1, 1e-6))
@@ -874,9 +1124,10 @@ def _settings(x: Look, c: Case, o: dict) -> None:
     step = num(p.get("step_s"))
     cell = num(m.get("cell_ft"))
     if c.kind == "2d":
-        w = w[x.passes] if x.broke and x.passes.any() and len(w) == len(x.passes) else w  # with the dam intact the whole valley's flood is what counts
+        if x.broke and x.alone and len(w) == len(x.passes):  # with the dam intact the whole valley's flood is what counts
+            w = w[x.passes] if x.passes.sum() >= 3 else np.zeros(0)  # one or two places say nothing about a flood that a bank across the valley holds back right below them
         o["cells.across"] = middle(w / cell) if len(w) else NAN
-        o["cells.across_least"] = float(np.nanpercentile(w / cell, 10)) if np.isfinite(w).any() else NAN
+        o["cells.across_least"] = float(np.nanpercentile(w / cell, 10)) if np.isfinite(w / cell).any() else NAN
         o["cells.count"] = log(m.get("cells"))
         fits = [num(x.sug.get("cell_ft")), max(middle(w) / RS.ACROSS, 20.0) if x.flood == "sunny_day" and np.isfinite(w).any() else NAN]  # that flood has a mesh of its own
         o["cells.vs_suggested"] = log(cell, np.nanmin(fits)) if np.isfinite(fits[0]) else NAN
@@ -894,6 +1145,8 @@ def _settings(x: Look, c: Case, o: dict) -> None:
     o["step.seconds"] = log(step)
     o["output.vs_formation"] = log(p.get("output_s"), max(formed, 0.4 * num(x.dt)) * 3600) if x.broke else NAN
     o["output.seconds"] = log(p.get("output_s"))
+    if x.broke and x.often is not None and len(x.q):  # how much of the flood's peak at the dam falls between two outputs for the maps. Of the finer hydrograph three values count together: a single one can be a jump of the solver
+        o["output.misses"] = max(1.0 - part(float(x.q.max()), float(np.convolve(x.often[1], np.ones(3) / 3, "valid").max())), 0.0)
     o["plan.theta"], o["plan.tolerance"], o["plan.max_iterations"] = num(p.get("theta")), num(p.get("ws_tol_ft")), num(p.get("max_iterations"))
     o["quality.iterations"], o["quality.at_most"] = num(q.get("iterations_mean")), num(q.get("hit_max_pct"))
     o["quality.iteration_error"], o["quality.level_error"] = num(q.get("iteration_error_ft")), num(q.get("ws_error_ft"))
@@ -911,6 +1164,7 @@ def _one(x: Look, c: Case, o: dict) -> None:
     if m.get("length_off") is not None:
         o["sections.length_odd"] = abs(log(*m["length_odd"][1:])) if m.get("length_odd") else 0.0
     o["sections.vs_suggested"] = log(m.get("cell_ft"), x.sug.get("spacing_ft"))
+    o["sections.room"] = log(m["room"]["model_acft"], m["room"]["ground_acft"]) if m.get("room") else NAN
     if len(a.get("width", ())):
         w, deep = a["width"], np.maximum(a["top"] - a["bed"], 0.1)
         o["sections.channel_share"] = middle(a["channel"] / np.maximum(w, 1.0))
@@ -924,3 +1178,4 @@ def _one(x: Look, c: Case, o: dict) -> None:
     if roads:
         o["roads.table_over"] = max((q["step"][3] for q in roads if q["step"] and not table_passes(c, q)), default=0.0) / x.sane
         o["roads.table_room"] = min(log(q["table_cfs"], q["flow_cfs"]) for q in roads)
+        o["roads.part"] = part_of_road(c)[0] / x.sane

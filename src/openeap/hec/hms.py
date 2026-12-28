@@ -13,15 +13,20 @@ from pathlib import Path
 
 import numpy as np
 
-from ..plain import write_text
+from ..plain import take_away, write_text
+
+SHEETS = ("hms_setup.md", "hms_hyetograph.csv", "hms_elev_storage_discharge.csv")
 
 
 def write_setup(run, outdir: Path) -> list[Path]:
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     d, h, rec = run.project.dam, run.project.hydrology, run.record
+    if rec.get("sdf.peak_inflow_cfs") is None:  # the hydrology gate says what the design flood still needs. Without it there is no storm to set up, and the sheets of an earlier one would be taken for today's
+        for name in SHEETS:
+            take_away(outdir / name)
+        return []
     res = run.reservoir()
-    files = []
     md = [
         f"# HEC-HMS setup for {d.name} (OpenEAP)",
         "",
@@ -43,7 +48,7 @@ def write_setup(run, outdir: Path) -> list[Path]:
         "",
         f"Design storm: {rec.get('sdf.storm')}. Enter `hms_hyetograph.csv` as a precipitation gage "
         f"({h.timestep_min:g}-minute incremental depths) and use the Specified Hyetograph method.",
-        f"Ratio applied to the flood hydrograph: {run.cache.get('flow_ratio', 1.0):g} ({rec.get('sdf.requirement')}). "
+        f"Ratio applied to the flood hydrograph: {run.cache.get('flow_ratio', 1.0):g} ({f'brings it to the peak of {h.sdf_peak_cfs:,.0f} cfs from a study' if h.sdf_peak_cfs else rec.get('sdf.requirement')}). "
         "Enter it as the Ratio in the Simulation Run when it is not 1; the regulator's percentages apply to the flow, "
         "not to the rainfall.",
         "",
@@ -59,26 +64,24 @@ def write_setup(run, outdir: Path) -> list[Path]:
         "",
         "Differences larger than about 10% in peak outflow usually mean a different lag, storage curve, or outlet rating.",
     ]
-    p = outdir / "hms_setup.md"
-    write_text(p, "\n".join(md))
-    files.append(p)
+    setup, hyetograph, curve = (outdir / name for name in SHEETS)
+    write_text(setup, "\n".join(md))
+    files = [setup]
 
     storm = run.cache.get("sdf_storm_increments")
     if storm is not None:
-        p = outdir / "hms_hyetograph.csv"
         dt = h.timestep_min
-        with open(p, "w", newline="", encoding="utf-8") as f:
+        with open(hyetograph, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["time_min", "incremental_precip_in"])
             for i, v in enumerate(storm, start=1):
                 w.writerow([f"{i * dt:g}", f"{v:.4f}"])
-        files.append(p)
+        files.append(hyetograph)
 
-    p = outdir / "hms_elev_storage_discharge.csv"
-    with open(p, "w", newline="", encoding="utf-8") as f:
+    with open(curve, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["elevation_ft", "storage_acft", "discharge_cfs"])
         for e in np.linspace(d.normal_pool_elev_ft or d.streambed_elev_ft, d.crest + 8.0, 40):
             w.writerow([f"{e:.2f}", f"{res.elev_storage(float(e)):.1f}", f"{res.outflow(float(e)):.0f}"])
-    files.append(p)
+    files.append(curve)
     return files

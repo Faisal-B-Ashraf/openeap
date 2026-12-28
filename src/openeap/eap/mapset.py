@@ -14,12 +14,16 @@ from typing import Any, Optional
 
 import numpy as np
 
-from .. import progress
-from ..hec import large_river
+from .. import net, progress
+from ..computer import awake
+from ..hec import large_river, other_dams_results, river_end
+from ..plain import read_kept, take_away, write_text
+from ..research import overland
 from . import imagery as IM
 from . import impacts as IP
 from . import limits as LM
 from . import sheets as SH
+
 
 def _fc(features: list[dict]) -> dict:
     return {"type": "FeatureCollection", "features": features}
@@ -107,15 +111,15 @@ def fetch_buildings_again(run, layers) -> bool:
     keys, had = ("downstream.road_network", "downstream.footprints"), list(ev.facts)
     ev.facts = [f for f in had if f.key not in keys]
     kept = Path(ev.path).parent / RC.SAMPLES_FILE
-    samples = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else {}
+    samples = read_kept(kept, {})
     try:
         RC.homes_and_access(run.project, ev, S.Http(timeout=30.0), samples=samples)
     except Exception as e:  # noqa: BLE001 - the gate still says what is missing
         ev.facts = had
-        say(f"The buildings could not be fetched: {type(e).__name__}: {e}")
+        say(f"The buildings could not be fetched: {net.in_words(e)}")
         return False
     if samples:
-        kept.write_text(json.dumps(samples))
+        write_text(kept, json.dumps(samples))
     ev.save()
     return True
 
@@ -216,6 +220,8 @@ def cascade_line(run, screening: bool) -> str:
     else:
         known = {r["key"]: r.get("name") or r["key"] for r in C.rows(run.project, ev)}
         R = run.cache.get("ras")
+        if R is not None and R.other_dams:
+            return other_dams_results.includes(R.other_dams, known, R.scenarios)
         names = [known.get(str(k), str(k)) for k in ((R.meta if R else {}).get("cascade_dams") or [])]
     return f"Includes the cascade failure of {' and '.join(names)}." if names else ""
 
@@ -227,7 +233,8 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
     from shapely.ops import unary_union
 
     from ..research.downstream import corridor_polygon
-    from .scenarios import rule_for, scenario as scen
+    from .scenarios import rule_for
+    from .scenarios import scenario as scen
 
     p, ev, d = run.project, run.evidence(), run.project.dam
     R = run.cache.get("ras")
@@ -309,19 +316,32 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
                     parcels=parcels, screening=screening, synthetic=bool(R and R.meta.get("synthetic")),
                     printed=printed, limit_style=styles, notes=notes, impacts=imp, limit_changes=changes)
     if R is not None and not screening:
+        from ..research.reservoir import offset
         from . import sections as XS
+        from .words import validated
 
-        off = p.datum_offset_ft if p.datum_offset_ft is not None else (ev.first("project.datum_offset_ft") if ev is not None else None)
+        lay.confirmed = not (R.meta.get("run_by") == "OpenEAP" and "not validated" in validated(run))
+        off = offset(run)
         breaches = [sid for sid in want if sid in R.scenarios and sid != "sdf_no_breach"]
         lay.section_names = {sid: scen(sid)["label"].removesuffix(" breach") for sid in breaches}
         lay.sections = XS.collect(R, breaches, off)
-        lay.model_end = SH.limits_end(line, [floods[sid] for sid in breaches if sid in floods], (d.longitude, d.latitude))
+        ends_at = lambda least_ft: SH.limits_end(line, [floods[sid] for sid in breaches if sid in floods], (d.longitude, d.latitude), least_ft)  # noqa: E731
+        lay.model_end, mouth = ends_at(1000.0), river_end.of(run)
+        if not lay.model_end and mouth is not None and mouth.water and mouth.ends(ends_at(0.0)):  # the map of the river ends here too
+            lay.model_end = ends_at(0.0)
         big = large_river.of(run) if lay.model_end else None
         if big is not None and big.ends(lay.model_end):
             lay.end_river = big.name
             lay.notes.append(f"The limits end at river mile {lay.model_end:.1f}, where the stream runs into {big.name}, which has room for the flood")
+        elif lay.model_end and mouth is not None and mouth.water and mouth.ends(lay.model_end):
+            lay.end_river = mouth.water
+            held = mouth.level_ft is not None and (p.models.ras or {}).get("outlet", "level") == "level"
+            lay.notes.append(f"The limits end at river mile {lay.model_end:.1f}, where the river {mouth.says}"
+                             + (f". The model holds {('it' if mouth.wide_ft else 'the sea') + ' at high tide' if mouth.sea else f'the water there at {mouth.level_ft:,.1f} ft' if mouth.takes_all else 'the lake at its ordinary high water mark'}" if held else ""))
         elif lay.model_end:
             lay.notes.append(f"The limits end at river mile {lay.model_end:.1f} because the HEC-RAS model ends there. The flood goes on down the river")
+        if ev is not None and (said := over_land((ev.first("downstream.overland") or {}).get("stretches"), lay.model_end)):
+            lay.notes.append(said)
         lay.goes_on = SH.open_ends(R.goes_on, printed)
         if lay.goes_on:
             miles = sorted({f"{x['river_mile']:.1f}" for x in lay.goes_on}, key=float)
@@ -332,6 +352,12 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
         lay.notes.append(lay.cascade_line.rstrip("."))
     lay.rule_line = f"Limits required by {rule.source.split(',')[0]}, {rule.class_name} dam"
     return lay
+
+
+def over_land(stretches: Optional[list[dict]], end: Optional[float]) -> str:
+    """What the maps say where the flood's way is no mapped stream (research.overland). end: the river mile where the model ends."""
+    ways = [f"{x['from_mile']:.1f} and {min(x['to_mile'], end or x['to_mile']):.1f}" for x in overland.far(stretches) if not end or x["from_mile"] < end]
+    return f"The national map has no stream between river mile {' and between '.join(ways)}. The flood's way there comes from the lowest ground in the lidar" if ways else ""
 
 
 def case_names(cases: list[str]) -> str:
@@ -387,7 +413,7 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
 
     def put(name: str, fc: dict) -> None:
         path = ldir / f"{name}.geojson"
-        path.write_text(json.dumps(fc))
+        write_text(path, json.dumps(fc))
         out[name] = path
 
     for sid, g in layers.floods.items():
@@ -395,12 +421,12 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
         put(f"flood_{sid}", _fc([_feature(json.loads(json.dumps(mapping(x))), scenario=sid,
                                           label=layers.flood_labels.get(sid, sid),
                                           printed=sid in layers.printed or layers.screening) for x in geoms]))
-    (ldir / "limit_changes.geojson").unlink(missing_ok=True)
+    take_away(ldir / "limit_changes.geojson")
     if any(layers.limit_changes.values()):
         put("limit_changes", _fc([_feature(json.loads(json.dumps(mapping(c["geometry"]))), limit=sid, what=c["what"], acres=c["acres"])
                                   for sid, cs in layers.limit_changes.items() for c in cs]))
     put("flow_path", _fc([_feature({"type": "LineString", "coordinates": layers.line}, name="NHDPlus flow path")]))
-    (ldir / "cross_sections.geojson").unlink(missing_ok=True)
+    take_away(ldir / "cross_sections.geojson")
     if layers.sections and layers.printed:
         from shapely.ops import unary_union
 
@@ -409,13 +435,13 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
         wide = unary_union([g for sid in layers.printed if sid in layers.section_names for g in SH._geoms(layers.floods[sid])])
         if xs := XS.lines(layers.sections, layers.line, wide, layers.section_names, (dam.longitude, dam.latitude)):
             put("cross_sections", _fc(xs))
-    (ldir / "model_ends.geojson").unlink(missing_ok=True)
+    take_away(ldir / "model_ends.geojson")
     if layers.goes_on:
         put("model_ends", _fc([_feature({"type": "LineString", "coordinates": x["line"]}, river_mile=x["river_mile"], depth_ft=x["depth_ft"], failure_adds_ft=x["adds_ft"],
                                            limit=case_names(x["limits"])) for x in layers.goes_on]))
     put("dam", _fc([_feature({"type": "Point", "coordinates": [dam.longitude, dam.latitude]}, name=dam.name,
                              nid=dam.nid_id)]))
-    (ldir / "other_dams.geojson").unlink(missing_ok=True)
+    take_away(ldir / "other_dams.geojson")
     if layers.dams:
         put("other_dams", _fc([_feature({"type": "Point", "coordinates": [x["lon"], x["lat"]]}, name=x["name"],
                                         nid=x["nid_id"], river_mile=x["river_mile"], position=x["position"],
@@ -424,6 +450,7 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
                                    name=x["name"], kind=x.get("kind"), river_mile=x.get("river_mile"),
                                    count=x.get("count"), population=x.get("population"), note=x.get("note"),
                                    reviewed=not x.get("from_research"),
+                                   depth_is_over="the ground at the stream, not the road" if any(r.get("over") == "ground" for r in (x.get("results") or {}).values()) else None,
                                    **{f"{k}_{sid}": r.get(k) for sid, r in (x.get("results") or {}).items()
                                       for k in ("max_depth_ft", "arrival_hr", "peak_hr")})
                           for x in layers.locations]))
@@ -435,7 +462,7 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
         put("parcels", layers.parcels)
     imp = layers.impacts
     for old in ("properties", "structures", "roads_closed", "roads_cut_off", "access_check"):  # from an earlier run
-        (ldir / f"{old}.geojson").unlink(missing_ok=True)
+        take_away(ldir / f"{old}.geojson")
     if imp is not None and imp.properties:
         put("properties", _fc([_feature(r["geometry"], number=r["no"], **property_row(r)) for r in imp.properties]))
         put("structures", _fc([_feature(b["geometry"], property=b["property"], status=b["status"],
@@ -478,7 +505,7 @@ def write_gis(gdir: Path, layers: SH.Layers, project) -> list[Path]:
         g = shapely.transform(shape(gj), lambda xy: np.column_stack(tr.transform(xy[:, 0], xy[:, 1])))
         base = gdir / f"{sid}_limit"
         for ext in (".shp", ".shx", ".dbf"):  # pyshp adds to a table that exists instead of replacing it
-            base.with_suffix(ext).unlink(missing_ok=True)
+            take_away(base.with_suffix(ext))
         with shapefile.Writer(str(base), shapeType=shapefile.POLYGON) as w:
             w.field("SCENARIO", "C", 20)
             w.field("LEGEND", "C", 60)
@@ -502,7 +529,7 @@ def write_gis(gdir: Path, layers: SH.Layers, project) -> list[Path]:
     for name, rows in (("impacted_properties", imp.properties if imp else []),
                        ("impacted_structures", imp.structures if imp else [])):
         for old in gdir.glob(f"{name}.*"):
-            old.unlink()
+            take_away(old)
         if not rows:
             continue
         with shapefile.Writer(str(gdir / name), shapeType=shapefile.POLYGON) as w:
@@ -525,6 +552,7 @@ def write_gis(gdir: Path, layers: SH.Layers, project) -> list[Path]:
     return out
 
 
+@awake()
 def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     """Everything under out/maps. One sheet set carries every limit the regulator requires (inundation_maps.pdf),
     or the screening corridor before there are HEC-RAS results (inundation_screening.pdf). Returns {"set": {"pdf",
@@ -541,7 +569,7 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
     if fetch_buildings_again(run, base):
         base = collect_layers(run)
     if not base.floods:
-        return {"problems": ["no flood boundary: no HEC-RAS results and no screening corridor"], "sheets": [],
+        return {"problems": ["There is no flood to draw: HEC-RAS has not run, and the look-up of the official sources has not found the valley below the dam."], "sheets": [],
                 "is_screening": True}
     shown = list(base.floods) if base.screening else (base.printed or list(base.floods))
     all_floods = [g for sid in shown for g in SH._geoms(base.floods[sid])]
@@ -583,7 +611,7 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
                 tell.at(i / len(reqs))
 
     csv_path = mdir / "impacted_properties.csv"
-    csv_path.unlink(missing_ok=True)
+    take_away(csv_path)
     if base.impacts is not None:
         _sheets_showing(plan, base.impacts)
         write_property_table(csv_path, base.impacts)
@@ -595,7 +623,7 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
                            "sections": base.sections, "section_names": base.section_names}
     name = "screening" if base.screening else "maps"
     for old in [*mdir.glob("inundation_*.pdf"), *(run.outdir / "figures" / "sheets").glob("*.jpg")]:
-        old.unlink()  # sets from earlier runs (scenario names change with the rule)
+        take_away(old)  # sets from earlier runs (scenario names change with the rule)
     tell.start("map_sheets", 5.0 * len(plan))
     imgs = SH.write_pdf(mdir / f"inundation_{name}.pdf", plan, base, "screening" if base.screening else "", meta,
                         imagery, run.outdir / "figures" / "sheets", stem=name, drawn=lambda i: tell.at(0.9 * i / len(plan)))

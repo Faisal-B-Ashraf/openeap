@@ -1,4 +1,4 @@
-"""The mistakes put into sound models on purpose, one at a time, and the harmless differences between two careful modelers.
+"""The mistakes put into unaltered models on purpose, one at a time, and the harmless differences between two careful modelers.
 
 A fault changes the model the way a person or a file mix-up would: a unit, a datum, a decimal, a wrong choice, a mesh that is too small.
 Each returns what it did, so that every run carries its own label. How much a fault matters is not decided here: it is measured, against the
@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from typing import Callable, Optional
 
 import numpy as np
@@ -32,6 +33,7 @@ class Model:
     rebuild: dict = field(default_factory=dict)  # geometry to build again with these values (cell_ft, narrow, ...)
     terrain: Optional[Callable] = None  # changes the ground grid; the terrain is then made again
     text: Optional[Callable] = None  # changes the written files (their folder)
+    pool_at: Optional[Callable] = None  # hours into the run -> the pool that HEC-HMS has then, NAVD88 ft
 
     @property
     def sc(self):
@@ -199,7 +201,7 @@ def _(m, rng):
         return None
     here, beside = {i.name for i in sc.inflows}, {id(x) for n in sc.nodes for x in (n.up, n.down)}  # a road needs its own two sections
     keep = [x for i, x in enumerate(rest[:-1]) if i % k == k - 1 or x.rs in here or id(x) in beside] + rest[-1:]
-    kept, run_, out = {id(x) for x in keep}, np.zeros(3), [head[0], head[1]]
+    kept, out = {id(x) for x in keep}, [head[0], head[1]]
     prev = head[2]
     add = np.array(prev.lengths, float)
     for x in rest:
@@ -242,7 +244,6 @@ def _(m, rng):
 def _(m, rng):
     n = 0
     for x in m.sc.valley:
-        i = int(np.argmin(np.abs(x.sta - x.mid)))
         inside = [q[1] for q in x.n if q[0] <= x.mid]
         x.n = [(0.0, inside[-1] if inside else x.n[0][1])]
         x.banks = (float(x.sta[1]), float(x.sta[-2])) if len(x.sta) > 4 else x.banks
@@ -280,6 +281,25 @@ def _(m, rng):
         lead = max(before - float(m.v["sdf_hours"]) * 0.6, 0.0)
     m.pl.hours = max(math.ceil((lead + k * (before - lead)) * 2) / 2, 0.5)
     return {"hours": m.pl.hours, "of": before} if m.pl.hours < 0.8 * before else None
+
+
+@fault("start_late", "The run begins in the middle of the storm")
+def _(m, rng):
+    """What came before is missing in 2D, and a river in 1D starts as if the flows of that moment had lasted for ever."""
+    if m.pl.sid == "sunny_day" or m.routed is None or m.pool_at is None:
+        return None
+    dt, q = m.pl.pool_inflow
+    out = np.asarray(m.routed(dt, len(q)), float)
+    all_ = out + sum((np.asarray(x[1], float)[:len(q)] for x in m.pl.side_inflows.values()), np.zeros(len(q)))
+    n = int(np.argmax(all_ >= float(rng.uniform(0.2, 0.45)) * all_.max()))
+    late = n * dt / 60.0
+    if late < 1.0 or late > m.pl.hours - 3.0 or all_[:n].sum() < 0.03 * all_.sum():
+        return None
+    m.pl.start, m.pl.hours, m.pl.pool_start_elev, m.pl.start_flow_cfs = m.pl.start + timedelta(hours=late), m.pl.hours - late, round(float(m.pool_at(late)), 2), float(out[n])
+    first = float(out[n] + (m.sc.pilot_cfs if m.kind == "1d" else 0.0)) if m.kind == "1d" else float(q[n])  # the reservoir keeps its level while the river settles
+    m.pl.pool_inflow = (dt, np.r_[first, q[n + 1:]])
+    m.pl.side_inflows = {k: (d, np.asarray(x)[n:]) for k, (d, x) in m.pl.side_inflows.items()}
+    return {"hours": late, "share": float(all_[:n].sum() / all_.sum())}
 
 
 @fault("output_coarse", "Results written so seldom that the peak falls between them")
@@ -593,7 +613,6 @@ def _(m, rng):
 @fault("crest_low", "The top of the dam too low in the model")
 def _(m, rng):
     d = float(rng.uniform(0.12, 0.4)) * m.height
-    floor = min(z for _, z in m.sc.dam_profile)
     m.sc.dam_profile = no_twins([(s, round(max(z - d, min(z, m.pl.pool_start_elev - d / 2)), 2)) for s, z in m.sc.dam_profile])
     return {"down_ft": d}
 

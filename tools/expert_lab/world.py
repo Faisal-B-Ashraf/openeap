@@ -19,7 +19,9 @@ from pathlib import Path
 
 import numpy as np
 
+from openeap.data.nid import PURPOSES
 from openeap.research import sources as S
+from openeap.research.collect import OVERLAND_STEP, OWN_STEP, RECORD_STEP
 
 FT = 0.3048
 # ESA WorldCover class -> the NLCD class with the same meaning
@@ -27,10 +29,12 @@ COVER = {10: 41, 20: 52, 30: 81, 40: 82, 50: 22, 60: 31, 70: 12, 80: 11, 90: 95,
 # 100-year 24-hour rain by state, inches, rounded: the size of the frequency storms, not a design value
 RAIN = {"CT": 8.0, "NH": 6.8, "VT": 6.0, "MA": 7.8, "ME": 6.5, "RI": 8.5, "NY": 6.5, "PA": 6.8, "NJ": 8.3, "MD": 8.3, "VA": 8.0, "DE": 8.7, "WV": 5.6,
         "NC": 8.0, "SC": 8.8, "GA": 8.2, "OH": 5.4, "IN": 6.2, "KY": 6.6, "TN": 7.2, "AL": 8.5, "MS": 9.0, "IA": 7.2, "WI": 6.4, "MO": 8.0, "IL": 7.2,
-        "MN": 6.6, "NE": 6.6, "KS": 7.8, "OK": 9.4, "AR": 8.8, "CO": 4.5}
+        "MN": 6.6, "NE": 6.6, "KS": 7.8, "OK": 9.4, "AR": 8.8, "CO": 4.5, "NV": 3.2, "UT": 3.2, "CA": 5.5}
 BASE_100YR_24H = 8.34  # the table that is scaled (Atlas 14 at 39.114, -77.1295)
-DAM_TYPE = {"Earth": 8, "Rockfill": 5, "Gravity": 7, "Concrete": 7, "Masonry": 9, "Arch": 1, "Buttress": 6, "Stone": 3}
+LIDAR_FT = 6.0  # wider cells than this are averages of the 1 m lidar
+DAM_TYPE = {"Earth": 8, "Rockfill": 5, "Gravity": 9, "Concrete": 11, "Masonry": 7, "Arch": 1, "Multi-Arch": 2, "Buttress": 6, "Stone": 3, "Roller-Compacted Concrete": 4, "Timber Crib": 10}
 HAZARD = {"L": 2, "S": 3, "H": 4}
+PURPOSE = {v: k for k, v in PURPOSES.items()} | {"Flood Control": 9, "Fire Protection": 10}
 
 
 class Grid:
@@ -63,16 +67,22 @@ class Pack:
         self.lon, self.lat = float(self.nid["Longitude"]), float(self.nid["Latitude"])  # the research finds the dam from here
         t = np.load(self.folder / "terrain.npz")
         self.fine, self.coarse, self.cover = Grid(t["z"], t["at"]), Grid(t["zc"], t["atc"]), Grid(t["cover"], t["atl"])
+        w = self.folder / "wide.npz"  # only where the mapped stream ends on dry land: the ground around that place
+        self.wide = Grid(*(np.load(w)[k] for k in ("z", "at"))) if w.exists() else None
+        w = self.folder / "lidar.npz"  # only at a few dams: the 1 m lidar around the dam and, on wider cells, over its reservoir. Elsewhere the ground is the national elevation data with cells of about 33 ft
+        self.lidar = [Grid(t[k], t[f"{k}_at"]) for t in [np.load(w)] for k in ("near", "far") if k in t.files] if w.exists() else []
         r = self.folder / "roads.json"
         self.roads = json.loads(r.read_text()) if r.exists() else []
         self.rng = random.Random(self.id)
         self.soil = self.rng.choices("ABCD", (1, 4, 4, 3))[0]
 
     def z(self, lon, lat):
-        a = self.fine.bilinear(lon, lat)
-        gap = np.isnan(a)
-        if gap.any():
-            a = np.where(gap, self.coarse.bilinear(lon, lat), a)
+        first, *others = [*self.lidar, self.fine]
+        a = first.bilinear(lon, lat)
+        for more in (*others, self.wide, self.coarse):
+            gap = np.isnan(a)
+            if gap.any() and more is not None:
+                a = np.where(gap, more.bilinear(lon, lat), a)
         return a
 
     @property
@@ -86,7 +96,8 @@ class Pack:
         return {"nidId": n["NID_ID"], "name": str(n["Dam_Name"]).title(), "latitude": self.lat, "longitude": self.lon, "state": n["State"], "county": str(n.get("County") or "").title(),
                 "riverName": str(n.get("River") or "").title() or None, "yearCompleted": v("Year_Completed"), "hazardId": HAZARD.get(n.get("hazard"), 4), "damHeight": v("NID_Height"),
                 "damLength": v("Dam_Length"), "normalStorage": v("Normal_Storage"), "maxStorage": v("Max_Storage"), "surfaceArea": v("Surface_Area"), "drainageArea": v("Drainage_Area"),
-                "maxDischarge": v("Max_Discharge"), "spillwayWidth": v("Spillway_Width"), "primaryDamTypeId": DAM_TYPE.get(n.get("Dam_Type"), 8), "spillwayTypeId": 3}
+                "maxDischarge": v("Max_Discharge"), "spillwayWidth": v("Spillway_Width"), "primaryDamTypeId": DAM_TYPE.get(n.get("Dam_Type"), 8), "spillwayTypeId": 3,
+                "purposeIds": ";".join(str(PURPOSE[x.strip()]) for x in str(n.get("All_Purposes") or "").split(",") if x.strip() in PURPOSE)}
 
 
 class PackHttp(S.Http):
@@ -94,20 +105,28 @@ class PackHttp(S.Http):
         super().__init__()
         self.p = pack
         n = pack.nhd
-        self.lines = {q["comid"]: q for k in ("down", "up", "side") for q in n[k]}
+        self.lines = {q["comid"]: q for k in ("near", "down", "up", "side") for q in n.get(k, ())}  # near: all streams around the place where the mapped one ends on dry land
 
     # ---- rivers and watersheds (NLDI, NHDPlus)
     def _nearest(self, lon, lat) -> dict:
-        kx = math.cos(math.radians(lat))
+        return min(self.lines.values(), key=lambda q: self._off(q, lon, lat))
 
-        def off(q):
-            a = np.array(q["line"])
-            a, b = a[:-1], a[1:]
-            v = (b - a) * (kx, 1)
-            w = (np.array([lon, lat]) - a) * (kx, 1)
-            t = np.clip((v * w).sum(1) / np.maximum((v * v).sum(1), 1e-18), 0, 1)
-            return float(np.hypot(*(w - t[:, None] * v).T).min())
-        return min(self.lines.values(), key=off)
+    @staticmethod
+    def _off(q, lon, lat) -> float:
+        """How far a stream runs from a place, in degrees of latitude."""
+        kx, a = math.cos(math.radians(lat)), np.array(q["line"])
+        a, b = a[:-1], a[1:]
+        v = (b - a) * (kx, 1)
+        w = (np.array([lon, lat]) - a) * (kx, 1)
+        t = np.clip((v * w).sum(1) / np.maximum((v * v).sum(1), 1e-18), 0, 1)
+        return float(np.hypot(*(w - t[:, None] * v).T).min())
+
+    def _below(self, c: int) -> list[dict]:
+        """A stream and those that it runs into, as far as the pack has them."""
+        out, into = [self.lines[c]], {q["hydroseq"]: q for q in self.lines.values()}
+        while out[-1]["dnhydroseq"] in into:
+            out.append(into[out[-1]["dnhydroseq"]])
+        return out
 
     @staticmethod
     def _line(q) -> dict:
@@ -119,7 +138,9 @@ class PackHttp(S.Http):
         if url.endswith("/comid/position"):
             x, y = map(float, re.search(r"POINT\((\S+) (\S+)\)", params["coords"]).groups())
             near = math.hypot((x - self.p.lon) * math.cos(math.radians(y)), y - self.p.lat) * 111_320 < 1000  # the dam itself: its watershed is kept for the reach at the inventory's point
-            q = self.lines[n["comid"]] if near else self._nearest(x, y)
+            q = self._nearest(x, y)
+            if near and not (str(q["comid"]) in n["basins"] and self._off(q, x, y) * 364_567 <= 100):  # under a stream with a watershed in the pack the land is that stream's
+                q = self.lines[n["comid"]]
             return {"features": [{"properties": {"identifier": str(q["comid"])}, "geometry": self._line(q)["geometry"]}]}
         m = re.search(r"/comid/(\d+)/navigation/(DM|UM)/(\w+)$", url)
         if m:
@@ -130,7 +151,7 @@ class PackHttp(S.Http):
                 q = n["up"] if c == n["comid"] else n["side_um"].get(str(c)) or [self.lines[c]]
             else:
                 ids = [k["comid"] for k in n["down"]]
-                q = n["down"][ids.index(c):] if c in ids else [self.lines[c]]
+                q = n["down"][ids.index(c):] if c in ids else self._below(c)
             out, km = [], 0.0
             for k in q:
                 if km > float(params["distance"]):
@@ -144,12 +165,21 @@ class PackHttp(S.Http):
         if "nhdflowline_network/items" in url:
             if params.get("offset"):
                 return {"features": []}
-            ids = {int(v) for v in re.search(r"\(([\d,]+)\)", params["filter"]).group(1).split(",")}
-            key = "comid" if params["filter"].startswith("comid") else "dnhydroseq"
-            rows = [q for q in self.lines.values() if q[key] in ids] if key == "dnhydroseq" else [q for q in self.lines.values() if q["comid"] in ids]
+            if "bbox" in params:
+                w, s, e, nn = map(float, params["bbox"].split(","))
+                rows = [q for q in self.lines.values() if any(w <= x <= e and s <= y <= nn for x, y in q["line"])]
+            else:
+                key = params["filter"].split()[0]  # comid, hydroseq or dnhydroseq
+                ids = {int(v) for v in re.search(r"\(([\d,]+)\)", params["filter"]).group(1).split(",")}
+                rows = [q for q in self.lines.values() if q[key] in ids]
             flow = {"NE": 0.35, "KS": 0.5, "OK": 0.6, "IA": 0.7, "CO": 0.4}.get(self.p.nid["State"], 1.3)  # mean flow, cfs per square mile
             return {"features": [{"properties": {"comid": q["comid"], "gnis_name": q["name"], "totdasqkm": q["sqkm"], "hydroseq": q["hydroseq"], "dnhydroseq": q["dnhydroseq"],
-                                                 "divergence": q["divergence"], "qe_ma": round(q["sqkm"] * 0.3861 * flow, 2)}, "geometry": {"type": "LineString", "coordinates": q["line"]}} for q in rows]}
+                                                 "divergence": q["divergence"], "qe_ma": round(q["sqkm"] * 0.3861 * flow, 2), "lengthkm": q["km"],
+                                                 **{k: q[k] for k in ("pathlength", "terminalfl", "tidal", "ftype") if k in q}}, "geometry": {"type": "LineString", "coordinates": q["line"]}} for q in rows]}
+        if "tidesandcurrents.noaa.gov" in url:  # tide.json: {station id: {"name", "lat", "lng", "datums": NOAA's own answer}}, only for dams near the sea
+            near = json.loads((self.p.folder / "tide.json").read_text(encoding="utf-8")) if (self.p.folder / "tide.json").exists() else {}
+            m = re.search(r"/stations/(\w+)/datums\.json$", url)
+            return near[m.group(1)]["datums"] if m else {"stations": [{"id": k, **{x: q[x] for x in ("name", "lat", "lng")}} for k, q in near.items()]}
         if "/TIGERweb/" in url:
             return {"features": self._roads(url)}
         return {"features": []}  # flood insurance study, buildings, bridges: nothing found
@@ -178,10 +208,13 @@ class PackHttp(S.Http):
         b = [float(v) for v in params["bbox"].split(",")]
         w, h = map(int, params["size"].split(","))
         px, py = (b[2] - b[0]) / w, (b[3] - b[1]) / h
-        X, Y = np.meshgrid(b[0] + (np.arange(w) + 0.5) * px, b[3] - (np.arange(h) + 0.5) * py)
-        lon, lat = Transformer.from_crs(int(params["bboxSR"]), 4326, always_xy=True).transform(X.ravel(), Y.ravel())
-        z = self.p.z(lon, lat).reshape(h, w) * FT
-        z = np.where(np.isnan(z), -9999.0, z).astype("float32")
+        n = min(max(round(px / LIDAR_FT), 1), 6) if self.p.lidar else 1  # wide cells come from the service's overviews, which are averages of its ground
+        to, x, y = Transformer.from_crs(int(params["bboxSR"]), 4326, always_xy=True), b[0] + (np.arange(w * n) + 0.5) * px / n, b[3] - (np.arange(h * n) + 0.5) * py / n
+        z, rows = np.empty((h, w), "float32"), max(1_000_000 // (w * n * n), 1)
+        for r in range(0, h, rows):  # not all at once: that took 4 GB
+            X, Y = np.meshgrid(x, y[r * n:(r + rows) * n])
+            z[r:r + rows] = self.p.z(*to.transform(X.ravel(), Y.ravel())).reshape(-1, n, w, n).mean(axis=(1, 3)) * FT
+        z = np.where(np.isnan(z), np.float32(-9999.0), z)
         with MemoryFile() as m:
             with m.open(driver="GTiff", width=w, height=h, count=1, dtype="float32", nodata=-9999.0, crs=f"EPSG:{int(params['imageSR'])}", transform=from_bounds(*b, w, h)) as f:
                 f.write(z, 1)
@@ -217,14 +250,17 @@ def storm_table(p: Pack) -> str:
     text = (Path(__file__).resolve().parents[2] / "examples" / "lake_needwood" / "inputs" / "atlas14_39.114_-77.1295.csv").read_text()
     f = p.rain_factor
     out = []
+    head = {"Location name (ESRI Maps)": "lab storm table", "Latitude": f"{p.lat} Degree", "Longitude": f"{p.lon} Degree"}
     for ln in text.splitlines():
+        name = ln.partition(":")[0]
+        ln = f"{name}: {head[name]}" if name in head else ln
         m = re.match(r"^(\S+:), ([\d.,]+)$", ln)
         out.append(f"{m.group(1)}, " + ",".join(f"{float(v) * f:.3g}" for v in m.group(2).split(",")) if m else ln)
     return "\n".join(out) + "\n"
 
 
-STEPS = ("The dam's place (USGS 3DEP lidar)", "USGS NLDI flow path", "Drainage area from NHDPlus basin", "Watershed length and land slope (for the lag time)", "Curve number from land cover and soils (MRLC NLCD, NRCS SSURGO)",
-         "3DEP lidar crest, toe and pool", "Side streams below the dam (NHDPlus)", "Downstream locations (roads, buildings, facilities)")
+STEPS = (RECORD_STEP, "The dam's place (USGS 3DEP lidar)", "USGS NLDI flow path", OWN_STEP, OVERLAND_STEP, "Drainage area from NHDPlus basin", "Watershed length and land slope (for the lag time)", "Curve number from land cover and soils (MRLC NLCD, NRCS SSURGO)",
+         "3DEP lidar crest, toe and pool", "Reservoir's volume by level (USGS 3DEP lidar)", "Side streams below the dam (NHDPlus)", "Where the stream comes out into open tidal water (lidar, NOAA)", "High tide where the river reaches the sea (NOAA)", "Whether the river runs into one of the Great Lakes (lidar, Corps of Engineers)", "Downstream locations (roads, buildings, facilities)")
 
 
 def make_project(p: Pack, folder: Path, say=lambda s: None):

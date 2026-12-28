@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from ..breach import rigid_kind
+from ..hec import by_hand
 from ..hec.hms_model import HecError
-from ..plain import plain, read_rows
+from ..plain import in_a_row, plain, read_kept, read_rows, write_text
+from ..progress import when
 from . import checks, entries, messages, storm, trained, versions
 from .finding import Finding, Fix, Option, Place, Question, in_order, problems
 from .fixes import Desk, with_fixes
@@ -31,9 +34,14 @@ FLOODS = {"sunny_day": "Sunny-day breach", "sdf": "Design flood breach", "sdf_no
 SAME = 0.15  # a decision to keep something holds while the number it was about stays this close
 # what can upset a run before it ends, and shows in the settings it started with
 LEADS_TO_TROUBLE = {"step_long", "breach_fast", "breach_coef", "terrain_metres", "terrain_holes", "datum_shift", "sections_sparse", "cells_coarse", "n_slip", "n_low", "outlet_steep", "tolerance_loose",
-                    "storage_units", "storage_capped", "crest_low", "lengths_wrong", "inflow_units", "pool_high", "breach_shallow"}
+                    "storage_units", "storage_capped", "still_switches", "crest_low", "lengths_wrong", "inflow_units", "pool_high", "breach_shallow", "breach_no_bottom", "breach_negative", "breach_deep", "sections_copied",
+                    "terrain_shifted", "n_swapped", "end_level"}
 CHECKS = len([p for p in problems().values() if p.of in ("ras", "hms") and not p.loud])
+UPSET = ("ras_unstable", "ras_stuck", "ras_too_long", "ras_unknown")  # HEC-RAS broke off, and its words don't name the reason
 AT_ROAD_MI = 0.15  # a road stands this close to the place that a check names
+LANES_MI = 0.05  # two banks this close together, such as those of a highway's two roadways, hold one pond
+OPEN_MODEL = "In the model with the roads open."  # the first evidence of what was found there, where the roads were run both ways
+LEAKS = 0.2, 0.02  # a blocked road's bank lets this share of the flow past the road through, and this share of the dam's flood
 TRIES = 2  # times OpenEAP changes how HEC-RAS computes by itself after a run went unstable
 
 
@@ -46,7 +54,7 @@ def folder(run) -> Path:
 
 def desk(run) -> Desk:
     """The variable lists of the project, as far as they can be made."""
-    from ..hec import ras_settings, settings
+    from ..hec import longer, ras_settings, settings
 
     sheets = {}
     for program, make in (("hms", settings.hms), ("ras", ras_settings.ras)):
@@ -56,7 +64,7 @@ def desk(run) -> Desk:
             continue
     d = Desk(sheets)
     off = d.number("datum_offset_ft")
-    return Desk(sheets, off if off == off else float(run.project.datum_offset_ft or 0.0), log=log(run))
+    return Desk(sheets, off if off == off else float(run.project.datum_offset_ft or 0.0), log=log(run), peak_cfs=ras_settings.smaller_peak(run), end=longer.now(run))
 
 
 def cases(run, project: str) -> dict:
@@ -69,35 +77,79 @@ def cases(run, project: str) -> dict:
     for i, sid in enumerate(ras_model.wanted(run), 1):
         hdf = prj.with_suffix(f".p{i:02d}.hdf")
         if hdf.exists():
-            c = read_ras(hdf)
-            c.known = from_run(run, sid)
-            out[sid] = c
+            out[sid] = read_ras(hdf, from_run(run, sid))
     return out
 
 
 def look(run) -> list[Finding]:
     """Everything the checks have to say about the runs as they stand, worst first. [] with nothing found, and nothing to look at is not nothing found: see state()."""
-    from ..hec import ras_model
+    from ..hec import longer, ras_model
 
     found: list[Finding] = []
     meta, _ = ras_model.current(run)
-    n, twice = 0, []
+    end = longer.now(run) if meta is not None else None
+    n, twice, gone = 0, [], []
     if meta is not None:
         for way, project in (meta.get("models") or {"": meta["project"]}).items():  # with the roads run both ways there are two
             cs = cases(run, project)
-            got = [f for c in cs.values() for f in seen(c)] + checks.compare(cs)
+            gone += [(ras_model.RUNS[sid].lower() + (" with the roads open" if way == "open" else ""), Path(project).parent) for sid in ras_model.wanted(run) if sid not in cs]
+            got = [f for c in cs.values() for f in seen(c)] + (checks.compare(cs, end.limit.ft, end.rule) if end else checks.compare(cs))
+            if theirs := by_hand.changed(Path(project).parent):
+                late = any(f.id == "old_results" for f in got)  # changed once more after it was computed
+                got = [f for f in got if f.id != "old_results"]  # the same, said better
+                for f in got if theirs.plans else ():
+                    f.evidence.insert(0, "In the model as somebody changed it.")
+                peaks = {ras_model.RUNS[sid].lower(): (Look(c).peak, (meta["summary"].get(sid) or {}).get("peak_dam_flow_cfs")) for sid, c in cs.items()}
+                got.append(_theirs(theirs, "ras", ras_model.folder(run) / "openeap_run.json", peaks, late, "by_hand" in meta))
             twice = twice or [x for sid, c in cs.items() for x in [again(sid, c)] if x]
             if way == "open":
                 for f in got:
-                    f.evidence.insert(0, "In the model with the roads open.")
+                    f.evidence.insert(0, OPEN_MODEL)
+            if way != "open" and any(c.kind == "2d" for c in cs.values()):
+                got += leaking(run, {sid: Look(c).peak for sid, c in cs.items()})
             found += got + ([] if n or not cs else versions.examine(max(cs.values(), key=lambda c: len(c.plan.get("has") or []))))  # once: every run is of the same version
             n += len(cs)
-        found = _at_roads(run, found)
+        found = _at_dams(run, _at_roads(run, found)) + ([_gone(run, meta, gone, not n)] if gone else [])
     d = desk(run)
-    found = in_order(with_fixes([f for f in merge(found) if not _by_openeap(f, d)], d) + rained(run, d) + entered(run, d))
+    found = with_fixes([f for f in merge(found) if not _by_openeap(f, d)], d) + rained(run, d)
+    known = {f.id for f in found}
+    found = in_order(found + [f for f in entered(run, d) if not (f.id in entries.PAIRS and f.id in known)])  # what a run has shown as well is said once
     _mind(run, found)
     _write(run, {"state": "looked", "of": _today(run), "runs": n, "checks": CHECKS, "twice": twice}, found)
     return found
+
+
+def _gone(run, meta: dict, gone: list[tuple[str, Path]], all_: bool) -> Finding:
+    """The EAP has the floods, but HEC-RAS's own files of them are not there any more, and the checks read those. gone: (the flood, where its file should be)."""
+    had = read_kept(folder(run) / FOUND, {})
+    if (had.get("of") or {}).get("ras") != meta["fingerprint"]:
+        last = []
+    elif before := next((x for x in had["findings"] if x["id"] == "results_gone"), None):
+        last = before["evidence"]
+    else:
+        open_ = [finding(x) for x in had["findings"] if not x.get("kept") and x["severity"] != "note"]
+        last = [f"When OpenEAP looked at them last, {when(datetime.fromisoformat(had['at']).timestamp())}, " + (f"this was open: {'; '.join(dict.fromkeys(f.title for f in open_))}." if open_ else "nothing was open.")]
+    which, it = "these runs" if all_ else f"the {' and the '.join(x for x, _ in gone)}", "it" if len(gone) == 1 and not all_ else "them"
+    return Finding("results_gone", "check", f"OpenEAP could not look over {which}: HEC-RAS's own results of {it} are not in {gone[0][1]} any more. The maps and tables of the EAP still show {it}, but the checks "
+                   "for mistakes that HEC-RAS does not report read those files.", evidence=last, confidence=0.95, numbers={"has": float(len(gone)), "expected": 0.0})
+
+
+def _theirs(c: by_hand.Changed, program: str, done: Path, peaks: Optional[dict] = None, late: bool = False, taken: bool = False) -> Finding:
+    """Somebody opened OpenEAP's model in HEC-RAS or HEC-HMS and changed it. The EAP does not know of that. done: the file that OpenEAP wrote when it had read the results; peaks: the largest flow at the dam in
+    each flood, {flood: (in the results that stand there now, in the EAP)}; late: something was changed again after the last run; taken: the EAP rests on a changed run already."""
+    at = f"{c.when:%B} {c.when.day}, {c.when.year}" if c.when else "a later day"
+    own = datetime.fromtimestamp(done.stat().st_mtime)
+    rests = f"{'the changed run that was taken on' if taken else 'the run that OpenEAP made on'} {own:%B} {own.day}"
+    again_ = "and computed it there" if c.plans else "and did not compute it again"
+    more = [f"Largest flow at the dam in the changed run, and in the EAP: {'; '.join(f'{k} {a:,.0f} and {b:,.0f} cfs' for k, (a, b) in peaks.items() if b)}."] if peaks and c.plans else []
+    ready = program == "ras" and bool(c.plans) and not c.stale and not late
+    if program == "ras" and not ready:
+        more.append("The EAP can take the changed run as soon as every flood is computed with the changes: press Compute in HEC-RAS for " + ("every plan again." if late or not c.stale else
+                    f"plan{'s' if len(c.stale) > 1 else ''} {', '.join(map(str, c.stale))}."))
+    return Finding("changed_by_hand" if program == "ras" else "hms_changed_by_hand", "wrong" if c.plans else "check",
+                   f"Somebody changed OpenEAP's {PROGRAMS[program]} model after OpenEAP had run it (last on {at}), {again_}. The maps and tables of the EAP do not have that change: "
+                   f"they come from {rests}. The next run of OpenEAP writes its own model again.", evidence=[f"Changed: {x}." for x in c.lines[:12]] +
+                   ([f"And {len(c.lines) - 12} more."] if len(c.lines) > 12 else []) + more, confidence=0.97, numbers={"has": float(len(c.lines)), "expected": 0.0, "ready": float(ready)})
 
 
 def again(sid: str, c) -> Optional[dict]:
@@ -109,9 +161,12 @@ def again(sid: str, c) -> Optional[dict]:
 
 
 def seen(c) -> list[Finding]:
-    """One finished run through the checks, and past the trained part."""
-    z = signs(c)
-    return in_order(trained.join(c.kind, z, checks.examine(c, z), (c.known or {}).get("flood", "")))
+    """One finished run through the checks, and past the trained part, which has only seen embankments fail."""
+    z, known = signs(c), c.known or {}
+    found = checks.examine(c, z)
+    if c.kind in ("1d", "2d") and rigid_kind((known.get("dam") or {}).get("kind")):
+        return in_order(found)
+    return in_order(trained.join(c.kind, z, found, known.get("flood", "")))
 
 
 def _today(run) -> dict[str, Optional[str]]:
@@ -119,7 +174,8 @@ def _today(run) -> dict[str, Optional[str]]:
     from ..hec import hms_model, ras_model
 
     hms, meta = hms_model.current(run)[0], ras_model.current(run)[0]
-    return {"hms": hms.meta.get("fingerprint") if hms is not None else None, "ras": (meta or {}).get("fingerprint")}
+    models = [by_hand.mark(Path(p).parent) for p in (meta.get("models") or {"": meta["project"]}).values()] if meta else None  # somebody may change the model that these results were made with
+    return {"hms": hms.meta.get("fingerprint") if hms is not None else None, "ras": (meta or {}).get("fingerprint"), "files": plain(models), "hms_files": plain(by_hand.mark(hms_model.folder(run))) if hms else None}
 
 
 def held(run, stopped: Iterable[tuple[Finding, str]] = ()) -> list[Finding]:
@@ -129,43 +185,170 @@ def held(run, stopped: Iterable[tuple[Finding, str]] = ()) -> list[Finding]:
     rows = road_report.holds(road_report.read(ras_model.results(run)))
     if not rows:
         return []
-    most, road = max(stopped, key=lambda x: x[0].numbers["expected"] - x[0].numbers["has"], default=(None, ""))
-    past = "" if most is None else (f"In the {road_report.FLOODS.get(most.run, most.run)} {checks.cfs(most.numbers['expected'])} come to {road} and only {checks.cfs(most.numbers['has'])} "
-                                    "get past, so the maps show little flood below it. ")
     them = "it" if len(rows) == 1 else "them"
+    return [_holding(rows, stopped, "", f"The model has {them} blocked; if debris does not close {them}, more water goes down the valley, sooner.")]
+
+
+def guessed(run, stopped: Iterable[tuple[Finding, str]] = ()) -> list[Finding]:
+    """The open roads that hold the flood back although nobody has said how wide their openings are, and no record has it: then OpenEAP's guess rules the flood below them."""
+    from ..hec import ras_model, road_report
+
+    rows = road_report.narrow(road_report.read(ras_model.results(run)))
+    if not rows:
+        return []
+    says = ("That width is a guess: no public record has it, so OpenEAP took the width of the stream there." if len(rows) == 1 else
+            "Those widths are guesses: no public record has them, so OpenEAP took the width of the stream at each.") + " Under a wider bridge more water goes down the valley, sooner."
+    f = _holding(rows, stopped, "{}, and ", says)
+    f.numbers["open"] = 1.0
+    return [f]
+
+
+def _holding(rows: list[dict], stopped: Iterable[tuple[Finding, str]], stands: str, then: str) -> Finding:
+    """The question about roads that hold the flood back (road_report.holds, road_report.narrow). stands: how each one stands in the model, where that has to be said; then: what it means."""
+    from ..hec import road_report
+
+    most, road = max(stopped, key=lambda x: x[0].numbers["expected"] - x[0].numbers["has"], default=(None, ""))
     beside = lambda d: "level with the road" if abs(d) < 0.05 else f"{abs(d):,.1f} ft {'over' if d > 0 else 'under'} the road"  # noqa: E731
-    says = "; ".join(f"{r['road']} (mile {r['river_mile']:g}) holds the water {r['head_ft']:.0f} ft higher above it than below in the {road_report.FLOODS.get(r['scenario'], r['scenario'])}" for r in rows[:4])
-    return [Finding("road_holds", "check", past + says + (f"; and {len(rows) - 4} more" if len(rows) > 4 else "") + f". The model has {them} blocked; if debris does not close {them}, more water goes down the valley, sooner.",
-                    evidence=[f"{r['road']}: {r['peak_flow_cfs']:,.0f} cfs at most. Upstream the water stands {beside(r['level_above_ft'] - r['road_ft'])}, downstream {beside(r['level_below_ft'] - r['road_ft'])}"
-                              for r in rows], places=[Place(r["road"], r["river_mile"]) for r in rows], confidence=0.9, run=rows[0]["scenario"], numbers={"has": rows[0]["head_ft"], "expected": 0.0},
-                    about=" ".join(dict.fromkeys(r["key"] for r in rows)))]
+    says = "; ".join(f"{r['road']} (mile {r['river_mile']:g}) {stands.format(road_report.stands(r))}holds the water back by {r['head_ft']:.0f} ft in the {road_report.FLOODS.get(r['scenario'], r['scenario'])}"
+                     for r in rows[:4])
+    return Finding("road_holds", "check", ("" if most is None else _past(most, road)) + says + (f"; and {len(rows) - 4} more" if len(rows) > 4 else "") + f". {then}",
+                   evidence=[f"{r['road']}: {r['peak_flow_cfs']:,.0f} cfs at most. Upstream the water stands {beside(r['level_above_ft'] - r['road_ft'])}, downstream {beside(r['level_below_ft'] - r['road_ft'])}"
+                             for r in rows], places=[Place(r["road"], r["river_mile"]) for r in rows], confidence=0.9, run=rows[0]["scenario"], numbers={"has": rows[0]["head_ft"], "expected": 0.0},
+                   about=" ".join(dict.fromkeys(r["key"] for r in rows)))
+
+
+def _past(f: Finding, to: str) -> str:
+    """What the checks measured at a bank across the valley: how much of the flood comes to it and gets past it, and how much less the breach lets out where the water above the bank stands against the dam."""
+    from ..hec import road_report
+
+    n, flood, says = f.numbers, road_report.FLOODS.get(f.run, f.run), ""
+    if n["has"] < 0.5 * n["expected"] or "free" not in n:
+        says = f"In the {flood} {checks.cfs(n['expected'])} come to {to} and only {checks.cfs(n['has'])} get past, so the maps show {'little' if n['has'] < 0.25 * n['expected'] else 'a smaller'} flood below it. "
+    if "free" in n:
+        says += ("The" if says else f"In the {flood} the") + f" water above {to} stands against the dam, so the breach lets out {checks.cfs(n['at_dam'])} at most, where {checks.cfs(n['free'])} would come with nothing below it. "
+    return says
+
+
+def leaking(run, peaks: dict[str, float]) -> list[Finding]:
+    """Blocked roads in a 2D model whose bank lets the flood through below its top. It only holds the water where sides of the cells lie along its crest: with a plain grid, a dam in Tennessee got a flood
+    30% too large half a mile below its first road. Water that gets around the end of a bank is another matter (road_report.around). peaks: the largest flow at the dam in each flood, cfs."""
+    from ..hec import ras_model, road_report
+
+    rows = [r for r in road_report.read(ras_model.results(run)) if str(r["what"]).startswith("blocked") and r.get("run") != "open" and r.get("through_cfs") and r["peak_flow_cfs"]]
+    rows = [r for r in rows if r["through_cfs"] > max(LEAKS[0] * r["peak_flow_cfs"], LEAKS[1] * peaks.get(r["scenario"], math.inf), 100.0)]
+    if not rows:
+        return []
+    w = max(rows, key=lambda r: r["through_cfs"])
+    also = list(dict.fromkeys(r["road"] for r in rows if r["road"] != w["road"]))
+    return [Finding("bank_leaks", "wrong", f"In the {road_report.FLOODS.get(w['scenario'], w['scenario'])} {checks.cfs(w['through_cfs'])} of the {checks.cfs(w['peak_flow_cfs'])} that get past {w['road']} (mile {w['river_mile']:g}), which is blocked in "
+                    "this model, run through its bank below its top, inside cells that reach across it"
+                    + (f". The same at {in_a_row(also)}." if also else "."), places=[Place(r["road"], r["river_mile"]) for r in rows], confidence=0.85,
+                    run=w["scenario"], numbers={"has": w["through_cfs"], "expected": 0.0}, about=" ".join(dict.fromkeys(r["key"] for r in rows)))]
+
+
+def _in_open(f: Finding) -> bool:
+    """Whether a finding is of the model with the roads open, where they were run both ways."""
+    return f.evidence[:1] == [OPEN_MODEL]
 
 
 def _road(f: Finding, rows: list[dict]) -> Optional[dict]:
-    """The road that stands where a finding names a place. A flood that a road turns aside can leave its pond some way from the crossing: then the road along that pond that holds the water back most."""
+    """The road that stands where a finding names a place, as it was in that flood, and not one above the water that is held there. A flood that a road turns aside can leave its pond some way from the crossing:
+    then the road along that pond that holds the water back most."""
     from ..hec import road_report
 
-    mile, pond = f.numbers["mile"], f.numbers.get("pond", f.numbers["mile"])
-    r = min(rows, key=lambda r: abs(r["river_mile"] - mile), default=None)
+    mile, pond = f.numbers["mile"], f.numbers.get("pond", 0.0)
+    rows = [r for r in rows if r["river_mile"] >= pond]
+    head = lambda r: math.nan if (h := road_report.held(r)) is None else h  # noqa: E731
+    r = min(rows, key=lambda r: (abs(r["river_mile"] - mile), r["scenario"] != f.run), default=None)
     if r is not None and abs(r["river_mile"] - mile) <= AT_ROAD_MI:
-        return r
-    head = lambda r: math.nan if None in (r["level_above_ft"], r["level_below_ft"]) else r["level_above_ft"] - r["level_below_ft"]  # noqa: E731
-    return max((r for r in rows if r["scenario"] == f.run and pond <= r["river_mile"] <= mile and head(r) >= road_report.HOLDS_FT), key=head, default=None)
+        return max((x for x in rows if x["scenario"] == r["scenario"] and x.get("run") == r.get("run") and abs(x["river_mile"] - r["river_mile"]) <= LANES_MI and head(x) > head(r)), key=head, default=r)
+    return max((r for r in rows if r["scenario"] == f.run and r["river_mile"] <= mile and head(r) >= road_report.HOLDS_FT), key=head, default=None)
 
 
 def _at_roads(run, found: list[Finding]) -> list[Finding]:
-    """A road that stops the flood is asked about once, by its name and with the other roads that hold water back. One that was also run open is not: the maps hold the worse of the two."""
-    from ..hec import ras_model, road_report
+    """A road that stops the flood is asked about once, by its name and with the other roads that hold water back. One that was also run open is not, for the maps hold the worse of the two, unless its opening
+    is a guess that holds the flood back in that model too."""
+    from ..hec import other_dams_results as other, ras_model, road_report
 
-    rows = road_report.read(ras_model.results(run))
-    two, closed = road_report.both(rows), {(r["road"], r["river_mile"]) for r in road_report.holds(rows)}
-    where = {id(f): (r["road"], r["river_mile"]) for f in found if f.id == "flood_stopped" for r in [_road(f, rows)] if r is not None}
-    return [f for f in found if where.get(id(f)) not in two | closed] + held(run, [(f, where[id(f)][0]) for f in found if where.get(id(f)) in closed])
+    rows, dams = road_report.read(ras_model.results(run)), [r["river_mile"] for r in other.read(ras_model.results(run))]
+    name = lambda r: (r["road"], r["river_mile"])  # noqa: E731
+    two, closed, narrow = road_report.both(rows), {name(r) for r in road_report.holds(rows)}, {name(r) for r in road_report.narrow(rows)}
+    rest, by_closed, by_narrow = [], [], []
+    for f in found:
+        if f.id != "flood_stopped" or f.numbers.get("ground"):  # "ground": it is no road that holds the water
+            rest.append(f)
+            continue
+        r = _road(f, rows)
+        if r is None:  # "road": the checks see one of the map there
+            rest.append(_not_closed(f) if f.numbers.get("road") and all(abs(x - f.numbers["mile"]) > AT_ROAD_MI for x in dams) else f)
+        elif name(r) in closed:
+            by_closed.append((f, r["road"]))
+        elif name(r) in narrow and (name(r) not in two or _in_open(f)):
+            by_narrow.append((f, r["road"]))
+        elif name(r) not in two:
+            rest.append(_not_closed(f, r))
+    return rest + held(run, by_closed) + guessed(run, by_narrow)
+
+
+def _not_closed(f: Finding, r: Optional[dict] = None) -> Finding:
+    """The checks see a bank and a road beside it, and call the road closed. This one is open in the model, or it hardly holds the water back, or it has no bank there at all (no r). Then something else stands
+    there, or the flood spreads out."""
+    from ..hec import road_report
+
+    spreads = "Either the valley is so wide there that it takes up much of the flood, or a bank that is on no map stands across it."
+    place, beside = f"a place {f.places[0].says}" if f.places else "a place in the valley", {**f.numbers, "road": 0.0, "beside": 1.0}
+    if r is None:
+        return replace(f, says=f"{_past(f, place)}It is not the road there: the lidar shows no bank under it. {spreads}", numbers=beside)
+    head = road_report.held(r)
+    if head is None:
+        return f
+    at, by = f"{r['road']} (mile {r['river_mile']:g})", {"the lidar": ", as the lidar shows it", "you": ", as you have entered it", "National Bridge Inventory": ", by the National Bridge Inventory"}.get(str(r.get("by")), "")
+    if head >= road_report.HOLDS_FT:
+        return replace(f, says=f"{_past(f, at)}The road {road_report.stands(r)}{by}. The rest of its bank stands in HEC-RAS whatever runs over it and however long. In the real flood it can wash out, and then more water "
+                       "goes down the valley, sooner.", about=r["key"], numbers={**f.numbers, "road": 1.0, "open": 1.0})
+    if road_report.at_fall(r):  # an opening over a fall: how high the water would stand without the road, nothing here tells
+        return replace(f, says=f"{_past(f, place)}{at} {road_report.stands(r)}, and the streambed falls by {r['bed_fall_ft']:.0f} ft there. Either its opening is too narrow for this flood, or the valley above it is so wide that it "
+                       "takes up much of it.", about=r["key"], numbers={**f.numbers, "road": 1.0, "open": 1.0, "guess": float("width" in str(r.get("guessed") or ""))})
+    return replace(f, says=f"{_past(f, place)}It is not the road there: {at} {road_report.stands(r)}, and holds the water back by less than {road_report.HOLDS_FT:.0f} ft. {spreads}", numbers=beside)
+
+
+def _at_dams(run, found: list[Finding]) -> list[Finding]:
+    """Another dam that is taken to hold though the flood runs over it is asked about by its name, in place of what the checks say about something across the valley there. One that is on record there and not in the
+    model is named."""
+    from ..hec import other_dams_results as other, ras_model, roads
+    from ..hec.other_dams import ASIDE, SAME
+
+    rows, out = other.read(ras_model.results(run)), []
+    for key in dict.fromkeys(r["key"] for r in rows if r["fails"] == "no"):
+        mine = [r for r in rows if r["key"] == key]
+        r = max(mine, key=lambda r: r["over_top_ft"])
+        if any(x["fails"] == "yes" for x in mine):
+            continue
+        near = [f for f in found if f.id == "flood_stopped" and abs(f.numbers["mile"] - r["river_mile"]) <= AT_ROAD_MI]
+        found = [f for f in found if all(f is not x for x in near)]
+        if other.too_deep(r):
+            stops = max(near, key=lambda f: f.numbers["expected"] - f.numbers["has"], default=None)
+            says = f"{r['dam']} (mile {r['river_mile']:g}) is taken to hold, and the {other.FLOODS.get(r['scenario'], r['scenario'])} runs up to {r['over_top_ft']:.1f} ft deep over its top. "
+            if stops is not None:
+                past = next((x["peak_flow_cfs"] for x in mine if x["scenario"] == stops.run), stops.numbers["has"])
+                says += f"In the {other.FLOODS.get(stops.run, stops.run)} it holds much of the water back: {checks.cfs(stops.numbers['expected'])} come to it and {checks.cfs(past)} get past. "
+            out.append(Finding("dam_overtopped", "check", says + ("Water runs over it at any time, but it was not made for a flood so deep. If it fails, its own water comes on top of this flood." if r.get("runs_over") else
+                                                                  "An earth dam can wash out then, and its own water would come on top of this flood."), confidence=0.9, numbers={"has": r["over_top_ft"], "expected": 0.0}, places=[Place(r["dam"], r["river_mile"])],
+                               evidence=[other.told(mine, key, run.project.dam.name)], about=key, run=r["scenario"]))
+    for gone in (x for x in roads.not_found(run) if x["why"] not in (SAME, ASIDE)):
+        for f in found:
+            if f.id == "flood_stopped" and f.numbers.get("road") == 0.0 and not f.numbers.get("ground") and not f.about and abs(f.numbers["mile"] - gone["mile"]) <= AT_ROAD_MI:
+                f.says += f" {gone['name']} stands there on record (mile {gone['mile']:g}), and it is not in the model as a dam: {gone['why']}."
+                f.about = gone["key"]
+    return found + out
 
 
 def rained(run, d: Optional[Desk] = None) -> list[Finding]:
     """What the checks have to say about the HEC-HMS run."""
-    found = in_order(storm.look(run))
+    from ..hec import hms_model
+
+    theirs = by_hand.changed(hms_model.folder(run)) if hms_model.current(run)[0] is not None else None
+    found = in_order(storm.look(run) + ([_theirs(theirs, "hms", hms_model.folder(run) / "openeap_inputs.json")] if theirs else []))
     if found:
         found = with_fixes(found, d or desk(run))
         _mind(run, found)
@@ -180,6 +363,7 @@ def entered(run, d: Optional[Desk] = None) -> list[Finding]:
         does = {e["key"]: storm.in_words(e) for e in storm.effects(run, d.sheets["hms"], {f.about for f in found})}
         for f in found:
             f.evidence += [does[f.about]] if f.about in does else []
+    with_fixes([f for f in found if not f.fixes], d)
     _mind(run, found)
     return found
 
@@ -192,7 +376,7 @@ def _by_answer(d: Desk, f: Finding) -> bool:
 
 def before_ras(run) -> str:
     """Why HEC-RAS should wait: the flood that HEC-HMS made cannot be right. "" when nothing stands in the way, or the user keeps it."""
-    bad = [f for f in rained(run) if f.severity == "wrong" and not f.kept]
+    bad = [f for f in rained(run) if f.severity == "wrong" and not f.kept and f.id != "hms_changed_by_hand"]  # what somebody changed in HEC-HMS is not in the flood that OpenEAP takes
     if not bad:
         return ""
     look(run)
@@ -227,7 +411,7 @@ def stopped(run, e: HecError, program: str = "ras") -> list[Finding]:
     program = e.program or program
     found = [] if e.words else _finished_wrong(run, e)
     found = found or messages.explain(e.words or str(e), program, e.flood)
-    if program == "ras" and found[0].id in ("ras_unstable", "ras_stuck", "ras_too_long", "ras_unknown"):
+    if program == "ras" and found[0].id in UPSET:
         found += _led_to_it(run, e)
     found = with_fixes(found, desk(run))
     _write(run, {"state": "stopped", "program": program, "flood": e.flood, "error": str(e)}, found)
@@ -241,10 +425,9 @@ def _finished_wrong(run, e: HecError) -> list[Finding]:
 
     if not e.results or not Path(e.results).is_file() or e.flood == "look":
         return []
-    c = read_ras(Path(e.results))
+    c = read_ras(Path(e.results), from_run(run, e.flood))
     if not c.finished:
         return []
-    c.known = from_run(run, e.flood)
     found = [f for f in checks.examine(c) if f.severity == "wrong"]
     for f in found[:1]:
         f.severity = "stops"
@@ -252,7 +435,6 @@ def _finished_wrong(run, e: HecError) -> list[Finding]:
 
 
 def _led_to_it(run, e: HecError) -> list[Finding]:
-    """What in the model may have upset the run: the checks that need only its settings, on whatever HEC-RAS wrote before it stopped."""
     from .case import read_ras
     from .context import from_run
 
@@ -260,11 +442,14 @@ def _led_to_it(run, e: HecError) -> list[Finding]:
     if not hdf.is_file():
         return []
     try:
-        c = read_ras(hdf)
-        c.known = from_run(run, e.flood) if e.flood in FLOODS and e.flood != "look" else {}
-        got = [f for f in checks.examine(c) if f.id in LEADS_TO_TROUBLE]
+        return led_to_it(read_ras(hdf, from_run(run, e.flood) if e.flood in FLOODS and e.flood != "look" else {}))
     except (OSError, KeyError, ValueError, TypeError, HecError):
         return []
+
+
+def led_to_it(c) -> list[Finding]:
+    """What in the model may have upset a run that broke off: the checks that need only its settings, on whatever HEC-RAS wrote before."""
+    got = [f for f in checks.examine(c) if f.id in LEADS_TO_TROUBLE]
     for f in got:
         f.severity, f.says = "check", f"This may have led to it: {f.says}"
     return got[:3]
@@ -285,7 +470,7 @@ def _finite(x: Any) -> Any:
 def _write(run, head: dict, found: list[Finding]) -> None:
     folder(run).mkdir(parents=True, exist_ok=True)
     d = {**head, "at": datetime.now().isoformat(timespec="seconds"), "findings": [f.as_dict() for f in found]}
-    (folder(run) / FOUND).write_text(json.dumps(_finite(plain(d)), indent=1, default=str), encoding="utf-8")
+    write_text(folder(run) / FOUND, json.dumps(_finite(plain(d)), indent=1, default=str))
 
 
 def finding(d: dict) -> Finding:
@@ -301,8 +486,10 @@ def finding(d: dict) -> Finding:
 
 def state(run) -> dict:
     """What the last look found: {state: looked | stopped | none, findings: [Finding, ...], ...}. A look at results that have changed since is made again."""
+    from ..hec import ras_model
+
     f = folder(run) / FOUND
-    d = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"state": "none", "findings": []}
+    d = read_kept(f, {"state": "none", "findings": []})
     if d["state"] != "stopped":
         now = _today(run)
         if not any(now.values()):
@@ -313,10 +500,17 @@ def state(run) -> dict:
     d["findings"] = [finding(x) for x in d["findings"]]
     if d["state"] == "looked":
         _mind(run, d["findings"])
+        d["ras_old"] = not d.get("runs") and bool(ras_model.current(run)[1])  # HEC-RAS did finish, for other inputs
     return d
 
 
 # ------------------------------------------------------------------ the user's word
+
+
+def name_of(f: Finding) -> str:
+    """A finding's name in the gate report, on the pages and in the terminal: its kind, and what it is about. Two can be of one kind, such as two typed values that look wrong, or two dams that the flood overtops."""
+    about = f.about.split()
+    return f.id + (f".{about[0]}" if about else "") + (f"+{len(about) - 1}" if len(about) > 1 else "")
 
 
 def key_of(f: Finding) -> str:
@@ -376,27 +570,42 @@ def asked(project: Path, run, program: str, key: str, to: Any, words: str) -> li
 def _set(project: Path, run, changes: dict) -> tuple[dict, list[str], list[dict]]:
     """(the answers before, what changed in words, the same for the log)"""
     from ..hec import session
-    from ..hec.settings import coerce
+    from ..hec.settings import bare, coerce
 
     before, said, rows = numbers(run), [], []
     for program, c in changes.items():
         if program not in PROGRAMS or not c:
             continue
         s = session.sheet(run, program)
-        old = {k: session.find(s, k) for k in c}
-        rows += [{"program": program, "key": v.key, "label": v.label, "from": v.shown, "to": v.shown_suggestion if c[k] is None else str(c[k]), "units": v.units,
-                  "was": v.value, "now": v.suggested if c[k] is None else coerce(v, c[k])} for k, v in old.items()]
+        old = {k: session.find(s, k) for k in c if k not in s.astray}
+        rows += [{"program": program, "key": k, "label": k, "from": str(s.own(k)), "to": "taken out of the project file, where nothing used it", "units": ""} for k in c if k in s.astray]
+        for k, v in old.items():
+            now = v.suggested if c[k] is None else coerce(v, c[k])
+            left = bool(v.zero) and now == 0
+            rows.append({"program": program, "key": v.key, "label": v.label, "from": bare(v, v.value), "to": bare(v, now) if left or c[k] is None else str(c[k]), "units": "" if left else v.units, "was": v.value, "now": now})
         said += session.edit(project, run, program, c)
     return before, said, rows
 
 
 def write_again(run, f: Finding, who: str = "user") -> None:
     """Forget that the model on disk is current, so that the next run writes it anew: for a model that was changed outside OpenEAP."""
-    from ..hec import ras_model
+    from ..hec import hms_model, ras_model
+
+    before, of = numbers(run), "hms" if f.problem.of == "hms" else "ras"
+    (hms_model.folder(run) / "results.json" if of == "hms" else ras_model.folder(run) / "openeap_run.json").unlink(missing_ok=True)
+    _log(run, {"who": who, "did": "changed", **_about(f), "changes": [{"program": of, "label": f"The {PROGRAMS[of]} model", "from": "as it was", "to": "written again by OpenEAP"}], "why": "", "before": before})
+
+
+def take(run, f: Finding, who: str = "user") -> list[str]:
+    """The run of a model that somebody changed in HEC-RAS becomes the one that the EAP takes."""
+    from ..hec import ras_taken
 
     before = numbers(run)
-    (ras_model.folder(run) / "openeap_run.json").unlink(missing_ok=True)
-    _log(run, {"who": who, "did": "changed", **_about(f), "changes": [{"program": "ras", "label": "The HEC-RAS model", "from": "as it was", "to": "written again by OpenEAP"}], "why": "", "before": before})
+    said = f"as somebody changed it in HEC-RAS. {ras_taken.named(ras_taken.take(run, who=who))}"
+    _log(run, {"who": who, "did": "changed", **_about(f), "changes": [{"program": "ras", "label": "The HEC-RAS model", "from": "as OpenEAP wrote it", "to": said, "units": ""}], "why": "", "before": before})
+    look(run)
+    ran(run)
+    return [f"The EAP now has the floods of the model {said}"]
 
 
 def _about(f: Finding) -> dict:
@@ -455,9 +664,16 @@ def in_words(rows: list[dict]) -> str:
         if t:
             r, dt = max(t, key=lambda x: abs(x[1]))
             if abs(dt) >= 1 / 60:
-                s += f", and the flood reaches mile {r['river_mile']:g} {abs(dt) * 60:.0f} minutes {'later' if dt > 0 else 'sooner'}"
+                s += f", and at mile {r['river_mile']:g} the flood comes {checks.hrs(abs(dt))} {'later' if dt > 0 else 'sooner'}"
         said.append(s + ".")
     return " ".join(said)
+
+
+def what_it_did(entry: dict) -> str:
+    """What a change in the log did to the flood, in words, or nothing where there is no run before and after it."""
+    table = compare(entry.get("before") or {}, entry.get("after") or {})
+    newer = table and entry.get("built_after") is not None and entry.get("built") != entry["built_after"]
+    return (in_words(table) if table else "") + (" Part of this can come from OpenEAP itself: a newer version, which builds the HEC-RAS model better, made the second run." if newer else "")
 
 
 # ------------------------------------------------------------------ in the gate report
@@ -474,10 +690,10 @@ def gates(rep, run) -> None:
     if rep.stage == "hydrology":
         n = _lines(rep, rained(run))
         if not n:
-            rep.add("expert.storm", "hydrology", Status.PASS, "OpenEAP looked the HEC-HMS run over for mistakes that HEC-HMS does not report, and nothing is open.")
+            rep.add("expert.storm", "hydrology", Status.PASS, "OpenEAP looked the HEC-HMS run over for mistakes that HEC-HMS does not report, and nothing is open. That finds the mistakes it knows, and does not validate the flood.")
         return
     d = state(run)
-    if d["state"] != "looked" or not d.get("runs"):
+    if d["state"] != "looked" or not (d.get("runs") or any(f.id == "results_gone" for f in d["findings"])):
         return
     twice = d.get("twice") or []
     if twice:
@@ -487,8 +703,9 @@ def gates(rep, run) -> None:
         rep.add("hydraulics.peak_twice", "hydraulics", Status.PASS if max(map(abs, less)) <= 0.1 else Status.INFO, "The peak flow at the dam, worked out a second time without HEC-RAS from the reservoir's storage, "
                 f"the breach and the weir equation, with nothing holding the water back: {said}." + (" Where HEC-RAS has less, the water below the dam holds the flow through the breach back." if max(less) > 0.03 else ""),
                 "", f"{100 * max(less, key=abs):.0f}%", "within 10%")
-    if not _lines(rep, [f for f in d["findings"] if f.problem.of != "hms" or f.source == "entry"]):
-        rep.add("expert.checks", "hydraulics", Status.PASS, f"OpenEAP looked over {d['runs']} finished runs with {d.get('checks', 0)} checks for mistakes that HEC-RAS does not report, and nothing is open.")
+    if not _lines(rep, [f for f in d["findings"] if f.problem.of != "hms" or f.source == "entry"]) and d["runs"]:
+        rep.add("expert.checks", "hydraulics", Status.PASS, f"OpenEAP looked over {d['runs']} finished runs with {d.get('checks', 0)} checks for mistakes that HEC-RAS does not report, and nothing is open. "
+                "That finds the mistakes it knows, and does not validate the floods.")
 
 
 def _lines(rep, found: list[Finding]) -> int:
@@ -498,16 +715,18 @@ def _lines(rep, found: list[Finding]) -> int:
     there = {c.id for c in rep.checks if c.status != Status.PASS}
     n = 0
     for f in found:
-        if ELSEWHERE.get(f.id) in there and not f.kept:
+        if not f.kept and f.severity != "wrong" and (ELSEWHERE.get(f.id) in there or f.id == "dam_overtopped" and any(x.startswith("hydraulics.cascade.") for x in there)):  # each dam has its line
             continue
         status = Status.INFO if f.severity == "note" else (Status.SIGNOFF if f.severity == "wrong" else Status.INFO) if f.kept else Status.FAIL if f.severity == "wrong" else Status.WARN
         n += status in (Status.FAIL, Status.WARN)
         way = next((x for x in f.fixes if x.changes), f.fixes[0] if f.fixes else None)
         says = f"{f.title}{' (' + ', '.join(FLOODS.get(x, x).lower() for x in f.runs) + ')' if f.runs else ''}: {f.says}"
+        if f.source == "model" and f.evidence:  # what the trained part looks at stands only there
+            says += f" {f.evidence[0]}"
         says += f" Kept as it is, because: {f.kept}" if f.kept else f" What you can do: {way.label if way.changes else way.by_hand}" if way and f.severity != "note" else ""
         has, want = f.numbers.get("has"), f.numbers.get("expected")
         page = f.problem.pages()[:1]
-        rep.add(f"expert.{f.id}", rep.stage, status, says, page[0][0] if page else "", _short(has), f"about {_short(want)}" if _short(want) != "" else "")
+        rep.add(f"expert.{name_of(f)}", rep.stage, status, says, page[0][0] if page else "", _short(has), f"about {_short(want)}" if _short(want) != "" else "")
     return n
 
 
@@ -520,26 +739,32 @@ def _short(x: Any) -> Any:
 
 def log(run) -> list[dict]:
     f = folder(run) / LOG
-    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+    return read_kept(f, [])
 
 
 def _save_log(run, rows: list[dict]) -> None:
     folder(run).mkdir(parents=True, exist_ok=True)
-    (folder(run) / LOG).write_text(json.dumps(_finite(plain(rows)), indent=1, default=str), encoding="utf-8")
-    (folder(run) / LOG_TEXT).write_text(as_text(rows), encoding="utf-8")
+    write_text(folder(run) / LOG, json.dumps(_finite(plain(rows)), indent=1, default=str))
+    write_text(folder(run) / LOG_TEXT, as_text(rows))
 
 
 def _log(run, entry: dict) -> None:
+    from ..hec import ras_model
+
+    if "before" in entry:
+        entry["built"] = ras_model.built(run)
     _save_log(run, [*log(run), {"at": datetime.now().isoformat(timespec="seconds"), **entry}])
 
 
 def ran(run) -> None:
     """A run has finished: the changes made since the last one get their "after"."""
+    from ..hec import ras_model
+
     rows, now = log(run), numbers(run)
     if now and any(r["did"] == "changed" and "after" not in r for r in rows):
         for r in rows:
             if r["did"] == "changed" and "after" not in r:
-                r["after"] = now
+                r["after"], r["built_after"] = now, ras_model.built(run)
         _save_log(run, rows)
 
 
@@ -554,9 +779,7 @@ def blocks(run) -> list[tuple]:
         if r["did"] == "kept":
             did, then = "Kept as it is", f"Reason given: {r['why']}"
         else:
-            table = compare(r.get("before") or {}, r.get("after") or {})
-            did = "; ".join(_from_to(c) for c in r.get("changes") or [])
-            then = in_words(table) if table else "No run before and after it to compare."
+            did, then = "; ".join(_from_to(c) for c in r.get("changes") or []), what_it_did(r) or "No run before and after it to compare."
         body.append([r["at"].replace("T", " ")[:16], "Asked for by the user" if r.get("source") == "asked" else r["title"], did, then, "OpenEAP" if r["who"] == "OpenEAP" else "the user"])
     if not body:
         return []
@@ -580,7 +803,7 @@ def as_text(rows: list[dict]) -> str:
         if r.get("after"):
             table = compare(r.get("before") or {}, r["after"])
             if table:
-                out += [in_words(table), "", "| Flood | River mile | Peak before, cfs | Peak after, cfs | Level before, ft | Level after, ft | Arrival before, hr | Arrival after, hr |", "|---|---|---|---|---|---|---|---|"]
+                out += [what_it_did(r), "", "| Flood | River mile | Peak before, cfs | Peak after, cfs | Level before, ft | Level after, ft | Arrival before, hr | Arrival after, hr |", "|---|---|---|---|---|---|---|---|"]
                 show = lambda x, d: "" if x is None else f"{x:,.{d}f}"  # noqa: E731
                 out += [f"| {t['flood']} | {t['river_mile']:g} | {show(t['peak_before_cfs'], 0)} | {show(t['peak_after_cfs'], 0)} | {show(t['level_before_ft'], 1)} | {show(t['level_after_ft'], 1)} | "
                         f"{show(t['arrival_before_hr'], 2)} | {show(t['arrival_after_hr'], 2)} |" for t in table] + [""]
