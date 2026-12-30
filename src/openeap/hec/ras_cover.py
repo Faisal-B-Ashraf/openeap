@@ -18,6 +18,7 @@ from ..plain import take_away
 
 CHANNEL, UNKNOWN = 1, 0  # class numbers that the National Land Cover Database does not use
 STEPS = 4  # in so many steps Manning's n comes back to normal below the dam
+MOST = 255  # the highest number of a class that HEC-RAS takes
 GRID_FT = 10.0
 FOLDER, LAYER = "LandCover", "LandCover"
 SEARCH_FT = 200.0  # the mapped river line can lie this far from the channel in the lidar
@@ -224,6 +225,28 @@ def below_dam(cover: np.ndarray, x0: float, y1: float, step: float, table: list[
     return cover, table
 
 
+def numbered(cover: np.ndarray, table: list[tuple[int, str, float]], most: int = MOST) -> tuple[np.ndarray, list[tuple[int, str, float]]]:
+    """The classes with numbers that HEC-RAS takes. With a higher one than 255 in the raster HEC-RAS 6.6 ends in the middle of its tables without a word, and every cell face keeps one n (SC02468: FEMA's sections have 41 values of n, and
+    with the steps right below the dam the numbers went up to 267). The classes of the national land cover keep their numbers. Where there are still too many classes, those go together whose n differs the least."""
+    if max(k for k, *_ in table) <= most:
+        return cover, table
+    own, more = [r for r in table if r[0] < 100], sorted((r for r in table if r[0] >= 100), key=lambda r: (r[2], r[0]))
+    room = [k for k in range(1, most + 1) if k not in {r[0] for r in own}]
+    apart, groups = 0.0, [[r] for r in more]
+    while len(groups) > len(room):
+        apart, groups = apart + 0.0005, []
+        for r in more:
+            if groups and r[2] - groups[-1][0][2] <= apart:
+                groups[-1].append(r)
+            else:
+                groups.append([r])
+    look = np.arange(max(k for k, *_ in table) + 1)
+    for k, g in zip(room[-len(groups):], groups):
+        look[[r[0] for r in g]] = k
+        own.append((k, g[0][1], round(sum(r[2] for r in g) / len(g), 4)))
+    return look[cover], own
+
+
 def write_layer(folder: Path, cover: np.ndarray, x0: float, y1: float, step: float, epsg: int, table: list[tuple[int, str, float]]) -> Path:
     """LandCover.tif and LandCover.hdf as RAS Mapper 6 and later writes them. table: (class number, name, Manning's n)."""
     import h5py
@@ -232,6 +255,7 @@ def write_layer(folder: Path, cover: np.ndarray, x0: float, y1: float, step: flo
     from rasterio.enums import Resampling
     from rasterio.transform import from_origin
 
+    cover, table = numbered(cover, table)
     folder.mkdir(parents=True, exist_ok=True)
     tif, hdf = folder / f"{LAYER}.tif", folder / f"{LAYER}.hdf"
     for f in (tif, hdf):
@@ -298,4 +322,4 @@ def used(hdf: Path, area: str) -> Optional[tuple[float, float, float]]:
         return (float(n.min()), float(np.median(n)), float(n.max())) if len(n) else None
 
 
-__all__ = ["bankfull_width_ft", "channel_line", "classes", "draw_channel", "write_layer", "associate", "nearest", "used", "values"]
+__all__ = ["bankfull_width_ft", "channel_line", "classes", "draw_channel", "write_layer", "associate", "nearest", "numbered", "used", "values"]

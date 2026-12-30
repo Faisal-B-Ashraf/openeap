@@ -1,3 +1,58 @@
+# What is new in OpenEAP 0.14.0
+
+OpenEAP looks for FEMA's own HEC-RAS model of the river below your dam, builds on it where it gives FEMA's published flood levels, and says after every run whether an official source confirms your model.
+
+## FEMA's own model of the river
+
+- Before the first HEC-RAS run of a project OpenEAP looks through FEMA's Engineering Library for HEC-RAS files of your river, sends FEMA's 100-year flow through them, and takes the one that gives the levels on FEMA's flood map. Where the river runs on into the next county, it looks there, too. Nobody has to know that such a model exists. It takes 3 to 10 minutes,
+  once, and "A HEC-RAS model of this river that exists already" on the HEC-RAS list turns it off.
+- From FEMA's first cross section on, your model then has FEMA's sections, bridges and roughness. OpenEAP makes the sections longer for the higher flood of a dam failure, fits their lengths beside the channel to the ground so that they hold no more water than the valley does, carries FEMA's roughness over to the solver that a dam failure runs on, repairs the tables that HEC-RAS works out wrong at some bridges, closes the roads that you call blocked, and goes on with its own
+  sections where FEMA's model ends too soon. Where HEC-RAS does not get through a dam failure with FEMA's own settings, OpenEAP changes how it computes there, says so, and compares the model with FEMA's levels once more. [What FEMA's model was not made for](hec_models.md#hold-the-river-against-femas-levels) has the details.
+- The comparison with FEMA's levels runs on the model and in the solver of your dam failure, not only in the steady flow that FEMA used. That solver counts friction and changes of speed in another way, and on the same cross sections FEMA's own flood stood up to several feet off in it. At 79 dams FEMA's model gives FEMA's levels in steady flow.
+  In the solver of a dam failure 74 of these 79 meet the 80% rule, too, and 2,296 of 2,467 cross sections are within 0.5 ft there (HEC-RAS 6.6; with 6.2 it was 223 of 225 at three of the dams). Where a model misses, the report says at how many sections, and where it misses most.
+- All of these numbers are for 1D. A 2D model takes only the channel and the bridges from FEMA's model, and at the one dam compared in both so far it did not pass: 7 of 41 sections were within 0.5 ft in 2D, 40 of 41 in 1D. Where FEMA has a model of your river, 1D is the way to a validated one.
+- Most rivers have none. The search went through FEMA's files for 4,714 earth dams of high or significant hazard, 18 to 135 ft high. At 84 of them, about 2 in 100, there was a model that gives FEMA's levels. Of the 1,178 counties with such dams 383 have files that everybody can download, and many studies are not in digital form.
+- `openeap fema-check project.yaml`, or **Compare with FEMA** on the page *Run and review*, holds any model against FEMA's levels, also one from lidar alone or your own.
+
+## Three levels of model
+
+- **Validated**: at least 80% of FEMA's cross sections, and no fewer than five, are within 0.5 ft of FEMA's published level. In 0.13 it had to be all of them. The report always names the largest difference and its place, and from which mile to which mile this holds.
+- **On your own data**: your surveyed cross sections (a table with section, x, y and elevation), your own HEC-RAS model, or your terrain. It is held against FEMA's levels in the same way.
+- **Screening**: OpenEAP made it from lidar and public bridge records. None of 74 such models reached the 80%: 423 of 2,222 sections (19%) were within 0.5 ft. That has not changed since 0.13, and OpenEAP says so.
+- The level stands in the gate report, at the engineer's sign-off, in the draft EAP and in the title block of the maps. Appendix A of the draft lists the comparison section by section.
+
+## Which input matters most
+
+- `openeap input-tests project.yaml`, or **Test the inputs** on the page *Run and review*, moves one input at a time to a low and a high value, runs the breach floods again and ranks them by how far they move the water. You see where better data is worth the work.
+
+## The troubleshooter
+
+- Two new checks. One notices that the bed of the stream is gone from FEMA's cross sections, as happens when somebody takes their ground from the lidar again in RAS Mapper. The other says when water leaves the model over a levee and no map shows where it goes. There are 123 checks for HEC-RAS now, and 56 for HEC-HMS.
+- On FEMA's cross sections it holds the roughness, the reach lengths and the bed against FEMA's own file, and no longer against what OpenEAP would take.
+- It sat an exam on rivers whose HEC-RAS model FEMA's levels confirm: it asked about 142 of 143 planted mistakes that change the flood, and at 49 of 166 floods without a planted mistake. Most of those 49 questions name something that HEC-RAS really did there ([the scores](training_record.md#scores-on-rivers-that-fema-confirms-december-29-and-30-2026)).
+- The part of it that was trained has learned from 109 dams instead of 65, 46 of them on such rivers. It names the cause of a mistake more often there: its first guess is right in 88% of the cases at 17 dams it had not learned from, instead of 73%.
+- 123 more mistakes of OpenEAP's are mended ([the list](training_record.md#what-femas-own-models-showed-december-28-to-30-2026)).
+
+## If you used 0.13
+
+- Do you compute with a HEC-RAS older than 6.6? Then run your 1D floods again. HEC-RAS 6.2 keeps the tables of the cross sections under another name than 6.6, and 0.13 did not find them there (6.3 to 6.5 were not tried). For that reason alone it called finished floods "not stable", and what it then tried could make them worse. At a dam in Iowa the design flood with the failure came out 2.4% too small at the dam, and at one in South Carolina the water stood 5 ft too high above a steep fall of the stream.
+- The government's lidar service sometimes answers with empty ground while it is busy, without an error. OpenEAP then built on a terrain with a hole. It asks again now. Look an older project up again if its maps have a hole.
+- South Carolina's dams have new IDs in the national inventory with a third letter, such as SCD00549, and OpenEAP refused them.
+- The first gate asked about a name in the project file that OpenEAP itself had written, at most dams with a road bridge below them.
+- The page *Run and review* worked everything out again at every visit, and drew map sheets again on which nothing had changed.
+- The river's channel cut through the beach at a river's mouth, which let the flood out too low there.
+- Where another dam stands further down the valley and other streams join on the way, 0.13 began every flood with the lake behind it full to the top of that dam, and in 1D the dam could stand in the model without its spillway. The water came out too high there. Run HEC-RAS again for such a dam.
+- In 1D the design flood with the failure and the one without could run on two different HEC-RAS tables for the same road or bridge. Right above it the failure could then seem to lower the flood, or to raise it by too much. Both run on the same tables now.
+- In 1D HEC-RAS can switch ground beside the stream on and off within seconds while the water stands at its rim, and the flood jumps there. OpenEAP missed that at some places. It lets only the water above the rim flow there now.
+- In the draft plan's tables of places a road or railroad without a bank of its own in the lidar could stand with the depth of water over another road up to 250 ft away. It has the depth over the ground now, with a star. Compare it with the road's own level.
+- 1D: where the lidar shows a river wider than the nationwide rule says, the channel now reaches out to the water's edge, to at most twice that rule's width on each side. The strip with the channel's lower roughness is wider there, so the levels change a little.
+- Older projects work as they are. Run HEC-RAS again, so that OpenEAP looks for FEMA's model of your river, and make the draft EAP again. In 0.13 a closed road that holds back the whole flood was marked on the maps as the end of the HEC-RAS model, a road under water could stand in the tables without a time of arrival, a time before the breach could be an hour off, and below a dam in a narrow valley the map set could lack a close-up of the first mile.
+
+## The EAP writer (optional, its model is not published)
+
+- OpenEAP can let a small open language model on your own computer write the running text of the plan: the purpose, the description of the dam, what a failure does downstream, two phone calls, and the steps at each problem. A program checks every text against the project, and OpenEAP's own wording stays where it finds something.
+- Its model file is not published. Without it nothing changes. [What it does and how well](eap_writer.md)
+
 # What is new in OpenEAP 0.13.0
 
 More than 200 mistakes of OpenEAP mended, a troubleshooter for HEC-HMS and HEC-RAS, and a draft EAP that is easier to use.
@@ -10,7 +65,7 @@ More than 200 mistakes of OpenEAP mended, a troubleshooter for HEC-HMS and HEC-R
 - A river counts as validated only where the model's levels are within 0.5 ft of FEMA's at every FEMA cross section, at the same flow. It was 1 ft before.
 - The mistakes below were found with real runs of HEC-RAS at 134 dams, of HEC-HMS at 291, and with the trials beside them. That they are mended does not make the floods right.
 - Held against FEMA's levels of the 100-year flood, OpenEAP's own 1D models of 64 dams are within 0.5 ft at 356 of 1,921 cross sections, and none of them is at all of its sections (December 28, 2026). The reasons found so far are
-  in [the training record](training_record.md#none-of-these-models-is-validated). A way to compute a dam failure on FEMA's own cross sections and bridges is being built and comes with a later version.
+  in [the training record](training_record.md#which-of-these-models-an-official-source-confirms). A way to compute a dam failure on FEMA's own cross sections and bridges is being built and comes with a later version.
 
 ## If you used 0.12: run HEC-RAS again
 

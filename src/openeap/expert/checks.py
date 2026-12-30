@@ -25,9 +25,11 @@ from ..volumes import MOST
 from . import geometry, messages
 from .case import Case
 from .finding import Finding, Place, in_order
-from .signs import (FLIPPED, FLOW_COUNTS, MILE, NAN, SWINGS, Look, came_before, curve_at, flickers, from_the_sides, held_up, log, middle, num, odd_section, over_step, pace, part_of_road, piled_up, pool_fall, quick_by_place, rocks, signs, start_wave, starts_from, steepest, still_rises, swings_without_the_flood,
+from .signs import (FLIPPED, FLOW_COUNTS, MILE, NAN, SWINGS, Look, against_fema, came_before, curve_at, flickers, from_the_sides, held_up, log, middle, num, odd_section, over_step, pace, part_of_road, piled_up, pool_fall, quick_by_place, rocks, shakes, signs, start_wave, starts_from, steepest, still_rises, swings_without_the_flood,
                     table_passes, widening)
 
+BED_GONE = 0.2, 1.0, 40.0  # of FEMA's sections, by so many feet at least and at most: more is another unit
+SAME_SHIFT_FT = 0.3
 POND_HIGH_FT = 1.0  # that much higher than the flow over the road needs it, a pond above a road is held up by the solver
 PART_HIGH_FT = 0.5  # that much too high the water above a road has to stand before it is asked about
 ROOM_OFF = 0.1  # the room between the cross sections, by this much of what the valley has. Lengths taken by HEC's manual make 3 to 9% too much of it in most of HEC's own examples
@@ -42,6 +44,8 @@ CMS = math.log(35.3147)
 MISSED, STOOD, MID_STORM = 0.03, 0.3, 0.15  # parts of the storm's water that had come, of the run's water that stood in the valley, and of the largest flow that came in when the run began
 FILLED, FILLED_WRONG = 0.05, 0.2  # so much of all that a storm brings stands in the valley when its run begins, more than on a day without a storm: ask, or call it wrong
 TRICKLE_CFS = 100.0  # what a dam's failure lets out is no flood below this: it stays in the stream's channel
+LITTLE = 0.01  # of what the reservoir holds in this flood at its highest, or of the full reservoir where the failure lets out next to nothing: so much more or less water at a low level is nothing to ask about. A dry dam has 0.1 acre-feet on
+# record at its normal pool, and the two cross sections of a 1D model in its reservoir hold more
 LITTLE_FT = 1.0  # FEMA's guide follows a dam's failure down the river until it raises the water by less than this, also where houses stand close together
 HELD_FT, HELD_NOTE = 1.0, 0.5  # the submergence exponent holds the reservoir this much higher than HEC's own curve would: ask, or only say so
 PILED, PILED_NOTE, PILE_FT = 0.06, 0.04, 0.25  # the water that piles up this much at least in the cells below a breach keeps back this part of its flow: ask, or only say so
@@ -143,6 +147,26 @@ class Exam:
         mile = self.mile(float(s[np.hypot(*(way - np.array(xy, float)).T).argmin()]))
         return [Place(f"{mile:.2f} miles below the dam", round(mile, 3), float(xy[0]), float(xy[1]))]
 
+    def fema(self) -> dict[str, list[float]]:
+        """{river station: [bed, left bank, right bank, feet to the next one]} of the cross sections that OpenEAP took out of FEMA's own model, as they stand there."""
+        return {str(q[0]): [float(v) for v in q[1:5]] for q in (self.c.known or {}).get("fema") or ()} if self.kind == "1d" else {}
+
+    def beds_of_fema(self) -> set[int]:
+        """Which cross sections of the model (all of them, down the river) have their bed as in FEMA's own model."""
+        have, bed = self.fema(), np.asarray(self.c.along.get("path_channel", ()), float)
+        return {i for i, rs in enumerate(self.c.mesh.get("path_rs") or ()) if rs in have and i < len(bed) and abs(bed[i] - have[rs][0]) < 0.1} if have else set()
+
+    def banks_of_fema(self) -> bool:
+        """The channel is as wide as in FEMA's own model at every measured section that comes from there, and most come from there."""
+        have, wide, rs = self.fema(), np.asarray(self.c.along.get("channel", ()), float), self.c.mesh.get("stations") or ()
+        mine = [abs(w - (have[k][2] - have[k][1])) < 1.0 for k, w in zip(rs, wide) if k in have] if have else []
+        return len(mine) > 0.5 * len(rs) and all(mine)
+
+    def still_in_fema(self, at: list) -> bool:
+        """FEMA's own model keeps the same ground still at these cross sections, up to a level over this flood. at: [[river station, the flood's level, [[from, to], ...]], ...]"""
+        have = {str(q[0]): q[6] for q in (self.c.known or {}).get("fema") or () if len(q) > 6} if self.kind == "1d" else {}
+        return bool(at) and all(rs in have and all(any(c - 1.0 <= a and b <= d + 1.0 and top > level for c, d, top in have[rs]) for a, b in shut) for rs, level, shut in at)
+
     def mile(self, s: float) -> float:
         """Miles below the dam at so many feet along the model's own path. In OpenEAP's models they count along the stream map, like those on its maps and lists: a flood cuts the stream's loops short."""
         return float(np.interp(s, *self.map)) if self.map else float(s) / MILE
@@ -218,6 +242,7 @@ EXPLAINS = {
     "plain_ineffective": {"sections_narrow", "still_switches", "road_table_short", "run_short", "wave_speed", "not_converged", "oscillation", "flow_jump_1d", "volume_error"},
     "terrain_shifted": {"breach_in_ground", "ground_high", "ground_low", "datum_shift", "terrain_holes", "mesh_narrow", "peak_out_of_range"},
     "sections_copied": {"section_spike", "flow_jump_1d", "sections_sparse"},
+    "creek_filled": {"section_spike", "banks_wide", "sections_narrow", "n_high", "wave_speed", "still_switches"},
     "end_level": {"outlet_flat", "outlet_steep", "run_short", "sections_narrow"},
     "breach_deep": {"peak_out_of_range"},
     "pilot_high": {"pool_fed"},
@@ -553,6 +578,12 @@ def storage(e: Exam):
     if v is None or len(v) < 2:
         return
     a, b, k = e("storage.at_pool"), e("storage.at_crest"), e("storage.vs_known")
+    full = min((q for q in (curve_at(v, e.known("crest_ft")), e.known("max_acft")) if math.isfinite(q)), default=0.0)
+    little = LITTLE * (full if no_flood(e) or not len(e.x.pool) else min(full, curve_at(v, e.x.pool.max())))
+    if abs(a) > 0.18 and abs(curve_at(v, e.known("pool_ft")) - e.known("normal_acft")) < little:
+        a = NAN
+    if abs(k) > 0.18 and all(abs(curve_at(v, z) - curve_at(e.x.known_curve, z)) < little for z in (e.x.pool[0], e.x.pool.max())):
+        k = NAN
     both = [q for q in (a, b, k) if math.isfinite(q)]
     if both:
         r = float(np.median(both))
@@ -762,8 +793,8 @@ def flows_in(e: Exam):
     elif s > (0.3 if hms else 1.8):
         yield e.say("side_double", "check", f"The side streams below the dam bring in {times(s)} the water {whose}. They may be counted twice.", 0.9 if hms else 0.55, ("sides.volume_vs_hms", "sides.volume_vs_area", "sides.area_vs_dam"), factor=math.exp(s))
     if e.kind == "1d" and e.breaks and e("flow.least_share") > 0.1 and e("breach.happened") != 0:  # beside a dam that stands to the end every flow is large
-        yield e.say("pilot_high", "wrong" if e("flow.least_share") > 0.2 else "check", f"The river runs with {cfs(float(e.x.peak * e('flow.least_share')))} all the time{' on top of what the storm brings' if e.x.storm else ''} to keep the model stable, {percent(e('flow.least_share'))} of the peak. HEC's rule is about 1%, and "
-                    "never above 10%: it makes the flood too high and too early.", 0.85, ("flow.least_share", "flow.base_vs_mean"), has=float(e.x.peak * e("flow.least_share")), expected=0.01 * e.x.peak)
+        yield e.say("pilot_high", "note" if no_flood(e) else "wrong" if e("flow.least_share") > 0.2 else "check", f"The river runs with {cfs(float(e.x.peak * e('flow.least_share')))} all the time{' on top of what the storm brings' if e.x.storm else ''} to keep the model stable, {percent(e('flow.least_share'))} of the peak. HEC's rule is about 1%, and "
+                    f"never above 10%: it makes the flood too high and too early. {no_flood(e)}".rstrip(), 0.85, ("flow.least_share", "flow.base_vs_mean"), has=float(e.x.peak * e("flow.least_share")), expected=0.01 * e.x.peak)
 
 
 # ------------------------------------------------------------------ the ground, the mesh and the sections
@@ -781,16 +812,19 @@ def stays_in_the_bed(e: Exam) -> bool:
 
 @rule
 def roughness(e: Exam):
-    n, r, gives = e("rough.n"), e("rough.vs_suggested"), "the land cover gives"
-    if stays_in_the_bed(e):
+    n, r, gives, theirs = e("rough.n"), e("rough.vs_suggested"), "the land cover gives", against_fema(e.c)
+    known = theirs == theirs  # FEMA's levels confirm its roughness, so a smaller difference counts
+    if known:
+        r, gives = theirs, "FEMA's model of this river has, as OpenEAP takes it over for a dam failure"
+    elif stays_in_the_bed(e):
         r, gives = log(n, e.x.sug.get("channel_n")), "OpenEAP suggests for the channel that this flood stays in"
     want = n * math.exp(-r) if r == r else NAN
     if n < 0.012 or n > 0.35 or 1.9 < abs(r) < 2.7:
         yield e.say("n_slip", "wrong", f"Manning's n is {n:.3g} for the flood as a whole{f', {times(r)} the {want:.3g} that {gives}' if want == want else ''}. That looks like a decimal point in the wrong place: valleys lie between about 0.03 and 0.15.", 0.95,
                     ("rough.n", "rough.vs_suggested", "rough.back_n"), has=n, expected=want if want == want else 0.06)
-    elif abs(r) > 0.42:
-        yield e.say("n_low" if r < 0 else "n_high", "wrong" if abs(r) > 0.8 or n < 0.02 else "check" if abs(r) > 0.65 else "note", f"Manning's n is {n:.3g} for the flood as a whole, {times(r)} the {want:.3g} that {gives}. "
-                    f"{'The water then runs too fast and too shallow.' if r < 0 else 'The water then runs too slowly and too deep, and the arrival times come out too late.'}", 0.7 if abs(r) > 0.6 else 0.6,
+    elif abs(r) > (0.14 if known else 0.42):
+        yield e.say("n_low" if r < 0 else "n_high", "wrong" if abs(r) > (0.42 if known else 0.8) or n < 0.02 else "check" if known or abs(r) > 0.65 else "note", f"Manning's n is {n:.3g} for the flood as a whole, {times(r)} the {want:.3g} that {gives}. "
+                    f"{'The water then runs too fast and too shallow.' if r < 0 else 'The water then runs too slowly and too deep, and the arrival times come out too late.'}", 0.9 if known else 0.7 if abs(r) > 0.6 else 0.6,
                     ("rough.n", "rough.vs_suggested", "travel.vs_water"), has=n, expected=want)
 
 
@@ -829,7 +863,10 @@ def mesh(e: Exam):
     if e.kind != "2d":
         return
     a, cell = e("cells.across"), num(m.get("cell_ft"))
-    if a < 3.0:  # 2.3 and 2.8 cells across at two real dams: half of the way 1.4 and 2.0 ft too low, against 6.6 and 3.8
+    if a < 3.0 and e.flood == "sunny_day" and cell <= 1.05 * RS.CELLS[0]:  # 34 cfs below a dry dam in South Carolina, 6 ft wide: the same model written again would have the same cells
+        yield e.say("cells_coarse", "check", f"The sunny-day flood is only about {max(a * cell, 1.0):.0f} ft wide over half of its way, and {cell:g} ft is the smallest cell that OpenEAP lays. So its levels and times are rough: at two real dams "
+                    "a flood of two or three cells came out 1 to 3 ft too low. It matters where somebody lives right beside the stream.", 0.75, ("cells.across", "cells.vs_suggested", "cells.vs_height"), has=cell, least=1.0)
+    elif a < 3.0:  # 2.3 and 2.8 cells across at two real dams: half of the way 1.4 and 2.0 ft too low, against 6.6 and 3.8
         yield e.say("cells_coarse", "wrong" if a < 1.5 else "check", f"The flood is only {a:.1f} cells wide over half of its way ({cell:,.0f} ft cells); HEC asks for five to seven. Water then jumps from cell to cell over ground it should run "
                     "around, and comes out too low: by 1 to 3 ft at two real dams where the same flood was run again with small cells.", 0.75,
                     ("cells.across", "cells.vs_suggested", "cells.vs_height"), has=cell, expected=max(cell * a / RS.ACROSS, 10.0))
@@ -854,8 +891,11 @@ def cross_sections(e: Exam):
     w, d = e("edge.wet_share"), num(m.get("edge_deepest_ft"))
     if w > 0.08 and d > 0.5:
         at = m.get("edge_at") or []
+        theirs = bool(at) and str(at[0][0]) in e.fema()
         yield e.say("sections_narrow", "wrong" if w > 0.2 and d > 2 else "check", f"At {int(m.get('edge_wet') or 0)} of {int(m.get('edge_cells') or 0)} cross sections the water stands higher than the section's end, by up to {ft(d)}. HEC-RAS then puts a glass wall there, and "
-                    f"the water comes out too deep. The worst: river station{'s' if len(at) > 1 else ''} {', '.join(str(q[0]) for q in at[:4])}.", 0.85, ("edge.wet_share", "edge.deepest"), has=d)
+                    f"the water comes out too deep. The worst: river station{'s' if len(at) > 1 else ''} {', '.join(str(q[0]) for q in at[:4])}."
+                    + (" FEMA drew its cross sections for the 100-year flood. OpenEAP has already made their ends longer where the ground and the cross sections beside them left room." if theirs else ""), 0.85, ("edge.wet_share", "edge.deepest"),
+                    has=d, fema=1.0 if theirs else None)
     r, odd = e("sections.length_vs_line"), m.get("length_odd")
     if abs(r) > 0.2:
         yield e.say("lengths_wrong", "wrong", f"The reach lengths between the cross sections are {times(r) if r > 0 else f'only {percent(math.exp(r))}'} as long as the river line between them. They add up to {num(m.get('path_ft')) / MILE:.2f} miles, "
@@ -863,7 +903,8 @@ def cross_sections(e: Exam):
                     has=num(m.get("path_ft")), expected=num(m.get("path_ft")) / math.exp(r), factor=math.exp(r))
     elif odd:
         rs, has, real = odd
-        yield e.say("lengths_wrong", "wrong" if has < real else "check", f"At river station {rs} the reach length to the next cross section is {has:,.0f} ft, "
+        theirs = abs((e.fema().get(str(rs)) or [NAN] * 4)[-1] - has) < 1.0  # in South Carolina FEMA's file has a section 10 ft below one whose length still goes to the next but one, 200 ft away
+        yield e.say("lengths_wrong", "note" if theirs else "wrong" if has < real else "check", ("FEMA's own model has it so. " if theirs else "") + f"At river station {rs} the reach length to the next cross section is {has:,.0f} ft, "
                     + (f"but the straight way there is {real:,.0f} ft. No river is shorter than that." if has < real else f"but along the river line it is {real:,.0f} ft." if m.get("line_ft") is not None else f"but by the river stations and by the river line it is {real:,.0f} ft at most."), 0.9 if has < real else 0.7,
                     ("sections.length_odd",), has=has, expected=real, factor=has / real)
     room, q = e("sections.room"), m.get("room")
@@ -894,19 +935,29 @@ def cross_sections(e: Exam):
             yield e.say("sections_sparse", "check", f"The cross sections are {cell:,.0f} ft apart, {times(v)} the {cell * math.exp(-v):,.0f} ft that OpenEAP takes at most. For a flood as small as this one HEC's rule (Samuels) names {cell * math.exp(-g):,.0f} ft. "
                         "Between sections that far apart a short flood runs out into a long, low wave: at two dams in the Carolinas only a quarter and 40% of its flow came to a place six miles down.",
                         0.65, seen, has=cell, expected=cell * math.exp(-v))
+        elif len(whole := e.fema()) > 0.5 * len(rs := e.c.mesh.get("path_rs") or ()) and set(whole) <= set(rs):  # the user has no closer ones, and a survey is worth more than a rule of thumb
+            yield e.say("sections_sparse", "note", f"The cross sections are {cell:,.0f} ft apart, as in FEMA's own model. For a dam failure HEC's rule (Samuels) asks for about {cell * math.exp(-max(g, 0.0)):,.0f} ft or less here. "
+                        "The steep front of the flood gets flattened a little between sections that far apart.", 0.6, seen, has=cell, expected=cell * math.exp(-max(g, 0.0)))
         elif small:
             yield e.say("sections_sparse", "note", f"The cross sections are {cell:,.0f} ft apart. That is close enough for the largest flood. For this smaller one HEC's rule (Samuels) names {cell * math.exp(-g):,.0f} ft. "
                         "It matters little: at four dams closer sections, down to a third of the distance, changed the peak flow by less than 20% and the water level by less than 1.5 ft at nine places in ten.",
                         0.4, seen, has=cell, expected=cell * math.exp(-g))
         else:
             want = cell * math.exp(-max(g, v)) if g > 1.0 else cell * math.exp(-v)
-            yield e.say("sections_sparse", "check", f"The cross sections are {cell:,.0f} ft apart. For this depth and slope HEC's rule (Samuels) asks for about {cell * math.exp(-g):,.0f} ft or less. A steep flood wave gets flattened between them.",
-                        0.7, seen, has=cell, expected=want)
+            if g > 0:
+                far = f". For this depth and slope HEC's rule (Samuels) asks for about {cell * math.exp(-g):,.0f} ft or less. A steep flood wave gets flattened between them."
+            else:
+                far = f", {times(v)} the {cell * math.exp(-v):,.0f} ft that OpenEAP takes at most."
+                if g == g:
+                    far += f" HEC's rule (Samuels) allows up to {cell * math.exp(-g):,.0f} ft for this depth and slope, but it does not look at how fast a flood rises."
+                far += " The steep front of a dam failure's flood gets flattened between sections that far apart."
+            yield e.say("sections_sparse", "check", f"The cross sections are {cell:,.0f} ft apart{far}", 0.7, seen, has=cell, expected=want)
     c, river = e("sections.channel_share"), e("sections.river_share")
     if c > 0.6 and (e.x.sug or not river > 0.5) and not stays_in_the_bed(e):  # in a model that OpenEAP did not make: a river that fills more than half of it before the flood is that wide, and the flood stays in it
-        yield e.say("banks_wide", "check" if c < 0.85 else "wrong", f"The bank stations take in {percent(min(c, 1.0))} of the flooded width"
+        theirs = e.banks_of_fema()
+        yield e.say("banks_wide", "note" if theirs else "check" if c < 0.85 else "wrong", f"The bank stations take in {percent(min(c, 1.0))} of the flooded width"
                     + (f", and before the flood the river fills {percent(river) if river >= 0.01 else 'less than 1%'} of that" if river == river else "")
-                    + ". So the whole valley floor counts as channel and gets the channel's n and velocity.", 0.85, ("sections.channel_share", "sections.river_share", "sections.n_contrast"), has=c)
+                    + (". FEMA's own model has them there, and this flood is not much wider than the stream." if theirs else ". So the whole valley floor counts as channel and gets the channel's n and velocity."), 0.85, ("sections.channel_share", "sections.river_share", "sections.n_contrast"), has=c)
     q = m.get("behind")
     if q and not e.x.sug and q["rise_ft"] >= 1.0 and q["ridge_ft"] >= 0.5:  # in its own model OpenEAP has followed the water over the ground
         yield e.say("behind_ridge", "check", f"From river station {q['rs'][0]} to {q['rs'][1]}, at {q['many']} cross sections in a row, low ground on the {q['side']} is under water in the model although a ridge between it and the "
@@ -979,17 +1030,35 @@ def cross_sections(e: Exam):
 def one_section(e: Exam):
     if e.kind != "1d":
         return
-    off, i, road = odd_section(e.c)
-    deep = 0.0
-    if e.c.level.size and 0 < i < len(e.c.along["path_bed"]) - 1:  # a deep river has holes and bars of its own: 8 ft in 25 ft of water in HEC's examples of dams on the Mississippi
-        bed = np.asarray(e.c.along.get("path_channel", e.c.along["path_bed"]), float)
-        deep = float(np.interp(e.c.along["path_s"][i], e.c.s, e.c.level[0])) - max(bed[i - 1], bed[i + 1])
-    if abs(off) > max(10.0 if road else 6.0, 0.06 * e.H, 0.5 * deep):  # in unaltered models of 42 real dams none stood out by more than 3 ft, and beside a road 5 ft, but for a mill yard over a creek
+    theirs, bed = e.beds_of_fema(), np.asarray(e.c.along.get("path_channel", e.c.along["path_bed"]), float)
+    theirs = {i for i in theirs if {i - 1, i + 1} <= theirs}
+    for but in (theirs, ()) if theirs else ((),):  # first those that are not as FEMA's own model has them
+        off, i, road = odd_section(e.c, but=but)
+        deep = 0.0
+        if e.c.level.size and 0 < i < len(bed) - 1:  # a deep river has holes and bars of its own: 8 ft in 25 ft of water in HEC's examples of dams on the Mississippi
+            deep = float(np.interp(e.c.along["path_s"][i], e.c.s, e.c.level[0])) - max(bed[i - 1], bed[i + 1])
+        if abs(off) <= max(10.0 if road else 6.0, 0.06 * e.H, 0.5 * deep):  # in unaltered models of 42 real dams none stood out by more than 3 ft, and beside a road 5 ft, but for a mill yard over a creek
+            continue
         deep = float(np.median(e.c.along["path_top"] - e.c.along["path_bed"]))
-        yield e.say("section_spike", "wrong" if off > 0.5 * deep else "check", f"The bed of the cross section at {e.at(i, all=True)} lies {ft(abs(off))} {'higher' if off > 0 else 'lower'} than at both of its "
+        yield e.say("section_spike", "note" if theirs and not but else "wrong" if off > 0.5 * deep else "check", f"The bed of the cross section at {e.at(i, all=True)} lies {ft(abs(off))} {'higher' if off > 0 else 'lower'} than at both of its "
                     "neighbours. " + ("It stands across the river like a dam and holds the flood back." if off > 0 else "The river falls into that hole and has to climb out of it, which can upset the solution.")
-                    + " A digit typed wrong does that, or a section surveyed on another datum"
-                    + (", or a section where something covers the stream in the terrain: a farm road over a culvert, a footbridge, the yard of a mill." if off > 0 else "."), 0.85, ("ground.odd_section",), [e.place(i, all=True)], has=off)
+                    + (" FEMA's own model has it so." if theirs and not but else " A digit typed wrong does that, or a section surveyed on another datum"
+                       + (", or a section where something covers the stream in the terrain: a farm road over a culvert, a footbridge, the yard of a mill." if off > 0 else ".")), 0.85, ("ground.odd_section",), [e.place(i, all=True)], has=off)
+        return
+
+
+@rule
+def creek_of_fema(e: Exam):
+    """FEMA's cross sections are surveyed down to the bed, and the lidar sees the water. Whoever takes the sections' ground from a terrain again loses the bed, and nothing in HEC-RAS says so."""
+    have, bed = e.fema(), np.asarray(e.c.along.get("path_channel", ()), float)
+    off = {i: float(bed[i] - have[rs][0]) for i, rs in enumerate(e.c.mesh.get("path_rs") or ()) if rs in have and i < len(bed)}
+    high = {i: v for i, v in off.items() if v > BED_GONE[1]}
+    v = np.array(list(high.values()))
+    if len(high) >= max(BED_GONE[0] * len(off), 3) and v.max() < BED_GONE[2] and (len(high) < len(off) or np.ptp(v) > SAME_SHIFT_FT):  # all of them by the same: another datum
+        i = max(high, key=high.get)
+        yield e.say("creek_filled", "wrong", f"At {len(high)} of the {len(off)} cross sections of FEMA's model the bed of the stream lies higher than in FEMA's file, by {ft(middle(v))} in the middle and {ft(high[i])} at {e.at(i, all=True)}. FEMA's sections were "
+                    "surveyed down to the bed. The lidar sees only the water, so the bed gets lost when the sections take their ground from a terrain again, as with \"Elevation Profiles from Terrain\" in RAS Mapper. The stream then carries less, and the water "
+                    "stands too high. FEMA's published levels no longer confirm this model.", 0.95, ("rough.back_ratio",), [e.place(i, all=True)], has=middle(v), expected=0.0)
 
 
 @rule
@@ -1016,9 +1085,11 @@ def road_part(e: Exam):
     high, q = part_of_road(e.c)
     if high >= PART_HIGH_FT:
         p, i = q["part"], int(np.argmin(np.abs(e.c.s - q["s_ft"]))) if len(e.c.s) else 0
-        yield e.say("road_part", "check", f"HEC-RAS counts only {p['ft']:,.0f} ft of the road at river station {q['rs']} ({e.mile(q['s_ft']):.2f} miles below the dam), and the flood runs over {p['whole_ft']:,.0f} ft of it. HEC-RAS works "
-                    "out the flow over a road with its upper line and with its lower line, each only as far as its own cross section reaches, and not over ground that is ineffective up to a higher level. It takes the smaller one. At the "
-                    f"highest water that is {cfs(p['cfs'])}. The whole road would let {cfs(p['whole_cfs'])} over, or the same flood with the water {ft(high)} lower.", 0.85, ("roads.part",), [e.place(i)],
+        at = f"the road at river station {q['rs']} ({e.mile(q['s_ft']):.2f} miles below the dam)"
+        yield e.say("road_part", "check", (f"HEC-RAS counts only {p['ft']:,.0f} ft of {at}, and the flood runs over {p['whole_ft']:,.0f} ft of it." if p["ft"] < 0.95 * p["whole_ft"] else  # as long, but higher
+                                           f"The flood runs over {p['whole_ft']:,.0f} ft of {at}, and HEC-RAS counts a part of that as if the road stood higher there.")
+                    + " HEC-RAS works out the flow over a road with its upper line and with its lower line, each only as far as its own cross section reaches, and where the ground beside it is ineffective only above that ground's level. It takes the "
+                    f"smaller one. At the highest water that is {cfs(p['cfs'])}. The whole road would let {cfs(p['whole_cfs'])} over, or the same flood with the water {ft(high)} lower.", 0.85, ("roads.part",), [e.place(i)],
                     has=p["cfs"], expected=p["whole_cfs"])
 
 
@@ -1092,8 +1163,11 @@ def the_same_ground(e: Exam):
 def nothing_beside(e: Exam):
     q = e.c.mesh.get("still") or {}
     if q and q["share"] > STILL and q["many"] > 0.5 * q["of"]:
-        yield e.say("plain_ineffective", "wrong" if e.x.sug else "check", f"At {q['many']} of {q['of']} cross sections the model lets no water flow beside the stream's own channel. All of that ground is marked as ineffective, or lies behind a levee, up to a level "
-                    f"that the flood doesn't reach. It would carry {percent(q['carries'])} of the flood. So the stream has to carry everything, and the water in the model stands too high.", 0.85, (), has=q["share"], expected=0.0)
+        theirs = e.still_in_fema(q.get("at") or [])  # a small flood below an Ohio dam (OH00515) stays under the rims that FEMA set for its own
+        yield e.say("plain_ineffective", "note" if theirs else "wrong" if e.x.sug else "check", f"At {q['many']} of {q['of']} cross sections the model lets no water flow beside the stream's own channel. "
+                    + (f"FEMA's own model has it so: that ground lies behind a rim or a levee, and this flood stays below its top. If the water gets there in fact, the ground carries {percent(q['carries'])} of the flood, and the water stands lower than "
+                       "in the model." if theirs else f"All of that ground is marked as ineffective, or lies behind a levee, up to a level that the flood doesn't reach. It would carry {percent(q['carries'])} of the flood. So the stream has to carry "
+                       "everything, and the water in the model stands too high."), 0.85, (), has=q["share"], expected=0.0)
 
 
 # ------------------------------------------------------------------ the downstream end
@@ -1177,8 +1251,8 @@ def computation(e: Exam):
                     "time. The wave comes out flatter and later than it is.", 0.75, ("step.in_rise", "step.courant"), has=step, expected=step * rise / 20)
     elif (c > most and not slow) or few:
         formed = num(e.own.get("hours") or e.c.dam.get("formed_hr"))
-        yield e.say("step_long", "wrong" if c > 2 * most or e("step.in_formation") < math.log(6) else "check", f"The computation interval of {every(step)} is too long: " + (f"the water crosses {c:.1f} cells in one step (Courant number; HEC's limit is 1 to 3)." if c > most else
-                    f"the breach opens within {formed * 3600 / step:.0f} steps, and HEC asks for at least 20 while the flood rises."), 0.8, ("step.courant", "step.in_formation"), has=step, expected=step * min(most / 2 / c if c > most else 1, formed * 180 / step if few else 1))
+        yield e.say("step_long", "note" if no_flood(e) else "wrong" if c > 2 * most or e("step.in_formation") < math.log(6) else "check", f"The computation interval of {every(step)} is too long: " + (f"the water crosses {c:.1f} cells in one step (Courant number; HEC's limit is 1 to 3)." if c > most else
+                    f"the breach opens within {formed * 3600 / step:.0f} steps, and HEC asks for at least 20 while the flood rises.") + (f" {no_flood(e)}" if no_flood(e) else ""), 0.8, ("step.courant", "step.in_formation"), has=step, expected=step * min(most / 2 / c if c > most else 1, formed * 180 / step if few else 1))
     if e("plan.tolerance") > 0.05 or (e.kind == "2d" and e("plan.max_iterations") < 6):
         tries = f" or after {e('plan.max_iterations'):.0f} tries" if e("plan.max_iterations") < 6 else ""
         yield e.say("tolerance_loose", "check", f"HEC-RAS may stop looking for the solution of a step while it is still {e('plan.tolerance'):g} ft off{tries}. Its defaults are 0.01 ft and 20 tries.", 0.85,
@@ -1190,7 +1264,7 @@ def computation(e: Exam):
         late = early < 1.0 and v < 5.0 and not cells  # in 1D most of it comes from one place in the river, at the height of the flood
         yield e.say("volume_error", "note" if late else "wrong" if v > 10 else "check", f"HEC-RAS lost or made {v:.1f}% of the water ({acft(abs(num(e.c.quality.get('volume_error_acft'))))}). "
                     + (f"It was {early:.1f}% when the flood had left the dam. The rest came later, while the last water ran out between two levels that are almost the same, and changes neither the peaks nor the depths."
-                       if late else "In a good model it is well under 1%."), 0.7, ("water.error_pct", "water.made_early"), has=v)
+                       if late else "It is usually well under 1%."), 0.7, ("water.error_pct", "water.made_early"), has=v)
     off, fall = num(e.c.plan.get("sa_tol_ft")), pool_fall(e.x, step)
     if e.kind == "2d" and off > max(0.5 * fall, 1.5e-4) and v > 1.0:  # 0.0001 ft is as fine as it gets
         yield e.say("reservoir_tolerance", "check" if v > 2.0 else "note", f"HEC-RAS may leave the reservoir's level {off:g} ft off at the end of a computation step, and the reservoir falls by only {fall:.2g} ft in one. So it goes on "
@@ -1383,6 +1457,7 @@ def _two_levels(e: Exam, i: int) -> str:
 
 
 CALM = 0.3  # a flow whose quick ups and downs add up to less than this part of its peak
+SHAKES = 0.25  # a flow that goes up and down by less than this part of its peak, while its water level hardly moves
 
 
 @rule
@@ -1428,6 +1503,11 @@ def _at_places(e: Exam) -> Iterator[Finding]:
             yield e.say("oscillation", "note", f"Before the flood comes to a place {e.at(i)} or after it has passed there, with less than two fifths of its peak in the river, the flow goes up and down within minutes, "
                         f"again and again: {by[i]:.1f} times the peak when all of it is added up. The flood itself, its highest water and its time do not come from it.", 0.8, ("shape.valley_quick",), [e.place(i)], has=by[i])
             return
+        if i is not None and e.kind == "1d" and rocks(e.c, i) < 0.3 and (part := shakes(e.c, i)) < SHAKES:  # in South Carolina by a tenth, above the mouth of a stream eight times as large
+            yield e.say("oscillation", "note", f"The flow at {e.at(i)} flickers by up to {percent(part)} of its peak from one result to the next, and the water level there moves by {ft(rocks(e.c, i))} only. HEC-RAS's 1D solver does that where "
+                        "the water below holds the level, above the mouth of a larger stream for example. The depths and the maps do not come from it. Take the flow from the places beside this one.", 0.8, ("shape.valley_quick",),
+                        [e.place(i)], has=by[i])
+            return
         more = " The gates seem to chase the water level." if i is None and num(e.c.dam.get("gates")) > 0 else ""
         if i is not None:
             up = rocks(e.c, i)
@@ -1467,8 +1547,11 @@ def sense(e: Exam):
                     f"({cfs(most)}, worked out from its storage and the weir equation, with nothing holding the water back). The solution swings or a unit is wrong.", 0.85,
                     ("peak.vs_own_breach", "peak.vs_froehlich", "peak.vs_largest_known"), has=e.x.peak, expected=most)
     elif e("peak.vs_largest_known") > 0.35:
-        yield e.say("peak_out_of_range", "check", f"The peak out of the dam ({cfs(e.x.peak)}) is {times(e('peak.vs_largest_known'))} the largest that the formulas from past failures give for this dam.", 0.6, ("peak.vs_largest_known", "peak.vs_froehlich"), has=e.x.peak,
-                    expected=e.x.peak * math.exp(-e("peak.vs_largest_known")))
+        most, river = e.x.peak * math.exp(-e("peak.vs_largest_known")), float(np.interp(e.x.t_breach, e.x.t, e.x.q)) if len(e.x.q) and math.isfinite(e.x.t_breach) else 0.0
+        river = max(river, 0.0)  # the formulas give what the failure lets go. At a dam in California half of the peak was the river's own flood, which came out of the dam before it failed
+        if (over := math.log(e.x.peak / (most + river))) > 0.35:
+            yield e.say("peak_out_of_range", "check", f"The peak out of the dam ({cfs(e.x.peak)}) is {times(over)} the largest that the formulas from past failures give for this dam"
+                        + (f", with the {cfs(river)} that came out of it before it failed." if river > 0.05 * most else "."), 0.6, ("peak.vs_largest_known", "peak.vs_froehlich"), has=e.x.peak, expected=most + river)
     elif e("peak.vs_smallest_known") < -1.3 and not back > 0.8:
         yield e.say("peak_out_of_range", "check", f"The peak out of the dam ({cfs(e.x.peak)}) is only {times(e('peak.vs_smallest_known'))} the smallest that the formulas from past failures give for this dam.", 0.6, ("peak.vs_smallest_known", "peak.vs_froehlich"), has=e.x.peak,
                     expected=e.x.peak * math.exp(-e("peak.vs_smallest_known")))
@@ -1484,6 +1567,7 @@ class Bank(NamedTuple):
     pond: float  # where the level water above it begins, feet below the dam
     comes: float  # the largest flow that comes to that water, cfs
     past: float  # the largest flow that gets past the bank
+    aside: float = 0.0  # and what runs out of the river over the levees there at most, which nothing across the valley holds
 
 
 def banks(c: Case, peak: float = 0.0, over: float = 300.0) -> list[Bank]:
@@ -1504,7 +1588,8 @@ def banks(c: Case, peak: float = 0.0, over: float = 300.0) -> list[Bank]:
             # at the places where the flow is known, never between two of them: a closed road can stand there, and the flow falls at once
             a, b = (int(np.searchsorted(c.s, x, side="right")) for x in (max(pond - 200.0, 0.0), s[i] + 50.0))
             come = float(q[max(a - 1, 0):max(b, 1)].max())
-            out.append(Bank(int(i), fall, pond, max(come, peak) if pond <= 200.0 else come, float(q[min(b, len(q) - 1)])))
+            aside = sum(x["peak_cfs"] for x in c.mesh.get("sideways") or () if c.s[max(a - 1, 0)] <= x["s_ft"] <= c.s[min(b, len(q) - 1)])
+            out.append(Bank(int(i), fall, pond, max(come, peak) if pond <= 200.0 else come, float(q[min(b, len(q) - 1)]), aside))
     return out
 
 
@@ -1587,29 +1672,49 @@ AT_FT = 250.0  # a structure this near to the place where the water falls is wha
 SILL = 0.3  # the ground below the dam holds the flood when it stands over the bottom of the breach by this part of the reservoir's depth above that bottom
 
 
+def _built(e: Exam, at: float) -> tuple[bool, str]:
+    """Whether a road or another structure stands so many feet below the dam, and its name in a model that the check did not get from OpenEAP."""
+    mesh = e.c.mesh
+    if "structures" in mesh:
+        near = min((r for r in mesh["structures"] if r["off_ft"] < AT_FT and abs(r["s_ft"] - at) < AT_FT), key=lambda r: abs(r["s_ft"] - at), default=None)
+        return near is not None, near["name"] if near and not e.x.sug else ""
+    # in 1D, and in a 2D run that was measured before the places of its structures were kept: a road of the map can lie on the ground without a bank
+    return any(abs(r["s_ft"] - at) < 100.0 for r in mesh.get("roads") or ()) or any(-0.05 < m - e.mile(at) < 0.12 for m in ((e.c.known or {}).get("reach") or {}).get("roads") or ()), ""
+
+
+def _rubs(e: Exam, b: Bank) -> bool:
+    """Whether the friction of the valley explains the fall of the water at such a place, by Manning's equation at the measured places on both sides of it. Right below a dam that fails the roughness is twice the usual one, as HEC advises,
+    and there the water of a deep flood can fall by 4 ft over 400 ft with nothing across the valley (SC01765)."""
+    s, z = (np.asarray(e.c.along[k], float) for k in ("path_s", "path_top"))
+    area, width, n, q = (np.asarray(e.c.along.get(k, ()), float) for k in ("flow_area", "flow_width", "n", "q_peak"))
+    if any(len(v) != len(e.c.s) for v in (area, width, n, q)):
+        return False
+    j = min(max(int(np.searchsorted(s, s[b.i] + 300.0, side="right")) - 1, b.i + 1), len(s) - 1)  # as far down as banks() looks
+    near = slice(max(int(np.searchsorted(e.c.s, s[b.i], side="right")) - 1, 0), int(np.searchsorted(e.c.s, s[j])) + 1)
+    with np.errstate(all="ignore"):
+        slope = (np.abs(q) * n / (1.486 * area * (area / width) ** (2 / 3))) ** 2
+    slope = slope[near][np.isfinite(slope[near])]
+    return len(slope) > 0 and float(z[b.i] - z[j] - slope.max() * (s[j] - s[b.i])) < STEP_FT
+
+
 @rule
 def flood_stopped(e: Exam):
     """A closed road can stand up to a flood like a second dam. HEC-RAS lets it stand whatever runs over it, and the maps below it show next to nothing."""
     if not (e.x.broke and e.breaks):
         return
     own, s, there = e("peak.vs_own_breach"), np.asarray(e.c.along.get("path_s", ()), float), banks(e.c, e.x.peak)
-    held = [b for b in there if b.pond <= 200.0 and s[b.i] <= 3000.0] if own <= math.log(0.9) else []  # the water above it stands against the dam
-    first = next((b for b in there if b.past < 0.5 * b.comes), max(held, key=lambda b: b.fall, default=None))
+    held = [b for b in there if b.pond <= 200.0 and s[b.i] <= 3000.0 and (_built(e, s[b.i])[0] or not _rubs(e, b))] if own <= math.log(0.9) else []  # the water above it stands against the dam
+    first = next((b for b in there if b.past + b.aside < 0.5 * b.comes), max(held, key=lambda b: b.fall, default=None))
     if first is None:
         return
     b = max((b for b in there if abs(s[b.i] - s[first.i]) < 500.0), key=lambda b: b.fall)
-    miles, mesh, name, up = e.mile(s[b.i]), e.c.mesh, "", 0.0
-    if "structures" in mesh:
-        near = min((r for r in mesh["structures"] if r["off_ft"] < AT_FT and abs(r["s_ft"] - s[b.i]) < AT_FT), key=lambda r: abs(r["s_ft"] - s[b.i]), default=None)
-        road, name = near is not None, near["name"] if near and not e.x.sug else ""
-    else:  # in 1D, and in a 2D run that was measured before the places of its structures were kept: a road of the map can lie on the ground without a bank
-        road = any(abs(r["s_ft"] - s[b.i]) < 100.0 for r in mesh.get("roads") or ()) or any(-0.05 < m - miles < 0.12 for m in ((e.c.known or {}).get("reach") or {}).get("roads") or ())
+    miles, up, (road, name) = e.mile(s[b.i]), 0.0, _built(e, s[b.i])
     where = f"{e.at(b.i, all=True)}{f', at {name}' if name else ', where a road crosses the river' if road else ''}"
     if not road and s[b.i] <= 3000.0:  # the ground right below the dam, as far as the water has to climb it
         low, lake, bed = num(e.c.dam.get("bottom_ft")), num(e.c.dam.get("above_ft")), np.asarray(e.c.along.get("path_bed", ()), float)
         high = float(np.nanmax(bed[s <= s[b.i] + 300.0])) - low if len(bed) == len(s) and np.isfinite(bed[s <= s[b.i] + 300.0]).any() else 0.0
         up = high if high > SILL * (lake - low) > 0 else 0.0
-    if first.past < 0.5 * first.comes:
+    if first.past + first.aside < 0.5 * first.comes:
         says = f"Something across the valley stops most of this flood {where}: {cfs(first.comes)} come to it and {cfs(first.past)} get past."
         says += f" Below it the maps show {'hardly any' if first.past < 0.1 * first.comes else 'a much smaller'} flood."
     else:
@@ -1624,6 +1729,29 @@ def flood_stopped(e: Exam):
     yield e.say("flood_stopped", "check", f"{says} {why}", 0.9, ("peak.vs_own_breach", "breach.held_back"), [e.place(b.i, all=True)],
                 [f"The highest water falls by {ft(b.fall)} there within a few steps."], has=first.past, expected=first.comes, mile=miles, pond=e.mile(b.pond), road=float(road), ground=up,
                 **({"at_dam": e.x.peak, "free": e.x.peak * math.exp(-own)} if first in held else {}))
+
+
+ASIDE = (0.02, 0.1)  # this part of the flood's water runs out of a 1D model over levees and banks, for good: a note, a question
+
+
+@rule
+def lost_over_levees(e: Exam):
+    """A lateral structure that leads nowhere takes what runs over it out of the model for good. FEMA's studies compute a levee like that. The land behind it gets the water all the same, and no map shows it:
+    in Nebraska 64% of a dam's sunny-day flood went that way."""
+    gone = sorted((x for x in e.c.mesh.get("sideways") or () if not x["to"] and x["acft"] > 0), key=lambda x: x["s_ft"])
+    if not gone or len(e.c.t) < 2 or not e.c.flow.size:
+        return
+    flood, lost = float(np.trapezoid(np.nan_to_num(e.c.flow), e.c.t, axis=0).max()) * 3600.0 / 43560.0, sum(x["acft"] for x in gone)
+    if lost < ASIDE[0] * flood:
+        return
+    a, b, most = gone[0], gone[-1], max(gone, key=lambda x: x["acft"])
+    where = f"{e.mile(a['s_ft']):.1f} miles below the dam (river station {a['rs']})" if len(gone) == 1 else \
+        f"{len(gone)} places from {e.mile(a['s_ft']):.1f} to {e.mile(b['s_ft']):.1f} miles below the dam (river stations {a['rs']} to {b['rs']})"
+    rows = e.c.along.get("path_s", ())
+    yield e.say("lost_over_levees", "check" if lost >= ASIDE[1] * flood else "note",
+                f"At {where} the flood runs over a levee or a bank and out of the model. {acft(lost)} leave the river there, {percent(lost / max(flood, lost))} of this flood, and HEC-RAS takes them out for good. The land behind gets that water "
+                "in the real flood. No map shows it, and further down the flood comes out too small.", 0.95, (), [e.place(int(np.argmin(np.abs(np.asarray(rows, float) - most["s_ft"]))), all=True)] if len(rows) else [],
+                [f"The most leaves at river station {most['rs']}: {acft(most['acft'])}, up to {cfs(most['peak_cfs'])}."], has=lost, expected=0.0, mile=e.mile(most["s_ft"]))
 
 
 # ------------------------------------------------------------------ several runs of one model, side by side
@@ -1645,6 +1773,7 @@ def _filled_first(runs: dict[str, Case]) -> list[Finding]:
     return out
 
 
+LOWERED_FT = 0.5  # so far a failure may lower the design flood in 1D before it is asked about, see _lowered
 RISE = "FEMA's guide follows it until that is 2 ft or less, and 1 ft or less in built-up areas or where people cannot be warned in time."
 
 
@@ -1667,4 +1796,19 @@ def compare(runs: dict[str, Case], least: float = 1.0, rule: str = RISE) -> list
         i = int(q.argmin())
         out.append(e.say("breach_no_effect", "wrong", f"With the dam failing, the peak {e.at(i)} is {cfs(a.along['q_peak'][i])}, less than with the dam holding ({cfs(b.along['q_peak'][i])}). The two runs do not belong together, or one of them is wrong.", 0.85,
                          (), [e.place(i)]))
+    elif e.x.broke and (low := _lowered(a, b)) is not None:
+        i, by = low
+        out.append(e.say("breach_no_effect", "wrong", f"With the dam failing, the highest water {e.at(i, all=True)} is {ft(by)} lower than with the dam holding. A failure only adds water, so the two runs were made with different models, "
+                         "or one of them is wrong.", 0.9, (), [e.place(i, all=True)], has=-by))
     return out
+
+
+def _lowered(a: Case, b: Case) -> Optional[tuple[int, float]]:
+    """The cross section where the failure makes the design flood lowest against the same flood with the dam holding, and by how many feet, or None where that is nowhere worth a word. In 1D only: in 2D the cells on the dam's own slope
+    fall dry when it is gone. In the lab's 118 pairs of floods in 1D it is 0.17 ft at most. In Indiana (IN00578) it was 2.6 ft: HEC-RAS had a new table for a bridge between the two floods."""
+    s, t = (np.asarray(c.along.get("path_s", ()), float) for c in (a, b))
+    if a.kind != "1d" or not len(s) or len(s) != len(t) or not np.allclose(s, t, atol=5.0):
+        return None
+    down = np.nan_to_num(np.asarray(b.along["path_top"], float) - np.asarray(a.along["path_top"], float))
+    i = int(down.argmax())
+    return (i, float(down[i])) if down[i] > LOWERED_FT else None

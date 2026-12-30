@@ -22,6 +22,7 @@ import numpy as np
 
 from ..plain import read_kept, write_text
 from . import banks, own_ground
+from . import survey as surveyed
 from .hms_model import HecError
 from .settings import Sheet, Var
 
@@ -68,7 +69,7 @@ class Road:
     """A bank across the valley. Levels are on the terrain's datum."""
     key: str
     name: str
-    kind: str  # road | railroad | bank (one that no map names) | dam (another one on the stream, other_dams.py)
+    kind: str  # road | railroad | bank (one that no map names) | dam (another one on the stream, other_dams.py) | weir (a low dam of FEMA's model, their_model.low_dams)
     s: float  # where the river passes it, feet below the dam
     at: tuple[float, float]
     angle: float  # of the valley there
@@ -186,7 +187,7 @@ def measured(run, reach, v: dict, http=None, say=lambda s: None) -> Optional[lis
         return None
     rows, dams = reach.within(reach.crossings, float(v["length_mi"])), other_dams.below(run, float(v["length_mi"]))
     key = hashlib.sha256(json.dumps([SURVEY, rows, *([other_dams.identity(dams)] if dams else []), reach.dam_lonlat, *(v[k] for k in ("epsg", "datum_offset_ft", "length_mi", "margin_ft", "terrain_ft", "terrain_file", "toe_ft")),
-                                     *([v.get("terrain_use"), own] if (own := own_ground.mark(run, v)) else [])], default=str).encode()).hexdigest()[:16]
+                                     *([v.get("terrain_use"), own] if (own := own_ground.mark(run, v)) else []), *([given] if (given := surveyed.mark(run, v)) else [])], default=str).encode()).hexdigest()[:16]
     try:
         old = json.loads(_store(run).read_text(encoding="utf-8"))
         if old["key"] == key:
@@ -465,6 +466,12 @@ class Way:
     keep: bool = True  # an open one stays as the lidar shows it
     top: Optional[float] = None  # the lowest place of the road in the model, once it is built
     dam: Optional[object] = None  # another dam that fails too: other_dams.Fails
+    stands: Optional[float] = None  # where the study's own crossing is, feet below the dam, if the map has the road above or below it
+
+    @property
+    def s(self) -> float:
+        """Where it stands in the model, feet below the dam."""
+        return self.road.s if self.stands is None else self.stands
 
     @property
     def over(self) -> float:
@@ -595,7 +602,7 @@ def summary(ways: list[Way], run=None) -> list[str]:
         out.append(f"{len(walls)} road bank{'s are' if len(walls) > 1 else ' is'} blocked, so that water gets past only by running over the road: {names}.")
     for w in ways:
         if w.how != "wall":
-            out.append(f"{w.road.name} (mile {w.road.mile:g}): {w.said}. Size from {w.by}." + (f" Guessed: {', '.join(w.guesses)}." if w.guesses else ""))
+            out.append(f"{w.road.name} (mile {w.road.mile:g}): {w.said}." + (f" Size from {w.by}." if w.by else "") + (f" Guessed: {', '.join(w.guesses)}." if w.guesses else ""))
     return out
 
 

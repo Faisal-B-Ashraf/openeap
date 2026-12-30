@@ -177,7 +177,7 @@ def _table(doc, head: Sequence[str], rows: Sequence[Sequence[str]], least: float
     else:
         whole = sum(max(len(_shown(r[j])) for r in every) * LETTER * size * 1.06 + CELL for j in range(n))  # with every text in one line
         wide = widths(every, min(full, max(whole, full / 2)), size)
-    right = [all(NUMBER.fullmatch(r[j]) for r in every[bool(head):]) and any(c.isdigit() for r in every[bool(head):] for c in r[j]) for j in range(n)]
+    right = [all(NUMBER.fullmatch(r[j]) for r in every[bool(head):]) and any(r[j] == "-" or any(c.isdigit() for c in r[j]) for r in every[bool(head):]) for j in range(n)]
     t = doc.add_table(rows=0, cols=n)
     t.style, t.autofit = "Light Grid Accent 1", False
     look, bold = t._tbl.tblPr.find(qn("w:tblLook")), all(len(r[0]) <= SENTENCE for r in body)

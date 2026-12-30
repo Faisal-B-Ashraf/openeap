@@ -34,9 +34,9 @@ def _xy(rec: dict) -> Optional[tuple[float, float]]:
 
 
 def _base(nid_id: Any) -> str:
-    """The dam an NID ID belongs to: saddle dams and dikes carry the main dam's ID with a suffix (MD00046S001). Virginia's IDs have a digit more than the others: VA059001 and VA059002 are two dams."""
+    """The dam an NID ID belongs to: saddle dams and dikes carry the main dam's ID with a suffix (MD00046S001). Virginia's IDs have a digit more than the others: VA059001 and VA059002 are two dams. South Carolina's begin with SCD."""
     i = str(nid_id or "").strip().upper()
-    main = re.match(r"[A-Z]{2}\d+", i)
+    main = re.match(r"[A-Z]{2,3}\d+", i)
     return main.group() if main else i
 
 
@@ -94,6 +94,7 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
     def along(x, y) -> tuple[float, float]:
         return S.miles_below(line, lon, lat, x, y)
 
+    names = [n for n in [dam.river, *river_names] if n]
     below: list[dict] = []
     for d in downstream:
         if d.get("longitude") is None:
@@ -105,11 +106,12 @@ def find(dam, line: list, downstream: list[dict], upstream: list[dict], basin: O
         if rec is not None and _base(rec.get("nidId")) in taken:
             continue
         row = _summary(rec, d.get("name"), d["longitude"], d["latitude"])
+        # The NLDI puts a dam on the nearest reach. A pond of 91 acre-feet on Double Branch stood for it on the Saluda River, which drains 2,516 square miles
+        row["side_stream"] = bool(river_names and row.get("river") and over_mainstem(row["river"], names) is False)
         row["river_mile"] = d["river_mile"] if d.get("river_mile") is not None else round(along(d["longitude"], d["latitude"])[0], 2) if len(line) >= 2 else None  # None: the river's way is not known
         below.append(row)
         taken.add(_base(row["nid_id"]))
         held.append((row["longitude"], row["latitude"], [_storage(rec or {})]))
-    names = [n for n in [dam.river, *river_names] if n]
     for rec in near if len(line) >= 2 else []:  # NID dams on the flow path that NLDI does not list
         p = _xy(rec)
         if p is None or _base(rec.get("nidId")) in taken or is_self(*p) or _companion(rec, held):

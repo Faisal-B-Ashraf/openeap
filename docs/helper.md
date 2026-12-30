@@ -27,6 +27,14 @@ and the questions of five others, and a number or a click picks one.
 
 A request such as "set the time step to 5 seconds" becomes a change that you confirm. It stands in the same log as every other change.
 
+Three kinds of questions go straight to your project, with or without an AI model:
+
+- "Is my model right?" or "Does it agree with FEMA?" gets the result of the last [comparison with FEMA's levels](hec_models.md#hold-the-river-against-femas-levels). Where there is none, the helper says that nobody has compared the model yet and offers to do it.
+- "Which input matters most?" gets the ranking of the last [input tests](hec_models.md#which-input-matters-most), or the offer to run them.
+- "What does the EAP say about Mill Road?" gets the passages of your draft.
+
+It says beforehand what a run does and how long it takes, and starts nothing before you press the button. In the terminal it names the command.
+
 ## With a free AI model, or without
 
 Without any AI model the helper answers with its own text, a sum or the closest passages of the manuals. With one, it can put several sources together and speak about

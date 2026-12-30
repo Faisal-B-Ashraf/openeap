@@ -15,6 +15,10 @@ from .ras1d import MAX_HTAB, REACH, RIVER, Scene1D, Section
 from .ras_files import DSS, POOL, Plan, _name, fit, pairs, ras_interval, table, way_out
 from .still import MAX_BLOCKS, join
 
+GATE = "OpenEAP gate="  # a line that stands beside a structure of FEMA's model: gate, feet open, number of openings
+HEADWATER = "Lateral Weir HW RS Station="
+BY_HAND = "Lateral Weir HW RS User Defined="  # -1: HEC-RAS takes those stations and doesn't work them out by itself
+TAILWATER = "Lateral Weir End="  # where the water over a bank goes. their_model.read leaves the river station behind it, or nothing where it goes out of the reach
 UNDER_ROAD_FT = 1.0  # how far the ground of the strip under a road's crest stands below it
 
 
@@ -54,6 +58,111 @@ def _section(x: Section, sc: Scene1D, when: str) -> list[str]:
                   *([f"Exp/Cntr(USF)={x.loss[0]:g},{x.loss[1]:g}"] if x.loss else []), "Exp/Cntr=0.3,0.1", ""]
 
 
+def their_gates(sc: Scene1D) -> list[tuple[str, str, float, float]]:
+    """(river station, name, feet open, number of openings) of the gates in FEMA's model. They stand as in its 100-year flood."""
+    out = []
+    for x in sc.valley:
+        if x.theirs is not None:
+            for b, rs in zip(x.theirs.after, structures(x)):
+                out += [(rs, q[0], float(q[1]), float(q[2])) for y in b if y.startswith(GATE) for q in [y[len(GATE):].rsplit(",", 2)]]
+    return out
+
+
+def structures(x: Section) -> list[str]:
+    """The river stations of the structures of FEMA's model below a section: first those across the river, then those along its bank. A road of the list that stands there instead of FEMA's bridge has the first one."""
+    return [f"{int(x.rs) - 1 - x.theirs.closed - i}" for i in range(len(x.theirs.after) + len(x.theirs.aside))]
+
+
+def _now(sc) -> dict[str, str]:
+    """The river station that each of the study's sections has in our model. The double of one, for a side stream, is not meant where the study names it."""
+    return {x.theirs.rs: x.rs for x in sc.sections if x.theirs is not None and not x.theirs.again}
+
+
+def _their_section(x: Section, sc: Scene1D, when: str, now: dict[str, str], look: bool = False, road: list[str] = (), below: Optional[Section] = None, weir: bool = False) -> list[str]:
+    """A section of FEMA's own model with the structures below it, as they stand in its file (their_model.py). now: the study's river stations and those they have here. road: the lines of a road that stands there as the
+    list of roads says (their_roads.py). below: the next section down the river. weir: OpenEAP has a weir right below it (falls.py, or the weir of a road)."""
+    q = x.theirs if x.crest is None else x.theirs.with_strip(x.crest, UNDER_ROAD_FT)
+    if weir and q.known is not None:
+        from .their_model import beside_a_weir
+
+        q = beside_a_weir(q)
+    low = float(q.z.min())
+    in_channel = q.z[(q.sta >= q.banks[0]) & (q.sta <= q.banks[1])]
+    bed = float(in_channel.min()) if len(in_channel) else low
+    top = max(float(min(x.theirs.z[0], x.theirs.z[-1])), bed + 10.0)
+    step = max(sc.htab_ft, (top - bed) / (MAX_HTAB - 2))
+    count = int(min(np.ceil((float(x.theirs.z.max()) - bed) / step) + 2, MAX_HTAB))
+    told = next((i + 1 for i, y in enumerate(q.body) if y.startswith("END DESCRIPTION")), 0)
+    sta, z = q.ground()
+    loss = [y for y in q.body[told:] if y.startswith("Exp/Cntr")]
+    in_flood = [y for y in loss if not (q.carried and y.startswith("Exp/Cntr(USF)"))]  # the study's own numbers for unsteady flow would count these losses a second time
+    out = [_head(1, x.rs, x.lengths), *_told(q.body[:told], q), f"XS GIS Cut Line={len(q.line)}", *pairs(q.line, 2, 16), f"Node Last Edited Time={when}", f"#Sta/Elev= {len(sta)} ", *pairs(zip(sta, z), 5, 8),
+           f"#Mann= {len(q.n)} ,-1 , 0 ", *table([v for a, n in q.n for v in (a, n, 0)], 9), *(y for y in q.body[told:] if y.strip() and y not in loss), f"XS HTab Starting El and Incr={bed + 0.1:.2f},{step:.2f}, {count} ", *(in_flood or ["Exp/Cntr=0.3,0.1"]), ""]
+    if q.flat:  # HEC-RAS's tables for the roads take these numbers, the finite volume solver only those for unsteady flow
+        out = ["Exp/Cntr=0,0" if y.startswith("Exp/Cntr=") else y for y in out]
+    out += road
+    for lines, rs in zip([*q.after, *q.aside] if any(x.lengths) else (), structures(x)):
+        kind = lines[0].split("=")[1].split(",")[0].strip()
+        at = lambda y: y if not y.startswith(HEADWATER) else f"{HEADWATER}{now[y[len(HEADWATER):].split(',')[0].strip()]},{y.split(',', 1)[1]}"  # noqa: E731
+        if kind == "6":
+            lines = _leads(lines, now)
+        size = [*(road_files.look_table() if look else ()), f"BC HTab HWMax={x.table[0]:.1f}", f"BC HTab MaxFlow={x.table[1]:.0f}"] if x.table is not None and kind in ("2", "3", "4") else []
+        lines = [y for y in lines[1:] if not y.startswith(GATE)]
+        if kind == "3" and below is not None and below.theirs is not None:
+            lines = _own_inside(_own_inside(lines, x.theirs, "U"), below.theirs)
+        out += [_head(int(kind), rs), *map(at, lines), *size, ""]  # with their blank rows: a deck without a low chord
+    return out
+
+
+def _told(lines: list[str], q) -> list[str]:
+    """The description of a section of the study's (these lines of its file, if it has one) with what OpenEAP has changed in it: HEC-RAS shows it beside the section, and whoever opens the model there sees why it is not the study's."""
+    new = []
+    if q.own_n is not None and (q.breach == 1.0 or q.n_by != (1.0, 1.0, 1.0)):
+        new.append("OpenEAP: Manning's n is {:.2f}, {:.2f} and {:.2f} times the study's left of the channel, in it and right of it.".format(*q.n_by))
+    if q.slot is not None:
+        new.append(f"OpenEAP: the slot at station {q.slot[0]:g} is no ground. It keeps the level right above a steep fall of the bed.")
+    if new:
+        new.append("Both are for the 1D finite volume solver." if len(new) > 1 else "That is for the 1D finite volume solver.")
+    if q.breach != 1.0:
+        new.append(f"OpenEAP: Manning's n is raised to {q.breach:.2f} times its normal value here, so close to the dam. HEC's dam break guidance advises that for the turbulence, sediment and debris of a breach.")
+    if q.flat:
+        new.append("OpenEAP: the study's losses for water that narrows and widens are 0 here. In unsteady flow only HEC-RAS's table for the bridge beside this section takes them, and with them it was wrong.")
+    if q.banked:
+        new.append("OpenEAP: ground without flow carries only the water above its rim here. To HEC-RAS it is a part of the weir below, and as the study has it all of it counts at once when the water reaches the rim.")
+    if not new:
+        return lines
+    return [*lines[:-1], *new, lines[-1]] if lines else ["BEGIN DESCRIPTION:", *new, "END DESCRIPTION:"]
+
+
+def _own_inside(lines: list[str], q, side: str = "D") -> list[str]:
+    """A bridge of the study's with its own cross section on the downstream side (D) or the upstream one (U), where the section beside it there (q) has another roughness than in the study (their_friction.py) or a slot (slots.py). HEC-RAS else takes
+    that section for it, with that roughness.
+    It is made for the open river: under a building 719 ft long below a dam in New York (NY00767) it took so much from the water that the river above stood 17 ft too high.
+    The banks go in with all of their digits: HEC-RAS refuses a bridge whose bank is not one of its stations (8141.47 for 8141.471, below a dam in Iowa, IA01132)."""
+    if q.own_n is None and q.slot is None or any(y.startswith(f"BR {side} #Sta") for y in lines):
+        return lines
+    n = q.n if q.own_n is None else q.own_n
+    i = next((i for i, y in enumerate(lines) if y.startswith(("BC Design", "BR D #Sta"))), len(lines))  # the upstream side stands first
+    return [*lines[:i], f"BR {side} #Sta/Elev= {len(q.sta)} ", *pairs(zip(q.sta, q.z), 5, 8), f"BR {side} #Mann= {len(n)} ", *pairs(n, 5, 8), f"BR {side} Banks=" + ",".join(fit(x, 8).strip() for x in q.banks), *lines[i:]]
+
+
+def _leads(lines: list[str], now: dict[str, str]) -> list[str]:
+    """A structure along the bank whose water comes back to a section that this model has, or leaves it for good. HEC-RAS refuses a section that is not there: two studies in Montana and Utah lead into a side channel."""
+    to = next((now.get(y[len(TAILWATER):].strip()) for y in lines if y.startswith(TAILWATER)), None)
+    out = []
+    for y in lines:
+        if y.startswith(TAILWATER):
+            y = TAILWATER + ",".join((_name(RIVER if to else ""), _name(REACH if to else ""), _name(to or "", 8), " " * 16))
+        elif y.startswith(TW := "Lateral Weir TW RS Station="):
+            if to is None or (there := now.get(y[len(TW):].split(",")[0].strip())) is None:
+                continue
+            y = f"{TW}{there},{y.split(',', 1)[1]}"
+        elif y.startswith("Lateral Weir TW Multiple XS") and to is None:
+            y = "Lateral Weir TW Multiple XS=0"
+        out.append(y)
+    return out
+
+
 def geometry(sc: Scene1D, version: str, look: bool = False, falls: Optional[dict[str, Weir]] = None, title: str = "") -> str:
     """The .g01 file. look: for a first look at the highest water, with smaller tables for the roads. falls: weirs at steep falls of the ground, by the river station of the cross section right above each, see falls.py."""
     Q = np.vstack([sc.pool_polygon, sc.pool_polygon[:1]])
@@ -73,10 +182,11 @@ def geometry(sc: Scene1D, version: str, look: bool = False, falls: Optional[dict
             f"{sc.dam_dist_ft:g},{sc.dam_width_ft:g},{sc.dam_coef:g},0,0.95,, 0 ,,,,,", ""]
     after = {id(k.up): k for k in sc.nodes}
     for x, y in zip(sc.sections[2:], [*sc.sections[3:], None]):
-        out += _section(x, sc, when)
-        if id(x) in after:
-            out += road_files.node(after[id(x)], look)
-        elif falls and x.rs in falls:
+        road = road_files.node(after[id(x)], look) if id(x) in after else []
+        falling = not road and falls and x.rs in falls
+        weirs = bool(falling or road and road[0].startswith("Type RM Length L Ch R = 5 "))
+        out += _their_section(x, sc, when, _now(sc), look, road, y, weirs) if x.theirs is not None else [*_section(x, sc, when), *road]
+        if falling:
             out += weir(x, y, falls[x.rs].over_ft)
     out += [f"Storage Area={_name(POOL)},{qx:.4f},{qy:.4f}", f"Storage Area Surface Line= {len(Q)} ", *(fit(x, 16) + fit(y, 16) + " " * 16 for x, y in Q),
             "Storage Area Type= 1 ", "Storage Area Area=", "Storage Area Min Elev=", f"Storage Area Vol Elev= {len(sc.elev_volume)} ", *pairs(sc.elev_volume, 5, 8),
@@ -114,10 +224,12 @@ def flow(sc: Scene1D, pl: Plan, version: str) -> str:
     for k in sc.nodes:
         if k.way.parts.get("kind") == "gate":
             out += road_files.gate_flow(_location(k.rs), k.way, pl.hours)
+    for rs in dict.fromkeys(g[0] for g in their_gates(sc)):
+        out += [_location(rs), *(y for g in their_gates(sc) if g[0] == rs for y in road_files.gate_still(g[1], g[2] if g[3] > 0 else 0.0, pl.hours))]
     out += [_location(down[-1]), *way_out(sc.outlet_slope, sc.outlet_level, pl.hours)]
     dt, h = pl.pool_inflow
     out += [_location(area=POOL), f"Interval={ras_interval(dt)}", f"Lateral Inflow Hydrograph= {len(h)} ", *table(np.asarray(h, float)), *DSS]
     return "\n".join(out) + "\n"
 
 
-__all__ = ["first_flows", "flow", "geometry"]
+__all__ = ["first_flows", "flow", "geometry", "structures"]

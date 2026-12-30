@@ -371,7 +371,7 @@ def test_a_record_with_a_slipped_decimal_does_not_hide_the_dam(tmp_path, monkeyp
     assert {c.id: c for c in stage_research(run).checks}["research.drainage_area"].status == Status.WARN
     p.dam.drainage_area_sqmi = 1.1  # taken over by the engineer: only the record says otherwise now
     gate = {c.id: c for c in stage_research(run).checks}["research.drainage_area"]
-    assert gate.status == Status.WARN and "project uses 1.1 sq mi, but 10.8 sq mi (USACE National Inventory of Dams" in gate.message
+    assert gate.status == Status.WARN and "the project uses 1.1 sq mi, and the research found 10.8 sq mi (USACE National Inventory of Dams" in gate.message
 
 
 def test_the_engineer_has_to_look_at_the_dams_own_stream(found):

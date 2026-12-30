@@ -19,6 +19,7 @@ from .. import net, progress
 from ..computer import awake
 from ..data import nid as nid_api
 from ..plain import read_text, write_text
+from ..project import DownstreamStructure
 from . import flow_length as FL
 from . import landcover as LC
 from . import overland as OV
@@ -203,7 +204,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
         for k in ("designerNames", "eapLastRevDate", "inspectionDate", "conditionAssessDetail", "stateRegulatoryAgency",
                   "spillwayWidth", "dataUpdated"):
             if inv.get(k) not in (None, ""):
-                ev.add(key=f"nid.{k}", value=inv[k], source=src, url=url, method="NID inventory field")
+                ev.add(key=f"nid.{k}", value=inv[k], units="ft" if k == "spillwayWidth" else "", source=src, url=url, method="NID inventory field")
 
     step("NID inventory", nid)
 
@@ -788,7 +789,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
             if off > 2000 or rm <= 0:  # not on our flow path, or above the dam
                 continue
             rows.append({"xs": at.get("XS_LTR"), "stream": at.get("WTR_NM"), "river_mile": round(rm, 3),
-                         "wsel_1pct_ft": at.get("WSEL_REG"), "datum": at.get("V_DATUM"), "stream_stn": at.get("STREAM_STN"),
+                         "wsel_1pct_ft": round(S.feet(at, "WSEL_REG"), 2), "datum": at.get("V_DATUM"), "stream_stn": at.get("STREAM_STN"),
                          "source_cit": at.get("SOURCE_CIT")})
         rows.sort(key=lambda r: r["river_mile"])
         ev.add(key="fema.lettered_xs", value=rows, units="ft", source="FEMA National Flood Hazard Layer (S_XS)",
@@ -1047,7 +1048,7 @@ def collect(project, ev: EvidenceLog, http: Optional[S.Http] = None, reach_mi: O
                    method="public roads and railroads that cross the NHDPlus flow path below the dam, with the NBI "
                           "bridge at each crossing",
                    note=f"{len(xs)} crossings")
-            found += [{k: v for k, v in x.items() if k not in ("line", "mtfcc")} for x in xs]
+            found += [{k: v for k, v in x.items() if k in DownstreamStructure.model_fields} for x in xs]  # the road's line and its bridges stay in the research
         except Exception as e:  # noqa: BLE001
             errors.append(f"the road crossings are missing, {net.in_words(e)}")
         try:

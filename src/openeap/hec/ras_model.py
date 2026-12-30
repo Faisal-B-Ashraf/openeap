@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable, Collection, Optional, Sequence
 
 import numpy as np
@@ -28,7 +29,7 @@ from shapely.geometry import LineString
 from .. import progress
 from ..computer import awake
 from ..plain import take_away, write_text
-from . import by_hand, dams_above, falls, hms_model, kept_runs, kept_tables, large_river, other_dams, own_ground, place, ras1d, ras1d_run, ras_cover, ras_files, ras_read, ras_run, ras_scene, road_results, road_tables, roads, timing
+from . import by_hand, dams_above, falls, hidden_bed, hms_model, kept_runs, kept_tables, large_river, other_dams, own_ground, place, ras1d, ras1d_run, ras_cover, ras_files, ras_read, ras_run, ras_scene, road_results, road_tables, roads, survey, their_friction, their_model, timing
 from . import ras_settings as RS
 from .hms_model import HecError
 from .programs import Program, find_ras
@@ -44,7 +45,9 @@ LOOK_LOW_FT = 2.0  # the large cells of a first look let the water run off too e
 AT_EDGE = 3  # in so many cells the flood may stand against the edge of its mesh: single low spots
 MORE_ROOM = 2  # so many times a mesh is made wider because of it
 SELDOM = {"hydrograph_s": 300.0, "mapping_interval": "10MIN"}  # how often a first look in 2D writes its flows and its water. It is after the highest water, which HEC-RAS keeps at every step
-BUILT = 1  # one more whenever OpenEAP builds the HEC-RAS model in another way: results made the old way are out of date then, whatever the inputs say
+VOLUME, ROUGHER = "volume_times", "roughness_times"  # Run.cache: the reservoir's volume times this, and the roughness of FEMA's sections, for the input tests (input_tests.py)
+LOOKED, LOOKS = "looked_1d", "looks_1d"  # run.cache: what the quick looks found, and those of another run to take instead, so that both have the same cross sections (input_tests)
+BUILT = 2  # one more whenever OpenEAP builds the HEC-RAS model in another way: results made the old way are out of date then, whatever the inputs say
 LOOK_SETTLES_HR = 1.0  # the river settles no longer than this before a first look, which is after the highest water only
 
 
@@ -66,7 +69,7 @@ def inputs(run, sheet=None) -> dict:
     d = run.project.dam
     hms, _ = hms_model.current(run)
     return {"built": BUILT, "variables": {k: v for k, v in s.values().items()}, "runs": wanted(run),
-            "hms": hms.meta.get("fingerprint") if hms is not None else None, **({"terrain": own} if (own := own_ground.mark(run, s.values())) else {}),
+            "hms": hms.meta.get("fingerprint") if hms is not None else None, **({"terrain": own} if (own := own_ground.mark(run, s.values())) else {}), **({"survey": given} if (given := survey.mark(run, s.values())) else {}), **({"fema_model": theirs} if (theirs := their_model.mark(run)) else {}),
             "dam": [d.crest, d.crest_length_ft, d.height_ft, [[o.crest_elev_ft, o.length_ft, o.coefficient] for o in d.outlets]],
             "places": [[x.name, x.latitude, x.longitude] for x in run.project.downstream]}
 
@@ -157,6 +160,12 @@ def breach_of(sid: str, v: dict, d, b: Built, wants: float, bottom: float) -> tu
                   round(wants + off, 2), float(v["piping_coef"]), round((bed + pool + off) / 2, 2), v["progression"]), notes
 
 
+def one_d(v: dict, dam_rs: str) -> OneD:
+    """How HEC-RAS computes a 1D model, from the values of the HEC-RAS list."""
+    return OneD((ras1d.RIVER, ras1d.REACH, dam_rs), str(v["solver"]), bool(v.get("mixed", True)), float(v.get("froude_limit", 1.0)), int(v.get("froude_power", 4)), float(v["ws_tol_ft"]), int(v["max_iterations"]),
+                float(v["warmup_hr"]), int(v.get("friction", 1)), float(v.get("structure_factor", 3.0)))
+
+
 def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
     from .settings import hms as hms_list
 
@@ -171,9 +180,7 @@ def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
     common = {"interval": _interval(float(v["step_s"])), "mapping_interval": _minutes(int(v["mapping_min"])), "hydrograph_s": float(v["hydrograph_s"]), "theta": float(v["theta"]), "cores": int(v["cores"]),
               "submergence_exponent": float(v["submergence_exponent"])}
     if one:
-        common["one"] = OneD((ras1d.RIVER, ras1d.REACH, b.scene.dam_rs), str(v["solver"]), bool(v.get("mixed", True)), float(v.get("froude_limit", 1.0)),
-                             int(v.get("froude_power", 4)), float(v["ws_tol_ft"]), int(v["max_iterations"]), float(v["warmup_hr"]),
-                             int(v.get("friction", 1)), float(v.get("structure_factor", 3.0)))
+        common["one"] = one_d(v, b.scene.dam_rs)
     else:
         common.update(equation=int(v["equation"]), courant=(float(v["courant_max"]), float(v["courant_min"])) if v["adjust_step"] else None,
                       double_after=int(v.get("double_after", 5)),
@@ -245,6 +252,13 @@ def make_plans(run, v: dict, b: Built, hms) -> tuple[list[Plan], list[str]]:
 # ------------------------------------------------------------------ writing and running
 
 
+def _largest_flow(run, v: dict, b: Built, hms) -> Callable[[float], float]:
+    """The largest flow that the plans can bring to each distance down the river of the 1D model b."""
+    plans, at = make_plans(run, v, b, hms)[0], b.scene.valley
+    q = road_tables.most(b.scene, plans, [SimpleNamespace(up=x) for x in at])
+    return lambda s: float(np.interp(s, [x.s for x in at], q))
+
+
 def model_folder(run, method: str, case: str = "") -> Path:
     """Each kind of model keeps its own HEC-RAS project, so that trying one does not lose the other. case: open, for the second one where the roads are run both ways."""
     return place.plain(folder(run) / (("model_1d" if method == "1d" else "model") + ("_open" if case == "open" else "")))
@@ -269,8 +283,6 @@ def write_model(run, say: Callable[[str], None] = lambda s: None, version: str =
                 case: str = "", sunny: Optional[tuple] = None, swung: Sequence[tuple[float, float]] = (), calm: Sequence[tuple[float, float]] = (), weirs: Collection[str] = ()):
     """Write the whole HEC-RAS project. Returns (built scene, plans, .prj file, notes). look, seen, case, sunny: see ras_scene.build; water, more, swung, calm, weirs: see ras1d.build.
     look in 1D: smaller tables for the roads (road_files.LOOK_TABLE)."""
-    from pyproj import CRS
-
     hms, why = hms_model.current(run)
     if hms is None:
         raise HecError((why or "HEC-HMS has not run yet.") + " HEC-RAS takes its flows from it, so run HEC-HMS first.")
@@ -278,14 +290,31 @@ def write_model(run, say: Callable[[str], None] = lambda s: None, version: str =
     v = sheet.values()
     try:
         b = ras1d.build(run, sheet, http, say, water, more, case, swung, calm, weirs) if v["method"] == "1d" else build(run, sheet, http, say, look, seen, case, sunny)
+        if v["method"] == "1d":
+            their_model.into(run, b, water, weirs, lambda: _largest_flow(run, v, b, hms), calm)
+            hidden_bed.into(run, b, v)
+            their_friction.rougher(b.scene.valley, float(run.cache.get(ROUGHER) or 1.0))
+            their_model.near_the_dam(run, b, v)
     except ValueError as e:
         raise HecError(f"The HEC-RAS geometry could not be made: {e}") from None
+    if (times := float(run.cache.get(VOLUME) or 1.0)) != 1.0:
+        b.scene.elev_volume = [(e, round(x * times, 3)) for e, x in b.scene.elev_volume]
     plans, notes = make_plans(run, v, b, hms)
     if v["method"] == "1d":
         road_tables.size(b.scene, plans)
+        their_model.size(b.scene, plans, water)
     out = model_folder(run, v["method"], case)
     if (theirs := by_hand.aside(out)) is not None:
         say(f"Somebody changed the HEC-RAS model since OpenEAP's last run. That model is kept in the folder {theirs.name}, and OpenEAP writes its own anew")
+    prj = files(b, plans, v, out, version, look)
+    write_text(folder(run) / "layout.geojson", json.dumps(outline(b)))
+    return b, plans, prj, b.notes + (b.sunny.notes if b.sunny is not None else []) + notes
+
+
+def files(b: Built, plans: list[Plan], v: dict, out: Path, version: str, look: bool = False) -> Path:
+    """The HEC-RAS project with its land cover and its ground. Returns the .prj file."""
+    from pyproj import CRS
+
     mapped = b.cover is not None and v["method"] == "2d"  # a cross section carries its own n
     prj = ras_files.write(b.scene, plans, out, version, cover=mapped, second=b.sunny.scene if b.sunny is not None else None, look=look)
     if mapped:
@@ -295,13 +324,14 @@ def write_model(run, say: Callable[[str], None] = lambda s: None, version: str =
     (out / "Terrain").mkdir(exist_ok=True)
     (out / "Terrain" / "Projection.prj").write_text(CRS.from_epsg(b.epsg).to_wkt("WKT1_ESRI"))
     b.ground.save(out / "Terrain" / "ground_ft.tif")  # after each look, in 1D too: the banks of the closed roads stand in it, and they go by the look's water
-    write_text(folder(run) / "layout.geojson", json.dumps(outline(b)))
-    return b, plans, prj, b.notes + (b.sunny.notes if b.sunny is not None else []) + notes
+    return prj
 
 
 @awake()
 def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[Program] = None, http=None, timeout_s: float = PLAN_TIMEOUT_S) -> dict:
     """Write the model, compute every run in HEC-RAS and write the results. Raises HecError with the reason when it cannot."""
+    from . import fema_model
+
     prog = prog or find_ras()
     if not prog.usable:
         raise HecError(prog.message())
@@ -326,7 +356,8 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
             p.start("results")
         say("Reading the results: flood limits, depths and arrival times")
         how = {"places_of": ras1d_run.Places1D, "method": "1d"} if v["method"] == "1d" else {}
-        summary = ras_read.write_results(done, b, run, out / case if case else out, f"HEC-RAS {prog.version}", said + wide, {pl.sid: volume(pl) for pl in plans}, **how)
+        summary = ras_read.write_results(done, b, run, out / case if case else out, f"HEC-RAS {prog.version}", said + wide, {pl.sid: volume(pl) for pl in plans}, **how,
+                                         computed={pl.sid: {"step_s": ras_files.seconds_of(pl.interval), **({"solver": pl.one.solver} if v["method"] == "1d" else {})} for pl in plans})
         told[case], models[case] = (said, wide), str(prj)
         made.append((prj, b, plans))
     if len(cases) > 1:
@@ -334,11 +365,16 @@ def run_model(run, say: Callable[[str], None] = lambda s: None, prog: Optional[P
         summary = road_results.join(out, cases)
     p.part = ""
     notes, look = (list(dict.fromkeys(x if all(x in t[k] for t in told.values()) else f"Roads {case}: {x}" for case, t in told.items() for x in t[k])) for k in (0, 1))  # what holds both ways stands once
-    notes += look
+    notes = [*fema_model.noted(run), *notes, *look]
     meta = {"fingerprint": fp, "built": BUILT, "version": prog.version, "method": v["method"], "notes": notes, "look": look, "summary": summary, "project": models[cases[0]], **({"models": models} if len(cases) > 1 else {})}
     meta["sections" if v["method"] == "1d" else "cells"] = len(b.scene.cells)
     if b.sunny is not None:
         meta["sunny_day_cells"] = len(b.sunny.scene.cells)
+    if v["method"] == "1d" and (theirs := {case: at for case, (_, x, _) in zip(cases, made) if (at := [round(k.up.s / ras1d.FT_PER_MI, 2) for k in their_model.bridges(x.scene)])}):
+        meta["fema_bridges"] = theirs  # by the model: where a road is blocked, its bank stands in place of the bridge
+    if v["method"] == "1d" and (there := their_model.stretch(b.scene)):
+        meta["fema_miles"] = [round(x, 2) for x in there]  # from where to where the model has the sections of FEMA's own. Above and below stand OpenEAP's
+        meta["fema_sections"] = their_model.as_given(b.scene)
     if b.foot_ft == b.foot_ft:
         meta["foot_ft"] = round(b.foot_ft, 2)  # NAVD88
     for x in made:
@@ -428,6 +464,8 @@ def look_at(b: Built, plans: list[Plan], done: dict[str, ras_read.Plan]) -> list
 def _looks_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, case: str = ""):
     """Quick looks at the largest flood, until the cross sections are long enough for it. Returns (the water of the last look, how much further than the list says a section may go for high
     ground, the ways of computing for the real runs, best first, how many hours the storm runs need where the list has too few)."""
+    if (given := run.cache.get(LOOKS)) is not None:
+        return given
     allowed, water = ras1d_run.attempts(v, sheet), None
     tries, first = allowed, allowed[0]
     for n, more in enumerate(ras1d_run.FURTHER, 1):
@@ -445,7 +483,8 @@ def _looks_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, c
         if n > 1 and len(over) <= ras1d_run.FEW * len(b.scene.valley):
             more = ras1d_run.FURTHER[min(n, len(ras1d_run.FURTHER) - 1)]
             break
-    return water, more, tries, min(2 * quick.hours, LONGEST_HR) if not sheet.var("sdf_hours").changed and goes_on(quick, r) else 0.0
+    run.cache[LOOKED] = found = water, more, tries, min(2 * quick.hours, LONGEST_HR) if not sheet.var("sdf_hours").changed and goes_on(quick, r) else 0.0
+    return found
 
 
 def _run_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, case: str = ""):
@@ -478,6 +517,7 @@ def _run_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, cas
         else:
             if way:
                 notes.append(f"{why}. {note}")
+            their_model.keep_calm(run, b.scene)
             return b, plans, done, notes, wide, prj
 
 
@@ -492,6 +532,7 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
     took: dict[str, float] = {}  # the hours that each flood needed before the cross sections moved closer together
     weirs: dict[str, str] = {}  # key and name of the blocked roads that stand in the model as weirs across the river
     decks_only = False  # HEC-RAS did not get through with them
+    made: dict[str, dict] = {}  # by flood: how the tables of the roads were made in its run
 
     def one(i: int, pl: Plan) -> ras_read.Plan:
         r = ras1d_run.compute(prog, prj, i, pl, b, tries, timeout_s, say, longer=not mine and pl.one.warmup_hr == float(v["warmup_hr"]), closest_ft=closest if len(swung) < ras1d_run.CLOSER else 0.0,
@@ -500,7 +541,22 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
             raise HecError(f"it finished with {' and '.join(why)}")
         for x in plans:  # a pond that needs longer to settle needs it before every flood
             x.one = replace(x.one, warmup_hr=max(x.one.warmup_hr, pl.one.warmup_hr))
+        made[pl.sid] = road_tables.as_made(b.scene)
         return r
+
+    def to_compare(done: dict) -> None:
+        """The two design floods are held against each other, so both run on the same tables."""
+        i, pl = next(((i, x) for i, x in enumerate(plans, 1) if x.sid == "sdf_no_breach" and "sdf" in done), (0, None))
+        if pl is None or not (other := [now[0] for rs, now in made["sdf"].items() if made[pl.sid].get(rs) != now]):
+            return
+        p.start(pl.sid, timing.plan_s(b, pl))
+        say(f"The {next(x.title for x in plans if x.sid == 'sdf').lower()} needed another of HEC-RAS's tables for {_listed(other)} than the {pl.title.lower()} before it. Running that one once more with the same table"
+            f"{'s' if other[1:] else ''}, so that the two can be compared")
+        if (r := ras1d_run.on_the_same_tables(prog, prj, i, pl, b, tries, timeout_s, say)) is not None:
+            r.made_early_pct = ras_read.made_early(r, b.scene.elev_volume, pl.pool_inflow)
+            done[pl.sid] = r
+        else:
+            notes.append(f"HEC-RAS's tables for {_listed(other)} are not the same in the {pl.title.lower()} run and in the run with the failure. What the failure adds to the flood can be wrong right above such a place.")
 
     b = None
     while True:
@@ -517,6 +573,7 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
             p.size(pl.sid, timing.plan_s(b, pl, fresh=pl is _in_order(plans)[0][1] and not kept_tables.have(prj)))
         try:
             done, wide = _compute(sheet, plans, b, prj, prog, notes, one, say)
+            to_compare(done)
             break
         except ras1d_run.Held as e:
             settles, took = plans[0].one.warmup_hr, {pl.sid: pl.hours for pl in plans}
@@ -545,6 +602,8 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
             else:
                 tries[:] = [x for x in ways if not weirs or x[0] == tries[0][0]]  # a shorter interval did not help either
             p.again("ground")
+        finally:
+            their_model.keep_alone(run, b.scene)
     if swung:
         places = " and ".join(f"{lo / 5280:.1f} to {hi / 5280:.1f}" for lo, hi in swung)
         notes.append(f"The cross sections {places} miles below the dam stand at most {v['xs_closest_ft']:g} ft apart where the bends allow it. Further apart, {' and '.join(dict.fromkeys(further))}.")
@@ -555,7 +614,7 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
     if weirs:
         notes.append(f"{_listed(list(weirs.values()))}: this model has a weir across the river there (an inline structure with the road's crest) and no closed bridge. The stream falls steeply under the road, and above a "
                      "bridge HEC-RAS held more water than its own table for the road asks for. The river's own flow gets past the weir by a rating curve.")
-    notes += falls.told(b.scene, plans)
+    notes += falls.told(b.scene, plans) + their_model.told(b.scene)
     if plans[0].one.warmup_hr > float(v["warmup_hr"]):
         notes.append(f"The river needed more than {v['warmup_hr']:g} hours to settle at its first flows, so it had {plans[0].one.warmup_hr:g}. A pond below the dam does that.")
     if tries[0] != (first := ras1d_run.attempts(v, sheet)[0]):
@@ -567,6 +626,14 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
                     f"{' and others' if len(miles) > 8 else ''}). HEC-RAS holds it there with a wall, so the water in the model is too deep and too narrow. The flood leaves the valley at such places: use 2D for this dam.")
     for pl in plans:
         for name, level, step in done[pl.sid].wrong_tables:
+            if step.ends:
+                wide.append(f"In the {pl.title.lower()} run HEC-RAS's table for {name} ends at {step.lo:,.0f} cfs, and {step.hi:,.0f} cfs came to it, also after new runs with other points in that table. Past its end HEC-RAS guesses how high the "
+                            "water stands above the road. Do not go by the depths there, or use 2D for this dam.")
+                continue
+            if step.steady is not None:
+                wide.append(f"In the {pl.title.lower()} run HEC-RAS's table for {name} still has FEMA's 100-year flow of {step.lo:,.0f} cfs about {step.over_ft:.1f} ft {'higher' if step.level > step.steady else 'lower'} above it "
+                            "than HEC-RAS's steady flow in FEMA's own model, also with its other ways of computing a bridge. A flood of that size can be off by as much there. Look at the depths above it, or use 2D for this dam.")
+                continue
             wide.append(f"In the {pl.title.lower()} run HEC-RAS's table for {name} still holds the water above the road at {level:.1f} ft from {step.lo:,.0f} to {step.hi:,.0f} cfs, about {step.over_ft:.1f} ft too "
                         f"high, also after new runs with other points in that table. The depths behind the road are too large by as much. Look at them, or use 2D for this dam.")
         for name, high in done[pl.sid].held_up:

@@ -197,6 +197,7 @@ def test_arrival_labels_round_to_five_minutes():
 
     assert hmm(0.0) == "0:00" and hmm(1.0) == "1:00" and hmm(1.24) == "1:15" and hmm(0.04) == "0:00"
     assert hmm(2.5) == "2:30" and hmm(None) == "-"
+    assert hmm(-6.83) == "-6:50" and hmm(-0.08) == "-0:05" and hmm(-1.0) == "-1:00" and hmm(-0.02) == "0:00"  # before the breach: they read -7:10 and -1:55
 
 
 def test_location_types_get_the_right_symbol_and_dry_places_read_not_reached():

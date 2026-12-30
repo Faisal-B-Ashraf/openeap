@@ -25,7 +25,8 @@ from openeap.expert.trained import CHOICES  # noqa: E402
 ALSO = {"storm_other": {"inflow_units", "inflow_routed", "inflow_other"}, "inflow_interval": {"inflow_other", "inflow_routed", "inflow_units"}, "spillway_low": {"spillway_missing", "crest_low"},
         "no_warmup": {"start_jump"}, "double_soon": {"breach_uneven"}, "road_table_low": {"road_table_short", "road_table_step"}, "tables_low": {"sections_narrow"},
         "n_slip": {"n_low", "n_high"}, "n_low": {"n_slip"}, "n_high": {"n_slip"}, "outlet_flat": {"outlet_steep"}, "crest_high": {"datum_shift"}, "crest_low": {"datum_shift"},
-        "storage_units": {"storage_off"}, "storage_lidar": {"storage_off"}, "storage_datum": {"storage_off"}, "inflow_routed": {"inflow_other"}, "breach_shallow": {"ground_high"}}
+        "storage_units": {"storage_off"}, "storage_lidar": {"storage_off"}, "storage_datum": {"storage_off"}, "inflow_routed": {"inflow_other"}, "breach_shallow": {"ground_high"},
+        "start_late": {"starts_late"}, "length_slip": {"lengths_wrong"}, "sections_swapped": {"section_spike"}, "crest_notch": {"crest_low"}}
 SMALL = 0.05  # an effect on the answer below this share is none
 
 
@@ -40,6 +41,7 @@ def verdict(r: dict) -> str:
 
 def together(R: list[dict], which: str = "set_aside", without: set = frozenset()) -> None:
     """Mistakes without an effect and unaltered runs on which the lab saved time do not count, as in the training. A question about a choice is none about a mistake."""
+    from faults import FAULTS
     from openeap.expert import trained
     from openeap.expert.finding import Finding
     from train import RAS, lab_limit
@@ -47,26 +49,29 @@ def together(R: list[dict], which: str = "set_aside", without: set = frozenset()
     for kind in ("1d", "2d"):
         m = trained.model(kind)
         Q = [r for r in R if r["kind"] == kind and r.get("ok") and r["dam"] not in without and (which == "all" or r["dam"] in m.about["set_aside"]) and (r["effect"] >= SMALL if r["fault"] else not lab_limit(r))]
-        count, named, first, missed, hints = {"sound": [0, 0, 0, 0], "wrong": [0, 0, 0, 0]}, 0, 0, {}, {"sound": 0, "wrong": 0}
+        count, named, first, missed, hints, new = {"sound": [0, 0, 0, 0], "wrong": [0, 0, 0, 0]}, 0, 0, {}, {"sound": 0, "wrong": 0}, [0, 0, 0, 0]
         for r in Q:
             checks = [Finding(x["id"], x["severity"], x["says"], confidence=x["sure"]) for x in r["found"]]
             asks = lambda found: any(f.severity != "note" and f.id not in CHOICES for f in found)  # noqa: E731
             x = m.vector(r["signs"])
-            joined = trained.join(kind, r["signs"], list(checks))
-            trees, by_checks, both = bool(m.score(x) > m.limits(x)[0]), asks(checks), asks(joined)
+            joined = checks if r.get("trickle") else trained.join(kind, r["signs"], list(checks))  # as doctor.seen: where the failure lets out next to nothing, the trained part isn't asked
+            trees, by_checks, both = not r.get("trickle") and bool(m.score(x) > m.limits(x)[0]), asks(checks), asks(joined)
             hints["wrong" if r["fault"] else "sound"] += any(f.source == "model" and f.severity == "note" for f in joined)
             row = count["wrong" if r["fault"] else "sound"]
             for i, v in enumerate((True, by_checks, trees, both)):
                 row[i] += v
+                new[i] += v and bool(r["fault"]) and r["fault"] not in FAULTS  # a kind of the extra exam, which the trees have not learned
             if r["fault"]:
                 named += verdict(r) in ("named", "as a note")
-                first += trees and m.pages[int(np.argmax(m.which(x)))] == RAS.get(r["fault"], r["fault"])
+                first += trees and m.pages[int(np.argmax(m.which(x)))] in {RAS.get(r["fault"], r["fault"])} | ALSO.get(r["fault"], set())
                 if not both:
                     missed[r["fault"]] = missed.get(r["fault"], 0) + 1
         print(f"{kind}: {len({r['dam'] for r in Q})} dams, {count['sound'][0]} unaltered runs, {count['wrong'][0]} with a mistake that changes the flood by {SMALL:.0%} or more")
         for k, (n, *rest) in count.items():
             print(f"  asked about of the {k} ones: " + ", ".join(f"{who} {v} ({v / max(n, 1):.1%})" for who, v in zip(("the checks", "the trained part", "both"), rest)) + f"; the trained part gives a hint at {hints[k]} more")
         print(f"  the right cause named by the checks {named / max(count['wrong'][0], 1):.1%}, first of the trained part's guesses where it asks {first / max(count['wrong'][2], 1):.1%}; missed by both: {missed}")
+        if new[0]:
+            print(f"  of the wrong ones {new[0]} have a mistake of the extra exam's kinds: the checks ask about {new[1]}, the trained part about {new[2]}, both about {new[3]}")
 
 
 def main() -> None:

@@ -21,6 +21,7 @@ from ..plain import read_kept, take_away, write_text
 from ..research import overland
 from . import imagery as IM
 from . import impacts as IP
+from . import kept_sheets as KS
 from . import limits as LM
 from . import sheets as SH
 
@@ -318,9 +319,12 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
     if R is not None and not screening:
         from ..research.reservoir import offset
         from . import sections as XS
+        from ..hec import road_report
+        from ..hec.level import NAMES, VALIDATED, short
         from .words import validated
 
-        lay.confirmed = not (R.meta.get("run_by") == "OpenEAP" and "not validated" in validated(run))
+        lay.level = short(str(run.record.get("ras.model_level") or "")) if R.meta.get("run_by") == "OpenEAP" else ""
+        lay.confirmed = not (R.meta.get("run_by") == "OpenEAP" and "not validated" in validated(run) and not lay.level.startswith(NAMES[VALIDATED]))
         off = offset(run)
         breaches = [sid for sid in want if sid in R.scenarios and sid != "sdf_no_breach"]
         lay.section_names = {sid: scen(sid)["label"].removesuffix(" breach") for sid in breaches}
@@ -329,7 +333,7 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
         lay.model_end, mouth = ends_at(1000.0), river_end.of(run)
         if not lay.model_end and mouth is not None and mouth.water and mouth.ends(ends_at(0.0)):  # the map of the river ends here too
             lay.model_end = ends_at(0.0)
-        big = large_river.of(run) if lay.model_end else None
+        big, reach = large_river.of(run) if lay.model_end else None, max((float(r["river_mile"]) for sid in breaches for r in R.scenarios[sid]), default=0.0)
         if big is not None and big.ends(lay.model_end):
             lay.end_river = big.name
             lay.notes.append(f"The limits end at river mile {lay.model_end:.1f}, where the stream runs into {big.name}, which has room for the flood")
@@ -338,10 +342,20 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
             held = mouth.level_ft is not None and (p.models.ras or {}).get("outlet", "level") == "level"
             lay.notes.append(f"The limits end at river mile {lay.model_end:.1f}, where the river {mouth.says}"
                              + (f". The model holds {('it' if mouth.wide_ft else 'the sea') + ' at high tide' if mouth.sea else f'the water there at {mouth.level_ft:,.1f} ft' if mouth.takes_all else 'the lake at its ordinary high water mark'}" if held else ""))
+        elif lay.model_end and reach - lay.model_end > max(road_report.SHORT_MI, 0.05 * reach):  # the limits end inside the model
+            inside = road_report.ends_inside(R, breaches)
+            if inside is not None and inside.road is not None and inside.wet - road_report.SHORT_MI <= lay.model_end <= inside.dry + road_report.SHORT_MI:
+                lay.end_road = inside.road["road"]
+                lay.notes.append(f"The limits end at river mile {lay.model_end:.1f}, where {lay.end_road} holds the flood back. The HEC-RAS model has this road blocked, and goes on to river mile {reach:.1f}. Where the road's bridge or "
+                                 "culvert stays open, the flood goes on down the river. HEC-RAS can run it both ways")
+            else:
+                lay.notes.append(f"The limits end at river mile {lay.model_end:.1f}. The HEC-RAS model goes on to river mile {reach:.1f}, but further down its flood is too shallow or too narrow to be drawn")
         elif lay.model_end:
             lay.notes.append(f"The limits end at river mile {lay.model_end:.1f} because the HEC-RAS model ends there. The flood goes on down the river")
         if ev is not None and (said := over_land((ev.first("downstream.overland") or {}).get("stretches"), lay.model_end)):
             lay.notes.append(said)
+        if not (lay.end_river or lay.end_road) and reach - lay.model_end > max(road_report.SHORT_MI, 0.05 * reach):
+            lay.model_end = 0.0  # the flood ends there, not the model: nothing to mark on the sheets
         lay.goes_on = SH.open_ends(R.goes_on, printed)
         if lay.goes_on:
             miles = sorted({f"{x['river_mile']:.1f}" for x in lay.goes_on}, key=float)
@@ -598,18 +612,6 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
             credits[credit] = credit
         return img, credit
 
-    if not (p.mapping.imagery == "none" or (run.offline and imagery_getter is None)):
-        # every sheet's imagery at once, a few at a time: the services take 10 to 60 s per sheet
-        from concurrent.futures import ThreadPoolExecutor
-
-        reqs = list({(tuple(b), w, h) for b, w, h in (s.imagery_request() for s in plan)})
-        tell.size("map_sheets", 5.0 * len(plan))
-        tell.start("map_imagery", 4.0 * len(reqs))
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for i, (key, res) in enumerate(zip(reqs, pool.map(fetch, reqs)), 1):
-                fetched[key] = res
-                tell.at(i / len(reqs))
-
     csv_path = mdir / "impacted_properties.csv"
     take_away(csv_path)
     if base.impacts is not None:
@@ -622,12 +624,32 @@ def build_maps(run, imagery_getter=None) -> dict[str, Any]:
                            "printed": list(base.printed), "notes": list(base.notes), "impacts": base.impacts,
                            "sections": base.sections, "section_names": base.section_names}
     name = "screening" if base.screening else "maps"
-    for old in [*mdir.glob("inundation_*.pdf"), *(run.outdir / "figures" / "sheets").glob("*.jpg")]:
-        take_away(old)  # sets from earlier runs (scenario names change with the rule)
-    tell.start("map_sheets", 5.0 * len(plan))
-    imgs = SH.write_pdf(mdir / f"inundation_{name}.pdf", plan, base, "screening" if base.screening else "", meta,
-                        imagery, run.outdir / "figures" / "sheets", stem=name, drawn=lambda i: tell.at(0.9 * i / len(plan)))
-    out["set"] = {"pdf": mdir / f"inundation_{name}.pdf", "images": imgs}
+    pdf, pictures = mdir / f"inundation_{name}.pdf", not (p.mapping.imagery == "none" or (run.offline and imagery_getter is None))
+    store, mark = mdir / "sheets_drawn.json", KS.mark(plan, base, meta, name, pictures and [p.mapping.imagery, d.state])
+    if old := KS.look(store, mark):  # nothing that they show has changed
+        tell.start("map_sheets")
+        tell.there()
+        imgs = [run.outdir / "figures" / "sheets" / Path(f).name for f, *_ in old["files"][1:]]
+        credits.update({c: c for c in old["credits"]})
+    else:
+        if pictures:  # every sheet's imagery at once, a few at a time: the services take 10 to 60 s per sheet
+            from concurrent.futures import ThreadPoolExecutor
+
+            reqs = list({(tuple(b), w, h) for b, w, h in (s.imagery_request() for s in plan)})
+            tell.size("map_sheets", 5.0 * len(plan))
+            tell.start("map_imagery", 4.0 * len(reqs))
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for i, (key, res) in enumerate(zip(reqs, pool.map(fetch, reqs)), 1):
+                    fetched[key] = res
+                    tell.at(i / len(reqs))
+        for old in [store, *mdir.glob("inundation_*.pdf"), *(run.outdir / "figures" / "sheets").glob("*.jpg")]:
+            take_away(old)  # sets from earlier runs (scenario names change with the rule)
+        tell.start("map_sheets", 5.0 * len(plan))
+        imgs = SH.write_pdf(pdf, plan, base, "screening" if base.screening else "", meta,
+                            imagery, run.outdir / "figures" / "sheets", stem=name, drawn=lambda i: tell.at(0.9 * i / len(plan)))
+        if mark and all(img is not None for img, _ in fetched.values()):  # a picture that did not come is asked for again the next time
+            KS.keep(store, mark, [pdf, *imgs], credits=sorted(credits))
+    out["set"] = {"pdf": pdf, "images": imgs}
     out["layers"] = write_layers(mdir, base, plan, d)
     if not base.screening:
         out["gis"] = write_gis(mdir / "gis", base, run.project)

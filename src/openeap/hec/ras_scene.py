@@ -27,7 +27,7 @@ from ..research import downstream as DS
 from ..research import gaps, overland
 from ..research.terrain import flow_direction
 from ..states import beyond
-from . import dam_line, large_river, own_ground, ras_cover, ras_mesh, river_end, road_files, shore, side_ways
+from . import dam_line, large_river, own_ground, ras_cover, ras_mesh, river_end, road_files, shore, side_ways, survey
 from . import ground as G
 from .dam_line import Axis, find_axis
 from .hms_model import HecError
@@ -389,6 +389,8 @@ class Built:
     site: Optional["Site"] = None
     sea: Polygon = Polygon()  # open water that the 2D mesh reaches into along its shore
     tide: Optional[float] = None  # the level at which it stands without any flood or storm surge; None: the model ends on the river
+    crests: list = field(default_factory=list)  # 1D: (roads.Way, its crest, the number of its point at the stream) of every road of the list, also those that this model has no room for
+    channel: Optional[np.ndarray] = None  # 1D: the stream's line in the lidar
 
     def of(self, sid: str) -> "Built":
         """The geometry a run uses."""
@@ -657,6 +659,8 @@ def dam_in_ground(run, rc: Reach, way: Way, to, epsg: int, off: float, toe: floa
     if gr.said:
         notes.append(gr.said)
     way = _own_end(gr, way, to)
+    if told := survey.into(run, gr, way.river, v, to):
+        notes.append(told + survey.beside(run, v))
     ax = find_axis(gr, at, down, crest, L, float(d.height_ft), _seen_line(run, to))
     if ax.by == "crest":
         notes.append(f"The dam's line follows the crest in the lidar ({ax.fit * 100:.0f}% of its length is within 2 ft of {crest:.1f} ft NAVD88).")
@@ -747,6 +751,7 @@ class Site:
     mapped: dict[str, np.ndarray]  # the side streams' lines
     notes: list[str]
     lost: list = field(default_factory=list)  # roads that hold the water in the answers and have no room in the mesh: open in the terrain
+    streams: list = field(default_factory=list)  # lines in the ground's own channel that rows of cells follow
 
 
 def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, look: bool = False, seen: Optional[FirstLook] = None, case: str = "", sunny: Optional[tuple] = None) -> Built:
@@ -803,7 +808,7 @@ def own_mesh(run, b: Built, area: Polygon, cell: float, room: float, high: Optio
 
 
 def _site(run, sheet, http, say, case: str, beyond: Polygon = Polygon(), computed: bool = False) -> Site:
-    from . import other_dams, roads
+    from . import hidden_bed, other_dams, roads, their_model
 
     v, rc, notes = sheet.values(), Reach.of(run), []
     epsg, off = int(v["epsg"]), datum_of(v)
@@ -815,7 +820,15 @@ def _site(run, sheet, http, say, case: str, beyond: Polygon = Polygon(), compute
                      "valley until it finds a way over the lowest ground around it.")
     way = _to_the_shore(way, _sea(gr, rc, v, way.river), to, float(v["margin_ft"]))
     ways = roads.decide(sheet, run, rc, roads.measured(run, rc, v, http, say) or [], case)
-    site = Site(rc, v, to, float(off), gr, ax, ro, way, ways, [], {}, notes)
+    fema = their_model.load(run, epsg)
+    if v.get("method") == "2d" and (said := hidden_bed.into_ground(run, gr, way.river, v, min((s for s, *_ in their_model.along(fema.reaches, way.river)), default=None) if fema is not None else None)):
+        notes.append(said)
+    if fema is not None and v.get("method") == "2d":  # before the roads are filled up: the channel does not run through a bank
+        their_model.into_ground(gr, fema.reaches)
+        ways, told = their_model.crossings(ways, fema.reaches, way.river, float(off))
+        low, also = their_model.low_dams(gr, fema.reaches, way.river, float(off))
+        ways, notes = [*ways, *low], notes + told + also
+    site = Site(rc, v, to, float(off), gr, ax, ro, way, ways, [], {}, notes, streams=[r.center for r in fema.reaches if r.center is not None] if fema is not None else [])
     _set_roads(site, ways)
     other_dams.prepare(gr, way.river, site.crests, off)
     n = _open_crossings(roads.others(rc, ways, v, case, to), gr, way.river, float(v.get("opening_ft") or 0.0))
@@ -901,7 +914,7 @@ def _lay(run, site: Site, valley: Polygon, cell: float, margin: float, say: Call
     long = float(v.get("breach_cells") or 0.0) * wide
     mouth = ras_mesh.Mouth(ax.at + toe * ax.down + breach * ax.left, ax.down, wide, long) if long and not look else None
     for k in range(1, 5):
-        P, cells, problems = ras_mesh.build(area, cell, tops, mouth)
+        P, cells, problems = ras_mesh.build(area, cell, tops, mouth, () if look else site.streams)
         if _covered(P, gr):
             break
         area = _piece_with(_with_ground(area, gr, 0.5 * k * cell), river)  # rounding the corners took the edge past the terrain, which HEC-RAS refuses
@@ -1033,6 +1046,7 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
     from ..research import landcover as LC
     from ..research.sources import Http
     from . import ras_cover as RC
+    from . import their_model
     from .ras_settings import manning_table
 
     step = max(RC.GRID_FT, gr.step)
@@ -1093,6 +1107,9 @@ def _cover(rc: Reach, gr: G.Ground, river: np.ndarray, mesh: Polygon, epsg: int,
     here = [int(k) for k in np.unique(codes) if k in t]
     table = [(RC.UNKNOWN, "NoData", float(v["manning_n"])), (RC.CHANNEL, "Stream channel", float(v["channel_n"]))]
     table += [(k, t[k]["name"], float(v.get(f"n_{k}") or (t[k]["low"] + t[k]["high"]) / 2)) for k in here]
+    if cell and (fema := their_model.load(rc.run, epsg)) is not None:
+        codes, more = their_model.roughness_into(codes, x0, y1, step, fema.reaches)
+        table += more
     return Cover(codes, x0, y1, step, table, line)
 
 

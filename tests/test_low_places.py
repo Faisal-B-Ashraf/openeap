@@ -165,7 +165,7 @@ def test_nothing_where_the_lidar_does_not_show_the_top_of_the_dam(monkeypatch):
 def test_the_question_names_the_place_and_what_stands_there():
     ways = LP.reached(known(place(337.0), place(338.0, -5000.0)), dam(), None, 99.0)
     text = LP.says(ways[:1], dam(), 99.0)
-    assert "The design flood rises to 99.0 ft." in text and "over a low place in its rim at 97.0 ft, 0.57 miles north of the dam (39.10821, -77.10000), about as wide as a weir of 200 ft, " \
+    assert "The reservoir rises to 99.0 ft, over a low place" in text and "over a low place in its rim at 97.0 ft, 0.57 miles north of the dam (39.10821, -77.10000), about as wide as a weir of 200 ft, " \
         "from where the water does not come back to the stream within two miles of the dam. HEC-HMS" in text
     assert "don't know this place" in text and "Look at it on an aerial photo" in text and "spillway, and lets" not in text and "near" not in text
     joins = [LON, LAT - 8000 * 0.3048 / 111_320]
@@ -187,7 +187,7 @@ def test_the_gate_asks_and_the_plan_says_what_its_maps_leave_out(tmp_path):
     pool, top = run.record.get("sdf.peak_pool_elev_ft"), RS.top_of_dam(run.project.dam)
     run.cache["evidence"] = known(place(340.0 + pool - top - 1.0))
     c = {c.id: c for c in stage_hydrology(run).checks}["hydrology.other_ways_out"]
-    assert c.status is Status.SIGNOFF and f"The design flood rises to {pool:,.1f} ft. By the lidar the water then leaves the reservoir away from the dam too, over a low place in its rim at {pool - 1:,.1f} ft" in c.message
+    assert c.status is Status.SIGNOFF and f"In the design flood water leaves the reservoir away from the dam too, by the lidar. The reservoir rises to {pool:,.1f} ft, over a low place in its rim at {pool - 1:,.1f} ft" in c.message
     assert c.value == f"{pool - 1:.1f}@39.1082,-77.1000"  # an approval doesn't count for another place
     (_, head), (_, text) = build._low_place_blocks(run)
     assert head == "Water that leaves the reservoir away from the dam" and text.startswith(f"In the design flood the reservoir rises to {pool:,.1f} ft.")

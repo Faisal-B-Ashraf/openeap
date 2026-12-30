@@ -22,12 +22,12 @@ from pathlib import Path
 from typing import Any
 
 from .. import DISCLAIMER, __version__, breach, progress
-from ..data.nid import stream_name
+from ..data.nid import owners, stream_name
 from ..gates import GateReport, Status, mark
 from ..hec import longer, other_dams_results, road_report
 from ..plain import figures, outside, write_text
 from ..research import gaps, low_places, same_reservoir
-from . import flowchart, word_file, words
+from . import flowchart, word_file, words, writer
 from .provenance import PHONE_RE, untraced_numbers
 
 Block = tuple  # ("p", text) | ("h3", text) | ("table", headers, rows) | ("form", headers, rows to be filled in by hand) | ("img", path, caption) | ("bullets", [..])
@@ -126,7 +126,7 @@ def default_sections(run) -> dict[str, list[Block]]:
 
     # 3 project description
     rows = [
-        ["Dam name", d.name], ["NID ID", d.nid_id or "TBD"], ["Owner", d.owner or "TBD"],
+        ["Dam name", d.name], ["NID ID", d.nid_id or "TBD"], ["Owner", "; ".join(owners(d.owner)) or "TBD"],
         ["Location", _place(d)],
         ["Stream", stream_name(d.river) or "TBD"], ["Year completed", d.year_completed or "TBD"],
         ["Dam type", d.dam_type.replace("_", " ")], ["Hazard potential classification", d.hazard_class.value],
@@ -160,7 +160,7 @@ def default_sections(run) -> dict[str, list[Block]]:
     for sid in ("sunny_day", "sdf"):
         if g(f"breach.{sid}.label"):
             breach_rows.append([g(f"breach.{sid}.label"), f"{_fmt(peaks[sid])} cfs" if sid in peaks else f"{_fmt(g(f'breach.{sid}.peak_outflow_cfs'))} cfs (quick estimate)",
-                                f"{_fmt(60 * (g(f'breach.{sid}.selected_tf_hr') or 0))} minutes"])
+                                f"{(m := _fmt(60 * (g(f'breach.{sid}.selected_tf_hr') or 0)))} minute{'' if m == '1' else 's'}"])
     out["response"] = [
         ("h3", "Step 1: Incident detection, evaluation and emergency level determination"),
         ("p", "An unusual condition may be detected by the owner's staff, by the public, or by instruments. The dam "
@@ -251,12 +251,12 @@ def default_sections(run) -> dict[str, list[Block]]:
     blocks += _cascade_blocks(run) + _same_reservoir_blocks(run) + _low_place_blocks(run)
     for fp in (ms.get("set") or {}).get("images", []):
         blocks.append(("img", fp, "Index sheet" if fp.stem.endswith("index") else "Sheet " + fp.stem[-2:].lstrip("0")))
-    blocks += [] if ms.get("is_screening") else _at_places(R, rule.all)
+    blocks += [] if ms.get("is_screening") else _two_ways(R) + _at_places(R, rule.all)
     blocks += _section_blocks(ms)
     blocks += _impact_blocks(run, ms)
     if det:
         blocks.append(("table", ["Sheet", "River miles", "Scale (1 in =)", "Why this scale"],
-                       [[str(s.number), f"{s.rm_from:g} to {s.rm_to:g}", f"{s.scale:,} ft", s.why] for s in det]))
+                       [[str(s.number), s.miles, f"{s.scale:,} ft", s.why] for s in det]))
     out["maps"] = blocks
 
     # 8 appendices
@@ -283,7 +283,8 @@ def default_sections(run) -> dict[str, list[Block]]:
             [[c["name"], _where(c), breach.NAMES.get(c["method"], c["method"]), _fmt(c["storage_acft"]), _fmt(c["bavg_ft"]), _fmt(c["tf_hr"], 2),
               _fmt(c["peak_cfs"])] for c in g("cascade.dams")])] if g("cascade.dams") else []),
         *([("p", "The HEC-RAS model behind the maps:"), ("table", ["Setting", "Value"], model)] if (model := words.model_rows(run)) else []),
-        *road_report.blocks(R.roads if R else [], p.datum_offset_ft),
+        *words.against_fema(run),
+        *road_report.blocks(road_report.on_the_map(R.roads, p.downstream) if R else [], p.datum_offset_ft),
         ("p", "Full inputs, intermediate values and references are in calc_record.json."),
         ("h3", "Appendix B: What the checks found, and the engineer's sign-offs"),
         *words.checked(run),
@@ -330,15 +331,22 @@ def _cascade_blocks(run) -> list[Block]:
     R = run.cache.get("ras")
     ran = R.other_dams if R is not None else []
     state = {"fails": "Fails too", "holds": "Taken to hold", "ask": "Not decided yet", "no_data": "Not screened"}
+    few = C.together(run.project, ev)
+    small = few["rows"] if few and len(few["rows"]) > 3 else []  # a line each: 27 dams above a lake in Iowa filled page after page with the same reason
+    listed = [r for r in rows if all(r["key"] != x["key"] for x in small)]
     out: list[Block] = [("h3", "Other dams on the river (cascade failure)")]
     out.append(("p", ("The breach flood is mapped with the failure of " + " and ".join(f"{C.title(r)}, {C.where(r)}" for r in fails)
                       + ". " if fails else "The breach flood is mapped without the failure of any other dam. ")
                 + f"Each dam of at least {C.MIN_HEIGHT_FT:g} ft or {C.MIN_STORAGE_ACFT:g} ac-ft was screened with its National "
-                "Inventory of Dams record, and the engineer decided on the ones the breach flood would likely overtop."))
-    out.append(("table", ["Dam", "Where", "Description", "In this EAP", "Why"],
-                [[C.title(r), C.where(r), C.describe(r), state[r["state"]],
-                  (f"{r['note']}. " if r.get("note") else "") + C.finding(r, run.project.dam.name)] for r in rows]))
+                f"Inventory of Dams record, and the engineer {'has to decide' if any(r['state'] == 'ask' for r in rows) else 'decided'} on the ones the breach flood would likely overtop."))
     main = run.project.dam.name
+    if listed:
+        out.append(("table", ["Dam", "Where", "Description", "In this EAP", "Why"],
+                    [[C.title(r), C.where(r), C.describe(r), state[r["state"]], (f"{r['note']}. " if r.get("note") else "") + C.finding(r, main)] for r in listed]))
+    if small:
+        out.append(("p", f"{len(small)} dams upstream are taken to hold, because each one alone holds less than {100 * C.MIN_EFFECT:g}% of the water behind {main}. Together they hold {few['acft']:,} ac-ft, {few['pct']}% of it."
+                    + (" One storm falls on all of them, so several can fail at about the same time. The maps leave that out." if few["matters"] else "")))
+        out.append(("table", ["Dam", "Where", "Description"], [[C.title(r), C.where(r), C.describe(r)] for r in small]))
     if ran:
         name = {r["key"]: C.title(r) for r in rows}
         out.append(("p", "What the HEC-RAS runs show there. " + " ".join(f"{name.get(k, k)}: {other_dams_results.told(ran, k, main)}" for k in dict.fromkeys(r["key"] for r in ran))))
@@ -366,7 +374,7 @@ def _cascade_gates(run, rep: GateReport) -> None:
     people = " ".join(f"{c.role} {c.organization}" for c in run.project.contacts).lower()
     for r in C.failing(run.project, run.evidence()):
         name = r.get("name") or r["key"]
-        if name.lower().removesuffix(" dam") in people or (r.get("owner") and str(r["owner"]).lower() in people):
+        if name.lower().removesuffix(" dam") in people or any(x.lower() in people for x in owners(r.get("owner"))):
             continue
         rep.add(f"eap.cascade_contact.{r['key']}", "eap", Status.WARN,
                 f"{C.title(r)} is mapped as failing too, but no contact names it. Add its owner or operator"
@@ -589,7 +597,7 @@ def write_markdown(run, sections: dict[str, list[Block]], path: Path) -> Path:
 def write_docx(run, sections: dict[str, list[Block]], path: Path) -> Path:
     d, meta = run.project.dam, run.project.project
     state = f"0, draft of {date.today().isoformat()}"
-    facts = [["Dam", d.name], ["Number in the National Inventory of Dams", d.nid_id or "TBD"], ["Stream", stream_name(d.river) or "TBD"], ["Location", _place(d)], ["Owner", d.owner or "TBD"],
+    facts = [["Dam", d.name], ["Number in the National Inventory of Dams", d.nid_id or "TBD"], ["Stream", stream_name(d.river) or "TBD"], ["Location", _place(d)], ["Owner", "; ".join(owners(d.owner)) or "TBD"],
              ["Hazard potential classification", d.hazard_class.value], ["Prepared by", meta.prepared_by], ["Professional Engineer of record", meta.pe_of_record or "to be named"], ["Revision", state],
              ["Copy number and holder", ""]]
     parts = [(title, sections.get(sid) or [], sid in NEW_PAGE) for sid, title in (FRONT, *SECTIONS)]
@@ -625,6 +633,8 @@ def build_eap(run, rep: GateReport, narrative: dict[str, str]) -> dict[str, Path
     check_levels(run, rep)
     sections = default_sections(run)
     apply_narrative(run, sections, narrative, rep)
+    if said := writer.put_in(run, sections, _all_known_numbers(run), narrative):
+        rep.add("eap.writer", "eap", Status.WARN, said, value=writer.kept_mark(run))
     missing = [sid for sid, _ in SECTIONS if not sections.get(sid)]
     if missing:
         rep.add("eap.sections", "eap", Status.FAIL, "Missing FEMA P-64 sections: " + ", ".join(missing), "FEMA P-64 (2013)")
@@ -693,19 +703,29 @@ def _section_blocks(ms: dict) -> list[tuple]:
         out.append(("p", f"{name} breach down the valley, times from the start of the breach"
                          + (". Rise is the incremental rise, above the same flood with the dam intact" if rise else "")
                          + (". Hours up is how long the water stays 1 ft above its level before the breach flood" if stay else "")
-                         + (". A dash under Arrival: the failure raises the water there by less than 1 ft" if any(c["arrival_hr"] is None for _, c in got) else "")
+                         + (". A dash under Arrival: the failure raises the water there by less than 1 ft" if any(c["arrival_hr"] is None and c["max_depth_ft"] != 0 for _, c in got) else "")
+                         + (". A dash under Peak: the water still crept up there when the run ended" if any(c["peak_hr"] is None and c["max_depth_ft"] != 0 for _, c in got) else "")
                          + (". A dash under Hours up where the flood arrives: longer than the run" if stay and any(c["duration_hr"] is None and c["arrival_hr"] is not None for _, c in got) else "") + "."))
         out.append(("table", ["River mile", "Arrival (h:mm)", "Peak (h:mm)", f"Highest water (ft, {secs[0]['datum']})", "Depth (ft)",
                               *(["Rise (ft)"] if rise else []), "Peak flow (cfs)", *(["Hours up"] if stay else [])],
-                    [[f"{rm:g}", hmm(c["arrival_hr"]), hmm(c["peak_hr"]), _fmt(c["peak_wse_ft"], 1), _fmt(c["max_depth_ft"], 1),
-                      *([_fmt(c.get("rise_ft"), 1)] if rise else []), _fmt(c["peak_flow_cfs"]),
+                    [[f"{rm:g}", hmm(c["arrival_hr"]), hmm(c["peak_hr"]), *(["-", "dry"] if c["max_depth_ft"] == 0 else [_fmt(c["peak_wse_ft"], 1), _fmt(c["max_depth_ft"], 1)]),
+                      *(["-" if c["max_depth_ft"] == 0 else _fmt(c.get("rise_ft"), 1)] if rise else []), _fmt(c["peak_flow_cfs"]),
                       *(["-" if c["duration_hr"] is None else _fmt(c["duration_hr"], 1)] if stay else [])] for rm, c in got]))
     return out
+
+
+def _two_ways(R) -> list[tuple]:
+    """What a reader of the tables has to know where every flood was computed with the roads blocked and with them open (hec/road_results.join): the times then jump from place to place."""
+    if R is None or not any(isinstance(s, dict) and s.get("runs") for s in (R.meta.get("summary") or {}).values()):
+        return []
+    return [("p", "HEC-RAS computed every flood twice, with the roads blocked and with them open. Each row of these tables takes the worse of the two at that place: the deeper water, the larger flow, the earlier arrival. "
+                  "So the times of two neighboring places can come from different runs.")]
 
 
 def _at_places(R, sids: list[str]) -> list[tuple]:
     """A table for each flood: how deep the water stands at the places below the dam, and when it comes there."""
     from .scenarios import scenario as scen
+    from .sections import creeping
 
     blocks: list[tuple] = []
     starred = False
@@ -714,14 +734,16 @@ def _at_places(R, sids: list[str]) -> list[tuple]:
         if not rows:
             continue
         intact = "no_breach" in sid  # nothing arrives there: the arrival is counted against this very flood
-        table = [[k + (" *" if v.get("over") == "ground" else ""), _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), *_times(v)[intact:]] for k, v in rows.items()]
-        late = not intact and any(r[3] == "-" for r in table)
+        table = [[k + (" *" if v.get("over") == "ground" else ""), _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), *_times({**v, "peak_hr": None} if creeping(R, sid, v) else v)[intact:]] for k, v in rows.items()]
+        late, before = not intact and any(r[3] == "-" for r in table), any(x.startswith("-") and len(x) > 1 for r in table for x in r[3:])
         blocks.append(("p", f"{scen(sid)['label']}: critical locations ({'times on the same clock as the breach run, for comparison' if intact else 'times from the start of the breach'})."
-                       + (f" A dash: the failure raises the water there by less than 1 ft{'' if sid == 'sunny_day' else ' over the same flood without a failure'}." if late else "")))
+                       + (f" A dash: the failure raises the water there by less than 1 ft{'' if sid == 'sunny_day' else ' over the same flood without a failure'}." if late else "")
+                       + (" A minus sign: before the breach begins." if before else "")))
         blocks.append(("table", ["Location", "River mile", "Max depth (ft)", *([] if intact else ["Arrival (h:mm)"]), "Peak (h:mm)"], table))
         if not starred and any(r[0].endswith(" *") for r in table):
             starred = True
-            blocks.append(("p", "* Depth over the ground where the road crosses the stream, not over the road. The lidar shows no bank there: the road crosses on a bridge or lies on the valley floor. "
+            blocks.append(("p", "* Depth over the ground where the road crosses the stream, not over the road. The road's own level is not known there: the lidar shows no bank of its own, because it crosses on a bridge, lies on the valley floor "
+                                "or runs close beside another road, a railroad or a dam. "
                                 "Compare the highest water with the road's own level before you plan a closure or a way out over it. At the other crossings the depth is over the lowest place of the road."))
     return blocks
 

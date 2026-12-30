@@ -138,6 +138,13 @@ def test_road_by_road_with_a_culvert_and_a_bridge(banks):
     bridge, box, wall = b.ways
     assert (bridge.how, box.how, wall.how) == ("structure", "structure", "wall") and "10 ft wide" in box.said and box.by == "you" and "height of each barrel" in box.guesses
     assert "width of each barrel" not in box.guesses and any("Guessed: " in n for n in b.notes)
+    # the road surface of a study counts along its own road, and where the lidar has a gap (their_model.crossings)
+    w, line, i = next(t for t in b.site.crests if t[0].road.key == "state_hwy_9")
+    off, level = float(s.get("datum_offset_ft")), w.road.level + 6.0
+    w = replace(w, parts={**w.parts, "road": [(-200.0, level), (200.0, level)], "on": (-200.0, 60.0)})
+    (k,), _ = road_ground.links(b.ground, [(w, line, i)], ras_scene.Polygon(b.scene.perimeter), b.scene.cells, b.scene.cell_ft, off)
+    x, z = k.sta - k.at, k.z - off
+    assert z[(x > -190) & (x < 50)] == pytest.approx(level) and z[(x > 70) & (x < 190)].max() < level - 4.0
 
 
 def test_a_rating_curve_has_to_make_sense(banks):
@@ -304,6 +311,54 @@ def test_the_report_says_what_stood_at_each_road(banks, fake):  # noqa: F811
     assert "(assumed)" in body[1][2] and "height of each barrel" in assumed and "Held back is how much higher" in what and floods[2] == "Sunny-day breach: largest flow (cfs)"
 
 
+def test_a_road_stands_at_the_same_river_mile_in_every_table_of_the_plan():
+    """At Three Mile Reservoir in Iowa, Creamery Rd stood at mile 0.95 in the table of places and at 0.85 in the table of roads, US Hwy 34 at 11.59 and 11.27."""
+    from types import SimpleNamespace as At
+
+    from openeap.hec import road_report
+
+    row = lambda road, mile, s="sdf": {"road": road, "river_mile": mile, "scenario": s}  # noqa: E731
+    places = [At(name=n, kind=k, river_mile=m) for n, k, m in (("Creamery Rd crossing", "road crossing", 0.95), ("FM bridge (RM 0.96)", "road crossing", 0.96), ("US Hwy 34 / US Hwy 169 crossing", "road crossing", 11.59),
+                                                                ("Bnsf rail crossing", "railroad crossing", 12.59), ("Mill Rd crossing", "road crossing", 3.1), ("School", "school", None))]
+    miles = lambda rows: [r["river_mile"] for r in road_report.on_the_map(rows, places)]  # noqa: E731
+    assert miles([row("Creamery Rd", 0.85), row("Creamery Rd", 0.85, "sunny_day"), row("US Hwy 34 / US Hwy 169", 11.27), row("Bnsf", 12.3), row("Bank that the road map does not name", 4.0)]) == [0.95, 0.95, 11.59, 12.59, 4.0]
+    assert miles([row("Mill Rd", 3.0), row("Mill Rd", 3.3)]) == [3.0, 3.3]  # two crossings of one road never become one
+    assert miles([row("Mill Rd", 3.0), row("Mill Rd", 7.3)]) == [3.1, 7.3] and road_report.on_the_map([], places) == []
+
+
+def test_a_closed_road_can_end_the_flood_inside_the_model():
+    """Below a dry dam in South Carolina (SCD04139) Saint Andrews Rd took all of the design flood, 1.6 miles before the model's end. The numbers are those of its run in 2D."""
+    from types import SimpleNamespace as At
+
+    from openeap.gates import GateReport, Status
+    from openeap.hec import road_report
+    from openeap.pipeline import _model_end
+
+    wall = "blocked: water gets past only by running over it"
+    road = lambda name, mile, above, below, over, s="sdf", what=wall: dict(road=name, river_mile=mile, scenario=s, what=what, level_above_ft=above, level_below_ft=below, bed_above_ft=-52.7, bed_fall_ft=0.0,  # noqa: E731
+                                                                             over_road_ft=over, road_ft=-23.0)
+    down = lambda *deep: [{"river_mile": m, "max_depth_ft": d, "peak_wse_ft": 10.0 - 3 * m + d} for m, d in zip((1.7, 1.95, 2.2, 2.45, 3.7), deep)]  # noqa: E731
+    floods = {"sdf": down(24.6, 29.3, 0.0, 0.0, 0.0), "sdf_no_breach": down(24.0, 28.7, 0.0, 0.0, 0.0), "sunny_day": down(0.0, 0.0, 0.0, 0.0, 0.0)}
+    roads = [road("Fernandina Rd", 2.05, -24.0, -24.0, 13.6), road("Saint Andrews Rd", 2.13, -24.0, -44.2, 0.0), road("Saint Andrews Rd", 2.13, -42.7, -43.9, 0.0, "sunny_day"), road("I-20", 2.81, -74.2, -75.1, 0.0)]
+    run = lambda **k: At(meta={"run_by": "OpenEAP"}, **{"scenarios": floods, "roads": roads, **k})  # noqa: E731
+    end = road_report.ends_inside(run())
+    assert end[:3] == (1.95, 2.2, 3.7) and end.road["road"] == "Saint Andrews Rd" and end.road["head_ft"] == 20.2
+    # the flood runs over the road, or through it in another run: then it is not the road that ends it
+    assert road_report.ends_inside(run(roads=[*roads, road("Saint Andrews Rd", 2.13, -22.0, -44.2, 1.0)])).road is None
+    assert road_report.ends_inside(run(roads=[*roads, road("Saint Andrews Rd", 2.13, -24.0, -44.2, 0.0, what="open, 20 ft wide")])).road is None
+    assert road_report.ends_inside(run(scenarios={**floods, "sunny_day": down(3.0, 2.0, 1.5, 1.0, 0.4)})) is None  # one of the floods goes on to the end
+    assert road_report.ends_inside(run(scenarios={"sdf": [{"river_mile": m} for m in (0.0, 3.7)]})) is None  # somebody else's results without depths
+
+    def says(r):
+        rep = GateReport(stage="hydraulics")
+        why = _model_end(rep, r, 2.0)
+        return rep.checks[0], why
+
+    (c, why), (free, usual) = says(run()), says(run(roads=[]))
+    assert c.status == Status.PASS and "because Saint Andrews Rd (river mile 2.1) is blocked and holds the water back" in c.message and why == "no flood arrives in this model, because Saint Andrews Rd is blocked and holds it back"
+    assert "blocked" not in free.message and usual == "the dam's failure adds little to the flood"
+
+
 def test_roads_that_ran_both_ways_are_told_in_one_sentence():
     """It read "Mill Rd (mile 1.1) blocked: blocked and open: open, 20 ft wide"."""
     from types import SimpleNamespace
@@ -321,6 +376,7 @@ def test_roads_that_ran_both_ways_are_told_in_one_sentence():
 
 
 def test_what_holds_with_the_roads_blocked_and_open_is_told_once(banks, fake):  # noqa: F811
+    from openeap.eap import build
     from openeap.hec import road_report
     from openeap.hec.ras import load_results
 
@@ -332,27 +388,72 @@ def test_what_holds_with_the_roads_blocked_and_open_is_told_once(banks, fake):  
     (_, says), (_, head, body), *_, (_, _, did) = road_report.blocks(load_results(ras_model.results(run)).roads)
     assert "ran twice" in says and head[2:4] == ["Roads blocked", "Roads open"] and len(body) == 3 and len(did) == 6  # what stood there in one row, what the floods did in two
     assert all(b[2] == "blocked" and b[3].startswith("open") for b in body) and did[0][0].endswith(" (blocked)") and did[1][0].endswith(" (open)")
+    (kind, told), = build._two_ways(load_results(ras_model.results(run)))
+    assert kind == "p" and "takes the worse of the two" in told and "can come from different runs" in told
 
 
-def test_a_depth_under_a_bridge_is_not_taken_for_water_on_the_road(banks, fake):  # noqa: F811
-    """At an interstate in South Carolina the plan said 15.8 ft of water, and nothing told that this was the river under the bridge."""
-    from openeap.eap import build
+def at_places(banks, *more):
+    """The results of a run with three places on its list: a road that stands in the model, one that does not, and a home. more: further ones, as (name, miles below the first road, kind)."""
     from openeap.hec.ras import load_results
 
     run, _ = measured(banks, roads="blocked")
     way = roads.decide(session.sheet(run, "ras"), run, ras_scene.Reach.of(run), roads.measured(run, ras_scene.Reach.of(run), session.sheet(run, "ras").values(), object()))[0]
     y = yaml.safe_load(banks.path.read_text())
     place = lambda name, mile, kind: {"name": name, "latitude": TR.LAT - mile * 5280 / FT, "longitude": TR.LON, "river_mile": mile, "kind": kind}  # noqa: E731
-    y["downstream"] = [place("State Hwy 9 crossing", way.road.mile, "road crossing"), place("Long Bridge Rd crossing", 1.2, "road crossing"), place("The Millers", 1.3, "home")]
+    y["downstream"] = [place("State Hwy 9 crossing", way.road.mile, "road crossing"), place("Long Bridge Rd crossing", 1.2, "road crossing"), place("The Millers", 1.3, "home"),
+                       *(place(name, way.road.mile + below, kind) for name, below, kind in more)]
     banks.path.write_text(yaml.safe_dump(y))
     run = banks.hms_run(banks())
     ras_model.run_model(run, lambda s: None, PROG, http=object())
-    R = load_results(ras_model.results(run))
+    return load_results(ras_model.results(run))
+
+
+def test_a_road_under_water_has_the_arrival_of_the_river_right_above_it(banks, fake, monkeypatch):  # noqa: F811
+    """Roads under 2 to 5 ft of water stood in the plan without an arrival, as if the dam's failure did not reach them: the level was held against the road's own surface, at the cell or section nearest to
+    it, which can stand below the road."""
+    from openeap.hec import road_results
+
+    monkeypatch.setattr(road_results, "depth_over", lambda *a: 2.0)
+    R = at_places(banks)
+    for sid in ("sdf", "sunny_day"):
+        on = next(r for r in R.structures if r["over"] == "road" and r["scenario"] == sid)
+        near = [r["arrival_hr"] for r in R.scenarios[sid] if abs(r["river_mile"] - on["river_mile"]) < 0.3]
+        assert on["max_depth_ft"] == 2.0 and on["arrival_hr"] is not None and min(near) <= on["arrival_hr"] <= max(near)
+
+
+def test_a_crossing_does_not_take_the_level_of_another_road(banks, fake):  # noqa: F811
+    """A railroad bridge in Indiana was listed with 17 ft of water over it. The lidar shows no bank of the railroad there, and the nearest one was that of a low road 250 ft further down."""
+    from types import SimpleNamespace as NS
+
+    from openeap.hec import road_results
+
+    way = lambda name, ft, kind="road": NS(road=NS(name=name, kind=kind, at=(0.0, float(ft))))  # noqa: E731
+    at = lambda name, *ways, rail=False: getattr(getattr(road_results.at_road(list(ways), np.zeros(2), name, rail), "road", None), "name", None)  # noqa: E731
+    low, twin, bank, dam = way("Indian Hill Rd", 249), way("S-40-1677 bridge", 111), way("Bank that the road map does not name", 40, "bank"), way("Windsor Lake Dam", 4, "dam")
+    assert at("Canadian National Rlwy rail crossing (RM 7.42)", low, rail=True) is None and at("Indian Hill Rd crossing (RM 7.47)", low) == "Indian Hill Rd"
+    assert at("State Hwy 9 crossing", way("Mill Ln", 20), way("US Hwy 5 / State Hwy 9", 226)) == "US Hwy 5 / State Hwy 9"  # its own, also where another one is nearer
+    assert at("State Hwy 9 crossing", way("State Hwy 9", 251)) is None is at("State Hwy 9 crossing")
+    assert at("Oneil Ct crossing", twin) == "S-40-1677 bridge" and at("S-40-1677 bridge (RM 2)", way("Oneil Ct", 119)) == "Oneil Ct"  # one road, on the road map and in the National Bridge Inventory
+    assert at("Oneil Ct crossing", way("S-40-2439 bridge", 142)) is None is at("Mulberry St crossing", way("State Rte 91", 101))  # two roads
+    assert at("Martin St crossing", bank) == bank.road.name == at("Railroad crossing", bank, rail=True) and at("Chatsworth Rd crossing", dam) == "Windsor Lake Dam"  # its bank, and the dam that it runs on
+    assert at("Farrow Rd crossing", way("Norfolk Southern Rlwy", 30, "railroad")) is None is at("Csx rail crossing", way("Preston Hwy bridge", 60), rail=True)
+    assert at("Old Mill Rd crossing", way("Low dam in FEMA's model", 10, "weir")) is None and at("Old Mill Rd crossing", way("Low dam", 10, "weir"), way("Mill Rd", 60)) == "Mill Rd"
+    R = at_places(banks, ("Old Mill Rd crossing", 0.03, "road crossing"), ("Rail crossing (RM 1)", 0.0, "railroad crossing"))
+    over, deep = ({r["structure"]: r[k] for r in R.structures if r["scenario"] == "sdf"} for k in ("over", "max_depth_ft"))
+    assert over["State Hwy 9 crossing"] == "road" and over["Old Mill Rd crossing"] == "ground" == over["Rail crossing (RM 1)"] and deep["Old Mill Rd crossing"] > deep["State Hwy 9 crossing"]
+
+
+def test_a_depth_under_a_bridge_is_not_taken_for_water_on_the_road(banks, fake):  # noqa: F811
+    """At an interstate in South Carolina the plan said 15.8 ft of water, and nothing told that this was the river under the bridge."""
+    from openeap.eap import build
+
+    R = at_places(banks)
     assert {r["structure"]: r["over"] for r in R.structures} == {"State Hwy 9 crossing": "road", "Long Bridge Rd crossing": "ground", "The Millers": ""}
+    assert build._two_ways(R) == [] == build._two_ways(None)  # it ran once
     says = build._at_places(R, ["sdf", "sunny_day"])
     names = [[r[0] for r in b[2]] for b in says if b[0] == "table"]
     assert names == 2 * [["State Hwy 9 crossing", "Long Bridge Rd crossing *", "The Millers"]]
-    assert [b[1].startswith("* Depth over the ground where the road crosses the stream, not over the road.") for b in says if b[0] == "p"] == [False, True, False]  # said once
+    assert [b[1].startswith("* Depth over the ground where the road crosses the stream, not over the road. The road's own level is not known there") for b in says if b[0] == "p"] == [False, True, False]  # said once
 
 
 def test_a_blocked_road_that_holds_the_flood_is_named():
@@ -424,6 +525,7 @@ def test_what_runs_through_a_bank_is_told_from_what_runs_over_it(x):
 def test_the_roads_file_says_what_runs_through_a_bank_and_what_gets_around_it():
     """Above Reno OpenEAP said that the flood runs through the bank of Interstate 80. It ran along that bank and got past a quarter of a mile from the stream."""
     from openeap.hec import road_results
+    from openeap.hec.roads import Way
 
     def row(level, crest=((150.0, 200.0), (150.0, -200.0)), how="wall", past=(70.0, 140.0), beside=15.0, over=20.0):
         look = mesh_across(crest, level)
@@ -431,7 +533,7 @@ def test_the_roads_file_says_what_runs_through_a_bank_and_what_gets_around_it():
         look.pl.wse[:, 7] = beside
         look.beside, look.flow = (lambda s, crest: (7, 9)), (lambda s: np.array(past))
         road = SimpleNamespace(kind="road", s=1000.0, key="mill_rd", name="Mill Rd", mile=0.19, crest=list(crest))
-        r, = road_results.rows("sdf", [SimpleNamespace(road=road, how=how, over=over, said="", by="", guesses=[])], look.pl, look, 0.0, 0.0)
+        r, = road_results.rows("sdf", [Way(road, how, top=over)], look.pl, look, 0.0, 0.0)
         return r["through_cfs"], r["around_cfs"]
 
     assert row((15.0, 15.0, 15.0)) == (60, 80)  # what runs over a gap in the bank gets around the road too while that is dry at the stream
@@ -448,9 +550,9 @@ def test_the_plan_says_where_a_flood_flows_around_a_road():
     rep = SimpleNamespace(add=lambda id, stage, status, text, ref, value: said.append((text, value)))
     road_report.gate(rep, [row, {**row, "scenario": "sunny_day"}, {**row, "road": "Conway Ln", "river_mile": 0.75, "around_cfs": 5000.0}, {**row, "road": "E 2nd St", "river_mile": 4.11}])
     road_report.gate(rep, [{**row, "around_cfs": 90.0, "peak_flow_cfs": 95.0}, {**row, "around_cfs": None}])  # next to nothing, and results of an older version
-    assert "The flood gets around I-80 (mile 2.6) and E 2nd St (mile 4.11): most of its water passes where the bank ends or lies lower" in said[0][0] and "gets around" not in said[1][0] and "gets around" not in said[0][1]
+    assert "Water gets around I-80 (mile 2.6) and E 2nd St (mile 4.11). What gets past there does so where the bank ends or lies lower" in said[0][0] and "gets around" not in said[1][0] and "gets around" not in said[0][1]
     *_, (_, what), (_, _, did) = road_report.blocks([row])
-    assert did[0][-1] == "dry, flows around" and "Where the flood flows around a road" in what
+    assert did[0][-1] == "dry, flows around" and "Where water flows around a road" in what
     *_, (_, what), (_, _, did) = road_report.blocks([{**row, "around_cfs": 5000.0}])
     assert did[0][-1] == "dry" and "flows around" not in what
     *_, (_, _, did) = road_report.blocks([{**row, "over_road_ft": 1.2, "over_from_hr": 0.5}])
@@ -505,8 +607,15 @@ def test_a_road_that_stops_the_flood_is_asked_about_once_and_by_its_name(banks, 
     rows.append({**row, "scenario": "sdf", "level_above_ft": 14.0})  # and the design flood stands higher against it
     f, = doctor._at_roads(run, [stop])
     assert "In the sunny-day breach 9,000 cfs come to State Hwy 9 / Mill Rd and only 300 cfs get past" in f.says and "holds the water back by 13 ft in the design flood" in f.says
+    rows[:] = [{**r, "run": "blocked"} for r in rows]
     rows += [{**r, "run": "open", "what": "open, 40 ft wide", "level_below_ft": r["level_above_ft"]} for r in rows[:2]]  # run open too: the maps hold the worse of the two
     assert doctor._at_roads(run, [stop]) == []
+    # FEMA's own model has a bridge there. It stands in the model with the roads open alone. The question about the closed one said that the bridge has "the opening that FEMA's model gives it"
+    assert doctor._at_roads(run, [stop], {"open": [0.68, 1.02]}) == []
+    for r in rows[2:]:
+        r["what"] = "open, as in FEMA's model"
+    f, = doctor._at_roads(run, [replace(stop, numbers={**stop.numbers, "mile": 0.72}, evidence=[doctor.OPEN_MODEL])], {"open": [0.68, 1.02]})
+    assert "9,000 cfs come to State Hwy 9 / Mill Rd, FEMA's bridge 0.68 miles below the dam, and only 300 cfs get past" in f.says and "has the opening that FEMA's model gives it" in f.says
     stop.numbers |= {"mile": 1.5, "pond": 1.1}  # something else stands there
     assert doctor._at_roads(run, [stop]) == [stop] and with_fixes([stop], doctor.desk(run))[0].fixes[0].changes == {"ras": {"roads": "both"}}
     stop.numbers |= {"road": 0.0}  # South Carolina: the dam of a private pond, which no answer about roads opens
@@ -552,6 +661,9 @@ def test_an_open_road_is_not_called_closed(banks, monkeypatch):
     f, = look(stop)
     assert f.id == "flood_stopped" and "The road is open in this model, 125 ft wide, as the lidar shows it. The rest of its bank stands in HEC-RAS" in f.says and "closed" not in f.says and f.about == "state_hwy_9"
     assert f.fixes[0].label == "If the bank can wash out, enter a wider opening" and f.numbers["has"] == 1300.0 and look() == []
+    f, = with_fixes(doctor._at_roads(run, [stop], {"": [0.31, 0.7]}), doctor.desk(run))  # a bridge of FEMA's own model stands there. No list of roads has it, and no answer about roads changes it
+    assert f.id == "flood_stopped" and "2,700 cfs come to FEMA's bridge 0.7 miles below the dam and only 1,300 cfs get past" in f.says and "closed" not in f.says and "another dam" not in f.says
+    assert not f.fixes[0].changes and "'Delete Bridge and/or Culvert'" in f.fixes[0].by_hand
     rows[:] = [{**rows[0], "scenario": "sdf"}, {**rows[0], "level_above_ft": 6.0}]  # so it does in the larger flood, and not in the one that is asked about
     assert "It is not the road there" in look(stop)[0].says
 
@@ -1056,6 +1168,17 @@ def test_the_water_over_a_road_is_measured_from_the_road_in_the_model(banks):
         assert (row["road_ft"], row["over_road_ft"], row["over_from_hr"], row["bed_fall_ft"]) == (round(k.way.over, 1), pytest.approx(1.9, abs=0.05), 0.5, 1.5) and row["bed_above_ft"] == round(80.0 - k.off, 1)
 
 
+def test_the_everyday_flow_over_a_low_road_is_not_taken_for_the_flood():
+    """A plan had a road at mile 10 under water from 1:20 on, and the flood there at 10:00: the stream's everyday flow stood within an inch of its top."""
+    from openeap.hec import road_results
+
+    first = lambda *up: road_results._flooded_from(np.array(up), 10.0)  # noqa: E731
+    assert first(9.95, 10.02, 10.15, 10.25, 10.9, 11.3) == 4
+    assert first(10.4, 10.4, 11.5, 12.0) == 2  # closed, in the river's own way
+    assert first(10.4, 10.4, 10.7) == 0  # the flood adds next to nothing to that
+    assert first(5.0, 10.05, 10.2) == 2 and first(5.0, 5.0, 9.0) is None
+
+
 def test_a_road_with_its_lowest_place_away_from_the_stream_says_where(banks):
     r = roads.Road("k", "Mill Rd", "road", 5280.0, (0.0, 0.0), 0.0, 9.0, 20.0, 0.0, over=12.0, low_ft=-480.0, gap=40.0)
     assert "12.0 ft, 12 ft above the streambed, 480 ft to the right of the stream" in roads.about(r)
@@ -1540,3 +1663,30 @@ def test_an_opening_that_ends_above_the_stream_is_cut_down_to_it():
     assert way.keep and same and low - road.bed > 6.0
     way, road, low, same = shaped(118.0)  # narrow enough to be lost on the ground that the model has
     assert not way.keep and low < road.bed + 1.0 and way.said == "open, 50 ft wide"
+
+
+def test_a_bridge_belongs_to_the_road_at_its_spot_whatever_the_inventory_calls_it(monkeypatch):
+    """Iowa's inventory has "FM" where the map has Creamery Rd. The bridge stood beside its own road as a second place, and the road was offered no size for its bridge."""
+    from openeap.research import downstream as D
+
+    class Creek:  # straight along x = 0, in feet
+        s = np.array([0.0, 52800.0])
+        fr = SimpleNamespace(xy=lambda points: 1e5 * np.array(points, float).reshape(-1, 2))
+        bbox_chunks = staticmethod(lambda per, flood: [(0, 0, 1, 1)])
+
+        def test(self, points, margin_ft):
+            xy = self.fr.xy(points)
+            return None, xy[:, 1] / 5280, xy[:, 0], None
+
+    def bridge(number, carries, x, y, year=1969):
+        return {"attributes": {"STRUCTURE_NUMBER_008": number, "FACILITY_CARRIED_007": carries, "FEATURES_DESC_006A": "TEST CREEK", "SERVICE_UND_042B": "5", "YEAR_BUILT_027": year, "STRUCTURE_LEN_MT_049": 30.48},
+                "geometry": {"x": x / 1e5, "y": y / 1e5}}
+
+    on_record = [bridge("1", "FM", 10, 5098), bridge("2", "TRAIL", 5, 10060), bridge("3", "OAK ST", 0, 10020), bridge("4", "FM", 0, 20400)]
+    monkeypatch.setattr(D, "_arcgis", lambda http, url, params: on_record)
+    roads = [{"name": f"{n} crossing", "kind": "road crossing", "longitude": 0.0, "latitude": y / 1e5} for n, y in (("Creamery Rd", 5000), ("Oak St", 10000), ("Elm St", 20000))]
+    alone = D.bridges(None, Creek(), {}, roads, "Test Creek")
+    creamery, oak, elm = roads
+    assert [b["number"] for b in creamery["bridges"]] == ["1"] and creamery["bridges"][0]["length_ft"] == 100 and "carrying FM over TEST CREEK, built 1969" in creamery["note"]
+    assert [b["number"] for b in oak["bridges"]] == ["3"] and "bridges" not in elm  # a road that has its bridge takes no second one, and 400 ft is another place
+    assert [(b["name"], b["river_mile"]) for b in alone] == [("TRAIL bridge", 1.91), ("FM bridge", 3.86)]

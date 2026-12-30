@@ -49,7 +49,7 @@ def main() -> None:
         r.save()
         out = EX / "sample_output"
         shutil.rmtree(out, ignore_errors=True)
-        shutil.copytree(r.outdir, out)
+        shutil.copytree(r.outdir, out, ignore=shutil.ignore_patterns("sheets_drawn.json"))  # that one only helps to keep the map sheets on the computer that drew them
         shutil.rmtree(EX / "ras_results", ignore_errors=True)
         shutil.copytree(dst / "ras_results", EX / "ras_results")
     print(f"wrote {out}")

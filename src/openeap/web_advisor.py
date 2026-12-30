@@ -7,7 +7,7 @@ from typing import Callable, Optional
 
 import streamlit as st
 
-from openeap.expert import advisor, doctor, talk
+from openeap.expert import advisor, doctor, talk, tools
 from openeap.expert.library import Online
 from openeap.guide import assistant as A
 from openeap.hec import session as HS
@@ -117,6 +117,15 @@ def _one(i: int, x: dict, path: Path, run, outdir: Path, busy: bool, flash) -> N
                 st.rerun()
         if x.get("sent"):
             st.caption("Asked on the web: " + "; ".join(x["sent"]))
+        if r.offer:
+            st.markdown(r.offer.ahead)
+            if st.button(r.offer.button, key=f"ask-start-{i}", disabled=busy, help="HEC-RAS computes for this project just now." if busy else None):
+                try:
+                    tools.start(r.offer, path, outdir)
+                    r.offer = None
+                except (HecError, ValueError) as e:
+                    flash(str(e), "error")
+                st.rerun()
         for j, g in enumerate(r.changes):
             c = g[0] if len(g) == 1 else st.radio("Which one do you mean?", g, format_func=lambda c: f"{c.label}: from {c.was} to {c.shown}", key=f"ask-which-{i}-{j}")
             st.markdown(f"**{c.label}**: from {c.was} to **{c.shown}**")

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any, Optional
 
 from .breach import rigid_kind
-from .data.nid import describe, to_dam_fields
+from .data.nid import describe, the_dam, to_dam_fields
 from .plain import figures
 from .spillway import PIPE_FT, Way, usual
 from .volumes import GATED, SAME, normal_pool
@@ -162,7 +162,7 @@ def project_from_nid(inv: dict[str, Any], weir_c: float = 3.0) -> tuple[dict, li
     if words:
         notes.append("NID: " + ", ".join(f"{k} {v}" for k, v in words.items()) + ".")
     sw = f.pop("_spillway_width_ft", None)
-    dam: dict[str, Any] = {k: v for k, v in f.items()}
+    dam: dict[str, Any] = {k: the_dam(v) if k == "name" else v for k, v in f.items()}
     if lacks := [says for k, says in LACKS.items() if k not in dam]:
         notes.append(f"The national inventory has no value for {', '.join(lacks[:-1])}{' and ' if lacks[1:] else ''}{lacks[-1]}.")
     dam["streambed_elev_ft"] = 0.0

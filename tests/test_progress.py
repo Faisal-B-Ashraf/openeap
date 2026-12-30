@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import re
 from types import SimpleNamespace
 
@@ -132,6 +133,17 @@ def test_a_slow_flood_that_moves_on_is_not_stopped(hours, done, stopped):
         assert found.id == "ras_too_long" and found.says == "OpenEAP stopped HEC-RAS after 366 minutes. It was at 20% of the flood. At that pace all of it would take 30 hours."
 
 
+def on_windows(monkeypatch, clock, p, stopped, **more):
+    """HEC-RAS as OpenEAP starts and watches it on Windows: `p` is its process, and an hour passes at once."""
+    from openeap.hec import ras_run
+
+    quiet = SimpleNamespace(terms=lambda say: False, stopped=lambda: "", ever=False)
+    for name, stand_in in (dict(sys=SimpleNamespace(platform="win32"), subprocess=SimpleNamespace(Popen=lambda *a, **k: p), time=SimpleNamespace(time=clock, sleep=lambda s: setattr(clock, "t", clock.t + s)), ends_with_us=lambda p: None,
+                               _stop=stopped.append, _env=lambda root: {"PATH": ""}, _wmic=lambda folder: None, _numbers_read_right=lambda: None, _fits=lambda folder: None,
+                               _line_ends=lambda prj: None, _to_fast_cores=lambda p, plan: None, _minimize=lambda pid: None, _Windows=lambda pid, notes: quiet) | more).items():
+        monkeypatch.setattr(ras_run, name, stand_in)
+
+
 @pytest.mark.parametrize("flush, share, ends, says", [
     (1, lambda h: h / 14, 14.0, ""), (0, lambda h: h / 14, 14.0, ""), (1, lambda h: None if int(h * 100) % 3 else h / 14, 14.0, ""),  # its file can't be read while HEC-RAS writes it
     (1, lambda h: h / 40, 40.0, "in 360 minutes and was stopped. It had computed 15% of the flood, and at that pace all of it would take 40 hours."), (0, lambda h: None, 9.0, "in 360 minutes and was stopped."),
@@ -144,11 +156,7 @@ def test_hec_ras_is_watched_while_it_computes(tmp_path, monkeypatch, flush, shar
     clock, heard, stopped, t0 = Clock(), [], [], Clock.t
     hours = lambda: (clock.t - t0) / 3600  # noqa: E731
     p = SimpleNamespace(pid=1, poll=lambda: 0 if stopped or hours() >= ends else None)
-    quiet = SimpleNamespace(terms=lambda say: False, stopped=lambda: "", ever=False)
-    for name, stand_in in dict(sys=SimpleNamespace(platform="win32"), subprocess=SimpleNamespace(Popen=lambda *a, **k: p), time=SimpleNamespace(time=clock, sleep=lambda s: setattr(clock, "t", clock.t + s)), ends_with_us=lambda p: None,
-                               how_far=lambda hdf, h: share(hours()), verdict=lambda hdf: "", _stop=stopped.append, _env=lambda root: {"PATH": ""}, _wmic=lambda folder: None, _numbers_read_right=lambda: None, _fits=lambda folder: None,
-                               _line_ends=lambda prj: None, _to_fast_cores=lambda p, plan: None, _minimize=lambda pid: None, _Windows=lambda pid, notes: quiet).items():
-        monkeypatch.setattr(ras_run, name, stand_in)
+    on_windows(monkeypatch, clock, p, stopped, how_far=lambda hdf, h: share(hours()), verdict=lambda hdf: "")
     (tmp_path / "x.p01").write_bytes(b"Simulation Date=01JAN2000,1800,02JAN2000,0700\r\nHDF Flush=%d\r\n" % flush)
     run = lambda: ras_run.compute(SimpleNamespace(folder=tmp_path), tmp_path / "x.prj", 1, 6 * 3600, heard.append)  # noqa: E731
     if not says:
@@ -156,6 +164,40 @@ def test_hec_ras_is_watched_while_it_computes(tmp_path, monkeypatch, flush, shar
         assert [s for s in heard if "lets it go on" in s] == ["HEC-RAS has computed this flood for 6 hours and is at 43%. It moves on, so OpenEAP lets it go on. At this pace it needs 8 hours more"]
         return
     with pytest.raises(HecError, match=re.escape(says)):
+        run()
+    assert stopped == [p]
+
+
+@pytest.mark.parametrize("says, writes, box, kept", [("Unsteady Finished Successfully", 2.0, 9.0, 2.25), ("Unsteady Finished Successfully", 3.0, 9.0, 3.25), ("Unsteady Finished Successfully", 3.9, 9.0, 4.0),
+                                                     ("Unsteady Finished Successfully", 2.0, 2.1, 2.1), ("Unsteady Finished Successfully", 2.0, 1.0, 0), ("Unsteady Went Unstable", 2.0, 9.0, 0)])
+def test_a_finished_run_is_kept_where_hec_ras_does_not_close(tmp_path, monkeypatch, says, writes, box, kept):
+    """It wrote its results until hour `writes` and then stood there until its four hours were up, or showed a message window at hour `box`. The run was thrown away for that."""
+    import h5py
+
+    from openeap.hec import ras_run
+    from openeap.hec.hms_model import HecError
+
+    clock, heard, stopped, t0, hdf = Clock(), [], [], Clock.t, tmp_path / "x.p01.hdf"
+    p = SimpleNamespace(pid=1, poll=lambda: 0 if stopped else None)
+
+    def sleep(s):
+        clock.t += s
+        h = (clock.t - t0) / 3600
+        if h >= 2 and not hdf.exists():
+            with h5py.File(hdf, "w") as f:
+                f.create_group("Results/Unsteady/Summary").attrs["Solution"] = says.encode()
+        if 2 <= h <= writes + 0.01:
+            os.utime(hdf, (clock.t, clock.t))
+
+    window = SimpleNamespace(terms=lambda say: False, stopped=lambda: "Could not write its own tables" if (clock.t - t0) / 3600 >= box else "", ever=False)
+    on_windows(monkeypatch, clock, p, stopped, how_far=lambda hdf, h: None, time=SimpleNamespace(time=clock, sleep=sleep), _Windows=lambda pid, notes: window)
+    (tmp_path / "x.p01").write_bytes(b"Simulation Date=01JAN2000,1800,02JAN2000,0700\r\n")
+    run = lambda: ras_run.compute(SimpleNamespace(folder=tmp_path), tmp_path / "x.prj", 1, 4 * 3600, heard.append)  # noqa: E731
+    if kept:
+        assert run() == hdf and stopped == [p] and heard[-1] == "HEC-RAS had computed all of it but did not close. OpenEAP closed it and keeps the results"
+        assert kept < (clock.t - t0) / 3600 < kept + 0.04
+        return
+    with pytest.raises(HecError, match="shows a message: Could not write" if box < 9 else "in 240 minutes and was stopped"):
         run()
     assert stopped == [p]
 
@@ -373,3 +415,19 @@ def test_the_app_shows_the_steps_before_and_the_bar_during_a_run(dam, tmp_path, 
     (job / "done.json").write_text(json.dumps({"ok": True, "ended": began + 600}))
     at.run()
     assert not at.exception and [x.strip() for x in next(s.value for s in at.success if "finished in" in s.value).splitlines()] == ["HEC-RAS finished in 10.0 min.", "HEC-RAS: the design flood", "The runs finished"]
+
+
+def test_a_steady_run_without_a_summary_counts_by_its_levels(tmp_path):
+    """HEC-RAS 6.6 writes "Steady Finished Successfully" into the result file. Whether 6.2 writes it, too, nobody had seen when 0.14.0 was made."""
+    import h5py
+
+    from openeap.hec import ras_run
+
+    hdf, at = tmp_path / "x.p01.hdf", "Results/Steady/Output/Output Blocks/Base Output/Steady Profiles/Cross Sections/"
+    for name, said in ((at + "Flow", "the result file holds no unsteady results."), (at + "Water Surface", "")):
+        with h5py.File(hdf, "a") as f:
+            f[name] = [[1.0]]
+        assert ras_run.verdict(hdf) == said
+    with h5py.File(hdf, "a") as f:
+        f.create_group("Results/Steady/Summary").attrs["Solution"] = b"Steady did not finish"
+    assert ras_run.verdict(hdf) == "Steady did not finish."

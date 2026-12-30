@@ -1,5 +1,6 @@
 """The tools behind the training: the small copies of finished runs, from which everything is measured again."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -105,11 +106,51 @@ def test_what_a_mistake_changed_at_one_dam_is_taught_at_others_too():
             ("C", "", "1d", "sunny_day", [70.0, 80.0, none, 0], [none] * 4),
             ("C", "", "1d", "sunny_day", [71.0, 80.0, none, 0], [70.0, 80.0, none, 0])]  # another sound setting, at the only dam with such a run
     dam, fault, model, flood, X, twin = (np.array(v) for v in zip(*rows))
-    t = train.Table("ras", ["a", "b", "c", "is_2d"], X, dam, fault, fault, np.ones(6), X, model, flood, dam, twin)
+    t = train.Table("ras", ["a", "b", "c", "is_2d"], X, dam, fault, fault, np.ones(6), X, model, flood, dam, twin, np.zeros(6, bool))
     m = train.moved(t, np.random.default_rng(1), 3)
     assert m.fault.tolist() == ["n_low"] and m.model.tolist() == ["1d"]
     np.testing.assert_array_equal(m.X, [[12.0, none, 7.0, 0.0]])
     assert len(train.moved(t.of(fault == ""), np.random.default_rng(1), 3).X) == 0
+
+
+def test_runs_on_femas_own_river_join_the_training_with_twins_of_their_own(tmp_path, monkeypatch):
+    """A dam can stand in the lab's table with OpenEAP's own cross sections and in the confirmed one with FEMA's. What a mistake changed is seen against the run on the same sections."""
+    import train
+
+    def write(name, names, X, faults):
+        rows = [{"dam": "KS01960", "kind": "1d", "case": f"sdf.0.{f}".rstrip("."), "flood": "sdf", "variant": 0, "fault": f, "ok": True, "effect": 1.0 if f else None, "found": []} for f in faults]
+        np.savez(tmp_path / name, rows=json.dumps(rows), names=np.array(names), X=np.array(X, float), blind=np.array(X, float))
+
+    write("table.npz", ["a", "b"], [[1, 2], [3, 2]], ["", "n_low"])
+    write("fema.npz", ["a", "c"], [[10, 5], [14, 5], [10, 9], [10, 7]], ["", "n_low", "n_high", "end_level"])  # the last one is of the extra exam's kinds: the trees don't learn it
+    monkeypatch.setattr(train, "LAB", tmp_path)
+    monkeypatch.delenv("CONFIRMED", raising=False)
+    monkeypatch.setenv("MORE", str(tmp_path / "fema.npz"))
+    t = train.load("ras")
+    assert t.fault.tolist() == ["", "n_low", ""] and not t.fema.any()  # of any other table only the unaltered runs
+    monkeypatch.delenv("MORE")
+    monkeypatch.setenv("CONFIRMED", str(tmp_path / "fema.npz"))
+    t = train.load("ras")
+    assert t.fema.tolist() == [False, False, True, True, True] and t.fault.tolist() == ["", "n_low", "", "n_low", "n_high"] and t.names == ["a", "b", "c", "is_2d"]
+    np.testing.assert_array_equal(t.twin[:, 0], [np.nan, 1, np.nan, 10, 10])
+
+
+def test_every_planted_mistake_leads_to_a_page_of_the_troubleshooter():
+    """What the trained part names is shown with its page. Three kinds of the extra exam have none of their own."""
+    import ast
+
+    import faults
+    import score
+    import train
+
+    from openeap.expert.finding import problems
+
+    here = Path(kept.__file__).parent
+    late = next(ast.literal_eval(n.value) for n in ast.parse((here / "late_faults.py").read_text(encoding="utf-8")).body if isinstance(n, ast.Assign) and n.targets[0].id == "LATE")
+    pages = {k for k, p in problems().items() if p.of == "ras"}
+    assert not [k for k in faults.FAULTS if train.RAS.get(k, k) not in pages]
+    assert not [k for k in late if k not in pages and not score.ALSO[k] <= pages]
+    assert not [k for v in score.ALSO.values() for k in v if k not in pages]
 
 
 def test_what_was_put_in_is_held_against_the_project_with_a_limit_of_its_own():
@@ -123,7 +164,7 @@ def test_what_was_put_in_is_held_against_the_project_with_a_limit_of_its_own():
     fault = np.array([""] * n, dtype="<U12")
     fault[1] = "breach_fast"
     text = np.array(["1d"] * n)
-    t = train.Table("ras", ["breach.hours_ratio", "valley.slope"], X, np.array([f"D{i % 40}" for i in range(n)]), fault, fault, np.ones(n), X, text, text, text, X)
+    t = train.Table("ras", ["breach.hours_ratio", "valley.slope"], X, np.array([f"D{i % 40}" for i in range(n)]), fault, fault, np.ones(n), X, text, text, text, X, np.zeros(n, bool))
     many = np.array([f"p{i % 4}" for i in range(n)])
     v = train.Verdicts(np.ones(n), np.zeros((n, 4), "float32"), np.zeros((n, 2)))
     v.chance[np.arange(n), (np.arange(n) + (np.arange(n) < 0.2 * n)) % 4] = np.linspace(0.3, 0.9, n)  # the first page is wrong at the fifth of the runs with the smallest shares

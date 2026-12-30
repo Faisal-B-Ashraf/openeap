@@ -70,5 +70,6 @@ research:
 
 fema_validation:
   source: "OpenEAP defaults; FEMA FIS profiles are typically reported to 0.1 ft"
-  wsel_diff_warn_ft: 0.5   # up to here at every one of FEMA's cross sections, the river in the model counts as validated
+  wsel_diff_warn_ft: 0.5   # up to here the level at one of FEMA's cross sections is a match
+  share_within: 0.8        # with a match at so many of the sections compared, the river in the model counts as validated
   wsel_diff_fail_ft: 3.0

@@ -48,7 +48,10 @@ def known_of(folder: Path) -> dict[str, dict]:
     if d["hms"] and not d["hms"].get("begins"):
         d["hms"]["begins"] = "2030-01-01T00:00:00"  # every storm of the lab. The first runs did not write it down, and a run that begins late showed only by the list then
     river = river_of(d)
-    return {f: known(f, d["project"], d["record"], float(d["datum"]), d["storage"], d["hms"], d["values"], d["suggested"], d["sections"], d["side_streams"], d["crossings"], d["mean_flow"], foot_ft=d.get("foot_ft"), river=river) for f in FLOODS}
+    out = {f: known(f, d["project"], d["record"], float(d["datum"]), d["storage"], d["hms"], d["values"], d["suggested"], d["sections"], d["side_streams"], d["crossings"], d["mean_flow"], foot_ft=d.get("foot_ft"), river=river) for f in FLOODS}
+    for k in out.values() if d.get("fema") else ():  # as in context.from_run
+        k["fema"] = d["fema"]
+    return out
 
 
 TRICKLE = 0.02  # of the flood's peak. Below a closed road there may be nothing left but the river's own water, and half of that is no mistake
@@ -113,7 +116,7 @@ def one(folder: Path) -> list[dict]:
             sound[key] = (c, sorted({x["id"] for x in found}))
         twin = sound.get(key) if n["fault"] else None
         out.append({"dam": n["dam"], "kind": n["kind"], "case": n["case"], "flood": n["flood"], "variant": n["variant"], "fault": n["fault"] or "", "did": n.get("did") or {}, "varied": n.get("varied") or {}, "ok": bool(n.get("ok")),
-                    "signs": s, "blind": blind, "found": found, "gaps": c.gaps, "effect": effect(c, twin[0]) if twin else math.nan, "twin": twin[1] if twin else []})
+                    "signs": s, "blind": blind, "found": found, "trickle": bool(checks.no_flood(checks.Exam(c, s))), "gaps": c.gaps, "effect": effect(c, twin[0]) if twin else math.nan, "twin": twin[1] if twin else []})
     return out
 
 

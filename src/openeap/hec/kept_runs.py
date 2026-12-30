@@ -97,6 +97,32 @@ def still(prj: Path, since: float) -> None:
             _note(prj, number, _here(prj, number))
 
 
+def back(prog, prj: Path, number: int, hdf: Path) -> None:
+    """The results of an earlier run come back beside the plan, for which everything is written again as HEC-RAS had it then: with what it said about that run where it is kept, else the results alone (hdf, a copy of them)."""
+    m = ""
+    with suppress(OSError):
+        m = mark(prog, prj, number)
+    if m and _back(prj, number, m):
+        return
+    away(prj, number)
+    for f in ras_run.made(prj, number):  # of a run after it
+        take_away(f)
+    shutil.copy2(hdf, _results(prj, number))
+    with suppress(OSError):
+        _note(prj, number, m)
+
+
+def again(prj: Path, number: int, hdf: Path, m: str) -> None:
+    """The results of the run before this one stay, because HEC-RAS did not get through with other tables for the roads. hdf: a copy of them, m: what they were known as (_here)."""
+    if m and _back(prj, number, m):
+        return
+    for f in ras_run.made(prj, number):
+        take_away(f)
+    shutil.copy2(hdf, _results(prj, number))
+    with suppress(OSError):
+        _note(prj, number, m)
+
+
 def _note(prj: Path, number: int, m: str) -> None:
     """Remember what the results beside the plan are, and when that was found. m empty: nobody knows."""
     f = prj.parent / FOLDER / HERE
@@ -191,4 +217,4 @@ def flood(prog, prj: Path, number: int, timeout_s: float, say: Callable[[str], N
     return r, True
 
 
-__all__ = ["away", "flood", "forget", "mark", "some", "still"]
+__all__ = ["again", "away", "back", "flood", "forget", "mark", "some", "still"]

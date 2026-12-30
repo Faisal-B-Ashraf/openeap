@@ -1,5 +1,5 @@
 {
-  "created": "2026-12-28T21:25:34+00:00",
+  "created": "2026-12-30T18:48:00+00:00",
   "values": {
     "dam.name": {
       "value": "Lake Needwood Dam",
@@ -930,6 +930,12 @@
       "value": 10.0,
       "units": "ft",
       "method": "HEC-RAS: the highest water of the design flood when the dam fails, less that of the same flood when it holds",
+      "reference": ""
+    },
+    "ras.model_level": {
+      "value": "Model on your own data, not validated",
+      "units": "",
+      "method": "hec/level.py: validated, on the user's own data, or screening",
       "reference": ""
     },
     "research.dam.height_ft.usace": {

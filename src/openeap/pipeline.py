@@ -28,6 +28,7 @@ from .computer import awake
 from .data import atlas14
 from .gates import GateReport, SignoffLog, Status, load_limits, mark, range_check, same_value
 from .hec import large_river, longer, ras_read, river_end
+from .hec import level as model_level
 from .hydrology import LAG_CN, ONE_STORM_SQMI, SCS_TYPES, Reservoir, design_inflow, lag_cn, route, sdf_requirement, storm_without_atlas14
 from .plain import Unreadable, read_text, take_away, write_text
 from .project import CalcRecord, HazardClass, Project
@@ -159,7 +160,7 @@ def stage_research(run: Run) -> GateReport:
                 bad.append(f)
         if bad:
             rep.add(cid, "research", Status.WARN,
-                    f"{label}: project uses {show(proj_val)} {units}, but " + "; ".join(_fact_line(f, show) for f in bad)
+                    f"{label}: the project uses {show(proj_val)} {units}, and the research found " + "; ".join(_fact_line(f, show) for f in bad)
                     + f". Tolerance {tol:g}{'%' if pct else ' ' + units}. Decide which value governs.",
                     value=f"{proj_val}:" + ",".join(str(f.value) for f in bad))
         else:
@@ -410,7 +411,7 @@ def _cascade_gates(run: Run, rep: GateReport) -> None:
         why = C.finding(r, p.dam.name)
         why = why[0].upper() + why[1:] + "."
         if r["state"] == "no_data":
-            rep.add(cid, "research", Status.WARN, f"{who}: {why} If it is a real dam that the breach flood could take along, "
+            rep.add(cid, "research", Status.WARN, f"{who} could not be screened: the NID gives no height or no storage. If it is a real dam that the breach flood could take along, "
                     f"enter its height and storage in guided setup, under Another dam on the stream (project.yaml: cascade_dams.{r['key']}).", C.REF, "no data")
         elif r["include"] is None and r["state"] == "ask":
             rep.add(cid, "research", Status.WARN, f"Decide whether {who} fails too. {why} Answer it in guided setup "
@@ -423,6 +424,12 @@ def _cascade_gates(run: Run, rep: GateReport) -> None:
                     + (f" ({r['note']})" if r.get("note") else "") + f". {why}"
                     + (" Tell its owner, who has to be in the notification chart." if r["include"] else ""),
                     C.REF, "fails" if r["include"] else "holds")
+    few = C.together(p, ev)
+    if few and few["matters"]:
+        rep.add("research.cascade_together", "research", Status.WARN,
+                f"{len(few['rows'])} dams upstream are taken to hold, because each one alone holds too little to matter here. Together they hold {few['acft']:,} ac-ft, {few['pct']}% of the water behind {p.dam.name}. One storm falls on all of them, so "
+                "several can fail at about the same time, and the design flood is computed without that. Judge whether it matters here. A dam that should fail in the design flood gets a yes in guided setup "
+                "(project.yaml: cascade_dams.<NID ID>.include).", C.REF, f"{len(few['rows'])} dams, {few['acft']:,} ac-ft")
     if C.stale(p, ev):
         rep.add("research.cascade_corridor", "research", Status.WARN,
                 "The screening corridor was computed with other cascade decisions than the project has now. Look up official "
@@ -799,8 +806,8 @@ def _pmp(run: Run, rep: GateReport, h, ddf):
     return h
 
 
-def _whose_peak(run: Run, rep: GateReport, req, info: dict, h) -> None:
-    """The peak of the design flood: a study's, or OpenEAP's own where one storm over the whole watershed is too simple."""
+def _whose_peak(run: Run, rep: GateReport, req, info: dict, h, rr) -> None:
+    """The peak of the design flood: a study's, or the computed one where one storm over the whole watershed is too simple. rr: the flood that the plan goes by, HEC-HMS's once it has run."""
     from .eap.words import input_source
 
     d, own = run.project.dam, info["own_peak_cfs"]
@@ -817,12 +824,12 @@ def _whose_peak(run: Run, rep: GateReport, req, info: dict, h) -> None:
     elif d.drainage_area_sqmi > ONE_STORM_SQMI:
         hours, lasts = info["lag_hr"] / 0.6, len(info["storm_increments_in"]) * h.timestep_min / 60.0
         rep.add("hydrology.large_watershed", "hydrology", Status.SIGNOFF,
-                f"Confirm {own:,.0f} cfs as the peak of the design flood into the reservoir, or enter the peak that a study gives (hydrology.sdf_peak_cfs). The watershed has {d.drainage_area_sqmi:,.0f} sq mi. OpenEAP computes "
-                f"its flood as one storm that falls evenly over all of it, and the NRCS suggests no more than {ONE_STORM_SQMI:g} sq mi for that. On larger rivers the peak can be far off, and it is often too high where "
+                f"Confirm {rr.peak_inflow:,.0f} cfs as the peak of the design flood into the reservoir, or enter the peak that a study gives (hydrology.sdf_peak_cfs). The watershed has {d.drainage_area_sqmi:,.0f} sq mi. Its flood is "
+                f"computed as one storm that falls evenly over all of it, and the NRCS suggests no more than {ONE_STORM_SQMI:g} sq mi for that. On larger rivers the peak can be far off, and it is often too high where "
                 "lakes, other dams or flat land hold the water back."
                 + (f" This watershed also takes about {hours:.0f} hours to answer in full (its time of concentration), longer than the {lasts:.0f} hours of the storm, so several days of rain can bring a larger flood." if hours > lasts else "")
                 + " Look for the dam's spillway or design flood study, ask the state's dam safety office, or compare with the county's flood insurance study (msc.fema.gov) and with USGS StreamStats.",
-                "NRCS NEH 630 Ch. 16; https://streamstats.usgs.gov/ss/", value={"sq mi": d.drainage_area_sqmi, "peak (cfs)": round(own)})
+                "NRCS NEH 630 Ch. 16; https://streamstats.usgs.gov/ss/", value={"sq mi": d.drainage_area_sqmi, "peak (cfs)": round(rr.peak_inflow)})
 
 
 def _flow_length(run: Run, rep: GateReport, h, info: dict, ddf, req, peak: float) -> None:
@@ -916,7 +923,6 @@ def stage_hydrology(run: Run) -> GateReport:
     run.cache["flow_ratio"] = info["flow_ratio"]
     if "study_ratio" in info:
         rec.put("sdf.study_ratio", info["study_ratio"], "", "study's peak / peak of OpenEAP's own flood before any ratio")
-    _whose_peak(run, rep, req, info, h)
     err_uh = abs(info["uh_raw_volume_in"] - 1.0) * 100
     rep.add("hydrology.uh_volume", "hydrology", Status.PASS if err_uh <= lim["uh_volume_tolerance_pct"] else Status.WARN,
             f"Discretized SCS unit hydrograph holds {info['uh_raw_volume_in']:.3f} in before normalization ({err_uh:.1f}% error).",
@@ -965,6 +971,7 @@ def stage_hydrology(run: Run) -> GateReport:
     _flow_length(run, rep, h, info, ddf, req, float(q_in.max()))
     _side_streams(run, rep, info, dt, req)
     rr = _hms_results(run, rep, rr)
+    _whose_peak(run, rep, req, info, h, rr)
     _is_the_studys(run, rep, rr, info["flow_ratio"])
     ways = low_places.reached(run.evidence(), d, run.project.datum_offset_ft, rr.peak_elev)
     if ways:
@@ -1091,15 +1098,16 @@ def _side_streams(run: Run, rep: GateReport, info: dict, dt: float, req) -> None
         if info["stands_in"]:
             scaled = "unscaled. This storm stands in for the PMP, which nobody knows here and which would bring more"
         if over:
-            bigger = (f" {len(over)} of them peak higher than the dam's design-flood outflow ({q_dam:,.0f} cfs): "
+            bigger = (f" {len(over)} of them peak{'s' if len(over) == 1 else ''} higher than the dam's design-flood outflow ({q_dam:,.0f} cfs): "
                       + ", ".join(f"{r['name']} at RM {r['river_mile']:g} ({r['peak_cfs'] / q_dam:.1f} times)" for r in over)
                       + ". Below those confluences the side stream's flood, not the dam's, sets the water level.")
+        one = len(hydro) == 1
         rep.add("hydrology.side_streams", "hydrology", Status.SIGNOFF,
-                f"{len(hydro)} side streams below the dam get the design storm ({info['storm']}) at the same time as the "
+                f"{'1 side stream below the dam gets' if one else f'{len(hydro)} side streams below the dam get'} the design storm ({info['storm']}) at the same time as the "
                 f"dam's watershed: {rain_in_words(rows, pmf)}, {scaled}. Largest: {big['name']} at RM "
                 f"{big['river_mile']:g}, {big['drainage_area_sqmi']:g} sq mi, {big.get('storm_in', 0):g} in, peak "
-                f"{big['peak_cfs']:,} cfs.{bigger} They go into the HEC-RAS model where each "
-                "stream meets the valley (hec/ras_side_streams.md); their peaks come at different times, so they are not "
+                f"{big['peak_cfs']:,} cfs.{bigger} {'It goes' if one else 'They go'} into the HEC-RAS model where {'it' if one else 'each stream'} "
+                f"meets the valley (hec/ras_side_streams.md); {'its peak comes at another time, so it is' if one else 'their peaks come at different times, so they are'} not "
                 "added here. The design flood runs twice with the same side-stream inflows, with and without the breach: "
                 "the difference in depth and arrival time is what the breach adds (incremental hazard), and that is what "
                 "the inundation maps must show.",
@@ -1296,7 +1304,7 @@ def stage_breach(run: Run) -> GateReport:
                     rep.add(f"breach.{sid}.{m}.shape", "breach", Status.WARN, f"{by}: {e.fitted[0].lower()}{e.fitted[1:]}", e.reference, round(e.bavg_ft, 1))
                 beyond = br.beyond_data(x, m)
                 if beyond:
-                    rep.add(f"breach.{sid}.{m}.data", "breach", Status.WARN, f"{by}: outside the failed dams this formula was made from: {beyond}. Take its width and "
+                    rep.add(f"breach.{sid}.{m}.data", "breach", Status.WARN, f"{by}: outside the failed dams this formula was made from. {beyond[0].upper()}{beyond[1:]}. Take its width and "
                             "time as a rough guess, and compare them with the other formulas and FERC's ranges.", br.FITTED_TO_REF, round(vw, 1))
             elif e.z is not None:
                 range_check(rep, f"breach.{sid}.{m}.z", e.z, L["side_slope_z"], f"{by}: breach side slope (H:1V)", "", L["source"])
@@ -1396,6 +1404,7 @@ def _sunny_day_level(run: Run, rep: GateReport, level: float, peak: float, own) 
     more = f"At {v.crest()} it holds {v.acft[1]:,.0f}. If the dam fails in the days after a storm, before that water has run off, about {sunny_day.about(v.cfs[1])} cfs come down the valley."
     if not said:
         rep.add(cid, "breach", Status.SIGNOFF, f"Approve that the sunny-day failure starts from the normal pool, with about {sunny_day.about(v.cfs[0])} cfs at the dam: from the spillway's crest it would be {sunny_day.about(v.cfs[1])}. "
+                "Both are quick estimates, made the same way to compare the two levels. The flood of this plan is the one that HEC-RAS computes. "
                 f"The normal pool ({v.pool:,.1f} ft) is FEMA's default, and the reservoir holds {v.acft[0]:,.0f} acre-feet there. {more} FEMA names that level too. The guided setup asks for which of the two this plan is made.",
                 sunny_day.REF, {"normal pool elevation (ft)": round(v.pool, 1), "spillway elevation (ft)": round(v.spillway, 1), "flood from the pool (cfs)": round(v.cfs[0]),
                                 "flood from the spillway (cfs)": round(v.cfs[1])})
@@ -1599,7 +1608,10 @@ def stage_hydraulics(run: Run) -> GateReport:
     far = longer.of(run, R.scenarios, own)
     _places_covered(rep, p, R, _model_end(rep, R, far.limit.ft if far else thr, large_river.of(run), river_end.of(run), far))
     _goes_on(rep, R, far.limit.ft if far and far.limit.users else thr)
-    validated = _validated(rep, R, _fema_validation(run, rep, R), run.limits["fema_validation"]["wsel_diff_warn_ft"])
+    off = _fema_validation(run, rep, R)
+    level = model_level.of(run, R, off)
+    rec.put("ras.model_level", level.name, method="hec/level.py: validated, on the user's own data, or screening")
+    validated = _validated(rep, R, off, level)
     if own and not stale:
         from .expert import doctor
 
@@ -1760,11 +1772,19 @@ def _model_end(rep: GateReport, R, thr: float, river: Optional[large_river.Large
                 "FEMA P-946 (2013), 8.1.1", round(brings))
         return ""
     adds = "" if seen.adds_ft is None else f"the dam's failure adds {max(seen.adds_ft, 0.0):.1f} ft to the design flood"
+    from .hec import road_report
+
+    ends = road_report.ends_inside(R)
+    road = ends.road["road"] if ends is not None and ends.road is not None else ""
     low = "" if "sunny_day" not in last else "the sunny-day flood raises the river by " + ("less than 1 ft" if seen.sunny_ft is None else f"{min(seen.sunny_ft, 0.99):.1f} ft")
     if not still:
         why = "" if seen.adds_ft is None else longer.RULE if worst <= longer.TIGHT_FT else far.rule
         rep.add("hydraulics.model_end", "hydraulics", Status.PASS, f"The model goes far enough down the river. At its last cross section, river mile {rm:.1f}, {' and '.join(x for x in (adds, low) if x)}. {why}".rstrip(),
                 longer.REFERENCE, round(worst, 2), f"<= {thr:g} ft")
+        if road:
+            rep.checks[-1].message += (f" No flood gets that far in this model, because {road} (river mile {ends.road['river_mile']:.1f}) is blocked and holds the water back. Where its bridge or culvert stays open, the flood goes on, "
+                                       "and the model may have to be longer. Run it both ways.")
+            return f"no flood arrives in this model, because {road} is blocked and holds it back"
         return "the dam's failure adds little to the flood"
     rep.add("hydraulics.model_end", "hydraulics", Status.WARN, f"The model ends too early. At its last cross section, river mile {rm:.1f}, {' and '.join(still)}. "
             + " ".join(x for x in (far.past or "The flood goes on from there, and these maps do not show it.", (far.way or "Extend the HEC-RAS model further down.") + more, far.rule if together and worst > longer.TIGHT_FT else "",
@@ -1944,8 +1964,12 @@ def _cascade_results(run: Run, rep: GateReport, R) -> None:
             C.REF, ",".join(sorted(has)) or "not stated")
 
 
-def _fema_validation(run: Run, rep: GateReport, R) -> Optional[float]:
-    """Compare the 100-yr no-breach HEC-RAS run with FEMA's effective 1% profile. Returns the largest difference in feet, None where there is nothing to compare."""
+def _fema_validation(run: Run, rep: GateReport, R):
+    """Compare the 100-yr no-breach HEC-RAS run with FEMA's effective 1% profile. Returns how well they agree (hec/fema_check.Agreement), None where there is nothing to compare or too little."""
+    from .hec import fema_check
+
+    if R.meta.get("run_by") == "OpenEAP" and (done := fema_check.done(run)) is not None:
+        return _fema_checked(run, rep, done)
     ev = run.evidence()
     xs = [x for x in (ev.first("fema.lettered_xs") or []) if x.get("wsel_1pct_ft") is not None]
     if not xs:
@@ -1954,9 +1978,10 @@ def _fema_validation(run: Run, rep: GateReport, R) -> Optional[float]:
     src = ev.get("fema.lettered_xs")[0].url
     rows = R.scenarios.get("q100_no_breach")
     if not rows:
+        how = ("the model has not been compared with it. Compare it on the page Run and review, or with `openeap fema-check`: OpenEAP sends FEMA's flow through the river of this model and says how far the levels lie apart."
+               if R.meta.get("run_by") == "OpenEAP" else "no 100-yr no-breach run was imported. Add scenario 'q100_no_breach' to validate the model's terrain, roughness and geometry.")
         rep.add("hydraulics.fema_validation", "hydraulics", Status.WARN,
-                f"FEMA has an effective 1% profile on this reach ({len(xs)} lettered cross sections) but no 100-yr no-breach "
-                "run was imported. Add scenario 'q100_no_breach' to validate the model's terrain, roughness and geometry.",
+                f"FEMA has an effective 1% profile on this reach ({len(xs)} lettered cross sections) but {how}",
                 src, len(xs))
         return None
     from .research.reservoir import offset
@@ -1980,34 +2005,63 @@ def _fema_validation(run: Run, rep: GateReport, R) -> Optional[float]:
                 "No FEMA lettered cross section falls inside the modeled reach; extend the model or check river miles.")
         return None
     run.record.put("ras.fema_comparison", comp, "ft NAVD88", "q100_no_breach vs FEMA effective 1% WSEL", src)
-    worst = max(comp, key=lambda c: abs(c["diff_ft"]))
+    got = fema_check.Agreement(comp, L)
     mean = float(np.mean([c["diff_ft"] for c in comp]))
-    a = abs(worst["diff_ft"])
-    stt = Status.FAIL if a > L["wsel_diff_fail_ft"] else Status.WARN if a > L["wsel_diff_warn_ft"] else Status.PASS
+    a = abs(got.worst["diff_ft"])
+    stt = Status.PASS if got.validated else Status.FAIL if a > L["wsel_diff_fail_ft"] else Status.WARN
     rep.add("hydraulics.fema_validation", "hydraulics", stt,
-            f"100-yr no-breach run vs FEMA effective 1% profile at {len(comp)} lettered cross sections: mean difference "
-            f"{mean:+.2f} ft, largest {worst['diff_ft']:+.2f} ft at XS {worst['xs']} (RM {worst['river_mile']}). "
-            + ("" if stt == Status.PASS else "Check terrain datum, Manning's n, structures and flow before using the model for breach runs."),
-            src, round(a, 2), f"<= {L['wsel_diff_warn_ft']} ft")
-    return a
+            f"100-yr no-breach run vs FEMA effective 1% profile at {len(comp)} lettered cross sections: {got.in_words()}, the mean difference {mean:+.2f} ft. "
+            + (f"That is too few of FEMA's sections to say that the model is right: at least {fema_check.FEWEST} are needed. " if got.few else "") + ("" if stt == Status.PASS else "Check terrain datum, Manning's n, structures and flow before using the model for breach runs."),
+            src, round(a, 2), f"{got.needed} of the sections <= {L['wsel_diff_warn_ft']} ft")
+    return None if got.few else got
 
 
-# How far OpenEAP's own models were from FEMA's published levels so far: docs/training_record.md, "None of these models is validated"
-OWN_AGAINST_FEMA = ("How far off a model that OpenEAP makes from lidar can be: at 64 dams whose 1D models could be held against FEMA's levels of the 100-year flood (December 2026), 19% of the cross sections were within 0.5 ft and "
-                    "60% within 2 ft. In the middle the model stood 0.8 ft too high, and 4.6 ft where more than 30,000 cfs flowed.")
+# How far OpenEAP's own models were from FEMA's published levels so far: docs/training_record.md, "Which of these models an official source confirms"
+OWN_AGAINST_FEMA = ("How far off a model that OpenEAP makes from lidar can be: at 74 dams whose 1D models could be held against FEMA's levels of the 100-year flood (December 2026), 19% of the cross sections were within 0.5 ft and "
+                    "63% within 2 ft. In the middle the model stood 0.6 ft too high. An earlier count at 64 dams had 4.6 ft where more than 30,000 cfs flowed.")
 
 
-def _validated(rep: GateReport, R, off: Optional[float], match_ft: float) -> str:
-    """Says whether an official source confirms the floods, and returns the words. off: the largest difference from FEMA's levels in feet (_fema_validation), match_ft: how much of it still counts as
-    a match. The checks of OpenEAP find mistakes that they know: a run in which they find none is not a validated flood."""
-    if yes := off is not None and off <= match_ft:
-        said = (f"FEMA's published flood profile confirms the river in this model: at each of FEMA's cross sections in it the two levels agree within {match_ft:g} ft. That is a flood without a failure of the dam. The size and the "
+def _fema_checked(run: Run, rep: GateReport, done: dict):
+    """The same from OpenEAP's own check (hec/fema_check.check). Only one that holds for the river as it is in the model now, with enough sections, says anything about it."""
+    from .hec import fema_check
+
+    L, src = run.limits["fema_validation"], "FEMA National Flood Hazard Layer, cross sections and their 1% levels"
+    said, rows = fema_check.in_words(done, L), done["table"]
+    if done["old"]:
+        rep.add("hydraulics.fema_validation", "hydraulics", Status.WARN,
+                "The ground, the channel, the roughness, the roads or the reach of this model changed after it was compared with FEMA's levels, so that comparison no longer counts. Compare again.", src, "stale")
+        return None
+    if rows:
+        run.record.put("ras.fema_comparison", rows, "ft NAVD88", "FEMA's 100-year flood in this model vs FEMA's levels", src)
+    if done["sections"] < fema_check.FEWEST:
+        rep.add("hydraulics.fema_validation", "hydraulics", Status.WARN, f"{said} That is too few of FEMA's sections to say that the model is right: at least {fema_check.FEWEST} are needed.", src, done["sections"])
+        return None
+    got = fema_check.Agreement(rows, L)
+    stt = Status.PASS if got.validated else Status.WARN  # never FAIL: a project that was compared must not stand worse than one that was not. The engineer signs the difference (hydraulics.model_review)
+    rep.add("hydraulics.fema_validation", "hydraulics", stt, said + ("" if stt == Status.PASS else " Look at the channel, the road openings and the ground there."), src, round(abs(got.worst["diff_ft"]), 2),
+            f"{got.needed} of the sections <= {L['wsel_diff_warn_ft']} ft")
+    return got
+
+
+def _validated(rep: GateReport, R, off, level=None) -> str:
+    """Says which level the model has (hec/level.py) and whether an official source confirms the floods, and returns the words. off: how well the model agrees with FEMA's levels (_fema_validation), None where nobody knows.
+    The checks of OpenEAP find mistakes that they know: a run in which they find none is not a validated flood."""
+    from .hec import fema_check
+
+    if yes := off is not None and off.validated:
+        said = (f"FEMA's published flood profile confirms the river in this model: at least {off.needed} of FEMA's cross sections in it agree within {off.match_ft:g} ft ({off.in_words()}). That is a flood without a failure of the dam. The size and the "
                 "time of the breach are estimates by formula, and no official source confirms the flood that comes from them.")
+        if off.approximate:
+            said += f" {fema_check.APPROXIMATE}"
+        if (part := level.miles if level is not None else model_level.part(None, R, off)):
+            last = max((r["river_mile"] for rows in R.scenarios.values() for r in rows), default=0.0)
+            said += f" It holds from mile {part[0]:.1f} to mile {part[1]:.1f} only: no official source confirms the rest of the river in this model, down to mile {last:.1f}, so it is not validated."
     else:
-        said = (f"These floods are not validated: {f'the model and the levels that FEMA has published differ by up to {off:.1f} ft, and {match_ft:g} ft would count as a match' if off is not None else 'no official source has confirmed them' if R.meta.get('run_by') == 'OpenEAP' else 'nothing in this project shows that an official source has confirmed them'}. "
+        said = (f"These floods are not validated: {f'fewer than {off.needed} of the cross sections compared agree with the levels that FEMA has published ({off.in_words()})' if off is not None else 'no official source has confirmed them' if R.meta.get('run_by') == 'OpenEAP' else 'nothing in this project shows that an official source has confirmed them'}. "
                 "OpenEAP's checks find mistakes that they know, and a flood can be wrong without one of these. FEMA's published model or flood profile of this river at the same flow, a stream gauge or high water marks "
                 "of a real flood can confirm the model.")
-    rep.add("hydraulics.validated", "hydraulics", Status.PASS if yes else Status.INFO, said, "HEC-RAS User's Manual, Calibration of Unsteady Flow Models", "FEMA's flood profile" if yes else "nothing official")
+    said = f"{level.said} {said}" if level is not None else said
+    rep.add("hydraulics.validated", "hydraulics", Status.PASS if yes else Status.INFO, f"{said} {level.tip}".strip() if level is not None else said, "HEC-RAS User's Manual, Calibration of Unsteady Flow Models", "FEMA's flood profile" if yes else "nothing official")
     return said
 
 

@@ -26,7 +26,7 @@ import yaml
 from .finding import Finding, problems
 
 UNUSUAL = {"hms": "hms_unusual", "2d": "ras_unusual", "1d": "ras_unusual"}
-CHOICES = {"flood_stopped", "breach_drowned"}  # right at an unaltered run too: they ask about a choice, to take a road as closed or the flow at the dam as steady rather than exact, and not about a mistake
+CHOICES = {"flood_stopped", "breach_drowned", "lost_over_levees"}  # right at an unaltered run too: they ask about a choice, to take a road as closed, the flow at the dam as steady rather than exact, or a levee as the end of the model, and not about a mistake
 AT_A_LEVEL = ("outlet.slope", "outlet.vs_valley", "outlet.vs_suggested", "outlet.depth_vs_above", "outlet.water_slope")  # a model that ends in the sea or a lake has no slope there, and that is right. Every model of
 # the training ends with normal depth, so the trees took a dam on the coast of Maine for one that nothing lets the water out of
 NO_FLOOD = 0.9  # so much of the peak is the flow that keeps the model running: the reservoir holds the storm back. At a dam in West Virginia that looked like a mistake, because only 1 of 1,130 unaltered runs is like it

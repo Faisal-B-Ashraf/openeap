@@ -64,6 +64,23 @@ def test_the_gate_asks_and_the_plan_says_what_it_leaves_out(river):  # noqa: F81
     assert head == "Other dams and dikes at the same reservoir" and "TEST DAM DIKE" in text and "the failure of Test Dam alone" in text
 
 
+def test_south_carolinas_ids_have_three_letters(monkeypatch):
+    """The national inventory has given every dam there a new ID, such as SCD00549. OpenEAP told whoever typed the old one only that there is no such dam, did not know a new one as an ID where another dam is
+    entered by hand, took a dike's ID for that of a dam of its own, and left the ID in a question that goes to an online search."""
+    from openeap import cascade
+    from openeap.data import nid
+
+    near = {"SCD00549": MAIN | {"nidId": "SCD00549"}, "SCD00550": rec("SCD00550", "LOWER DAM", -1.0, storage=900)}
+    fake_nid(monkeypatch, near)
+    below, _ = DM.find(lower(nid_id="SCD00549"), [(LON, LAT + 0.001), (LON, LAT - 0.06)], [{"name": "Lower Dam", "longitude": LON, "latitude": LAT - MI}], [], None, 15.0, [])
+    assert [r["nid_id"] for r in below] == ["SCD00550"] and DM._base("SCD00549S001") == "SCD00549"
+    assert O.NID_ID.fullmatch("scd00549") and O.NID_ID.fullmatch("SCD00549S001") and clean("Is the spillway of SCD00549 too small?") == "Is the spillway of too small?"
+    by_hand = NS(cascade_dams={"SCD00550": {"height_ft": 20.0, "storage_acft": 300.0}}, dam=None)
+    assert [r["nid_id"] for r in cascade.rows(by_hand, None)] == ["SCD00550"]
+    old, wrong, new = (nid._no_record(i, "error 404") for i in ("SC00046", "MD0004", "SCD00549"))
+    assert "South Carolina's dams have new IDs with a third letter, such as SCD00549" in old and "three letters in South Carolina" in wrong and "third letter" not in new and "An ID is" not in new
+
+
 def test_neighbours_in_virginia_are_other_dams(monkeypatch):
     """Its IDs have six digits. By the first five the lower dam was taken for the dam itself, and nobody was asked whether it fails too."""
     near = {"VA059001": MAIN | {"nidId": "VA059001"}, "VA059002": rec("VA059002", "LOWER DAM", -1.0, storage=900), "VA059003": rec("VA059003", "MILL DAM", -2.0, storage=700)}

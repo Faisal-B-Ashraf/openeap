@@ -68,6 +68,7 @@ class Reply:
     by: str = ""  # the model that wrote it; empty: put together without one
     refused: list[str] = field(default_factory=list)  # what was wrong with answers that are not shown
     also: list[str] = field(default_factory=list)  # questions close to this one that OpenEAP can answer
+    offer: Any = None  # tools.Offer: a run that answers the question, after the user's yes
 
 
 # ------------------------------------------------------------------ what there is to know
@@ -374,7 +375,11 @@ def ask(question: str, provider=None, run=None, findings: Iterable = (), sheets:
         version: str = "", say: Callable[[str], None] = lambda s: None, seen: Callable[[list[Source]], None] = lambda found: None) -> Reply:
     """Answer one question. provider: guide.assistant's OllamaProvider or ClaudeProvider, or None to do without a model. seen: gets the sources before the model
     starts to write, which takes a minute on a computer without a graphics card."""
+    from . import tools
+
     question, history = " ".join(question.split())[:4000], list(history)
+    if (r := tools.answer(question, run)) is not None:
+        return r
     if sheets is None:
         sheets = sheets_of(run) if run is not None else {}
     say("Looking it up")

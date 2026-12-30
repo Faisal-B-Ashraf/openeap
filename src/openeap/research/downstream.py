@@ -697,7 +697,7 @@ def crossings(http: S.Http, line: list, dam_lon: float, dam_lat: float, reach_mi
             continue
         if c["road"] not in o["names"]:
             o["names"].append(c["road"])
-        if c["_ft"] > o["_ft"]:
+        if c["_ft"] > o["_ft"] + 1.0:  # two roadways of a divided road are looked at over the same length: the first one stays, and not the one whose sum of lengths ends in a higher last digit on this computer
             o.update(line=c["line"], _ft=c["_ft"])
     for o in out:
         names = o.pop("names")
@@ -886,9 +886,15 @@ def same_road(a: str, b: str) -> bool:
     return bool(na & nb) or bool(wa & wb)
 
 
+SAME_SPOT_FT = 150.0  # a bridge on record this close to a road crossing without one is that road's, whatever the inventory calls the road
+
+
 def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict], river=None) -> list[dict]:
     """National Bridge Inventory bridges over the waterway: added to the matching road crossing, or listed on their
-    own when they are on the flow path and TIGER has no crossing there."""
+    own when they are on the flow path and TIGER has no crossing there.
+
+    The inventory often has a number where the map has a name: "FM" for a county road in Iowa, "S-40-311" in South Carolina. Such a bridge
+    stood beside its own road as a second place, and the road was offered no size for its bridge."""
     out = []
     seen = set()
     for bb in cor.bbox_chunks(per=4, flood=flood):
@@ -912,7 +918,7 @@ def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict], ri
     _, rm, off, _ = cor.test([(b["lon"], b["lat"]) for b in out], margin_ft=1e9)
     roads = [c for c in crossings_ if c["kind"] == "road crossing"]
     cxy = cor.fr.xy([(c["longitude"], c["latitude"]) for c in roads]) if roads else np.zeros((0, 2))
-    extra = []
+    extra, unnamed = [], []
     for b, m, o in zip(out, rm, off):
         note = (f"NBI bridge {b['number']} carrying {b['carries']} over {b['over']}"
                 + (f", built {b['year']}" if b["year"] else "") + (f", {int(b['adt']):,} vehicles/day" if b["adt"] else ""))
@@ -923,17 +929,25 @@ def bridges(http: S.Http, cor: Corridor, flood: dict, crossings_: list[dict], ri
             dist = np.hypot(*(cxy - cor.fr.xy([(b["lon"], b["lat"])])[0]).T)
             ok = [j for j in np.argsort(dist) if dist[j] <= 800.0 and same_road(roads[j]["name"], b["carries"])]
             if ok:
-                j = ok[0]
-                roads[j]["note"] = "; ".join(x for x in (roads[j].get("note"), note) if x)
-                roads[j].setdefault("bridges", []).append(b["opening"])
+                _joined(roads[ok[0]], note, b["opening"])
                 continue
         if abs(o) > 150 or m <= 0.02 or m > cor.s[-1] / FT_PER_MI or (river and main is not True):
             continue  # not on the flow path, or not shown to cross the mainstem
+        unnamed.append((b, note, float(m)))
+    for b, note, m in unnamed:  # after all that go by their names
+        dist = np.hypot(*(cxy - cor.fr.xy([(b["lon"], b["lat"])])[0]).T)
+        if ok := [j for j in np.argsort(dist) if dist[j] <= SAME_SPOT_FT and not roads[j].get("bridges")]:
+            _joined(roads[ok[0]], note, b["opening"])
         else:
             extra.append({"name": f"{b['carries'] or b['number']} bridge", "kind": "road crossing",
-                          "river_mile": round(float(m), 2), "latitude": round(b["lat"], 6),
+                          "river_mile": round(m, 2), "latitude": round(b["lat"], 6),
                           "longitude": round(b["lon"], 6), "note": note, "bridges": [b["opening"]]})
     return extra
+
+
+def _joined(road: dict, note: str, opening: dict) -> None:
+    road["note"] = "; ".join(x for x in (road.get("note"), note) if x)
+    road.setdefault("bridges", []).append(opening)
 
 
 def opening_on_record(f: dict) -> dict:

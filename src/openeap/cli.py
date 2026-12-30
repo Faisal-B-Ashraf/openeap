@@ -329,6 +329,122 @@ def models(project, outdir, offline, show, sets, resets, what, again, to_mile, o
         raise
 
 
+@main.command("input-tests")
+@click.argument("project", type=ProjectFile(exists=True))
+@click.option("-o", "--outdir", type=click.Path())
+@click.option("--offline", is_flag=True, envvar="OPENEAP_OFFLINE", help="never call public web services")
+@click.option("--yes", is_flag=True, help="start without asking")
+@click.option("--done-file", type=click.Path(), hidden=True)
+def input_tests(project, outdir, offline, yes, done_file):
+    """Which input moves the breach flood most.
+
+    OpenEAP changes one input at a time to a low and a high value (roughness, width and time of the breach, volume of the reservoir, slope at the lower end), runs HEC-RAS in 1D and ranks them.
+    Your project and its results stay as they are."""
+    import time
+
+    from .hec import input_tests as IT
+    from .hec import session as HS
+
+    def agreed(words: str) -> bool:
+        click.echo(words)
+        return yes or click.confirm("Start now?")
+
+    try:
+        with Bar(sys.stdout) as bar:
+            d = HS.test_inputs(Path(project), bar, Path(outdir) if outdir else None, offline, agreed)
+        if d is not None:
+            click.echo(IT.in_words(d))
+        if done_file:
+            write_text(done_file, json.dumps({"ok": True, "ended": time.time()}))
+    except (HecError, ValueError) as e:
+        if done_file:
+            write_text(done_file, json.dumps({"ok": False, "error": str(e), "ended": time.time()}))
+        raise click.ClickException(str(e)) from None
+    except Exception as e:
+        if done_file:
+            write_text(done_file, json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}", "ended": time.time()}))
+        raise
+
+
+@main.command("eap-text")
+@click.argument("project", type=ProjectFile(exists=True))
+@click.option("-o", "--outdir", type=click.Path())
+@click.option("--offline", is_flag=True, envvar="OPENEAP_OFFLINE", help="never call public web services")
+@click.option("--install", type=click.Path(exists=True, dir_okay=False), help="the EAP writer's model file (.gguf). It goes to the Ollama on this computer, once")
+def eap_text(project, outdir, offline, install):
+    """Let the EAP writer write the plan's running text.
+
+    It is a small open AI model that runs on this computer through Ollama. A program holds every text against the project's numbers, and where it finds something the plan keeps OpenEAP's own wording.
+    About 15 to 20 texts, most of a minute each without a graphics card. They are kept, and only written again when their facts change."""
+    from .eap import writer
+
+    try:
+        if install:
+            click.echo("Giving the model to Ollama...")
+            writer.install(Path(install))
+        if not writer.there():
+            raise RuntimeError("The EAP writer is not on this computer, or Ollama is not running. OpenEAP writes the plan without it. With its model file: openeap eap-text project.yaml --install <file.gguf>.")
+        r = _make_run(project, outdir, offline)
+        with Bar(sys.stdout if sys.stdout.isatty() else None) as bar:
+            run_stages(r, STAGES[:-1], say=bar)
+        for what, why in writer.write(r, lambda share, words: click.echo(f"  {share:4.0%}  {words}")):
+            click.echo(f"  Not used: {what}. {why}")
+        with Bar(sys.stdout if sys.stdout.isatty() else None) as bar:
+            run_stages(r, STAGES[-1:], say=bar)
+    except (RuntimeError, OSError) as e:
+        raise click.ClickException(str(e)) from None
+    click.echo(next((c.message for c in r.reports["eap"].checks if c.id == "eap.writer"), "No text of the EAP writer is in the plan."))
+    click.echo(f"Draft EAP: {r.cache['eap_files']['docx']}")
+
+
+@main.command("fema-check")
+@click.argument("project", type=ProjectFile(exists=True))
+@click.option("-o", "--outdir", type=click.Path())
+@click.option("--offline", is_flag=True, envvar="OPENEAP_OFFLINE", help="never call public web services")
+@click.option("--geometry", type=click.Path(exists=True, dir_okay=False), help="the geometry file of FEMA's own HEC-RAS model of this river (.g01). Its sections, bridges and roughness then become part of your model, in 2D its channel and its bridges")
+@click.option("--flows", type=click.Path(exists=True, dir_okay=False), help="the steady flow file that belongs to it (.f01)")
+@click.option("--mine", is_flag=True, help="the model is your own and not FEMA's. It needs no flow file: FEMA's published flow goes through it")
+@click.option("--find", is_flag=True, help="look for FEMA's own HEC-RAS model of this river in FEMA's Engineering Library and send FEMA's 100-year flow through it. OpenEAP asks before it takes it into your model")
+@click.option("--take", is_flag=True, help="take the sections, bridges and roughness of the model that --find has found into your model, in 2D its channel and its bridges")
+@click.option("--done-file", type=click.Path(), hidden=True)
+def fema_check(project, outdir, offline, geometry, flows, mine, find, take, done_file):
+    """Compare the river of your HEC-RAS model with FEMA's levels.
+
+    OpenEAP sends FEMA's 100-year flow through it, with the dam intact and the roads open. The river in the model may be called validated only where it comes within half a foot at 80% of FEMA's sections or more.
+    In 1D it takes a few minutes, in 2D half an hour to two hours."""
+    import time
+
+    from .gates import load_limits
+    from .hec import fema_check as F
+    from .hec import fema_model as FM
+    from .hec import session as HS
+
+    out, limits = Path(outdir) if outdir else None, load_limits()["fema_validation"]
+    try:
+        if flows and not geometry or geometry and not flows and not mine:
+            raise HecError("FEMA's model needs both files: --geometry and --flows.")
+        if find:
+            with Bar(sys.stdout) as bar:
+                found = HS.find_fema(Path(project), bar, out, offline)
+            click.echo(FM.in_words(found, limits))
+            b = FM.best(found)
+            take = b is not None and b["validated"] and not done_file and click.confirm("Take the sections, bridges and roughness of FEMA's model into your model?")
+        if take or not find:
+            with Bar(sys.stdout) as bar:
+                d = HS.take_fema(Path(project), bar, out, offline) if take else HS.check_fema(Path(project), bar, out, offline, (Path(geometry), Path(flows) if flows else None) if geometry else None, "yours" if mine else "fema")
+            click.echo(F.in_words(d, limits) + " " + F.rule(limits))
+        if done_file:
+            write_text(done_file, json.dumps({"ok": True, "ended": time.time()}))
+    except (HecError, ValueError) as e:
+        if done_file:
+            write_text(done_file, json.dumps({"ok": False, "error": str(e), "ended": time.time()}))
+        raise click.ClickException(str(e)) from None
+    except Exception as e:
+        if done_file:
+            write_text(done_file, json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}", "ended": time.time()}))
+        raise
+
+
 @main.command()
 @click.argument("project", type=ProjectFile(exists=True))
 @click.option("-o", "--outdir", type=click.Path())

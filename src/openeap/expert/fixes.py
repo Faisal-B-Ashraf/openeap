@@ -22,7 +22,7 @@ from .finding import Finding, Fix, Option, Question
 
 NUMERICS = {"step_s", "adjust_step", "courant_max", "courant_min", "double_after", "theta", "ws_tol_ft", "volume_tol_ft", "sa_tol_ft", "max_iterations", "link_iterations", "link_flow_tol_pct",
             "submergence_exponent", "eddy", "cores", "equation", "solver", "friction", "structure_factor", "mapping_min", "warmup_hr", "timestep_min", "sunny_day_hours", "sdf_hours", "table_step_ft"}
-GEOMETRY = {"cell_ft", "sunny_day_cell_ft", "margin_ft", "xs_spacing_ft", "xs_rise", "length_mi", "toe_ft", "terrain_file", "terrain_use", "terrain_ft", "roads", "over_roads", "through_roads", "drowned_pct", "banks", "bank_faces", "breach_cells", "breach_floor", "channel_ft",
+GEOMETRY = {"cell_ft", "sunny_day_cell_ft", "margin_ft", "xs_spacing_ft", "xs_rise", "length_mi", "toe_ft", "terrain_file", "terrain_use", "terrain_ft", "river_model", "river_fit", "survey_file", "river_bed", "roads", "over_roads", "through_roads", "drowned_pct", "banks", "bank_faces", "breach_cells", "breach_floor", "channel_ft",
             "method", "htab_ft", "opening_ft", "reach_mi"}
 AGAIN = "Have OpenEAP write the model again and run it"
 KEEP = "Keep it as it is"
@@ -263,7 +263,9 @@ def _(f, d):
 @way("cells_coarse")
 def _(f, d):
     want, now = _cells(f.numbers.get("expected", math.nan)), d.number("cell_ft")
-    if f.run == "sunny_day" and d.var("sunny_day_cell_ft") is not None:  # that flood is much narrower than the others and has a mesh of its own
+    if f.numbers.get("least"):  # it has the smallest cells that OpenEAP lays
+        yield from d.to("method", "1d", "Cross sections follow a stream of any width. The two design floods then run in 1D as well.", sure=0.5)
+    elif f.run == "sunny_day" and d.var("sunny_day_cell_ft") is not None:  # that flood is much narrower than the others and has a mesh of its own
         now = f.numbers.get("has", now)
         yield from d.to("sunny_day_cell_ft", None, "OpenEAP then measures how wide this flood is, and gives it a finer mesh of its own along the river. The other runs keep theirs.", sure=0.9)
         if want and want < 0.9 * now:
@@ -281,10 +283,11 @@ def _(f, d):
 
 @way("sections_narrow")
 def _(f, d):
-    now = d.number("margin_ft")
-    yield from d.to("margin_ft", round(max(2.0 * now, now + 500.0), -2), "The cross sections may then go further to find high ground.", sure=0.8,
-                    more={"xs_rise": min(max(2.0 * d.number("xs_rise"), 0.6), 2.0)} if d.number("xs_rise") > 0 else None)
-    yield from d.to("method", "2d", "Where the water leaves the valley no cross section can hold it. 2D follows it.", sure=0.6)
+    now, theirs = d.number("margin_ft"), bool(f.numbers.get("fema"))
+    if not theirs:  # their_model.py makes FEMA's as long as there is room, whatever the list says
+        yield from d.to("margin_ft", round(max(2.0 * now, now + 500.0), -2), "The cross sections may then go further to find high ground.", sure=0.8,
+                        more={"xs_rise": min(max(2.0 * d.number("xs_rise"), 0.6), 2.0)} if d.number("xs_rise") > 0 else None)
+    yield from d.to("method", "2d", "Where the water leaves the valley no cross section can hold it. 2D follows it." + (" But it stands on the lidar, not on FEMA's cross sections, so FEMA's levels no longer confirm it." if theirs else ""), sure=0.6)
 
 
 @way("sections_sparse")
@@ -335,6 +338,11 @@ def _(f, d):
                   "enter that level as the bottom of the breach. If a creek or a culvert is there that the terrain does not show, take a terrain of your own that holds it, or compute the flood in 1D as well: "
                   "there the creek is cut down to the bottom of the breach.", "by hand", 0.7)
         return
+    if f.numbers.get("fema"):  # OpenEAP's list of roads has no bridge of FEMA's
+        yield Fix("If the bank can wash out, run the floods once more without this bridge", {}, "", "In HEC-RAS open the Geometric Data window, press Brdg/Culv, choose this bridge, and take 'Delete Bridge and/or Culvert' from its Options menu. Save the "
+                  "geometry and compute the plans there. OpenEAP then sees that the model was changed and asks which floods it shall take. Without the bridge more water comes to the people below it, with the bridge it stands deeper above it.",
+                  "by hand", 0.7)
+        return
     if f.numbers.get("road") == 0.0:  # no answer about roads opens it
         at = _on_a_map(f, d)
         if f.about:  # doctor._at_dams: a dam on record that the lidar search did not take
@@ -360,6 +368,13 @@ def _(f, d):
     if changes:
         yield Fix("Run it both ways, blocked and open, and keep the worse at every place", {"ras": changes}, "The maps then hold whether debris closes the openings or not. HEC-RAS computes every flood twice, so it takes twice as long.",
                   kind="geometry", sure=0.9)
+
+
+@way("lost_over_levees")
+def _(f, d):
+    yield from d.to("method", "2d", "2D follows the water behind the levee too, and maps it. It takes longer to run.", sure=0.8)
+    yield Fix("In HEC-RAS, give the water a place to go", {}, "", "Open the Geometric Data window and the lateral structure, set its tailwater connection to a storage area or a 2D flow area that covers the land behind the levee, and compute the plans "
+              "there." + (" OpenEAP then sees that the model was changed and asks which floods it shall take." if d.var("method") is not None else ""), "by hand", 0.6)
 
 
 @way("bank_leaks")
@@ -679,7 +694,7 @@ def _own(f: Finding, d: Desk) -> Iterator[Fix]:
     for program, keys in f.problem.keys.items():
         for key in keys:
             v = d.var(key, program)
-            if v is not None and v.changed and not v.ask and not (other and key.startswith(other)):
+            if v is not None and v.changed and not v.ask and not (other and key.startswith(other)) and not (f.numbers.get("least") and key.endswith("cell_ft")):  # no other size of the cells helps there
                 yield from d.to(key, None, f"You changed this value. OpenEAP's reason for its own: {v.why}", program, 0.9)
 
 
@@ -764,6 +779,8 @@ def question(f: Finding, d: Desk) -> Optional[Question]:
         options.append(Option(KEEP, "The results stay as they are, and the report says why you keep them.", {}))
     text = "HEC cannot go on like this. What should OpenEAP change?" if f.severity == "stops" else "Which run should the plan rest on?" if f.id == "changed_by_hand" else \
         "Should OpenEAP change this and run it again, or is it right for this dam?"
+    if f.id == "cells_coarse" and f.numbers.get("least"):  # one small flood is no reason to change all three
+        return Question(f.id, text, options, len(options) - 1, "So small a flood reaches only what stands right beside the stream.")
     return Question(f.id, text, options, 0, f.fixes[0].effect)
 
 

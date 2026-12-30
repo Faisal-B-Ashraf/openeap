@@ -166,3 +166,19 @@ def test_the_draft_the_maps_and_the_numbers_are_readable(review):
     assert table.iloc[0].tolist() == ["dam.height_ft", "41", "ft", "crest less toe", "NID"]
     button(at, "a-research.crest_low_point").click().run()
     assert "Decisions were made since this draft was built" in words(at)
+
+
+def test_the_eap_writer_has_a_button_only_where_its_model_is(review, monkeypatch):
+    from openeap.eap import writer
+
+    label = "Let the EAP writer write the plan's text"
+    monkeypatch.setattr(writer, "there", lambda base_url=None: "")
+    assert label not in [b.label for b in review().button]
+    monkeypatch.setattr(writer, "there", lambda base_url=None: writer.MODEL)
+    said = []
+    monkeypatch.setattr(writer, "write", lambda run, say: (said.append(1), say(0.5, "Statement of purpose")) and [("Project description", "why")])
+    at = review()
+    built = []
+    monkeypatch.setattr(web_review, "run_stages", lambda run, stages, narrative=None, watch=None: built.append(stages))
+    at = next(b for b in at.button if b.label == label).click().run()
+    assert not at.exception and said == [1] and ["eap"] in built and "own wording stays for: Project description" in words(at)

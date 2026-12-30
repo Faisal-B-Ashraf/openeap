@@ -48,6 +48,14 @@ def carried(area: np.ndarray, wetted: np.ndarray, n: np.ndarray) -> np.ndarray:
     return 1.486 * (k / n).sum(axis=-1) / np.where(some, k.sum(axis=-1), 1.0) * area.sum(axis=-1) ** (5 / 3) / np.where(some, wetted.sum(axis=-1), 1.0) ** (2 / 3)
 
 
+def mean_n(g: np.ndarray, n: np.ndarray, h: float) -> float:
+    """Manning's n of the wet part of a section, weighted by area. g: station and level of its ground; n: from which station on which value; h: the water's level."""
+    mid = (g[:-1, 0] + g[1:, 0]) / 2
+    d = np.clip(h - (g[:-1, 1] + g[1:, 1]) / 2, 0.0, None) * np.diff(g[:, 0])
+    k = np.clip(np.searchsorted(n[:, 0], mid, side="right") - 1, 0, len(n) - 1)
+    return float((n[k, 1] * d).sum() / d.sum()) if d.sum() > 0 else float("nan")
+
+
 class Overbank:
     """One side of a cross section in strips from the bank outward, each with the level from which it carries flow."""
 

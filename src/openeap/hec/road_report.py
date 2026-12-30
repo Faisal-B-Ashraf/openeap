@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional, Sequence
 
 from ..gates import Status
 from ..plain import in_a_row, read_rows
@@ -11,6 +11,9 @@ from ..plain import in_a_row, read_rows
 HOLDS_FT = 2.0  # a road that holds the water back by so much: what is under it matters
 REF = "HEC-RAS 1D Technical Reference Manual, Modeling Bridge and Culvert Crossings (dam breaks); FEMA P-946 (2013)"
 AROUND = 0.5  # of the flow past a closed road: so much of it gets around the bank, or the plan doesn't speak of it
+WET_FT = 0.1  # the limit on the maps: ground under more water than this
+SHORT_MI = 0.3  # a flood that ends so far before its model does ends inside it
+SAME_ROAD_MI = 0.5  # the model's miles and those of the map differ by less at one road
 FLOODS = {"sunny_day": "sunny-day breach", "sdf": "design flood breach", "sdf_no_breach": "design flood, dam intact"}
 
 
@@ -56,6 +59,26 @@ def holds(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The blocked roads that hold the flood back by HOLDS_FT or more where the model did not run them open too: at each the flood where they do so most, with `head_ft`."""
     two = both(rows)
     return _most([r for r in rows if (r["road"], r["river_mile"]) not in two and str(r["what"]).startswith("blocked")])
+
+
+class End(NamedTuple):
+    """Where the floods with a failure end before their model does."""
+    wet: float  # the last river mile in the tables with water
+    dry: float  # the next one, without
+    model: float  # the model's own end
+    road: Optional[dict[str, Any]] = None  # the closed road between the two that holds all of the water back
+
+
+def ends_inside(R, floods: Sequence[str] = ("sdf", "sunny_day")) -> Optional[End]:
+    """A small flood can end inside its model: below a dry dam in South Carolina a closed road held the design flood back, 1.6 miles before the model's end. None where one of these floods goes on to the end."""
+    rows = [(float(r["river_mile"]), r.get("max_depth_ft")) for sid in floods for r in R.scenarios.get(sid) or []]
+    wet, last = [m for m, d in rows if d is None or d > WET_FT], max((m for m, _ in rows), default=0.0)
+    if not wet or last - max(wet) <= SHORT_MI:
+        return None
+    dry = min(m for m, _ in rows if m > max(wet))
+    at = [r for r in R.roads if r["scenario"] in floods and max(wet) - 0.05 <= r["river_mile"] <= dry + 0.05]
+    passed = {(r["road"], r["river_mile"]) for r in at if r.get("over_road_ft") or not str(r["what"]).startswith("blocked")}
+    return End(max(wet), dry, last, next(iter(_most([r for r in at if (r["road"], r["river_mile"]) not in passed])), None))
 
 
 def narrow(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -104,7 +127,7 @@ def gate(rep, rows: list[dict[str, Any]]) -> None:
     n = len(names)
     text = f"{n} road or railroad bank{'s' if n > 1 else ''} across the valley in the model{', computed with the roads blocked and with the roads open' if two else ''}: {said}."
     if past := [*dict.fromkeys(f"{r['road']} (mile {r['river_mile']:g})" for r in rows if around(r))]:
-        text += f" The flood gets around {in_a_row(past)}: most of its water passes where the bank ends or lies lower, for example at the underpass of a street. OpenEAP closes only the opening at the stream."
+        text += f" Water gets around {in_a_row(past)}. What gets past there does so where the bank ends or lies lower, for example at the underpass of a street, and not over the road. OpenEAP closes only the opening at the stream."
     if guessed:
         text += " Assumed by OpenEAP, because no public record has it: " + "; ".join(f"{road} (mile {mile:g}): {g.replace('; ', ', ')}" for (mile, road), g in sorted(guessed.items())) + ". Enter the real sizes, or accept them."
     rep.add("hydraulics.crossings", "hydraulics", Status.SIGNOFF if guessed else Status.INFO, text, REF, value=said + ("|" + ";".join(guessed.values()) if guessed else ""))
@@ -137,7 +160,7 @@ def blocks(rows: list[dict[str, Any]], offset_ft: Optional[float] = None) -> lis
         stood.setdefault((r["river_mile"], r["road"]), {}).setdefault(r.get("run") or "", r)
     floods = [s for s in ("sunny_day", "sdf") if any(s in q for q in places.values())]
     runs = list(dict.fromkeys(c for q in stood.values() for c in q))
-    head = ["Road", "River mile", *([f"Roads {c}" for c in runs] if two else ["What the flood finds"]), f"Top of the road (ft{', NAVD88' if offset_ft is not None else ', project elevation'})"]
+    head = ["Road", "River mile", *([f"Roads {c}" for c in runs] if two else ["What the flood finds"]), f"Lowest place of the road (ft{', NAVD88' if offset_ft is not None else ', project elevation'})"]
     body, guessed = [], {}
     for (mile, name), q in stood.items():
         for r in q.values():
@@ -152,8 +175,21 @@ def blocks(rows: list[dict[str, Any]], offset_ft: Optional[float] = None) -> lis
     if guessed:
         out.append(("p", "Assumed by OpenEAP, because no public record has it: " + "; ".join(f"{name}: {what}" for name, what in guessed.items()) + "."))
     return [*out, ("p", "What each flood did there. Held back is how much higher the water stood above the road than below it, without what the streambed itself falls there. Over the road is the deepest water on it, with the time from the start of the breach until the water ran over it (h:mm)."
-                        + (" Where the flood flows around a road, most of its water passes where the road's bank ends or lies lower, for example at the underpass of a street." if any(around(r) for r in rows) else "")),
+                        + (" Where water flows around a road, what gets past it does so where the road's bank ends or lies lower, for example at the underpass of a street, and not over the road." if any(around(r) for r in rows) else "")),
             ("table", ["Road", "River mile", *(f"{FLOODS.get(s, s).capitalize()}: {x}" for s in floods for x in ("largest flow (cfs)", "held back (ft)", "over the road (ft)"))], did)]
 
 
-__all__ = ["blocks", "gate", "held", "holds", "read"]
+def on_the_map(rows: list[dict], places) -> list[dict]:
+    """The rows with the river miles that the rest of the plan gives these roads. The model counts along its own path down the valley, which is a little shorter than the stream on the map: at a dam in Iowa a road stood at mile 0.95 in the
+    table of the places below the dam and at 0.85 in this one."""
+    from .roads import plain_name
+
+    known = [(plain_name(p.name, "rail" in (p.kind or "")), float(p.river_mile)) for p in places if p.river_mile is not None]
+    got = {}
+    for name, mile in {(r["road"], r["river_mile"]) for r in rows}:
+        got[name, mile] = min((m for n, m in known if n == name and abs(m - mile) <= SAME_ROAD_MI), key=lambda m: abs(m - mile), default=mile)
+    same = [(name, m) for (name, _), m in got.items()]  # two crossings of one road stay two, also where only one of them is among the places
+    return [{**r, "river_mile": r["river_mile"] if same.count((r["road"], got[r["road"], r["river_mile"]])) > 1 else got[r["road"], r["river_mile"]]} for r in rows]
+
+
+__all__ = ["blocks", "ends_inside", "gate", "held", "holds", "on_the_map", "read"]

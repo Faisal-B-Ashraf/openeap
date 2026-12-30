@@ -392,7 +392,7 @@
         "id": "breach.sunny_day.level",
         "stage": "breach",
         "status": "SIGNOFF",
-        "message": "Approve that the sunny-day failure starts from the normal pool, with about 19,300 cfs at the dam: from the spillway's crest it would be 84,100. The normal pool (28.6 ft) is FEMA's default, and the reservoir holds 600 acre-feet there. At the crest of its spillway (51.9 ft) it holds 3,571. If the dam fails in the days after a storm, before that water has run off, about 84,100 cfs come down the valley. FEMA names that level too. The guided setup asks for which of the two this plan is made.",
+        "message": "Approve that the sunny-day failure starts from the normal pool, with about 19,300 cfs at the dam: from the spillway's crest it would be 84,100. Both are quick estimates, made the same way to compare the two levels. The flood of this plan is the one that HEC-RAS computes. The normal pool (28.6 ft) is FEMA's default, and the reservoir holds 600 acre-feet there. At the crest of its spillway (51.9 ft) it holds 3,571. If the dam fails in the days after a storm, before that water has run off, about 84,100 cfs come down the valley. FEMA names that level too. The guided setup asks for which of the two this plan is made.",
         "reference": "FEMA P-946 (2013), Section 6.1.1 and Table 6-1",
         "value": {
           "normal pool elevation (ft)": 28.6,
@@ -697,7 +697,7 @@
         "id": "hydraulics.validated",
         "stage": "hydraulics",
         "status": "INFO",
-        "message": "These floods are not validated: nothing in this project shows that an official source has confirmed them. OpenEAP's checks find mistakes that they know, and a flood can be wrong without one of these. FEMA's published model or flood profile of this river at the same flow, a stream gauge or high water marks of a real flood can confirm the model.",
+        "message": "Model on your own data, not validated. Its floods were computed outside OpenEAP. These floods are not validated: nothing in this project shows that an official source has confirmed them. OpenEAP's checks find mistakes that they know, and a flood can be wrong without one of these. FEMA's published model or flood profile of this river at the same flow, a stream gauge or high water marks of a real flood can confirm the model.",
         "reference": "HEC-RAS User's Manual, Calibration of Unsteady Flow Models",
         "value": "nothing official",
         "expected": ""
@@ -706,7 +706,7 @@
         "id": "hydraulics.model_review",
         "stage": "hydraulics",
         "status": "SIGNOFF",
-        "message": "Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters. These floods are not validated: nothing in this project shows that an official source has confirmed them. OpenEAP's checks find mistakes that they know, and a flood can be wrong without one of these. FEMA's published model or flood profile of this river at the same flow, a stream gauge or high water marks of a real flood can confirm the model.",
+        "message": "Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters. Model on your own data, not validated. Its floods were computed outside OpenEAP. These floods are not validated: nothing in this project shows that an official source has confirmed them. OpenEAP's checks find mistakes that they know, and a flood can be wrong without one of these. FEMA's published model or flood profile of this river at the same flow, a stream gauge or high water marks of a real flood can confirm the model.",
         "reference": "",
         "value": {
           "software": "SYNTHETIC (no HEC-RAS model)",
@@ -759,7 +759,7 @@
         "id": "research.normal_pool",
         "stage": "research",
         "status": "WARN",
-        "message": "Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest: project uses 28.6 ft, but 23.9 ft (USGS 3DEP lidar (bare earth), https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples). Tolerance 3 ft. Decide which value governs.",
+        "message": "Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest: the project uses 28.6 ft, and the research found 23.9 ft (USGS 3DEP lidar (bare earth), https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples). Tolerance 3 ft. Decide which value governs.",
         "reference": "",
         "value": "28.627903897062556:23.9",
         "expected": ""
@@ -956,7 +956,7 @@
         "message": "Approve the complete draft EAP, as the Professional Engineer who has reviewed it.",
         "reference": "",
         "value": {
-          "draft": "#7b04cf5e6642"
+          "draft": "#84a466b29241"
         },
         "expected": ""
       }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
@@ -14,6 +15,7 @@ from ..plain import whole
 
 URL = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage"
 TILE_PX = 2000
+ASK_AGAIN_S = (3.0, 10.0)  # how long to wait before an empty tile is asked for again
 NODATA = -9999.0
 FT = 0.3048
 SOURCE_FT = 34.0  # the national elevation data has a value every third of an arc second
@@ -133,12 +135,16 @@ def fetch(area, epsg: int, step: float, http, say: Callable[[str], None] = lambd
 
     def one(t):
         r, c, h, w, b = t
-        z[r:r + h, c:c + w] = _tile(http, b, w, h, epsg, old)
+        for wait in (*ASK_AGAIN_S, None):  # when it is busy the service answers with ground that has no level anywhere, and with no word about it
+            z[r:r + h, c:c + w] = _tile(http, b, w, h, epsg, old)
+            if wait is None or not np.isnan(z[r:r + h, c:c + w]).all():
+                break
+            time.sleep(wait)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(one, tiles))
     if np.isnan(z).all():
-        raise ValueError("USGS 3DEP returned no ground elevations here")
+        raise ValueError("the USGS lidar service (3DEP) gave no ground elevations here, although it was asked three times. It covers the United States. When it is busy it answers like this too: try again in a few minutes")
     return Ground(mend(z, step, say), float(x0), float(y1), step, epsg)
 
 

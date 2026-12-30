@@ -149,17 +149,28 @@ def test_a_flood_plain_that_carries_nothing_is_asked_about(tmp_path):
         with h5py.File(written(tmp_path / "x.hdf", si, block), "r") as f:
             r = Reader(f, tmp_path / "x.hdf")
             r.ft = si
-            r.river = SimpleNamespace(keep=[0, 1, 2, 3, 0, 1], geo=[flat] * 6, top=np.full(6, 15.0))
+            r.river = SimpleNamespace(keep=[0, 1, 2, 3, 0, 1], geo=[flat] * 6, top=np.full(6, 15.0), way=SimpleNamespace(called=lambda i: str(100 - i)))
             _still(r)
             return r.c.mesh.get("still")
 
     for si in (1.0, 1 / 0.3048):
-        assert still(si=si) == {"share": 0.0, "many": 0, "of": 6, "carries": pytest.approx(0.83, abs=0.01)}  # 2,000 ft with 5 ft of water, and a channel of 100 ft with 13
+        assert still(si=si) == {"share": 0.0, "many": 0, "of": 6, "carries": pytest.approx(0.83, abs=0.01), "at": []}  # 2,000 ft with 5 ft of water, and a channel of 100 ft with 13
         assert still((-1000, 400, 18, 0), si)["share"] == pytest.approx(0.7, abs=0.01) and still((-1000, 400, 13, 0), si)["share"] == 0.0  # one side; and an area that the flood has passed
+    all_of_it = still((-1000, 1100, 18, 0))
+    assert all_of_it["many"] == 6 and all_of_it["at"][0] == ["100", 15.0, [[-1000.0, 1100.0]]]
     both = {"share": 1.0, "many": 6, "of": 6, "carries": 0.71}
     f = asked(wave_1d(still=both), "plain_ineffective")
     assert f.severity == "wrong" and "At 6 of 6 cross sections the model lets no water flow beside the stream's own channel" in f.says and "71% of the flood" in f.says
     assert asked(wave_1d(still={**both, "share": 0.6}), "plain_ineffective") is None and asked(wave_1d(still={**both, "many": 2}), "plain_ineffective") is None
+    # a small flood that stays below the rims of FEMA's own model is no mistake (OH00515), ground that somebody marked in FEMA's sections is one
+    c = wave_1d(still={**both, "at": [["100", 15.0, [[-1000.0, 380.0], [520.0, 1100.0]]], ["99", 15.0, [[-1000.0, 380.0]]]]})
+    row = lambda rs, top: [rs, 2.0, 420.0, 480.0, 500.0, 0.04, [[-1000.0, 380.5, top], [520.0, 1100.0, 1e6]]]  # noqa: E731
+    c.known["fema"] = [row("100", 16.0), row("99", 16.0)]
+    f = asked(c, "plain_ineffective")
+    assert f.severity == "note" and "FEMA's own model has it so" in f.says and "the ground carries 71% of the flood" in f.says
+    for rows in ([row("100", 16.0), row("99", 14.0)], [row("100", 16.0)], [row("100", 16.0)[:6], row("99", 16.0)[:6]]):  # its rim is below the flood, the section isn't FEMA's, and what an older version noted
+        c.known["fema"] = rows
+        assert asked(c, "plain_ineffective").severity == "wrong"
     # what follows from it is no question of its own
     c = wave_1d(still=both, edge_wet=20, edge_cells=30, edge_deepest_ft=5.0)
     assert {f.id for f in checks.examine(c)} & {"plain_ineffective", "sections_narrow"} == {"plain_ineffective"}

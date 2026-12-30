@@ -158,7 +158,7 @@ def says(places: list[dict], dam, pool_ft: float, structures: Optional[dict] = N
     """The question about them. structures: the fact reservoir.other_structures."""
     one = len(places) == 1
     spills = [w for w in places if any(abs(o.crest_elev_ft - w["level_ft"]) < 0.3 for o in dam.outlets if getattr(o, "crest_elev_ft", None) is not None)]
-    return (f"The design flood rises to {pool_ft:,.1f} ft. By the lidar the water then leaves the reservoir away from the dam too, over {_listed(places, dam, structures)}. HEC-HMS and HEC-RAS don't know "
+    return (f"In the design flood water leaves the reservoir away from the dam too, by the lidar. The reservoir rises to {pool_ft:,.1f} ft, over {_listed(places, dam, structures)}. HEC-HMS and HEC-RAS don't know "
             f"{'this place' if one else 'these places'} and keep that water behind the dam, so the flood below the dam comes out rather too high. But the ground on the other side is on no map, and nobody there is on the list of "
             "people to warn. "
             + (f"OpenEAP has taken the one at {spills[0]['level_ft']:,.1f} ft for the spillway, and lets its water into the valley below the dam. " if spills else "")

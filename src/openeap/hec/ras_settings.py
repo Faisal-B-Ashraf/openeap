@@ -143,6 +143,11 @@ def _roughness(s: Sheet, reach, flat: bool = False) -> None:
     s.add("near_dam_n", "Manning's n right below the dam, times", 2.0, "HEC's dam break guidance: about double, for the turbulence, sediment and debris of the breach. At two real dams the water stood 3 to 5 ft higher with it "
           "in the first 1,000 ft, and further down the flood came 2 to 7 minutes later and 2 to 5% smaller. 1 leaves it out, and so does a 2D model with one value for the whole valley.", low=0.5, high=4)
     s.add("near_dam_ft", "Back to the normal n over", 2640.0, "OpenEAP's choice, half a mile: HEC gives no distance.", units="ft", low=0, high=50000)
+    from . import their_model
+
+    if their_model.mark(reach.run):
+        s.var("n_by").why += " Where the river comes from FEMA's or your own HEC-RAS model, that model's roughness counts and not the values here."
+        s.var("near_dam_n").why += " It counts for the roughness of FEMA's or your own HEC-RAS model as well." if flat or their_model.fits(reach.run) else " The HEC-RAS model of the river in this project stays as it is, without it."
 
 
 TOO_STEEP_1D = 0.1  # HEC-RAS Hydraulic Reference Manual, basic assumptions: 1D is made for slopes of less than 1 in 10
@@ -177,6 +182,7 @@ def suggest_method(reach, miles: float) -> tuple[str, str]:
 
 def ras(run) -> Sheet:
     """Needs the hydrology and breach stages to have run, and research to have found the river and the corridor."""
+    from . import fema_model
     from .ras_scene import Reach
 
     s = Sheet(run, "ras")
@@ -184,7 +190,7 @@ def ras(run) -> Sheet:
     miles = _length(Sheet(run, "ras"), reach)  # it stands further down the list, but the size of the flood depends on it
     s.group = "1D or 2D"
     how, why = suggest_method(reach, miles)
-    one = s.add("method", "Do you want a 1D or a 2D model?", how, why, kind="choice", ask=True, choices=MODELS) == "1d"
+    one = s.add("method", "Do you want a 1D or a 2D model?", how, why + fema_model.which_way(run), kind="choice", ask=True, choices=MODELS) == "1d"
     _terrain(s, run, reach, miles)
     if one:
         _sections(s, run, reach)
@@ -212,7 +218,22 @@ def _terrain(s: Sheet, run, reach, miles: float) -> None:
             low=-3000, high=30000, computed=off)
     s.add("terrain_file", "Your own terrain file", "none", "USGS 3DEP lidar is downloaded for the valley. To use your own survey, give the "
           "path of a GeoTIFF in feet, NAVD88. Where it ends before the model does, the lidar goes on.", kind="text", check=lambda t: own_ground.usable(run, t))
+    from . import fema_model, hidden_bed, survey, their_model
+
     own_ground.ask(s, run, reach, int(s.get("epsg")), miles)
+    s.add("river_model", "A HEC-RAS model of this river that exists already, FEMA's or yours", their_model.usual(run), "At 79 of 91 dams a 1D model on FEMA's own cross sections and bridges gave FEMA's published flood levels. Models from lidar "
+          f"alone gave them at none of 74. {fema_model.on_the_list(run)}", kind="choice", ask=fema_model.beside_a_survey(run), choices={their_model.TAKE: f"Take its {'cross sections, bridges and roughness' if s.get('method') == '1d' else 'channel and its bridges'} where there is one", their_model.LEAVE: "Leave it out: the river comes from the terrain"})
+    if s.get("method") == "1d":
+        s.add("river_fit", "The lengths and the roughness of that model in a dam failure", their_model.usual_fit(run),
+              ("Your model came without a steady flow file. So OpenEAP takes it for one that was made for unsteady flow, and leaves both as they are. " if their_model.usual_fit(run) == their_model.AS_IS else "") +
+              "Steady floods and dam failures run in two solvers of HEC-RAS, and they count the way over the plain differently. To fit them means: lengths beside the channel that hold no more water than the ground has room for, and a roughness with which the 100-year flood "
+              "still loses as much height as in that model. At steep falls of the riverbed a slot 0.1 ft wide goes with it, which holds next to no water. A model that was calibrated in unsteady flow should stay as it is.",
+              kind="choice", choices={their_model.FIT: "Fit both to the solver of the dam failure", their_model.AS_IS: "Leave both as they are in its files"}, advanced=True)
+    s.add("survey_file", "Your surveyed cross sections of the river", survey.NONE, "None. If somebody has surveyed the channel, give the path of a table (.csv) with one row for each point and the columns section, x, y and elevation (feet NAVD88). "
+          "x and y are longitude and latitude, or feet in the map projection above.", kind="text", check=lambda t: survey.usable(run, t))
+    s.add("river_bed", "The bed of the river under the lidar's water", hidden_bed.LIDAR, "Lidar shows the water of the day it was flown, not the bed, so the floods come out a little high: the safe side for an EAP. The estimate lowers the channel by the depth of the river's "
+          "average flow. At 52 dams the levels then lay around FEMA's instead of 0.8 ft above them, but 34% of FEMA's sections came out more than 1 ft too low, against 19% without it. A survey or FEMA's own model is better than either.",
+          kind="choice", choices={hidden_bed.LIDAR: "Take the ground as the terrain shows it", hidden_bed.ESTIMATED: "Estimate how deep the water was"})
     box = reach.box_to(miles)
     s.add("terrain_ft", "Terrain grid", next((x for x in (3, 5, 8, 10, 15, 20, 30) if box / x**2 <= 60e6), 30), "Fine enough to hold the channel and the road banks; 3 ft is the full detail of 1 m lidar.",
           units="ft", low=1, high=100)

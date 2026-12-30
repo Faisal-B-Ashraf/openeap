@@ -87,6 +87,10 @@ class Sheet:
     start: float = 0.0  # the station along the river it was started at (ft)
 
     @property
+    def miles(self) -> str:
+        return f"{self.rm_from:g} to {self.rm_to:g}" if self.rm_from != self.rm_to else f"{self.rm_from:g}"
+
+    @property
     def ground_ft(self) -> tuple[float, float]:
         _, _, w, h = frame_in(self.orient)
         return w * self.scale, h * self.scale
@@ -161,6 +165,14 @@ def _share(a: tuple, b: tuple) -> float:
     return w * h / min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
 
 
+CLOSER = 1.5  # a sheet finer than another one by more than this shows more of the ground that both have
+
+
+def _close_up(o: Sheet, x: Sheet, fr: Frame) -> bool:
+    """The sheet o lies inside x, or nearly, and is much finer. Below a dam in a narrow valley that opens into a wide one, x can cover the first miles once more: they need the close-up all the same."""
+    return x.scale > CLOSER * o.scale and _share(_frame_box(o, fr), _frame_box(x, fr)) > 0.8
+
+
 def _flood_grid(area) -> np.ndarray:
     """Points spread evenly over the flood (at most a few thousand): with its outline, what the sheets have to show."""
     import shapely
@@ -185,13 +197,12 @@ def _spread(sheets: list[Sheet], fr: Frame, pts: np.ndarray, lab: np.ndarray, ho
     for _ in range(3):
         changed = False
         for o in sorted(sheets, key=lambda q: -q.scale):  # the coarsest first: it has the most room to give
-            f = _frame_box(o, fr)
-            rest = [_frame_box(x, fr) for x in sheets if x is not o]
+            f, beside = _frame_box(o, fr), [x for x in sheets if x is not o and not _close_up(o, x, fr)]
+            rest = [_frame_box(x, fr) for x in beside]
             now = max((_share(f, r) for r in rest), default=0.0)
             if now <= 0.2:
                 continue
-            next_to = [r for x, r in zip([x for x in sheets if x is not o], rest)
-                       if abs(x.number - o.number) == 1 and _share(f, r) > 0]  # it stays joined to these
+            next_to = [r for x, r in zip(beside, rest) if abs(x.number - o.number) == 1 and _share(f, r) > 0]  # it stays joined to these
             others = np.zeros(len(pts), bool)
             for r in rest:
                 others |= within(r)
@@ -245,12 +256,14 @@ def _absorb(sheets: list[Sheet], fr: Frame, pts: np.ndarray, lab: np.ndarray, ho
         for step in ((False, True) if own[i] < 0.15 * np.median(own) else (False,)):
             for j in near[:3]:
                 o = sheets[j]
+                if over[i][j]:
+                    continue
                 if step and ("project.yaml" in o.why or _step_out(o.scale) == o.scale):
                     continue
                 sc = _step_out(o.scale) if step else o.scale
                 half, pad = np.array(o.ground_ft) / 2 * sc / o.scale, st.overlap_in * sc
                 mid = np.array([(f[j][0] + f[j][2]) / 2, (f[j][1] + f[j][3]) / 2])
-                need = pts[(on[i] | on[j]) & ~np.delete(on, [i, j], axis=0).any(axis=0)]
+                need = pts[(on[i] | on[j]) & ~on[[k for k in rest_of if k != j and not over[i][k]]].any(axis=0)]
                 if len(need):
                     lo, hi = need.max(axis=0) + pad - half, need.min(axis=0) - pad + half
                     if (lo > hi).any():
@@ -272,7 +285,8 @@ def _absorb(sheets: list[Sheet], fr: Frame, pts: np.ndarray, lab: np.ndarray, ho
     while len(sheets) > 1:
         f = [_frame_box(o, fr) for o in sheets]
         on = np.array([within(b) for b in f])
-        own = np.array([(on[i] & (on.sum(axis=0) == 1)).sum() for i in range(len(f))])
+        over = [[x is not o and _close_up(o, x, fr) for x in sheets] for o in sheets]  # over[i][j]: i is a close-up inside j
+        own = np.array([(on[i] & ~on[[k for k in range(len(f)) if k != i and not over[i][k]]].any(axis=0)).sum() for i in range(len(f))])
         if not any(taken_over(int(i)) for i in np.argsort(own) if "project.yaml" not in sheets[i].why):
             break
     for k, o in enumerate(sheets, 1):
@@ -284,7 +298,7 @@ def _tighten(sheets: list[Sheet], fr: Frame, pts: np.ndarray, st: Settings) -> N
     for o in sorted(sheets, key=lambda q: -q.scale):
         if "project.yaml" in o.why:
             continue
-        f, others = _frame_box(o, fr), [x for x in sheets if x is not o]
+        f, others = _frame_box(o, fr), [x for x in sheets if x is not o and not _close_up(o, x, fr)]
         rest = [_frame_box(x, fr) for x in others]
         on = lambda b: (pts[:, 0] >= b[0]) & (pts[:, 0] <= b[2]) & (pts[:, 1] >= b[1]) & (pts[:, 1] <= b[3])  # noqa: E731
         need = pts[on(f) & ~np.any([on(r) for r in rest], axis=0)] if rest else pts[on(f)]
@@ -292,7 +306,8 @@ def _tighten(sheets: list[Sheet], fr: Frame, pts: np.ndarray, st: Settings) -> N
             continue
         lo, hi = need.min(axis=0), need.max(axis=0)
         next_to = [r for x, r in zip(others, rest) if abs(x.number - o.number) == 1 and _share(f, r) > 0]
-        most = max([0.2, *(_share(f, r) for r in rest)])
+        inside = [_close_up(x, o, fr) for x in others]  # its own close-ups may stay on it
+        most = max([0.2, *(_share(f, r) for r, c in zip(rest, inside) if not c)])
         fit = [(sc, orient) for sc in SCALES if 200 <= sc < o.scale for orient in ("portrait", "landscape")
                if (hi - lo + 2 * st.overlap_in * sc <= np.array(frame_in(orient)[2:]) * sc).all()]
         for sc, orient in fit:
@@ -302,7 +317,7 @@ def _tighten(sheets: list[Sheet], fr: Frame, pts: np.ndarray, st: Settings) -> N
                 mid = (lo + hi) / 2 + (np.array(u) / 2 - 1) * (half - pad - (hi - lo) / 2)
                 g = (*(mid - half), *(mid + half))
                 v = max((_share(g, r) for r in rest), default=0.0)
-                if v <= most and all(_share(g, r) > 0 for r in next_to) and (best is None or v < best[0] - 0.02):
+                if all(c or _share(g, r) <= most for r, c in zip(rest, inside)) and all(_share(g, r) > 0 for r in next_to) and (best is None or v < best[0] - 0.02):
                     best = v, mid
             if best is not None:
                 lon, lat = fr.lonlat([best[1]])[0]
@@ -314,12 +329,22 @@ def _tighten(sheets: list[Sheet], fr: Frame, pts: np.ndarray, st: Settings) -> N
 A_MILE = "most zoomed-in scale that holds a mile of river"
 
 
-def _moved_pages(sheets: list[Sheet], fr: Frame, river: np.ndarray, along: np.ndarray, st: Settings) -> None:
-    """The river miles of the pages that were moved, and the reason for a page that holds hardly any river since. river: points down the river, along: how far below the dam each of them is, ft."""
-    for o in sheets:
+def _moved_pages(sheets: list[Sheet], fr: Frame, river: np.ndarray, along: np.ndarray, st: Settings, flood: np.ndarray = np.zeros((0, 2)), beside: np.ndarray = np.zeros(0)) -> None:
+    """The river miles of the pages that were moved, and the reason for a page that holds hardly any river. river, flood: points down the river and in the flood; along, beside: how far below the dam each of
+    them is, ft."""
+    def held(o: Sheet, p: np.ndarray) -> np.ndarray:
         x0, y0, x1, y1 = _frame_box(o, fr)
-        on = np.nonzero((river[:, 0] >= x0) & (river[:, 0] <= x1) & (river[:, 1] >= y0) & (river[:, 1] <= y1))[0]
-        if not o.moved or not len(on):
+        return (p[:, 0] >= x0) & (p[:, 0] <= x1) & (p[:, 1] >= y0) & (p[:, 1] <= y1)
+
+    for o in sheets:
+        on = np.nonzero(held(o, river))[0]
+        if not len(on):  # the end of a side valley that the other pages leave out
+            own = held(o, flood) & ~np.any([held(x, flood) for x in sheets if x is not o] or [np.zeros(len(flood), bool)], axis=0)
+            if own.any():
+                o.rm_from, o.rm_to = (round(max(float(x), 0.0) / 5280.0, 2) for x in (beside[own].min(), beside[own].max()))
+                o.why = "the part of the flood beside the river that no other sheet shows" if "project.yaml" not in o.why else o.why
+            continue
+        if not o.moved:
             continue
         run = max(np.split(on, np.nonzero(np.diff(on) > 1)[0] + 1), key=len)  # not the far side of a bend
         a, b = (max(float(along[k]), 0.0) for k in (run[0], run[-1]))
@@ -382,7 +407,7 @@ def _access_sheets(hom: np.ndarray, rm: np.ndarray, sheets: list[Sheet], fr: Fra
         taken.append((c[0] - hw, c[1] - hh, c[0] + hw, c[1] + hh))
         lon, lat = fr.lonlat([c])[0]
         out.append(Sheet(0, "detail", at[0], at[1], (float(lon), float(lat)), round(max(float(rm[ks].min()), 0.0), 2),
-                         round(float(rm[ks].max()), 2), 0, f"{len(ks)} properties that lose road access, outside the flood",
+                         round(float(rm[ks].max()), 2), 0, f"{len(ks)} properties outside the flood that lose road access and stand on no other sheet",
                          access=True))
     out.sort(key=lambda o: (o.rm_from, o.rm_to))
     for k, o in enumerate(out, len(sheets) + 1):
@@ -556,14 +581,14 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
 
                             dense = [c for c in map(cut, opts)
                                      if c[0] < sc and c[1] - a >= min(1000.0, need) and not busy(*c[2:])]
-                            what = f"{n} labeled places" if n > st.label_limit else f"{m} numbered properties"
+                            what = f"{n:,} labeled places" if n > st.label_limit else f"{m:,} numbered properties"
                             if n <= st.label_limit:  # only homes crowd it: zoom in no further than the flood's width allows
                                 dense = [c for c in dense if whole(a, c[1], c[0], orient)]
                             near = [c for c in opts if c[0] < sc and c[1] - a >= min(2000.0, need) and whole(a, c[1], c[0], orient)]
                             if dense:
-                                pick, why = max(dense, key=lambda o: o[0]), f"zoomed in for {what}"
+                                pick, why = max(dense, key=lambda o: o[0]), f"zoomed in, a larger area would hold {what}"
                             elif n <= st.label_limit and near:  # homes too close together for the limit: the closest look
-                                pick, why = near[0], f"zoomed in for {what} (crowded)"
+                                pick, why = near[0], f"zoomed in as far as the flood's width allows, {what} on it (crowded)"
                             else:
                                 pick, why = (sc, b, n, m), f"{what} (crowded)"
                         break
@@ -633,7 +658,7 @@ def plan(line: list, floods: list, labels: list[tuple[float, float]], dam: tuple
         banned += bad
     _absorb(sheets, fr, P, lab, hom, st)
     _tighten(sheets, fr, P, st)
-    _moved_pages(sheets, fr, P[: len(rs)], rs - s_dam, st)
+    _moved_pages(sheets, fr, P[: len(rs)], rs - s_dam, st, P, S - s_dam)
     if len(hom):
         sheets += _access_sheets(hom, (hs - s_dam) / 5280.0, sheets, fr, st)
 
@@ -690,6 +715,7 @@ class Layers:
     parcels: Optional[dict] = None  # GeoJSON FeatureCollection
     screening: bool = False  # True: the flood is the screening corridor, not HEC-RAS results
     confirmed: bool = True  # False: no official study has confirmed OpenEAP's own model
+    level: str = ""  # of OpenEAP's own model, as hec/level.py names it
     synthetic: bool = False
     printed: list[str] = field(default_factory=list)  # limits drawn on the sheets, largest first
     limit_style: dict[str, dict] = field(default_factory=dict)  # limit id -> color, style
@@ -703,6 +729,7 @@ class Layers:
     limit_changes: dict[str, list[dict]] = field(default_factory=dict)  # limit id -> what the clean-up added and left out (eap/limits.py)
     model_end: float = 0.0  # the river mile where the HEC-RAS model ends while the river goes on; 0: not known
     end_river: str = ""  # the large river it ends at, with room for the flood
+    end_road: str = ""  # the closed road that holds the whole flood back there, inside the model
     goes_on: list[dict] = field(default_factory=list)  # where a printed limit is no shore, because the model ends beside the river too (open_ends)
 
 
@@ -752,7 +779,7 @@ def hmm(hr: Optional[float]) -> str:
     if hr is None:
         return "-"
     m = int(round(float(hr) * 60.0 / 5.0) * 5)
-    return f"{m // 60}:{m % 60:02d}"
+    return f"{'-' if m < 0 else ''}{abs(m) // 60}:{abs(m) % 60:02d}"  # before the breach, as where a side stream brings the storm's flood sooner: 6 hours 50 minutes before it read "-7:10"
 
 
 def _limit_lines(g, fr: Frame) -> list[np.ndarray]:
@@ -869,6 +896,13 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
     north = min(arrows, key=under)
     keep_out = [(bar_at[0], bar_at[1], bar_at[0] + bw, bar_at[1] + bh), (*north, north[0] + aw, north[1] + ah)]
     placed: list[tuple] = list(keep_out)
+    dx_, dy_ = fr.xy([meta["dam_lonlat"]])[0]
+    here = abs(dx_) < gw / 2 and abs(dy_) < gh / 2
+    if here:  # the dam's mark and its name, which goes to the left where it would run off the sheet on the right: labels keep clear of both
+        name_w = (0.075 * len(meta["dam"]) + 0.1) * u
+        left = dx_ + 0.125 * u + name_w > gw / 2 and gw / 2 + dx_ > gw / 2 - dx_
+        placed += [(dx_ - 0.1 * u, dy_ - 0.1 * u, dx_ + 0.1 * u, dy_ + 0.12 * u),
+                   (dx_ - 0.125 * u - name_w, dy_ + 0.05 * u, dx_ - 0.1 * u, dy_ + 0.28 * u) if left else (dx_ + 0.1 * u, dy_ + 0.05 * u, dx_ + 0.125 * u + name_w, dy_ + 0.28 * u)]
     match_lines: list = []  # labels keep off the match lines too, not only their tags
     # the index shows every detail sheet's frame and number; a detail sheet shows the match lines to its neighbours
     if sheet.kind == "index":
@@ -889,7 +923,10 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
         if end is not None:
             rm = f"{layers.model_end:.1f}"
             goes = f"HEC-RAS MODEL ENDS AT {layers.end_river.upper()}, RIVER MILE {rm}" if layers.end_river else f"HEC-RAS MODEL ENDS HERE, RIVER MILE {rm}: THE FLOOD GOES ON"
-            _match_line(ax, sheet, (goes, f"MODEL ENDS, RIVER MILE {rm}", "MODEL ENDS"), *end, placed, OPEN_END["color"])
+            says = (goes, f"MODEL ENDS, RIVER MILE {rm}", "MODEL ENDS")
+            if layers.end_road:
+                says = (f"{layers.end_road.upper()} HOLDS THE FLOOD BACK: BLOCKED IN THIS MODEL", "A ROAD HOLDS THE FLOOD BACK: BLOCKED IN THIS MODEL", "HELD BACK BY A BLOCKED ROAD")
+            _match_line(ax, sheet, says, *end, placed, OPEN_END["color"])
             match_lines.append(end[0])
         if _open_ends(ax, sheet, layers, fr, placed):
             shown.add("goes_on")
@@ -931,7 +968,8 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                 if dep is not None and dep <= REACHED_FT:
                     txt += f"\n{lab} not reached"
                 else:
-                    txt += f"\n{lab} {hmm(r.get('arrival_hr'))}" + (f", {dep:.1f} ft" + (" over the ground" if r.get("over") == "ground" else "") if dep is not None else "")
+                    when = "" if r.get("arrival_hr") is None and dep is not None else hmm(r.get("arrival_hr")) + ("" if dep is None else ", ")  # no time where the failure adds less than 1 ft
+                    txt += f"\n{lab} {when}" + (f"{dep:.1f} ft" + (" over the ground" if r.get("over") == "ground" else "") if dep is not None else "")
         lines = txt.split("\n")
         tw, th = max(len(t) for t in lines) * char_w * sheet.scale, len(lines) * line_h * sheet.scale
         spot = None
@@ -995,11 +1033,10 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
             shown.add("neighborhoods")
     untagged = _tag_properties(ax, tags, sheet, placed)
     # the dam
-    dx_, dy_ = fr.xy([meta["dam_lonlat"]])[0]
-    if abs(dx_) < gw / 2 and abs(dy_) < gh / 2:
+    if here:
         ax.plot(dx_, dy_, "^", ms=13, color="#d50000", mec="white", mew=1.2, zorder=8)
         shown.add("dam")
-        ax.annotate(meta["dam"], (dx_, dy_), xytext=(9, 6), textcoords="offset points", fontsize=9, weight="bold",
+        ax.annotate(meta["dam"], (dx_, dy_), xytext=(-9 if left else 9, 6), textcoords="offset points", fontsize=9, weight="bold", ha="right" if left else "left",
                     color="white", zorder=8, bbox=dict(boxstyle="round,pad=0.25", fc="#d50000", ec="none"))
     # north arrow and scale bar, inside the frame
     ax_, ay_ = 0.965 if north[0] > 0 else 0.035, 0.895 if north[1] > 0 else 0.03
@@ -1209,6 +1246,14 @@ def _match_geom(sheet: Sheet, other: Sheet, fr: Frame, lxy: np.ndarray, sta: np.
     both = mine.intersection(theirs)
     if both.is_empty or both.area <= 0:
         return None
+    small, big = sorted((sheet, other), key=lambda o: o.scale)
+    if _close_up(small, big, fr):  # across the close-up where the river leaves it, or comes in: a quarter inch in from its edge
+        b, at = (mine if small is sheet else theirs).bounds, s0 + 5280.0 * (first.rm_to if small is first else second.rm_from)
+        x, y, pad = float(np.interp(at, sta, lxy[:, 0])), float(np.interp(at, sta, lxy[:, 1])), 0.25 * small.scale
+        side = int(np.argmin([abs(x - b[0]), abs(y - b[1]), abs(x - b[2]), abs(y - b[3])]))
+        w = b[side] + (pad if side < 2 else -pad)
+        seg = LineString([(w, b[1]), (w, b[3])] if side % 2 == 0 else [(b[0], w), (b[2], w)]).intersection(both)
+        return None if seg.length <= 0 else (seg, (min(max(x, seg.bounds[0]), seg.bounds[2]), min(max(y, seg.bounds[1]), seg.bounds[3])))
     # where the two outlines cross (a shared stretch of edge counts by its middle)
     cross = mine.exterior.intersection(theirs.exterior)
     pts = []
@@ -1406,12 +1451,15 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
         rows.append(("SCREENING CORRIDOR, NOT AN INUNDATION MAP: HEC-RAS results not yet imported", 8,
                      {"color": "#b71c1c", "weight": "bold"}))
     else:
+        grade = f" ({layers.level[0].lower()}{layers.level[1:].removesuffix(', not validated')})" if layers.level else ""
         rows.append(("Limits: HEC-RAS maximum depth over 0.1 ft. Times from the start of the breach, to 5 min. "
-                     f"{'Limits and times are approximate' if layers.confirmed else 'Both are approximate and not validated'}. Road crossings within the limits are assumed impassable. "
+                     f"{'Both are approximate' if layers.confirmed else 'Both are approximate and not validated'}{grade}. Road crossings within the limits are assumed impassable. "
                      "Field verify structures.", 6.5, {}))
     if layers.cascade_line:
         rows.insert(2, (layers.cascade_line, 7.5, {"weight": "bold"}))
     for txt, fs, kw in rows:
+        while layers.cascade_line and 5.5 < fs <= 6.5 and len(_wrap(txt, colw, fs, False)) > 2:
+            fs -= 0.25  # the line about the second dam takes the room of a third one here
         for line in _wrap(txt, colw, fs, bool(kw.get("weight")))[:4]:
             tb.text(0.12, y, line, fontsize=fs, **kw)
             y -= fs * 1.25 / 72.0
@@ -1495,16 +1543,17 @@ def _title_block(fig, sheet: Sheet, sheets: list[Sheet], layers: Layers, scenari
             notes += _wrap(note, rx - 0.15 - left - 0.2, 6)
     if notes:
         tb.text(left + 0.1, 0.05, "\n".join(notes), fontsize=6, va="bottom")
-    # the legend fills what is left of its box: the largest type that fits it
+    # the legend fills what is left of its box: the largest type that fits it, in one column where two are too wide. In the PDF its letters are up to 4% wider than measured here, where they stand on the grid of a screen: on upright sheets made on
+    # Windows it reached the edges of its box
     foot = 0.05 + len(notes) * 6 * 1.22 / 72 + 0.03 if notes else 0.03
     room = (rx - 0.15 - left - 0.1, TITLE_H - 0.15 - foot - 0.03)
-    for fs, gap, bar in ((7.5, 0.5, 3.0), (6.8, 0.45, 3.0), (6.2, 0.3, 2.6), (5.8, 0.25, 2.2), (5.4, 0.2, 1.8), (5.0, 0.12, 1.6)):
+    for fs, gap, bar, columns in ((7.5, 0.5, 3.0, 2), (6.8, 0.45, 3.0, 2), (6.2, 0.3, 2.6, 2), (5.8, 0.25, 2.2, 2), (6.2, 0.3, 2.6, 1), (5.4, 0.2, 1.8, 2), (5.6, 0.12, 2.2, 1), (5.0, 0.12, 1.6, 2)):
         leg = tb.legend(handles=handles, loc="center", bbox_to_anchor=((left + rx - 0.15) / 2 / W,
                                                                        (foot + room[1] / 2) / (TITLE_H - 0.15)),
-                        ncol=2, fontsize=fs, labelspacing=gap, frameon=False, columnspacing=1.0, handletextpad=0.5,
+                        ncol=columns, fontsize=fs, labelspacing=gap, frameon=False, columnspacing=1.0, handletextpad=0.5,
                         handlelength=bar, borderpad=0.0, borderaxespad=0.0)
         ext = leg.get_window_extent(fig.canvas.get_renderer())
-        if ext.width / fig.dpi <= room[0] and ext.height / fig.dpi <= room[1]:
+        if 1.04 * ext.width / fig.dpi <= room[0] and ext.height / fig.dpi <= room[1]:
             break
     # sheet number, scale, sources
     tb.text(rx, TITLE_H - 0.38, (f"INDEX SHEET (sheets 1 to {n_det})" if sheet.kind == "index"

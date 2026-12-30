@@ -41,9 +41,14 @@ def profile(gr, line: np.ndarray, beside: float = 10.0) -> tuple[np.ndarray, np.
     return x, np.interp(x, x[ok], z[ok]) if ok.any() else z
 
 
+def _solid(z: np.ndarray, bed: float, over: float) -> np.ndarray:
+    """Where a road's bank stands at least 0.6 of its height."""
+    return z >= bed + 0.6 * max(over - bed, 1.0)
+
+
 def opening(x: np.ndarray, z: np.ndarray, at: float, bed: float, over: float) -> Optional[tuple[int, int]]:
     """The first and the last point of the opening at the stream: lower than 0.6 of the bank's height. None when the bank is solid there."""
-    shut = z >= bed + 0.6 * max(over - bed, 1.0)
+    shut = _solid(z, bed, over)
     near = np.flatnonzero((np.abs(x - at) <= 30.0) & ~shut)
     if not len(near):
         return None
@@ -264,7 +269,7 @@ def links(gr, tops: list[tuple[Way, np.ndarray, int]], mesh, cells: np.ndarray, 
         part = LineString(path)
         x, z = profile(gr, path)
         at = float(part.project(Point(line[i])))
-        if w.how == "open":
+        if w.how == "open" and w.road.kind != "weir":  # the water runs over the whole of a weir
             at = opening_at(x, z, at, w.road.level + off)
         if w.how == "structure" and w.parts["kind"] == "bridge":  # its road goes on over the opening that shape() has cut
             solid = np.abs(x - at) > w.parts["width_ft"] / 2 + 3 * gr.step
@@ -280,6 +285,9 @@ def links(gr, tops: list[tuple[Way, np.ndarray, int]], mesh, cells: np.ndarray, 
             elif (gap := opening(x, z, at, float(np.min(z)), w.road.level + off)) is not None:
                 low = float(np.min(z[gap[0]:gap[1] + 1]))
                 _pits(gr, part, x[gap[0]:gap[1] + 1:3].tolist(), cells, (low, low))
+        if "road" in w.parts:
+            z = _with_their_top(w, x - at, z, off)
+            w.top = round(float(np.min(z)) - off, 2)
         k = Link(w, link_name(len(out) + 1, w), path, x, z, at, _lows(gr, part, at, cell), off, road_width(w))
         if w.how == "structure" and w.parts["kind"] == "bridge":
             k.above, k.below = (np.column_stack([x, _beside(gr, part, x, s * 110.0)]) for s in (1, -1))
@@ -289,6 +297,14 @@ def links(gr, tops: list[tuple[Way, np.ndarray, int]], mesh, cells: np.ndarray, 
             _pits(gr, part, [s + a for s in ([at] if w.parts["kind"] in (*RATED, "weir") else barrels(w, at)) for a in across], cells, ends(w, off))
         out.append(k)
     return sorted(out, key=lambda k: k.way.road.s), left
+
+
+def _with_their_top(w: Way, x: np.ndarray, z: np.ndarray, off: float) -> np.ndarray:
+    """A road's crest with the road surface of a study. x: feet from the opening, + to the right. Where the lidar shows the channel under a bridge, the deck is not in it, and it has no guard rails. The study's levels stand
+    along its own road, and the lidar's bank can leave that road (their_model._on_their_road). In South Carolina it goes on over the ground beside the stream there: FEMA's guard rails on that ground held the flood 2 ft too high."""
+    known, (a, b) = np.array(w.parts["road"]).T, w.parts.get("on") or (-np.inf, np.inf)
+    there = (x >= a) & (x <= b) | ~_solid(z, w.road.bed + off, w.road.level + off)
+    return np.where(there & (x >= known[0][0]) & (x <= known[0][-1]), np.maximum(z, np.interp(x, *known) + off), z)
 
 
 def covered(k: Link, high) -> float:

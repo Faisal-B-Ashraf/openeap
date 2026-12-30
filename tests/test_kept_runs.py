@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from openeap import computer, progress
-from openeap.hec import hms_model, kept_runs, programs, ras1d_run, ras_cover, ras_files, ras_model, ras_run, session
+from openeap.hec import hms_model, kept_runs, programs, ras1d_run, ras_cover, ras_files, ras_model, ras_run, road_tables, session
 from test_hec_models import PROG, dam, fake  # noqa: F401 - the fixtures
 from test_research import researched  # noqa: F401 - the fixture
 
@@ -99,12 +99,13 @@ def test_when_the_floods_were_last_found_to_belong_to_their_model_is_kept(ras, m
 def test_a_roads_new_table_in_a_later_flood_makes_the_earlier_ones_no_older_than_the_model(ras, monkeypatch):
     """At a dam in New Hampshire HEC-RAS's table for a road got other points for the design flood. OpenEAP wrote the geometry again for it, and then asked whether the sunny-day breach of a minute
     before was older than the model."""
-    road = SimpleNamespace(way=SimpleNamespace(road=SimpleNamespace(name="Dogford Rd")), most=1000.0, off=0.0)
-    found = iter([[], [(road, SimpleNamespace(level=100.0, lo=400.0, hi=2600.0, over_ft=0.6))]])  # the sunny-day breach comes first
+    road = SimpleNamespace(way=SimpleNamespace(road=SimpleNamespace(name="Dogford Rd")), rs="5", most=1000.0, high=110.0)
+    found = iter([[], [(road, [road_tables.Step(400.0, 2600.0, 100.0, 0.6)], 0.6)]])  # the sunny-day breach comes first
     prj = ras.model("1d") / "openeap.prj"
     geometry, here = prj.with_suffix(".g01"), prj.parent / kept_runs.FOLDER / kept_runs.HERE
 
-    def resize(*_):  # the geometry was written ten minutes ago, and the floods since then ended one minute ago
+    def resize(sc, k, q):  # the geometry was written ten minutes ago, and the floods since then ended one minute ago
+        k.most = q
         os.utime(geometry, (time.time() - 600.0,) * 2)
         here.write_text(json.dumps({k: [*v[:3], v[3] - (60.0 if k == "p03" else 0.0)] for k, v in json.loads(here.read_text()).items()}))
 
@@ -113,6 +114,17 @@ def test_a_roads_new_table_in_a_later_flood_makes_the_earlier_ones_no_older_than
     first = [i for i, _ in ras.run(method="1d")]
     assert any("Running it again with other points in that table" in x for x in ras.said) and first.count(3) == 1
     assert all(kept_runs.looked_at(prj.with_suffix(f".p0{i}.hdf")).timestamp() > geometry.stat().st_mtime - 1.0 for i in (1, 2, 3))
+
+
+def test_a_wrong_table_of_a_studys_bridge_is_made_again_in_its_own_way(ras, monkeypatch):
+    theirs = SimpleNamespace(alone=False, over=False, past=None, drowned=False, flat=False)
+    bridge = SimpleNamespace(name="FEMA's bridge 2.73 miles below the dam", rs="5", more=lambda *_: "with the energy equation alone for low flow under that bridge",
+                             up=SimpleNamespace(theirs=theirs, table=(960.0, 4e5)), beside=(theirs, None))
+    found = iter([[], [(bridge, [road_tables.Step(25951.0, 42272.0, 950.0, 7.2)], 1.8)]])
+    monkeypatch.setattr(ras1d_run.road_tables, "wrong", lambda *_: next(found, []))
+    ras.run(method="1d")
+    (said,) = [x for x in ras.said if "FEMA's bridge" in x]
+    assert "from 25,951 to 42,272 cfs, about 7.2 ft too high. Running it again with the energy equation alone for low flow under that bridge" in said
 
 
 def test_a_flood_from_before_the_geometry_was_written_is_not_taken_for_one_of_it(tmp_path):
@@ -343,8 +355,9 @@ def test_what_takes_long_keeps_the_computer_awake():
     from openeap.eap import mapset
     from openeap.expert import others
     from openeap.guide import assistant
+    from openeap.hec import input_tests
     from openeap.pipeline import run_stages
     from openeap.research import collect
 
-    for f in (session.run_programs, session.measure_roads, ras_model.run_model, run_stages, collect.collect, assistant.pull, others._hms, mapset.build_maps):
+    for f in (session.run_programs, session.measure_roads, session.check_fema, session.find_fema, session.take_fema, input_tests.check, ras_model.run_model, run_stages, collect.collect, assistant.pull, others._hms, mapset.build_maps):
         assert hasattr(f, "__wrapped__"), f

@@ -100,6 +100,64 @@ def test_a_dam_that_holds_a_full_pond_back_stays_in_a_1d_model(two, monkeypatch)
         assert min(float(q[1].min()) for q in (k.top_up, k.top_down)) > k.up.bed + 0.1
 
 
+def test_the_lake_of_a_dam_below_begins_at_its_own_level_where_other_streams_join(two):
+    """In Indiana a creek with 6 cfs runs into a river, and 14 miles further down stands Lake Lemon Dam. Its rating curve let out the creek's flow alone, so HEC-RAS filled that lake to the top of the dam before every flood, 16 ft too
+    high."""
+    run = two(ras={"method": "1d"}, include=False)
+    sheet = session.sheet(run, "ras")
+    reach, v = ras_scene.Reach.of(run), sheet.values()
+    r = next(k for k in roads.measured(run, reach, v, object()) if k.kind == "dam")
+    reach.side_streams = []
+    alone = other_dams.own_flow(reach, r, v)
+    sides = [{"name": "River", "river_mile": r.mile - 0.5, "mean_flow_cfs": 80.0}, {"name": "Brook", "river_mile": r.mile - 0.1, "mean_flow_cfs": 5.0},
+             {"name": "Large River", "river_mile": r.mile - 0.1, "mean_flow_cfs": 900.0, "receiving_river": True}, {"name": "Below", "river_mile": r.mile + 0.4, "mean_flow_cfs": 40.0}]
+    reach.side_streams = sides
+    assert other_dams.own_flow(reach, r, v) == pytest.approx(alone + 85.0)  # the water of a receiving river is in the ground already, and what joins below the dam does not come to it
+    curve = other_dams.way(sheet, run, reach, r).parts["curve"]
+    assert curve[0][1] == 0 and curve[1][0] == pytest.approx(curve[0][0] + 0.5) and curve[1][1] == pytest.approx(1.5 * (alone + 85.0), abs=0.1)
+
+
+def test_the_spillway_of_a_dam_below_is_in_a_1d_model_where_the_low_places_on_its_line_are_not(two, monkeypatch):
+    """Past the end of Lake Lemon Dam the line of its crest runs over an arm of its own lake, as if 103,640 cfs got out there. That was taken off the 33,500 cfs on record for its spillway, and in the 1D model, whose cross section ends
+    before the arm, the dam had no spillway at all."""
+    run = two(ras={"method": "1d"}, include=False)
+    measured = roads.measured
+
+    def with_an_arm(*a, **k):
+        rows = measured(*a, **k)
+        for r in rows:
+            if r.kind == "dam":
+                r.dam["low_cfs"] = 5000
+        return rows
+
+    monkeypatch.setattr(roads, "measured", with_an_arm)
+    b, plans, prj, _ = ras_model.write_model(run, http=object())
+    k = next(k for k in b.scene.nodes if k.way.road.kind == "dam")
+    top = k.way.road.level
+    at_top = lambda curve: float(np.interp(top, *np.array(curve).T))  # noqa: E731
+    river = 1.5 * k.way.parts["spillway"][-1]
+    assert at_top(k.way.parts["curve"]) == pytest.approx(river, abs=1.0)  # as 2D has it, where the low places are in the ground
+    over = 2.6 * float((np.clip(top + k.off - k.top_up[1], 0, None) ** 1.5 * np.gradient(k.top_up[0])).sum())
+    assert 300 < over < 700 and at_top(k.curve) == pytest.approx(900 - over + river, abs=5.0)  # the 900 cfs on record, less what the notch in its crest lets over
+    lines = prj.with_suffix(".g01").read_text().split(f",{k.rs:<8},,,", 1)[1].split("IW Outlet Rating Curve=", 1)[1].splitlines()
+    n = int(lines[0].split(",")[0])
+    numbers = [float(x[i:i + 8]) for x in lines[1:1 + -(-n // 5)] for i in range(0, len(x.rstrip()), 8)]
+    assert numbers[1::2] == pytest.approx([q for _, q in k.curve], abs=0.1) and numbers[::2] == pytest.approx([z + k.off for z, _ in k.curve], abs=0.01)
+    assert other_dams.beside_its_top(roads.Way(k.way.road, "wall"), *k.top_up, k.off) == []
+
+
+def test_a_dam_below_that_fails_in_a_1d_model_waits_for_the_flood_at_the_level_that_this_model_has(two):
+    """The level that the storm alone brings to it came from the crest line in the ground, and the 1D model has the part of it between the ends of the cross section."""
+    b, _ = _site(two(ras={"method": "1d"}), "1d")
+    k = next(k for k in b.scene.nodes if k.way.dam is not None)
+    k.top_up = tuple(x[(k.top_up[0] > 150) & (k.top_up[0] < k.top_up[0][-1] - 150)] for x in k.top_up)  # a much shorter crest than the ground has
+    high = other_dams.carries(k.way, 3000.0, b.datum, k)
+    over = 2.6 * float((np.clip(high + b.datum - k.top_up[1], 0, None) ** 1.5 * np.gradient(k.top_up[0])).sum())
+    assert over + float(np.interp(high, *np.array(k.curve).T)) == pytest.approx(3000.0, rel=0.01) and high > other_dams.carries(k.way, 3000.0, b.datum) + 0.2
+    (_, br), = other_dams.breaches(b.scene, "sdf", b.datum, "linear", lambda mile: 3000.0, ("River", "Below dam"))
+    assert br.trigger_elev - b.datum == pytest.approx(max(k.way.dam.trigger, high + other_dams.WAVE_FT), abs=0.02)
+
+
 def test_a_lake_that_stands_as_high_as_its_dam_is_water(two, monkeypatch):
     """Ravine Lake in New Jersey runs over all 315 ft of its dam. Only ground below the top of the dam counted as water, so the dam was taken for a road or a bank and left out, and nothing said so."""
     monkeypatch.setitem(globals(), "POND", TOP + 0.1)

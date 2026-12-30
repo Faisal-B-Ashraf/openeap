@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Optional
@@ -13,7 +14,11 @@ import numpy as np
 from ..plain import read_rows, read_yaml, take_away, to_yaml, write_text
 
 OVER_FT = 0.1  # the road counts as under water from this depth
+RISEN_FT = 0.5  # and the flood has come when the water stands this much above the stream's everyday flow
 NAMES = {"blocked": "with every one of them blocked", "open": "with every one of them open"}
+NEAR_FT = 250.0  # a bank can cross the stream so far from where the road map has the crossing
+ONE_PLACE_FT = 75.0  # two entries that close are one road, whatever their names
+ON_RECORD_FT = 120.0  # the National Bridge Inventory has its bridges a little off: at 140 dams one road stood up to 111 ft apart in it and on the road map
 
 
 def rows(sid: str, ways: list, pl, look, off: float, zero: float) -> list[dict[str, Any]]:
@@ -24,21 +29,29 @@ def rows(sid: str, ways: list, pl, look, off: float, zero: float) -> list[dict[s
         r = w.road
         if r.kind == "dam":  # has a file of its own: other_dams_results
             continue
-        above, below = look.beside(r.s, r.crest)
-        up, dn, q, deep = pl.wse[:, above].astype(float) - off, pl.wse[:, below].astype(float) - off, look.flow(r.s), depth_over(w, pl, look, off)
-        wet = np.flatnonzero(up >= w.over + OVER_FT)
-        through, around = _past_the_bank(w, look, q, dry=not len(wet))
+        above, below = look.beside(w.s, r.crest)
+        up, dn, q, deep = pl.wse[:, above].astype(float) - off, pl.wse[:, below].astype(float) - off, look.flow(w.s), depth_over(w, pl, look, off)
+        k = _flooded_from(up, w.over)
+        through, around = _past_the_bank(w, look, q, dry=k is None)
         out.append({"scenario": sid, "key": r.key, "road": r.name, "river_mile": r.mile, "kind": r.kind, "what": w.said, "by": w.by, "guessed": "; ".join(w.guesses), "road_ft": round(w.over, 1),
                     "peak_flow_cfs": round(float(np.nanmax(q))), "level_above_ft": round(w.over + deep, 1), "level_below_ft": round(float(max(np.nanmax(dn), pl.top[below] - off)), 1),
                     "bed_above_ft": round(float(pl.mesh.low[above]) - off, 1), "bed_fall_ft": round(max(float(pl.mesh.low[above] - pl.mesh.low[below]), 0.0), 1),
-                    "over_road_ft": round(max(deep, 0.0), 1), "over_from_hr": round(float(pl.t_hr[wet[0]]) - zero, 2) if len(wet) else "",
+                    "over_road_ft": round(max(deep, 0.0), 1), "over_from_hr": "" if k is None else round(float(pl.t_hr[k]) - zero, 2),
                     "through_cfs": through, "around_cfs": around})
     return out
 
 
+def _flooded_from(up: np.ndarray, over: float) -> Optional[int]:
+    """The first output at which the flood stands over a road. Where the stream's everyday flow already does, at a closed road or a very low one, the rise tells the two apart: at mile 10 in South Carolina a plan had a road
+    under water from 1:20 on, and the flood there at 10:00. Without such a rise it is the everyday flow's."""
+    wet = np.flatnonzero(up >= over + OVER_FT)
+    risen = wet[up[wet] >= up[0] + RISEN_FT - 0.01]
+    return int((risen if len(risen) else wet)[0]) if len(wet) else None
+
+
 def depth_over(w, pl, look, off: float) -> float:
     """How far the highest water right above a road stands over it, ft. Less than 0: the road stays dry."""
-    i = look.beside(w.road.s, w.road.crest)[0]
+    i = look.beside(w.s, w.road.crest)[0]
     return float(max(np.nanmax(pl.wse[:, i]), pl.top[i])) - off - w.over
 
 
@@ -51,10 +64,23 @@ def _past_the_bank(w, look, q: np.ndarray, dry: bool) -> tuple[Any, Any]:
     return round(max(float(through.max()), 0.0)), round(max(float(q[k] - through[k] - (0.0 if dry else over[k])), 0.0))
 
 
-def at_road(ways: list, xy: np.ndarray, near_ft: float = 250.0) -> Optional[Any]:
-    """The way whose road passes this place, for a crossing on the list of places downstream."""
-    best = min(ways, key=lambda w: np.hypot(w.road.at[0] - xy[0], w.road.at[1] - xy[1]), default=None)
-    return best if best is not None and np.hypot(best.road.at[0] - xy[0], best.road.at[1] - xy[1]) <= near_ft else None
+def at_road(ways: list, xy: np.ndarray, name: str = "", rail: bool = False) -> Optional[Any]:
+    """The way whose road passes this place, for a crossing on the list of places downstream. None where only another road's bank is near: then nobody knows the level of this one. A railroad bridge in Indiana was listed with 17 ft
+    of water over it, which was the water over a low road 250 ft further down. At 140 dams 46 of the 775 crossings with a level had that of another road or a dam."""
+    from .roads import plain_name
+
+    far = lambda w: float(np.hypot(w.road.at[0] - xy[0], w.road.at[1] - xy[1]))  # noqa: E731
+    near = sorted((w for w in ways if w.road.kind != "weir" and far(w) <= NEAR_FT), key=far)
+    recorded = lambda x: x.lower().endswith("bridge")  # noqa: E731
+    names = lambda x: {q.strip() for q in re.sub(r"\s+bridge$", "", x.lower()).split(" / ")}  # noqa: E731
+    me = plain_name(name, rail)
+
+    def same(w) -> bool:
+        if w.road.kind in ("road", "railroad") and (w.road.kind == "railroad") != rail:
+            return False
+        return far(w) <= (ON_RECORD_FT if recorded(me) != recorded(w.road.name) else ONE_PLACE_FT)
+
+    return next((w for w in near if names(me) & names(w.road.name)), None) or next((w for w in near if same(w)), None)
 
 
 # ------------------------------------------------------------------ both ways
@@ -167,7 +193,7 @@ def join(out: Path, cases: list[str]) -> dict:
         if ends:
             write_text(out / f"goes_on_{sid}.geojson", json.dumps({"type": "FeatureCollection", "features": ends}))
         x = dict(s[big])
-        for k in ("volume_error_pct", "ws_error_ft", *(f"unsolved_{y}" for y in ("pct", "ft", "spread_pct", "places"))):
+        for k in ("volume_error_pct", "ws_error_ft", *(f"unsolved_{y}" for y in ("pct", "ft", "spread_pct", "places", "top_ft"))):
             v = [q[k] for q in s if q.get(k) is not None]
             if v or k in x:
                 x[k] = max(v, key=abs) if v else None

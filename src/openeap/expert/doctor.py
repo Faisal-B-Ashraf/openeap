@@ -109,7 +109,7 @@ def look(run) -> list[Finding]:
                 got += leaking(run, {sid: Look(c).peak for sid, c in cs.items()})
             found += got + ([] if n or not cs else versions.examine(max(cs.values(), key=lambda c: len(c.plan.get("has") or []))))  # once: every run is of the same version
             n += len(cs)
-        found = _at_dams(run, _at_roads(run, found)) + ([_gone(run, meta, gone, not n)] if gone else [])
+        found = _at_dams(run, _at_roads(run, found, meta.get("fema_bridges"))) + ([_gone(run, meta, gone, not n)] if gone else [])
     d = desk(run)
     found = with_fixes([f for f in merge(found) if not _by_openeap(f, d)], d) + rained(run, d)
     known = {f.id for f in found}
@@ -161,10 +161,10 @@ def again(sid: str, c) -> Optional[dict]:
 
 
 def seen(c) -> list[Finding]:
-    """One finished run through the checks, and past the trained part, which has only seen embankments fail."""
+    """One finished run through the checks, and past the trained part, which has only seen embankments fail and let out a flood."""
     z, known = signs(c), c.known or {}
     found = checks.examine(c, z)
-    if c.kind in ("1d", "2d") and rigid_kind((known.get("dam") or {}).get("kind")):
+    if c.kind in ("1d", "2d") and (rigid_kind((known.get("dam") or {}).get("kind")) or checks.no_flood(checks.Exam(c, z))):
         return in_order(found)
     return in_order(trained.join(c.kind, z, found, known.get("flood", "")))
 
@@ -265,20 +265,27 @@ def _road(f: Finding, rows: list[dict]) -> Optional[dict]:
     return max((r for r in rows if r["scenario"] == f.run and r["river_mile"] <= mile and head(r) >= road_report.HOLDS_FT), key=head, default=None)
 
 
-def _at_roads(run, found: list[Finding]) -> list[Finding]:
+def _at_roads(run, found: list[Finding], theirs: Optional[dict[str, list[float]]] = None) -> list[Finding]:
     """A road that stops the flood is asked about once, by its name and with the other roads that hold water back. One that was also run open is not, for the maps hold the worse of the two, unless its opening
-    is a guess that holds the flood back in that model too."""
+    is a guess that holds the flood back in that model too. theirs: the miles of the bridges that FEMA's own model has on this river, by the model that they stand in (ras_model.run). Some are on no list of roads."""
     from ..hec import other_dams_results as other, ras_model, road_report
 
     rows, dams = road_report.read(ras_model.results(run)), [r["river_mile"] for r in other.read(ras_model.results(run))]
     name = lambda r: (r["road"], r["river_mile"])  # noqa: E731
     two, closed, narrow = road_report.both(rows), {name(r) for r in road_report.holds(rows)}, {name(r) for r in road_report.narrow(rows)}
-    rest, by_closed, by_narrow = [], [], []
+    rest, by_closed, by_narrow, theirs = [], [], [], theirs or {}
     for f in found:
         if f.id != "flood_stopped" or f.numbers.get("ground"):  # "ground": it is no road that holds the water
             rest.append(f)
             continue
-        r = _road(f, rows)
+        way = "open" if _in_open(f) else "blocked"
+        miles, r = theirs.get(way, theirs.get("", ())), _road(f, [x for x in rows if (x.get("run") or way) == way])
+        if abs((at := min(miles, key=lambda m: abs(m - f.numbers["mile"]), default=math.inf)) - f.numbers["mile"]) <= AT_ROAD_MI:
+            listed = r is not None and abs(r["river_mile"] - at) <= LANES_MI and "FEMA's model" in f"{r['what']} {r.get('by')}"
+            at_theirs = f"{r['road']}, FEMA's bridge {at:g} miles below the dam," if listed else f"FEMA's bridge {at:g} miles below the dam"
+            rest.append(replace(f, says=f"{_past(f, at_theirs)}The bridge has the opening that FEMA's model gives it. The rest of its bank stands in HEC-RAS whatever runs over it and however long. "
+                                "In the real flood it can wash out, and then more water goes down the valley, sooner.", numbers={**f.numbers, "road": 1.0, "fema": 1.0}))
+            continue
         if r is None:  # "road": the checks see one of the map there
             rest.append(_not_closed(f) if f.numbers.get("road") and all(abs(x - f.numbers["mile"]) > AT_ROAD_MI for x in dams) else f)
         elif name(r) in closed:

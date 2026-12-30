@@ -16,6 +16,7 @@ import fcntl
 import gzip
 import hashlib
 import json
+import math
 import os
 import pickle
 import shutil
@@ -40,6 +41,7 @@ OWN_CELLS = 4500  # and of the finer one along the river for the sunny-day flood
 COVER = "out/hec/ras/land_cover.json"  # where OpenEAP keeps the land cover it has looked up
 BY_YEARS = HERE / "storm_by_years.txt"  # design_storm
 LIMIT_S = int(os.environ.get("LAB_LIMIT_S", "900"))
+STILL, EVERYWHERE = "once more with ground beside the stream that carries only the water above its rim", (-math.inf, math.inf)  # ras1d.build, calm
 KEEP = os.environ.get("LAB_KEEP", "1") != "0"  # a small copy of every result, 1 MB in 1D and 5 in 2D, so that it can be measured again (kept.py)
 VARIANTS = 4
 OTHER_N = (1, 3)  # the 2D variants that have Manning's n the other way than the dam's own model: one value for the whole valley instead of the land cover's, or the land cover's instead of one value
@@ -99,6 +101,7 @@ def design_storm(folder: Path, key: str) -> None:
 
 class Bench:
     """One dam with one kind of model, ready to run variants of."""
+    ROADS = "blocked"  # as OpenEAP suggests it
 
     def __init__(self, key: str, kind: str, worker: str, say=lambda s: None):
         import world
@@ -137,7 +140,7 @@ class Bench:
         if not (f / "scene.pkl").exists():
             shutil.rmtree(f, ignore_errors=True)
             world.make_project(self.pack, f)
-            settings(f, method=self.kind, terrain_ft=10, cores=1, roads="blocked")
+            settings(f, method=self.kind, terrain_ft=10, cores=1, roads=self.ROADS)
             design_storm(f, self.key)
             r = stages(f)
             self._cover(r)
@@ -195,12 +198,14 @@ class Bench:
         else:
             miles = min(float(os.environ.get("LAB_MILES", 6.0)), float(v["length_mi"]))
             settings(self.home, length_mi=round(miles, 2))
-        if r.cache.get("sdf_routing") is not None and reach.hours("sdf", miles, reach.flood_start_hr(miles)) > 24.0:
-            settings(self.home, sdf_hours=24.0)
+        if r.cache.get("sdf_routing") is not None and (hours := reach.hours("sdf", miles, reach.flood_start_hr(miles))) > 24.0:
+            # shorter than in the product, but not so that the dam fails at the end of the run: below a dam in New York, whose lake takes in the whole storm, the breach began half an hour before it
+            settings(self.home, sdf_hours=min(hours, max(24.0, float(np.ceil(hours - reach.travel_hr(miles) + 1.0)))))
 
     def _scene(self, r) -> None:
         """OpenEAP's own way to the final geometry: a first look at the largest flood, then the mesh or the sections that hold it."""
-        from openeap.hec import ras_model, ras_settings
+        from openeap.hec import ras1d, ras_model, ras_settings
+        from openeap.hec.hms_model import HecError
 
         s = ras_settings.ras(r)
         v = s.values()
@@ -220,8 +225,16 @@ class Bench:
                 ras_model._terrain(self.prog, prj, say)
             extra.update(seen=seen, own=own, hours=hours, storm=storm)
         else:
-            water, more, tries, storm = ras_model._looks_1d(r, s, v, self.prog, self.http, LIMIT_S, say)
-            b, plans, prj, notes = ras_model.write_model(r, say, "6.60", self.http, water=water, more=more)
+            try:
+                water, more, tries, storm = ras_model._looks_1d(r, s, v, self.prog, self.http, LIMIT_S, say)
+            except HecError as e:  # as OpenEAP does: no ground that begins to carry flow all at once
+                if "unstable" not in str(e).lower() or not r.cache.get(ras1d.SWITCHES):
+                    raise
+                say(f"No first look came through: {STILL}")
+                r.cache[ras1d.CALM] = True
+                water, more, tries, storm = ras_model._looks_1d(r, s, v, self.prog, self.http, LIMIT_S, say)
+                r.cache[ras1d.CALM], extra["calm"] = False, [EVERYWHERE]
+            b, plans, prj, notes = ras_model.write_model(r, say, "6.60", self.http, water=water, more=more, calm=extra.get("calm", ()))
             b.tries = tries
             extra.update(water=water, more=more, storm=storm)
         b.notes = list(notes)  # write_model hands back the notes of the scene with its own
@@ -324,7 +337,7 @@ class Bench:
         """The geometry built once more with some values changed, the finer mesh of the sunny-day flood along with it. narrow: the 2D areas only this share as wide as they should be."""
         from shapely.geometry import LineString, Polygon
 
-        from openeap.hec import ras1d, ras_scene, ras_settings, road_tables, roads
+        from openeap.hec import ras1d, ras_scene, ras_settings, road_tables, roads, their_model
 
         f = self.home / "again"
         shutil.rmtree(f, ignore_errors=True)
@@ -335,6 +348,8 @@ class Bench:
         settings(f, **how)
         (f / COVER).parent.mkdir(parents=True)
         shutil.copy(self.home / COVER, f / COVER)
+        if (at := (self.home / COVER).parent / their_model.FOLDER).exists():  # with FEMA's own model below the dam (confirmed.py)
+            shutil.copytree(at, (f / COVER).parent / their_model.FOLDER)
         r = stages(f)
         s = ras_settings.ras(r)
         if roads.waiting(s):  # each road has its own questions once its bank is measured
@@ -343,6 +358,8 @@ class Bench:
         x = self.b.extra
         if self.kind == "1d":
             b = ras1d.build(r, s, self.http, water=x["water"], more=x["more"], swung=x.get("swung", ()), calm=x.get("calm", ()), weirs=x.get("weirs", ()))
+            their_model.into(r, b, x["water"], calm=x.get("calm", ()))
+            their_model.near_the_dam(r, b, s.values())
             b.tries = self.b.tries
         else:
             seen, own, line = x["seen"], x["own"], LineString(self.b.river)
@@ -357,7 +374,9 @@ class Bench:
                 b.sunny.cover = b.cover
         b.extra, b.values = x, s.values()
         if self.kind == "1d":
-            road_tables.size(b.scene, list(self.plans(b).values()))  # as ras_model.write_model does
+            plans = list(self.plans(b).values())
+            road_tables.size(b.scene, plans)  # as ras_model.write_model does
+            their_model.size(b.scene, plans, x["water"])
         shutil.rmtree(f, ignore_errors=True)
         return b
 
@@ -427,7 +446,7 @@ class Bench:
         if os.environ.get("LAB_LATE"):
             import late_faults  # noqa: F401  (adds its mistakes to F.FAULTS)
         from openeap.expert.case import read_ras
-        from openeap.hec import ras1d_run, ras_files, ras_model, ras_run, road_tables
+        from openeap.hec import ras1d, ras1d_run, ras_files, ras_model, ras_run, road_tables, their_model
         from openeap.hec.hms_model import HecError
 
         sid, var, *wrong = name.split(".")
@@ -455,6 +474,12 @@ class Bench:
             for k, q in zip(b.scene.nodes if self.kind == "1d" else [], self._twin(sid, var, "tables") or [] if wrong else []):
                 if q != k.most:
                     road_tables.resize(b.scene, k, q)
+            if wrong and self.kind == "1d":  # and the tables of FEMA's bridges that it ended with, else a mistake is noticed by a table that nobody planted
+                theirs = {k.rs: k for k in their_model.bridges(b.scene)}
+                for rs, alone, size in self._twin(sid, var, "bridges") or []:
+                    if rs in theirs:
+                        theirs[rs].up.theirs = their_model.one_equation(theirs[rs].up.theirs) if alone else theirs[rs].up.theirs
+                        theirs[rs].up.table = tuple(size) if size else None
             if m.terrain is not None:
                 b.ground.z = m.terrain(b.ground.z)
             job.mkdir(parents=True)
@@ -508,12 +533,14 @@ class Bench:
                     ras_files.write_plan(b.scene, m.pl, 1, prj, "6.60")
                     go()
             if ways:
-                note.update(way=list(ways[0]), settles_hr=m.pl.one.warmup_hr, tables=[k.most for k in b.scene.nodes])
+                note.update(way=list(ways[0]), settles_hr=m.pl.one.warmup_hr, tables=[k.most for k in b.scene.nodes],
+                            bridges=[[k.rs, k.up.theirs.alone, k.up.table] for k in their_model.bridges(b.scene)])
             note["ran_s"] = round(time.time() - t1, 1)
             if note["ok"] and not wrong:
                 self._road_tables(prj, keep=True)
             lost = bool(weirs) and var == "0" and not wrong and not swung and (not note["ok"] or any(k > 1.0 for k, _ in ras1d_run.errors(self._finished(b, m.pl, hdf), b.scene)))
-            again = self._closer(sid, swung[0]) if swung else self._decks(sid) if lost else bool(note["ok"]) and self.kind == "2d" and var == "0" and not wrong and self._wider(sid, hdf, b)
+            stuck = bool(ways) and var == "0" and not wrong and not note["ok"] and "unstable" in note.get("error", "").lower() and "calm" not in self.b.extra and any(ras1d.switching(x) for x in b.scene.valley)
+            again = self._closer(sid, swung[0]) if swung else self._decks(sid) if lost else self._stays(sid) if stuck else bool(note["ok"]) and self.kind == "2d" and var == "0" and not wrong and self._wider(sid, hdf, b)
             if hdf.exists() and not again:
                 try:
                     c, names = kept.measured(hdf)
@@ -598,6 +625,12 @@ class Bench:
                 self.say(f"The {sid} flood swings {max(lo, 0.0) / 5280:.1f} to {hi / 5280:.1f} miles below the dam: {cure}")
             if places:
                 old.extra.setdefault(name, []).extend(places)
+        return self._anew()
+
+    def _stays(self, sid: str) -> bool:
+        """As OpenEAP does when HEC-RAS loses the flood with every way of computing."""
+        self.say(f"HEC-RAS does not get through the {sid} flood: {STILL}")
+        self.b.extra["calm"] = [EVERYWHERE]
         return self._anew()
 
     def _decks(self, sid: str) -> bool:

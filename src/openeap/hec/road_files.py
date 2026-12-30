@@ -30,6 +30,7 @@ BARREL_GAP, GATE_GAP = 2.0, 3.0
 CURVE_FT = 10.0  # how wide the outlet with a rating curve is drawn. Its flow comes from the curve alone
 LOOK_TABLE = (40, 20, 20)  # points of free flow, curves of drowned flow and points on each, in a first look. HEC-RAS's own are 50, 50 and 20. The highest water of a large flood stays
 # within 0.03 ft, but the flow of a small one that runs over a blocked road moved by up to 14% in South Carolina, so the real runs keep HEC-RAS's own
+FEW_POINTS = (50, 30, 30)  # the same for a bridge out of a study's model in 2D: with HEC-RAS's own it works on the six bridges of a creek in Kansas for more than five minutes, at every start
 RATED = ("curve", "dam")  # what lets water through by a rating curve: the user's own one, and that of another dam's spillway
 MOST_POINTS = 450  # HEC-RAS takes 500 along a weir or a deck and refuses the whole model with more. The crest of a long railroad had more in Arkansas
 
@@ -78,7 +79,7 @@ def ends(way: Way, off: float) -> Optional[tuple[float, float]]:
     p = way.parts if way.how == "structure" else {}
     if p.get("kind") in CULVERTS:
         up = p["bottom_ft"] + off
-        return up, up - max(0.1, 0.005 * p["length_ft"])
+        return up, min(p["down_ft"] + off, up - 0.01) if "down_ft" in p else up - max(0.1, 0.005 * p["length_ft"])
     if p.get("kind") in ("gate", "weir", *RATED):
         return (p["curve"][0][0] + off if p["kind"] in RATED else p["bottom_ft"] + off,) * 2
     return None
@@ -111,10 +112,13 @@ def gates(start: str, way: Way, at: float, off: float) -> list[str]:
 
 def gate_flow(where: str, way: Way, hours: float) -> list[str]:
     """What the unsteady flow file says about the gates: they stand still."""
+    return [where, *gate_still(gate_names(way), min(float(way.parts["gate_ft"]), float(way.parts["height_ft"])), hours)]
+
+
+def gate_still(name: str, open_ft: float, hours: float) -> list[str]:
+    """A group of gates that stands open that far during the whole run."""
     n = int(math.ceil(hours)) + 2
-    h = min(float(way.parts["gate_ft"]), float(way.parts["height_ft"]))
-    return [where, f"Gate Name={gate_names(way)}", "Gate DSS Path=", "Gate Use DSS=False", "Gate Time Interval=1HOUR", "Gate Use Fixed Start Time=False", "Gate Fixed Start Date/Time=,",
-            f"Gate Openings= {n} ", *table([h] * n)]
+    return [f"Gate Name={name:<12}", "Gate DSS Path=", "Gate Use DSS=False", "Gate Time Interval=1HOUR", "Gate Use Fixed Start Time=False", "Gate Fixed Start Date/Time=,", f"Gate Openings= {n} ", *table([open_ft] * n)]
 
 
 # ------------------------------------------------------------------ 2D
@@ -173,9 +177,10 @@ def _head_2d(k: Link, more: list[str] = ()) -> list[str]:
 def _bridge_2d(k: Link) -> list[str]:
     """A bridge with its deck, piers and the four sections HEC-RAS works out its curves from."""
     p = k.way.parts
+    points = FEW_POINTS if "chord_ft" in p else (100, 60, 60)
     a, b = round(k.at - p["width_ft"] / 2, 1), round(k.at + p["width_ft"] / 2, 1)
     bed = min(k.low)
-    chord = bed + float(p["height_ft"])
+    chord = float(p["chord_ft"]) + k.off if "chord_ft" in p else bed + float(p["height_ft"])
     x = np.unique(np.r_[k.sta, a, b])
     road = np.interp(x, k.sta, k.z)
     # A stream that crosses the road at an angle has its bed beside the opening in the sections 110 ft up and down the valley. HEC-RAS would take the ground in front of the opening for a bank that closes it
@@ -199,7 +204,7 @@ def _bridge_2d(k: Link) -> list[str]:
     head = _head_2d(k, [f"Connection Centerline Profile={len(prof)}", *pairs(prof, 5, 8)])
     return [*head, "Conn Routing Type= 32 ", "Conn Use RC Family=False", "Conn OverFlow Method 2D=False", f"Conn Weir WD={k.wide_ft:g}", f"Conn Weir Coef={WEIR:g}", "Conn Weir Is Ogee= 0 ",
             "Conn Simple Spill Pos Coef=0.05", "Conn Simple Spill Neg Coef=0.05", f"Conn Weir SE= {len(prof)} ", *pairs(prof, 5, 8),
-            "Conn HTab FreeFlow Pts= 100 ", "Conn HTab Sub Flow Curves= 60 ", "Conn HTab Sub Flow Pts= 60 ", f"Conn HTab HWMax={max(top + 10, k.most):.1f}", "", "Conn Outlet Rating Curve= 0 ,False,,",
+            f"Conn HTab FreeFlow Pts= {points[0]} ", f"Conn HTab Sub Flow Curves= {points[1]} ", f"Conn HTab Sub Flow Pts= {points[2]} ", f"Conn HTab HWMax={max(top + 10, k.most):.1f}", "", "Conn Outlet Rating Curve= 0 ,False,,",
             "Conn BR: Bridge=-1,0,-1,-1, 0 ", "Conn BR: Deck Dist Width WeirC Skew NumUp NumDn MinLoCord MaxHiCord MaxSubmerge Is_Ogee",
             f"{max(80.0 - k.wide_ft / 2, 5.0):g},{k.wide_ft:g},{WEIR:g},0, {n}, {n}, , , 0.98, 0, 0,0,,", *one, *one, *piers("Conn BR: Pier Skew, UpSta & Num, DnSta & Num=", k.way, a, b, a, b, bed, chord),
             *section("BR", 1, under), *section("BR", 2, under), "Conn BR: BR Coef= 1 , 0 , 0 ,,,0.8,0,,0,", *section("XS", 1, up), *section("XS", 2, dn), ""]
@@ -286,6 +291,7 @@ class Node:
     brim: bool = False  # the lidar shows a pond above it, full to its lowest place, so there is no room for an opening: the river's own flow runs over the top
     weir: bool = False  # a blocked one that stands in the model as a weir across the river, because HEC-RAS holds too much water above its deck (road_tables.held_up)
     outlet: list[tuple[float, float]] = field(default_factory=list)  # (level, flow): how the river's own flow gets past such a weir (road_tables.outlet)
+    curve: list[tuple[float, float]] = field(default_factory=list)  # another dam's spillway in this model, in place of the way's own curve (other_dams.beside_its_top)
 
     @property
     def runs(self) -> bool:
@@ -303,21 +309,32 @@ class Node:
         return self.way.parts.get("kind", "wall") in ("wall", "weir") and not self.runs
 
 
+def first(x) -> float:
+    """The station of a cross section's left end in the file: 0 in ours, and in FEMA's what its file has."""
+    return 0.0 if x.theirs is None else float(x.theirs.sta[0])
+
+
+def look_table() -> list[str]:
+    """A smaller table for a bridge or culvert, for a first look."""
+    return [f"BC HTab FreeFlow Pts= {LOOK_TABLE[0]} ", f"BC HTab Sub Flow Curves= {LOOK_TABLE[1]} ", f"BC HTab Sub Flow Pts= {LOOK_TABLE[2]} "]
+
+
 def node(k: Node, look: bool = False) -> list[str]:
     """The lines of a road in the 1D geometry file. look: with the smaller table that will do for a first look."""
     p, kind = k.way.parts, k.way.parts.get("kind", "wall")
     if k.inline:
         return _inline(k)
-    c, d = k.up.mid, k.down.mid
-    su, zu = notched(*k.top_up, k.way, c, k.off)
-    sd, zd = notched(*k.top_down, k.way, d, k.off)
+    a, b = first(k.up), first(k.down)
+    c, d = k.up.mid + a, k.down.mid + b
+    su, zu = notched(k.top_up[0] + a, k.top_up[1], k.way, c, k.off)
+    sd, zd = notched(k.top_down[0] + b, k.top_down[1], k.way, d, k.off)
     if k.down.crest is not None:  # over the strip past that section's end, see ras1d_files._section
-        sd, zd = np.r_[sd, k.down.sta[-1] + 1.0 + k.down.crest[:, 0]], np.r_[zd, k.down.crest[:, 1]]
+        sd, zd = np.r_[sd, k.down.sta[-1] + b + 1.0 + k.down.crest[:, 0]], np.r_[zd, k.down.crest[:, 1]]
     pipe = k.way.how == "structure" and kind in CULVERTS
     top = k.high or max(min(k.up.z[0], k.up.z[-1]), float(zu.min()), k.up.low) + 10.0  # a section can end on ground lower than the road, and HEC-RAS stops when this is under the stream
     head = [f"Type RM Length L Ch R = {2 if pipe else 3} ,{_name(k.rs, 8)},,,", f"Node Name={k.way.road.name[:40]}", f"Node Last Edited Time={datetime.now():%b/%d/%Y %H:%M:%S}",
             "Bridge Culvert--1,0,-1,-1, 0 ", "Deck Dist Width WeirC Skew NumUp NumDn MinLoCord MaxHiCord MaxSubmerge Is_Ogee"]
-    size = [f"BC HTab FreeFlow Pts= {LOOK_TABLE[0]} ", f"BC HTab Sub Flow Curves= {LOOK_TABLE[1]} ", f"BC HTab Sub Flow Pts= {LOOK_TABLE[2]} "] if look else []
+    size = look_table() if look else []
     tail = ["BC Design=,, 0 ,, 0 ,,,,,,", *size, f"BC HTab HWMax={top:.1f}", *([f"BC HTab MaxFlow={k.most:.0f}"] if k.most else []), "BC Use User HTab Curves=0", "BC User HTab FreeFlow(D)= 0 ", ""]
     pro = "WSPro=,,,, 1 ,,,, 0 ,,,, 0 ,,,,-1 ,-1 ,-1 , 0 , 0 , 0 , 0 , 0 "
     if not pipe:  # a culvert as small as the leak of a blocked road gives wrong tables
@@ -346,12 +363,12 @@ def node(k: Node, look: bool = False) -> list[str]:
 def _inline(k: Node) -> list[str]:
     """Gates or a rating curve: HEC-RAS has them at an inline structure. So has the weir of an open road, with the shape of its opening, that of a road or dam that holds a full pond back, and that of a blocked
     road above which HEC-RAS held too much water."""
-    p, prof = k.way.parts, simple(*k.top_up)
+    p, prof = k.way.parts, simple(k.top_up[0] + first(k.up), k.top_up[1])
     out = [f"Type RM Length L Ch R = 5 ,{_name(k.rs, 8)},,,", f"Node Name={k.way.road.name[:40]}", f"Node Last Edited Time={datetime.now():%b/%d/%Y %H:%M:%S}", "IW Pilot Flow=0", f"#Inline Weir SE= {len(prof)} ",
            *pairs(prof, 5, 8), "IW Dist,WD,Coef,Skew,MaxSub,Min_El,Is_Ogee,SpillHt,DesHd", f"{k.dist:g},{k.wide_ft:g},{WEIR:g},0,0.98,, 0 ,,,,,"]
     if p.get("kind") == "gate":
-        return [*out, *gates("IW", k.way, k.up.mid, k.off), ""]
-    curve = k.outlet if k.weir else [(a + k.off, q) for a, q in p.get("curve", [])]
+        return [*out, *gates("IW", k.way, k.up.mid + first(k.up), k.off), ""]
+    curve = k.outlet if k.weir else [(a + k.off, q) for a, q in k.curve or p.get("curve", [])]
     if not curve:
         return [*out, ""]
     return [*out, f"IW Outlet Rating Curve= {len(curve)} ,False", *pairs(curve, 5, 8), ""]

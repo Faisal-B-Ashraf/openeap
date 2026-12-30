@@ -32,6 +32,7 @@ def test_every_sheet_with_a_section_shows_times_and_depths_and_maps_can_be_made_
     drawn, draw = [], XS.draw
     monkeypatch.setattr(XS, "draw", lambda ax, sheet, *a: drawn.append((sheet.number, draw(ax, sheet, *a))) or drawn[-1][1])
     for _ in range(2):  # the second time over the files of the first
+        (needwood.outdir / "maps" / "sheets_drawn.json").unlink(missing_ok=True)  # else the sheets stay, see eap/kept_sheets.py
         ms = mapset.build_maps(needwood)
     assert not [p for p in ms["problems"] if "failed" in p] and ms["set"]["pdf"].exists() and ms["gis"]
     miles = [s["river_mile"] for s in XS.collect(needwood.cache["ras"], ["sdf"], None)]
@@ -166,6 +167,37 @@ def test_the_end_of_the_model_is_marked_and_checked(needwood, monkeypatch):
     good, bad = at_river(11000.0), at_river(60000.0)
     assert good.status == Status.PASS and "the Savannah River (7,127 sq mi)" in good.message and "11,000 cfs" in good.message
     assert bad.status == Status.WARN and "The model was to end here because the stream runs into the Savannah River" in bad.message and "60,000 cfs, more than the Savannah River is sure to hold" in bad.message
+
+
+def test_a_flood_that_ends_inside_the_model_is_not_called_the_models_end(needwood, monkeypatch):
+    """The sheet of a dam in South Carolina said "HEC-RAS model ends here: the flood goes on" at a closed road that held all of the water back. The model went on for another 1.6 miles."""
+    from openeap.eap import sheets as SH
+
+    R, drawn, tag = needwood.cache["ras"], [], SH._match_line
+    monkeypatch.setattr(SH, "_match_line", lambda ax, sheet, tags, *a: drawn.append(tags[0]) or tag(ax, sheet, tags, *a))
+    monkeypatch.setattr(R, "scenarios", {sid: [*rows, *({**rows[-1], "river_mile": m, "max_depth_ft": 0.0, "arrival_hr": None, "peak_hr": 0.0, "peak_flow_cfs": 0.0} for m in (6.6, 7.4, 8.2, 9.0))] for sid, rows in R.scenarios.items()})
+    wet = R.scenarios["sdf"][-5]["river_mile"]
+    monkeypatch.setattr(R, "roads", [dict(road="Mill Rd", river_mile=wet + 0.3, scenario="sdf", what="blocked: water gets past only by running over it", level_above_ft=40.0, level_below_ft=20.0, bed_above_ft=18.0,
+                                           bed_fall_ft=1.0, over_road_ft=0.0, road_ft=42.0)])
+    ends = lambda ms: [n for n in ms["notes"] if "limits end at river mile" in n]  # noqa: E731
+    ms = mapset.build_maps(needwood)
+    said, = ends(ms)
+    assert "where Mill Rd holds the flood back. The HEC-RAS model has this road blocked, and goes on to river mile 9.0. Where the road's bridge or culvert stays open, the flood goes on" in said
+    assert [t for t in drawn if "MATCH" not in t] == ["MILL RD HOLDS THE FLOOD BACK: BLOCKED IN THIS MODEL"]
+    # the places that the flood does not reach have no time and no level
+    dry = next(x for x in ms["sections"] if x["river_mile"] == 9.0)["cases"]["sdf"]
+    assert dry["max_depth_ft"] == 0.0 and dry["peak_hr"] is None and dry["peak_wse_ft"] is None and dry["rise_ft"] is None
+    box = XS.rows(next(x for x in ms["sections"] if x["river_mile"] == 9.0), {"sdf": "SDF", "sunny_day": "Sunny-day"})
+    assert ["Depth, ft", "dry", "dry"] in box and not any(r[0].startswith(("Peak, h", "Highest")) for r in box)
+    head, body = next(b[1:] for b in build._section_blocks(ms) if b[0] == "table")
+    row = dict(zip(head, next(r for r in body if r[0] == "9")))
+    assert row["Depth (ft)"] == "dry" and row["Peak (h:mm)"] == row["Rise (ft)"] == "-" and row[next(h for h in head if h.startswith("Highest"))] == "-"
+    # no road there: the flood ends by itself, and the sheets mark nothing
+    monkeypatch.setattr(R, "roads", [])
+    drawn.clear()
+    (needwood.outdir / "maps" / "sheets_drawn.json").unlink(missing_ok=True)
+    said, = ends(mapset.build_maps(needwood))
+    assert "The HEC-RAS model goes on to river mile 9.0, but further down its flood is too shallow or too narrow to be drawn" in said and not [t for t in drawn if "MATCH" not in t]
 
 
 def test_the_draft_names_the_incremental_rise(needwood, monkeypatch):

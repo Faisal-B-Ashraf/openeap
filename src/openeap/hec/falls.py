@@ -59,9 +59,12 @@ class Weir:
 
 
 def steep(sc) -> list[int]:
-    """The numbers of the valley's cross sections right above a steep fall. Not beside a road or another dam, which have their own structure, and not right below the dam."""
+    """The numbers of the valley's cross sections right above a steep fall. Not beside a road or another dam, which have their own structure, not beside a bridge or weir of FEMA's own model, and not right below the dam. HEC-RAS
+    draws a structure halfway between two cross sections. With two structures between the same two it shows a window ("Error determining interpolated cut line") and waits there."""
+    from .their_model import bridges
+
     v, at = sc.valley, {id(x): i for i, x in enumerate(sc.valley)}
-    taken = {at[id(k.up)] + d for k in sc.nodes for d in (-1, 0, 1)}
+    taken = {at[id(k.up)] + d for k in [*sc.nodes, *bridges(sc)] for d in (-1, 0, 1)}
     return [i for i in range(1, len(v) - 2) if i not in taken and v[i].bed - v[i + 1].bed >= max(STEEP_FT, STEEP * v[i].lengths[1])]
 
 

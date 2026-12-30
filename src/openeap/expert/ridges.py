@@ -53,17 +53,19 @@ def _slices(g: np.ndarray, h: float) -> tuple[np.ndarray, np.ndarray]:
     return np.r_[x, at][order], np.r_[z, np.full(len(i), h)][order]
 
 
-def _dead(mid: np.ndarray, s: Section) -> np.ndarray:
-    """Where the model itself lets nothing flow: ineffective areas and what lies behind a levee."""
-    out = np.zeros(len(mid), bool)
-    for a, b, level, permanent in s.blocks:
-        out |= (mid > a) & (mid < b) & (s.level < level or bool(permanent))
+def shut(s: Section) -> list[tuple[float, float]]:
+    """[(from, to)] where the model itself lets nothing flow at this level: ineffective areas and what lies behind a levee."""
     (left, over_left), (right, over_right) = s.levees or ((np.nan, np.nan), (np.nan, np.nan))
+    out = [(float(a), float(b)) for a, b, level, permanent in s.blocks if s.level < level or bool(permanent)]
     if np.isfinite(left) and s.level < over_left:
-        out |= mid < left
+        out.append((float(min(s.ground[0, 0], left)), float(left)))
     if np.isfinite(right) and s.level < over_right:
-        out |= mid > right
+        out.append((float(right), float(max(s.ground[-1, 0], right))))
     return out
+
+
+def _dead(mid: np.ndarray, s: Section) -> np.ndarray:
+    return np.any([(mid > a) & (mid < b) for a, b in shut(s)] or [np.zeros(len(mid), bool)], axis=0)
 
 
 def switches(s: Section) -> list[dict]:
@@ -71,7 +73,7 @@ def switches(s: Section) -> list[dict]:
     below that level, as a share of that."""
     levees = [float(z) for x, z in s.levees or () if np.isfinite(x) and np.isfinite(z)]
     out = []
-    for h in sorted({*levees, *(float(b[2]) for b in s.blocks if not b[3])}):
+    for h in sorted({*levees, *(float(b[2]) for b in s.blocks if not b[3] and b[2] < np.inf)}):
         x, z = _slices(s.ground, h)
         carries, wide, deep = _carries(x, z, h, s.n), np.diff(x), np.maximum(h - 0.5 * (z[1:] + z[:-1]), 0.0)
         still, after = (_dead(0.5 * (x[1:] + x[:-1]), replace(s, level=h + d)) for d in (-0.01, 0.01))
@@ -90,18 +92,19 @@ def _carries(x: np.ndarray, z: np.ndarray, h: float, n: Optional[np.ndarray]) ->
 
 def kept_still(cuts: list[Section]) -> Optional[dict]:
     """How much of the ground beside the stream's channel the model lets nothing flow over. of: the sections where that ground would carry a fifth of the flood or more; share: the part of it that is kept still, in the
-    middle of them; many: how many of them keep still nine tenths or more; carries: what the ground would carry of the flood there, in the middle of them. None with fewer than five such sections."""
-    share, carries = [], []
-    for s in cuts:
+    middle of them; many: how many of them keep still nine tenths or more; at: which ones; carries: what the ground would carry of the flood there, in the middle of them. None with fewer than five such sections."""
+    share, carries, at = [], [], []
+    for i, s in enumerate(cuts):
         x, z = _slices(s.ground, s.level)
         mid, q = 0.5 * (x[1:] + x[:-1]), _carries(x, z, s.level, s.n)
         beside = (mid < s.banks[0]) | (mid > s.banks[1])
         if q[beside].sum() > 0.2 * q.sum():
             share.append(float(q[beside & _dead(mid, s)].sum() / q[beside].sum()))
             carries.append(float(q[beside].sum() / q.sum()))
+            at += [i] if share[-1] > 0.9 else []
     if len(share) < 5:
         return None
-    return {"share": float(np.median(share)), "many": int(np.sum(np.array(share) > 0.9)), "of": len(share), "carries": float(np.median(carries))}
+    return {"share": float(np.median(share)), "many": len(at), "of": len(share), "carries": float(np.median(carries)), "at": at}
 
 
 def level_of(s: Section, flow: float, slope: float) -> float:

@@ -17,9 +17,11 @@ from test_ras1d import one  # noqa: F401 - the fixture
 from test_research import researched  # noqa: F401 - the fixture
 
 
-def river(beds, long=100.0, roads=(), joins=()):
-    """A made-up model with these beds at its cross sections, from the dam down. roads, joins: the numbers of the sections above a road, and of those where a side stream comes in."""
-    v = [SimpleNamespace(rs=str(100 * (len(beds) - i)), s=i * long, bed=float(b), lengths=(long,) * 3) for i, b in enumerate(beds)]
+def river(beds, long=100.0, roads=(), joins=(), fema=()):
+    """A made-up model with these beds at its cross sections, from the dam down. roads, joins, fema: the numbers of the sections above a road, of those where a side stream comes in, and of those above a bridge or weir of FEMA's
+    own model."""
+    v = [SimpleNamespace(rs=str(100 * (len(beds) - i)), s=i * long, bed=float(b), lengths=(long,) * 3, theirs=SimpleNamespace(after=[["Type RM Length L Ch R = 5 ,1,,,"]] if i in fema else []) if fema else None)
+         for i, b in enumerate(beds)]
     return SimpleNamespace(valley=v, nodes=[SimpleNamespace(up=v[i]) for i in roads], inflows=[SimpleNamespace(name=v[i].rs) for i in joins], falls={})
 
 
@@ -29,6 +31,7 @@ BEDS = [109, 101, 100, 92, 91, 83, 82, 74, 73, 65]  # falls of 8 ft below the se
 def test_a_steep_fall_is_one_between_two_sections_without_a_structure_beside_it():
     assert falls.steep(river(BEDS)) == [2, 4, 6]  # not right below the dam, and HEC-RAS wants two sections below a structure
     assert falls.steep(river(BEDS, roads=[5])) == [2] and falls.steep(river(BEDS, roads=[7])) == [2, 4]
+    assert falls.steep(river(BEDS, fema=[2])) == [4, 6] and falls.steep(river(BEDS, fema=[5])) == [2]  # an old mill dam in FEMA's model: two structures between the same two sections, and HEC-RAS waits with a window
     assert falls.steep(river(BEDS, long=1000.0)) == []  # 8 ft in 1,000 ft are no fall
 
 

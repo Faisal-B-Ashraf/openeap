@@ -332,6 +332,12 @@ def point_below(line: list[tuple[float, float]], dam_lon: float, dam_lat: float,
     return tuple(line[0] if miles <= 0 else line[-1])
 
 
+def line_below(line: list[tuple[float, float]], dam_lon: float, dam_lat: float) -> list[tuple[float, float]]:
+    """The flow path from the dam down (miles_below: on file it can begin miles above the dam)."""
+    at = miles_along(line, dam_lon, dam_lat)[0]
+    return [point_below(line, dam_lon, dam_lat, 0.0), *(tuple(p[:2]) for p, s in zip(line, _steps(line)) if s > at)]
+
+
 # --------------------------------------------------------------------------- 3DEP
 
 
@@ -393,6 +399,11 @@ def nfhl_query(http: Http, layer: int, **params) -> list[dict]:
 
 def nfhl_point(http: Http, layer: int, lon: float, lat: float, **params) -> list[dict]:
     return nfhl_query(http, layer, geometry=f"{lon},{lat}", geometryType="esriGeometryPoint", **params)
+
+
+def feet(row: dict, key: str) -> float:
+    """A level of FEMA's cross sections in feet. Their unit is feet nearly everywhere. Ringgold County in Iowa has meters, and 36 counties (December 2026) have "Miles": that is the unit of their stations, and their levels are in feet."""
+    return float(row[key]) * (1.0 / 0.3048 if str(row.get("LEN_UNIT") or "").strip().upper() in ("METERS", "METER", "M") else 1.0)
 
 
 def nfhl_cross_sections(http: Http, bbox: tuple[float, float, float, float], stream: Optional[str]) -> list[dict]:

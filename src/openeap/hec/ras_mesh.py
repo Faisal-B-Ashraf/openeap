@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from itertools import product
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, Sequence
 
 import numpy as np
 import shapely
@@ -77,8 +77,42 @@ def along(poly: Polygon, pts: np.ndarray, cell: float, banks: list[tuple[np.ndar
     return np.vstack([pts[far], new]), faces
 
 
-def cells_of(poly: Polygon, pts: np.ndarray, edge_only: float = 0.0, faces: list = ()) -> tuple[np.ndarray, np.ndarray]:
-    """(index of the center, its cell cut at the perimeter). edge_only: only cells whose center is that near the edge or one of the faces."""
+def follow(poly: Polygon, pts: np.ndarray, cell: float, streams: Sequence[np.ndarray], taken: list = (), clear: float = 0.35) -> np.ndarray:
+    """The centers with three rows of them along each stream in place of those near it: one on the stream's line and one on each side.
+
+    Where a stream about as wide as a cell runs at an angle through a regular grid, its flow turns from face to face and loses height at every turn that the real stream does not have. In rows along it
+    the faces stand square to the flow, with the whole channel in each of them. taken: faces along road banks, whose centers stay."""
+    inner = shrunk(poly, clear * cell)
+    banks = shapely.multilinestrings(taken) if len(taken) else None
+    new = np.empty((0, 2))
+    for row in (0.0, 1.0, -1.0):  # the middle row of every stream first
+        for line in streams:
+            way = LineString(line)
+            at = np.arange(cell / 2, way.length, cell)
+            p = shapely.get_coordinates(shapely.line_interpolate_point(way, at))
+            if len(p) < 2:
+                continue
+            t = shapely.get_coordinates(shapely.line_interpolate_point(way, np.minimum(at + cell / 2, way.length))) - shapely.get_coordinates(shapely.line_interpolate_point(way, at - cell / 2))
+            t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+            p = p + row * cell * np.column_stack((-t[:, 1], t[:, 0]))
+            ok = shapely.contains_xy(inner, p[:, 0], p[:, 1])
+            if banks is not None:
+                ok &= shapely.distance(shapely.points(p), banks) >= 1.15 * cell
+            for q in p[ok]:  # in a bend the inner row has less room
+                if not len(new) or np.hypot(*(new - q).T).min() >= 0.75 * cell:
+                    new = np.vstack([new, q])
+    if not len(new):
+        return pts
+    near = shapely.STRtree(shapely.points(new)).query_nearest(shapely.points(pts), return_distance=True, all_matches=False)[1]
+    keep = near >= 0.75 * cell
+    if banks is not None:
+        keep |= shapely.distance(shapely.points(pts), banks) < 0.6 * cell
+    return np.round(np.vstack([pts[keep], new]), 2)  # rows beside a regular grid make corners a hair apart, which the geometry library trips over
+
+
+def cells_of(poly: Polygon, pts: np.ndarray, edge_only: float = 0.0, faces: list = (), mend: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """(index of the center, its cell cut at the perimeter). edge_only: only cells whose center is that near the edge or one of the faces.
+    mend: cells whose outline touches itself by a hair are put right instead of refused."""
     vor = shapely.get_parts(shapely.voronoi_polygons(shapely.multipoints(pts), extend_to=poly.buffer(10 * np.sqrt(poly.area))))
     tree = shapely.STRtree(vor)
     who, cell = tree.query(shapely.points(pts), predicate="intersects")
@@ -87,7 +121,7 @@ def cells_of(poly: Polygon, pts: np.ndarray, edge_only: float = 0.0, faces: list
     if edge_only:
         near = shapely.distance(shapely.points(pts[order]), shapely.union_all([poly.exterior, *faces])) <= edge_only
         order, geoms = order[near], geoms[near]
-    return order, shapely.intersection(geoms, poly)
+    return order, shapely.intersection(shapely.make_valid(geoms) if mend else geoms, poly)
 
 
 def mouth_cells(area: Polygon, cell: float, geoms: np.ndarray, mouth: Mouth) -> list[int]:
@@ -165,18 +199,21 @@ def widened(area: Polygon, cell: float, pts: np.ndarray, faces: list, mouth: Mou
     return best
 
 
-def build(poly: Polygon, cell: float, banks: list[tuple[np.ndarray, int]] = (), mouth: Optional[Mouth] = None) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """(perimeter corners, cell centers, what is still wrong). The area is smoothed to the cell size first. banks: the crests that faces lie on. mouth: where a breach needs larger cells."""
+def build(poly: Polygon, cell: float, banks: list[tuple[np.ndarray, int]] = (), mouth: Optional[Mouth] = None, streams: Sequence[np.ndarray] = ()) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """(perimeter corners, cell centers, what is still wrong). The area is smoothed to the cell size first. banks: the crests that faces lie on. mouth: where a breach needs larger cells.
+    streams: the lines that rows of cells follow."""
     area = smooth(poly, cell)
     shapely.prepare(area)
     pts = grid(area, cell)
     if len(pts) < 4:
         raise ValueError(f"the flow area is too small for {cell:g} ft cells")
     pts, faces = along(area, pts, cell, banks)
+    if len(streams):
+        pts = follow(area, pts, cell, streams, faces)
     problems: list[str] = []
     for _ in range(8):
         problems = []
-        order, geoms = cells_of(area, pts, 2.0 * cell, faces)
+        order, geoms = cells_of(area, pts, 2.0 * cell, [*faces, *(LineString(s).buffer(cell) for s in streams)], bool(len(streams)))
         add, drop = [], []
         for i, g in zip(order, geoms):
             parts = [q for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon"]

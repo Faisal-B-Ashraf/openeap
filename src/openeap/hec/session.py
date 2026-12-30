@@ -114,7 +114,7 @@ def run_programs(project: Path, what: str, say: Callable[[str], None] = print, o
     model (kept_runs). test: the dam of the self-test, whose model is cut short and whose roads are a guess, so at the end only what looks wrong is said and not what a study would have to decide.
     to_mile: first make the HEC-RAS model go down to this river mile, and look so far down the river where nobody has yet.
     Raises HecError when one cannot run, and lengthen.Asks when the river further down brings a question for the user."""
-    from . import brought_in, lengthen, ras_model, timing
+    from . import brought_in, fema_model, lengthen, ras_model, timing
 
     need = _need(what)
     r = open_run(project, outdir, offline)
@@ -155,9 +155,14 @@ def run_programs(project: Path, what: str, say: Callable[[str], None] = print, o
             for s in timing.steps(r, what):
                 p.size(s.key, s.base_s)
         for program, prog in need:
-            if program == "ras" and (why := _storm_wrong(r)):
-                raise HecError(why)
+            if program == "ras":
+                if why := _storm_wrong(r):
+                    raise HecError(why)
+                fema_model.first(r, prog, p)
+                compared = fema_model.held(r)
             r = _run_one(project, r, program, prog, p, outdir, offline)
+            if program == "ras" and compared:
+                fema_model.again(r, prog, p)
     r.save()
     _look_over(r, say, ("note", "check") if test else ("note",))
     if "ras" in dict(need) and (both := brought_in.beside(r)) is not None:
@@ -321,6 +326,105 @@ def start(project: Path, what: str, outdir: Path, again: bool = False, to_mile: 
     """Run the programs beside the page (run_programs), so that it can be closed meanwhile."""
     _beside(outdir, what, ["models", str(Path(project).resolve()), "--outdir", str(Path(outdir).resolve()), "--run", what, *(["--again"] if again else []),
                            *(["--to-mile", f"{to_mile:g}"] if to_mile else []), *(["--offline"] if os.environ.get("OPENEAP_OFFLINE") else [])])
+
+
+@awake()
+def check_fema(project: Path, say: Callable[[str], None] = print, outdir: Optional[Path] = None, offline: bool = False, model: Optional[tuple[Path, Optional[Path]]] = None, whose: str = "fema") -> dict:
+    """The river of the project's HEC-RAS model against FEMA's levels (fema_check.check)."""
+    from . import fema_check
+
+    if offline:
+        raise HecError("The comparison needs FEMA's flood map from the internet.")
+    r, prog = _river_ready(project, outdir, offline)
+    return fema_check.check(_let_in(project, r, outdir, offline) if model else r, prog, say, model, whose=whose)
+
+
+def _river_ready(project: Path, outdir: Optional[Path], offline: bool) -> tuple:
+    """The run and HEC-RAS, for FEMA's flood through the river of the model."""
+    from . import fema_check
+
+    prog = dict(_need("ras"))["ras"]
+    r = open_run(project, outdir, offline)
+    _alone(r.outdir)
+    if why := prepare(r):
+        raise HecError(why)
+    with fema_check.as_in_the_study(r):  # its roads are open, whatever the project says about them or has not said yet
+        s = sheet(r, "ras")
+    if s.open:
+        raise HecError(s.unanswered())
+    return r, prog
+
+
+def _let_in(project: Path, r, outdir: Optional[Path], offline: bool):
+    """The run with the river's own model let in (river_model on the HEC-RAS list): whoever gives one or takes the one that was found wants it."""
+    from . import their_model
+
+    if their_model.let_in(r):
+        return r
+    edit(project, r, "ras", {"river_model": None})
+    r = open_run(project, outdir, offline)
+    if why := prepare(r):
+        raise HecError(why)
+    return r
+
+
+@awake()
+def find_fema(project: Path, say: Callable[[str], None] = print, outdir: Optional[Path] = None, offline: bool = False) -> dict:
+    """Look for FEMA's own HEC-RAS model of the river (fema_model.find). The project stays as it is."""
+    from . import fema_model
+
+    if offline:
+        raise HecError("The search needs FEMA's Engineering Library on the internet.")
+    r, prog = _river_ready(project, outdir, offline)
+    return fema_model.find(r, prog, say)
+
+
+@awake()
+def take_fema(project: Path, say: Callable[[str], None] = print, outdir: Optional[Path] = None, offline: bool = False) -> dict:
+    """Put the FEMA model that the search has found into the project, after the user's yes, and hold the river against FEMA's levels again, as it is in the model now."""
+    from . import fema_check, fema_model, level
+
+    r, prog = _river_ready(project, outdir, offline)
+    r = _let_in(project, r, outdir, offline)
+    fema_model.take(r)
+    level.keep_whose(r, level.FEMAS)
+    return fema_check.check(r, prog, say, study=fema_model.kept_study(r))
+
+
+def ahead_of_inputs(run) -> str:
+    """What the input tests will compute and how long that takes, for the user before they start."""
+    from . import input_tests, timing
+
+    todo = input_tests.tests(run)
+    return (f"HEC-RAS computes the breach floods {input_tests.how_many(todo)} times in 1D: once with your values, and with a low and a high value of {len(todo)} inputs. "
+            f"One time takes {timing.of_methods(run)['1d']} on this computer. Your project and its results stay as they are.")
+
+
+def test_inputs(project: Path, say: Callable[[str], None] = print, outdir: Optional[Path] = None, offline: bool = False, agreed: Callable[[str], bool] = lambda words: True) -> Optional[dict]:
+    """How much each input moves the flood (input_tests.check). agreed: hears how many runs there will be and how long they take, and says whether to start."""
+    from . import input_tests
+
+    prog = dict(_need("ras"))["ras"]
+    r = open_run(project, outdir, offline)
+    _alone(r.outdir)
+    if why := prepare(r):
+        raise HecError(why)
+    if (s := sheet(r, "ras")).open:
+        raise HecError(s.unanswered())
+    if not agreed(ahead_of_inputs(r)):
+        return None
+    return input_tests.check(r, prog, say)
+
+
+def start_fema(project: Path, outdir: Path, model: Optional[tuple[Path, Optional[Path]]] = None, whose: str = "fema", way: str = "") -> None:
+    """The same beside the page. whose: "yours" for a model of the user's own. way: "find" to look for FEMA's own model, "take" to put the one that was found into the project."""
+    _beside(outdir, "fema", ["fema-check", str(Path(project).resolve()), "--outdir", str(Path(outdir).resolve()), *([f"--{way}"] if way else []), *(["--geometry", str(model[0])] if model else []),
+                              *(["--flows", str(model[1])] if model and model[1] else []), *(["--mine"] if model and whose == "yours" else [])])
+
+
+def start_inputs(project: Path, outdir: Path) -> None:
+    """The input tests beside the page, which has said how long they take."""
+    _beside(outdir, "inputs", ["input-tests", str(Path(project).resolve()), "--outdir", str(Path(outdir).resolve()), "--yes"])
 
 
 def start_test(folder: Path) -> None:

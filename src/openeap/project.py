@@ -383,7 +383,7 @@ def unknown_names(model: Any, data: Any, at: str = "") -> list[str]:
         for k, x in data.items():
             if k in known:
                 out += unknown_names(getattr(model, k), x, f"{at}{k}.")
-            elif k != "mtfcc":  # the class of a road, which OpenEAP up to 0.12 wrote there itself
+            elif k not in ("mtfcc", "bridges"):  # the class of a road and its bridges on record, which OpenEAP up to 0.13 wrote there itself
                 near = difflib.get_close_matches(str(k), known, 1, 0.6)
                 out.append(f"{at}{k}" + (f": {x}" if isinstance(x, (str, int, float)) else "") + (f" (did you mean {at}{near[0]}?)" if near else ""))
     elif isinstance(model, (list, dict)) and type(model) is type(data):

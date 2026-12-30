@@ -104,6 +104,7 @@ def test_the_incremental_rise_is_named_with_where_it_gets_small():
     assert (longer.under(rise, 2.0), longer.under(rise, 1.0), longer.under(rise, 0.3), longer.under(rise, 9.0), longer.under([], 1.0)) == (2.0, 3.0, None, 0.0, None)
     assert longer.falls(rise) == ("The dam's failure raises the design flood by up to 6.0 ft, right below the dam. This incremental rise is 2 ft or less from river mile 2.0 on and 1 ft or less from river mile 3.0 on. "
                                   "At river mile 3.0, where the model ends, it is 0.4 ft.")
+    assert " This incremental rise is 1 ft or less from river mile 2.0 on. At" in longer.falls(longer.rises(runs([6.0, 2.5, 0.9, 0.4])))  # both limits at one mile: said once
     up = longer.rises(runs([1.5, 6.0, 0.5, 3.0]))  # a rise that comes back counts up to its last place
     assert longer.under(up, 2.0) is None and "at river mile 1.0" in longer.falls(up) and "or less" not in longer.falls(up) and longer.falls(up).endswith("it is still 3.0 ft.")
     assert longer.rises({"sdf": runs([1, 1, 1, 1])["sdf"]}) == [] and longer.falls([]) == ""

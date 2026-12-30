@@ -873,6 +873,8 @@ ras_unstable:
       tells: "It could not balance the flow at river station {rs}."
     - match: 'Extrapolated above Cross Section Table at:[\s\S]*?R\.S\.\s*(?P<rs>[\d.*]+)'
       tells: "The water climbed above the property table of river station {rs}."
+    - match: 'Extrapolated above(?:/beyond)? Rating Curve[^\n]*\n[\s\S]{0,200}?R\.S\.\s*(?P<rs>[\d.*]+)'
+      tells: "The flood passed the end of the table that HEC-RAS had made for the bridge or culvert at river station {rs}."
     - match: '(?:Unsteady Went Unstable|Solution (?:went|is|has gone) unstable|Solution Solver Failed)'
       tells: The computed water levels ran away and HEC-RAS stopped.
       else: true
@@ -881,6 +883,7 @@ ras_unstable:
     - The computation step is too long for how fast the breach opens and the water moves.
     - The breach opens in one step (a formation time of nearly zero).
     - Two cross sections much closer together than the others, or a sudden change in width or bed between two of them.
+    - The table of a bridge or culvert ends below the flood. HEC-RAS makes it before the run, up to a highest headwater and a largest flow.
     - Too little water in the channel before the flood arrives, or a very steep reach (1D).
     - Very small or badly shaped cells beside large ones, or an outlet slope that lets the water fall away (2D).
     - The momentum equations SWE-EM (2D). They need a step that keeps the Courant number under 1, and HEC calls the original ones, SWE-ELM, more than adequate for most work.
@@ -890,6 +893,7 @@ ras_unstable:
     - Shorten the computation step to half, and again, until two runs in a row give the same flood.
     - Give the breach at least the shortest formation time HEC lists for this kind of dam.
     - In 1D use the finite volume solver, more water in the channel at the start, and no two sections close together that differ much.
+    - "At a bridge or culvert that HEC-RAS names: Bridge and Culvert editor, HTab Parameters, a highest headwater 20 to 40 ft over the road and a largest flow above the peak of the flood."
     - Look at the ground and the mesh at the place HEC-RAS names.
   keys: {ras: [step_s, adjust_step, courant_max, solver, equation, pilot_cfs, sdf_formation_hr, sunny_day_formation_hr, theta, submergence_exponent, structure_factor, max_iterations, link_iterations]}
   after: [ras_results_gone]

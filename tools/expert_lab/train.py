@@ -12,6 +12,7 @@ found, so those runs are left out.
 HEC-RAS runs take minutes, so there are few of them. Two things make more of them, and both were tried with cross-validation first: 1D and 2D models learn together, because most mistakes leave
 the same marks in both, and the change that a mistake or another sound setting made at one dam (against the same model without it) is put onto unaltered runs of other dams (moved).
 MORE=<another table.npz> takes its unaltered runs along, of dams at which only the three floods with OpenEAP's own values were computed (LAB_FIRST=1 in lab.py): so the limits rest on more valleys.
+CONFIRMED=<another table.npz> takes all runs of dams along at which the river is FEMA's own model and FEMA's levels confirm it (confirmed.py, then RUNS=confirmed_runs table.py), and tells how those do by themselves.
 """
 
 from __future__ import annotations
@@ -83,6 +84,7 @@ class Table:
     flood: np.ndarray
     case: np.ndarray  # its name in the lab
     twin: np.ndarray  # X of the run that differs from this one only by the mistake, or, for an unaltered run with other settings than OpenEAP's, of the one with OpenEAP's
+    fema: np.ndarray  # whether the river is FEMA's own model and gives FEMA's levels
 
     def of(self, rows: np.ndarray) -> "Table":
         return replace(self, **{f.name: getattr(self, f.name)[rows] for f in fields(self) if f.name not in ("kind", "names")})
@@ -109,15 +111,35 @@ def lab_limit(r: dict) -> str:
         "HEC-RAS's own weir exponent of 1 made its flow at the dam wrong" if (r.get("varied") or {}).get("submergence") == 1.0 and "flow_flips" in found else ""
 
 
+def untaught(r: dict) -> str:
+    """Why a run is not learned from. The exam still counts the first two kinds."""
+    if r.get("trickle"):
+        return "the failure lets out next to nothing there, and the trained part is not asked then"
+    if not r["fault"] and any(x["id"] == "lengths_wrong" and x["severity"] != "note" for x in r["found"]):
+        return "OpenEAP itself had put wrong lengths into the model, which is mended since"
+    return lab_limit(r)
+
+
 def tables(kind: str) -> tuple[list[dict], list[str], np.ndarray, Optional[np.ndarray]]:
     """(the runs, the names of the signs, the signs, the same for one who knows nothing about the place)"""
     z = np.load(LAB / ("storms.npz" if kind == "hms" else "table.npz"), allow_pickle=False)
     R, names, X, B = json.loads(str(z["rows"])), [str(n) for n in z["names"]], z["X"].astype("float32"), z["blind"].astype("float32") if "blind" in z.files else None
-    if kind == "hms" or not os.environ.get("MORE"):
-        return R, names, X, B
-    z = np.load(os.environ["MORE"], allow_pickle=False)
+    for what, first, all_ in (("MORE", -1, False), ("CONFIRMED", -101, True)):
+        if kind != "hms" and os.environ.get(what):
+            R, names, X, B = together(R, names, X, B, Path(os.environ[what]), first, all_)
+    return R, names, X, B
+
+
+def together(R: list[dict], names: list[str], X: np.ndarray, B: np.ndarray, other: Path, first: int, all_: bool) -> tuple[list[dict], list[str], np.ndarray, np.ndarray]:
+    """The table with the runs of another one: all of them, or the unaltered ones. first: their variants count down from here, so that none of them is the twin of a run in this table.
+
+    Kinds of mistakes that are not in the lab's own list belong to the extra exam. They stay out, so that the trees meet them unprepared there."""
+    from faults import FAULTS
+
+    z = np.load(other, allow_pickle=False)
     also = json.loads(str(z["rows"]))
-    q, every = [i for i, r in enumerate(also) if not r["fault"]], sorted({*names, *(str(n) for n in z["names"])})
+    q, every = [i for i, r in enumerate(also) if not r["fault"] or all_ and r["fault"] in FAULTS], sorted({*names, *(str(n) for n in z["names"])})
+    print(f"{sum(bool(r['fault']) and r['fault'] not in FAULTS for r in also) if all_ else 0} runs of {other.name} have a mistake of the extra exam and are not learned from")
 
     def wide(Y: np.ndarray, own: list[str]) -> np.ndarray:
         out = np.full((len(Y), len(every)), np.nan, "float32")
@@ -125,7 +147,7 @@ def tables(kind: str) -> tuple[list[dict], list[str], np.ndarray, Optional[np.nd
         return out
 
     X, B = (np.vstack([wide(a, names), wide(z[k][q], [str(n) for n in z["names"]])]) for a, k in ((X, "X"), (B, "blind")))
-    return R + [{**also[i], "variant": -1 - also[i]["variant"]} for i in q], every, X, B  # with a number of their own: none of them is another run's twin
+    return R + [{**also[i], "variant": first - also[i]["variant"], "fema": all_} for i in q], every, X, B
 
 
 def load(kind: str) -> Table:
@@ -139,10 +161,10 @@ def load(kind: str) -> Table:
             j = sound.get((r["dam"], r["kind"], r["flood"], r["variant"] if r["fault"] or r["variant"] < 0 else 0), i)
             if j != i:
                 twin[i] = X[j]
-        why = np.array([lab_limit(r) if k else "" for r, k in zip(R, keep)])
+        why = np.array([untaught(r) if k else "" for r, k in zip(R, keep)])
         keep &= why == ""
         for w in sorted(set(why) - {""}):
-            print(f"{(why == w).sum()} runs without a planted mistake are left out: {w}")
+            print(f"{(why == w).sum()} runs are left out: {w}")
     cols = [i for i, n in enumerate(names) if n not in SIZES and np.isfinite(X[keep][:, i]).mean() > 0.02]
     R = [r for r, k in zip(R, keep) if k]
     names_of = HMS if kind == "hms" else RAS
@@ -156,7 +178,7 @@ def load(kind: str) -> Table:
         two = np.array([[r["kind"] == "2d"] for r in R], "float32")
         names, X, B, twin = [*names, "is_2d"], np.hstack([X, two]), np.hstack([B, two]), np.hstack([twin, two])
     return Table(kind, names, X, np.array([r["dam"] for r in R]), np.array([r["fault"] for r in R]), page, np.array([r["effect"] or 0.0 for r in R]), B,
-                 np.array([r.get("kind", kind) for r in R]), np.array([r.get("flood", "") for r in R]), np.array([r.get("case", "") for r in R]), twin)
+                 np.array([r.get("kind", kind) for r in R]), np.array([r.get("flood", "") for r in R]), np.array([r.get("case", "") for r in R]), twin, np.array([bool(r.get("fema")) for r in R]))
 
 
 def moved(t: Table, rng, times: int) -> Table:
@@ -173,7 +195,7 @@ def moved(t: Table, rng, times: int) -> Table:
     X = base.X + out.X - out.twin
     X = np.where(np.isfinite(X), X, np.where(here & ~before, out.X, np.where(before & ~here, np.nan, base.X))).astype("float32")  # a sign that came with the mistake or went with it
     X[:, -1] = out.X[:, -1]
-    return replace(out, dam=base.dam, X=X, blind=np.where(np.isfinite(base.blind) | np.isfinite(out.blind), X, np.nan).astype("float32"))
+    return replace(out, dam=base.dam, fema=base.fema, X=X, blind=np.where(np.isfinite(base.blind) | np.isfinite(out.blind), X, np.nan).astype("float32"))
 
 
 def blurred(t: Table, rng) -> tuple[Table, np.ndarray]:
@@ -423,6 +445,10 @@ def fit(kind: str) -> None:
     t = t.of(~np.isin(t.dam, list(aside)))
     known, blind, classes = judged(t)
     a, b, pages = learn(t)
+    from openeap.expert.finding import problems
+
+    if lost := [p for p in pages if p not in problems()]:
+        raise SystemExit(f"The troubleshooter has no page for {', '.join(lost)}")
     bad = t.fault != ""
     about = {"kind": kind, "made": time.strftime("%Y-%m-%d"), "sound": int((~bad).sum()), "wrong": int(bad.sum()), "dams": len(set(t.dam)), "set_aside": sorted(aside)}
     data = {**arrays(a, "whether"), **arrays(b, "which"), "names": np.array(t.names), "pages": np.array(pages), "tied": tied(t)}
@@ -465,6 +491,8 @@ def test(kind: str) -> None:
                     X[:, j] = Y[:, t.names.index(n)]
             v = Verdicts(np.array([m.score(x) for x in X]), np.array([m.which(x) for x in X]), np.array([(m.strange(x) / m.strange_at).max() for x in X]))
             report(t, v, m.pages, at, title, near)
+            if t.fema.any():
+                report(t.of(t.fema), v.of(t.fema), m.pages, at, f"{title}, on rivers that FEMA's levels confirm", near)
             print(f"  a sign unlike every unaltered run in the training: {(v.odd[t.fault == ''] > 1).mean():.1%} of the unaltered ones, {(v.odd[t.fault != ''] > 1).mean():.1%} of the wrong ones")
 
 
@@ -506,6 +534,8 @@ if __name__ == "__main__":
             u, v, w = t.of(q), known.of(q), blind.of(q)
             report(u, v, names, limits(v.score, u), k, hint(v.score, u))
             report(u, w, names, limits(w.score, u), f"{k}, knowing nothing about the place", hint(w.score, u))
+            if u.fema.any():
+                report(u.of(u.fema), v.of(u.fema), names, limits(v.score, u), f"{k}, on rivers that FEMA's levels confirm", hint(v.score, u))
             worst = [i for i in np.argsort(-v.score) if not u.fault[i]][:8]
             print("  the unaltered runs that look worst: " + ", ".join(f"{u.dam[i]} {u.case[i]} {v.score[i]:.1f} ({names[int(np.argmax(v.chance[i]))]})" for i in worst))
     else:

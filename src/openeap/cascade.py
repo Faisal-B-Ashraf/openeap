@@ -147,7 +147,7 @@ def simulate(row: dict) -> br.BreachHydrograph:
     h, vol = float(row["height_ft"]), storage(row)
     d = Dam(name=row.get("name") or "dam", latitude=0.0, longitude=0.0, hazard_class="Undetermined", height_ft=h,
             crest_length_ft=float(row.get("crest_length_ft") or 5 * h), max_storage_acft=vol,
-            normal_storage_acft=min(float(row.get("normal_storage_acft") or 0.0), vol),
+            normal_storage_acft=0.0,  # not given on purpose: where the record has one number for both volumes, the curve would hold that number at the normal pool and more at the top, 781 acre-feet instead of 320
             surface_area_acres=float(row.get("surface_area_acres") or 0.001), drainage_area_sqmi=1.0)
     return br.simulate_breach(geometry(row), Reservoir(d), h, 0.0, h, **({} if is_embankment(row) else {"dt_s": 3.0, "wall": True}))
 
@@ -178,6 +178,17 @@ def breach_peaks(row: dict) -> dict[str, float]:
 
 def breach_peak(row: dict) -> float:
     return max(breach_peaks(row).values())
+
+
+def _fed(row: dict) -> tuple[float, str]:
+    p = breach_peaks(row)
+    return (p["froehlich_1995a"], " (Froehlich 1995a)") if "froehlich_1995a" in p else (max(p.values()), "")
+
+
+def fed_peak(row: dict) -> str:
+    """The flow of its breach for a sentence. The largest of the formulas (USBR 1982) knows the height alone: 59 acre-feet behind 39 ft would leave at 65,700 cfs, all of it within 40 seconds. Froehlich's (1995a) counts the water, too."""
+    q, by = _fed(row)
+    return f"{float(f'{q:.3g}'):,.0f} cfs{by}"
 
 
 # ------------------------------------------------------------------ the screen
@@ -249,7 +260,7 @@ def rows(project, ev) -> list[dict]:
     for key, c in said.items():  # not found by research
         c = c if isinstance(c, dict) else c.model_dump()
         if c.get("height_ft"):
-            r = {"key": key, "nid_id": key if re.fullmatch(r"[A-Z]{2}\d{5}.*", key) else None, "by_hand": True,
+            r = {"key": key, "nid_id": key if re.fullmatch(r"[A-Z]{2,3}\d{5}.*", key) else None, "by_hand": True,
                  "position": "downstream", "ask": True, "sizeable": True, "name": key}
             out.append(_held_against(overlay(r, c), getattr(project, "dam", None), ev))
     return sorted(out, key=lambda r: (r["position"] != "downstream", r.get("river_mile") or r.get("distance_mi") or 0))
@@ -295,6 +306,17 @@ def overlay(row: dict, said) -> dict:
 def failing(project, ev, position: Optional[str] = None) -> list[dict]:
     """The dams the engineer said fail too, and that can be breached from their record."""
     return [r for r in rows(project, ev) if r["include"] and usable(r) and (position is None or r["position"] == position)]
+
+
+def together(project, ev) -> Optional[dict]:
+    """The dams upstream that are taken to hold because each one alone holds too little to matter: {"rows", "acft", "pct" of the water behind this dam, "matters"}. One storm falls on all of them, so several can fail at about the same time."""
+    dam = project.dam
+    few = [r for r in rows(project, ev) if r["position"] == "upstream" and r["state"] == "holds" and r["include"] is None and "volume_acft" in r]
+    own = float(dam.max_storage_acft or dam.normal_storage_acft or 0.0)
+    if len(few) < 2 or not own:
+        return None
+    acft = sum(r["volume_acft"] for r in few)
+    return {"rows": few, "acft": acft, "pct": round(100 * acft / own), "matters": acft >= MIN_EFFECT * own}
 
 
 def stale(project, ev) -> bool:
@@ -361,7 +383,7 @@ def finding(r: dict, dam_name: str = "this dam") -> str:
         return "the breach flood that reaches it is not known, because the look-up of the ground below this dam failed"
     cap = r.get("max_discharge_cfs") if r["position"] == "downstream" else None
     if r["position"] == "upstream":
-        s = (f"If it fails, up to {r['volume_acft']:,} ac-ft arrives at up to {r['arriving_cfs']:,} cfs. {dam_name} has "
+        s = (f"If it fails, up to {r['volume_acft']:,} ac-ft arrives, at up to about {fed_peak(r)}. {dam_name} has "
              f"{r['room_acft']:,} ac-ft of room between normal pool and the top of dam, so it "
              + ("would likely be overtopped even from normal pool" if r["overtops"] else
                 "would likely hold from normal pool, but its pool is higher on the flood day"))
@@ -373,21 +395,28 @@ def finding(r: dict, dam_name: str = "this dam") -> str:
                 f"{r['arriving_cfs']:,} cfs of the breach flood is left, so it was not screened")
     s = f"The breach flood reaches it at about {r['arriving_cfs']:,} cfs"
     if r["storm_cfs"]:
-        s += f", on top of {r['storm_cfs']:,} cfs already in the river on the flood day"
+        s += f", on top of up to {r['storm_cfs']:,} cfs already in the river on the flood day, counted as if the valley held none of it back"
     s += (f". Its spillway passes {cap:,.0f} cfs" if cap else f". {'No spillway capacity was entered' if r.get('by_hand') else 'The NID gives no spillway capacity'}, so none is counted")
     s += (f" and it has {r['room_acft']:,} ac-ft of room above normal pool, so it " if r.get("normal_storage_acft") is not None or not r.get("by_hand") else
           ". Without its storage on a normal day no room above the pool is counted either. It ")
     if not r["overtops"]:
         return s + "should pass the flood without being overtopped"
     s += "would likely be overtopped" + (", on a fair-weather day too" if r["overtops_fair"] else " on the flood day")
-    s += f". If it fails, it adds up to {r['breach_peak_cfs']:,} cfs"
+    s += f". If it fails, it adds up to about {fed_peak(r)}"
+    part = _fed(r)[0] / r["breach_peak_cfs"] if r["breach_peak_cfs"] else 1.0  # the shares on file are those of the largest formula, by which it is asked about
     if br.rigid_kind(r.get("dam_type")) == "blocks" and not r.get("breach_width_ft"):
         s += " (an upper bound: half its length gone at once)"
     s += ", "
     much = lambda pct: f"{pct}% of" if pct < 200 else f"{pct / 100:.1f} times" if pct < 1000 else f"{pct / 100:,.0f} times"  # noqa: E731
-    wet = f"{much(r['effect_pct'])} the flood-day flow there"
+    wet = f"{much(round(part * r['effect_pct']))} the flood-day flow there"
     if r["overtops_fair"] or not r["storm_cfs"]:
-        s += f"{much(r['effect_fair_pct'])} the breach flood there" + (f" ({wet})" if r["storm_cfs"] else "")
+        s += f"{much(round(part * r['effect_fair_pct']))} the breach flood there" + (f" ({wet})" if r["storm_cfs"] else "")
     else:
         s += wet
-    return s + ("" if r["ask"] else ", too little to change the maps")
+    if r.get("side_stream"):
+        s += f". But the inventory has it on {r['river']}, another stream than the one below this dam. If it stands there, this flood does not reach it, and the answer is no"
+    s += "" if r["ask"] else ", too little to change the maps"
+    adds = 100.0 * r["arriving_cfs"] / r["storm_cfs"] if r["storm_cfs"] else 100.0
+    if cap and r["storm_cfs"] > cap and adds < 100 * MIN_EFFECT:
+        s += f". The storm alone is more than its spillway passes, and the failure of this dam adds {f'{adds:.0f}' if adds >= 1.0 else 'less than 1'}% to it"
+    return s

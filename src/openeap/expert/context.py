@@ -84,7 +84,7 @@ def _by_class(values: dict, suggested: dict) -> list[list[float]]:
 
 def from_run(run, flood: str) -> dict[str, Any]:
     """The same from an OpenEAP project that has been through hydrology and breach."""
-    from ..hec import hms_model, ras_model, ras_settings, settings
+    from ..hec import hms_model, ras_model, ras_settings, settings, their_model
     from ..hec.hms_model import HecError
     from ..hec.ras_scene import Reach, _storage
     from ..research import reservoir
@@ -95,6 +95,8 @@ def from_run(run, flood: str) -> dict[str, Any]:
         values, suggested = sheet.values(), {x.key: x.suggested for x in sheet.vars}
     except HecError:
         reach, values, suggested = None, {}, {}
+    if their_model.mark(run):
+        suggested["xs_spacing_ft"] = None  # the cross sections are the study's, and so is how far apart they stand
     datum = values.get("datum_offset_ft")
     datum = float(datum) if datum is not None else float(run.project.datum_offset_ft or 0.0)
     hms, _ = hms_model.current(run)
@@ -105,14 +107,16 @@ def from_run(run, flood: str) -> dict[str, Any]:
     except (HecError, KeyError, ValueError, TypeError):
         curve = None
     try:
-        foot = json.loads((ras_model.folder(run) / "openeap_run.json").read_text(encoding="utf-8")).get("foot_ft")
+        meta = json.loads((ras_model.folder(run) / "openeap_run.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        foot = None
+        meta = {}
     dam = d.model_dump(mode="json")
     dam["normal_storage_acft"], dam["max_storage_acft"], dam["acft_by"] = reservoir.to_check_with(run)
     dam["surface_area_acres"] = reservoir.acres(run.evidence(), d, run.project.datum_offset_ft) or d.surface_area_acres
     out = known(flood, dam, record, datum, curve, storm, values, suggested, *((reach.sections, reach.side_streams, reach.crossings, reach.mean_flow) if reach else ()),
-                foot_ft=foot, bottom_ft=run.project.breach.bottom_elev_ft, river=_river(run, reach, values) if reach else (), end=reach.river_end if reach else None)
+                foot_ft=meta.get("foot_ft"), bottom_ft=run.project.breach.bottom_elev_ft, river=_river(run, reach, values) if reach else (), end=reach.river_end if reach else None)
+    if meta.get("fema_sections"):
+        out["fema"] = meta["fema_sections"]
     if flood == "sunny_day" and values:
         out["reach"]["held_cfs"] = ras_settings.runs_off(run, values)  # comes in all the time so that the lake stays at the level from which the dam fails
     return _above(run, out, values, d.crest + datum)

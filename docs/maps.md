@@ -38,7 +38,7 @@ a required limit has no results. On the sheets:
 - **Arrival times** at each labeled place, for each breach: "SDF breach 1:10, 8.1 ft", in h:mm from the start
   of the breach, rounded to 5 minutes. Arrival is 1 ft above the dam-intact water surface (FEMA P-946,
   Section 11.3.2.5), or for the sunny-day failure 1 ft above the river's level before it. Further down, where the storm's own flood only comes
-  a few minutes sooner because of the failure, there is no arrival. The EAP lists each scenario's critical locations with depth, arrival and peak time.
+  a few minutes sooner because of the failure, there is no arrival, and the label has the depth alone. The EAP lists each scenario's critical locations with depth, arrival and peak time.
 - **Cross sections**: one to three black lines across the flood on each detail sheet, each with a box giving the
   arrival and peak times, the highest water (NAVD88 when the project datum is tied to it), the depth, the rise
   above the same flood with the dam intact, the peak flow, and how many hours the water stays 1 ft up, for each breach. The EAP has a table of them at
@@ -185,11 +185,14 @@ its own:
    20% with another is moved (or zoomed in) to where it shares least, keeping what only it shows, the strip,
    and the join to the sheets before and after it. A page that shows only the tip of a side valley is left out when a
    neighbour can take it in by moving over (or, for next to nothing, by zooming out one step). A page left mostly empty
-   after all this zooms in on the flood that only it shows.
+   after all this zooms in on the flood that only it shows. **A close-up stays**, though, where the page that shows its
+   ground too is more than 1.5 times as coarse: where the valley opens into a very wide one, the sheet of the wide part
+   can cover the first miles below the dam once more, and they are the ones that matter most.
 6. The match line runs across that strip, between the two points where the sheet edges cross, so it divides
    what only one sheet shows from what only the other does. It is the same line on both sheets ("MATCH
    LINE: SEE SHEET 3"), with its tag beside the flood (or a short "SEE SHEET 3" where the line is short). The scale bar moves to
-   another corner when a match line runs through its usual one. A place in the strip is labeled on the sheet that has
+   another corner when a match line runs through its usual one. Between a close-up and the coarse sheet around it, the line
+   runs across the close-up where the river leaves it. A place in the strip is labeled on the sheet that has
    room. The **index sheet** shows the whole flood and every sheet's frame, whole, at the most zoomed-in scale
    that holds them, each frame numbered; it marks the downstream places and leaves their names to the detail sheets.
 

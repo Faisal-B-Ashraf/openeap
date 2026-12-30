@@ -38,6 +38,7 @@ def test_a_dam_that_holds_back_floods_can_fail_on_a_dry_day_with_much_more_water
     gate, label, level, peak = ran(path)
     assert label == "Sunny-day (fair weather) piping failure at normal pool" and level == pytest.approx(28.63, abs=0.01)
     assert gate.status == Status.SIGNOFF and gate.headline == "Approve that the sunny-day failure starts from the normal pool, with about 19,300 cfs at the dam: from the spillway's crest it would be 84,100"
+    assert "Both are quick estimates, made the same way to compare the two levels. The flood of this plan is the one that HEC-RAS computes." in gate.message
     assert "The normal pool (28.6 ft) is FEMA's default, and the reservoir holds 600 acre-feet there. At the crest of its spillway (51.9 ft) it holds 3,571." in gate.message
     d = E.Draft.load(path)
     s = asked(d)

@@ -49,6 +49,16 @@ def test_the_question_names_the_flood_that_the_rule_asks_for(tmp_path):
     assert "from: Given by the user: spillway study of 2009" in says
 
 
+def test_the_engineer_confirms_the_peak_that_the_plan_goes_by(tmp_path, monkeypatch):
+    run, by = river(tmp_path)
+    first, own = by["hydrology.large_watershed"], run.cache["sdf_routing"]
+    assert f"Confirm {own.peak_inflow:,.0f} cfs" in first.message
+    res = hms_model.HmsResults(own.t_hr, 1.004 * own.inflow, own.outflow, own.elev, own.storage_acft, meta={"version": "4.13"})
+    monkeypatch.setattr(hms_model, "current", lambda r: (res, ""))
+    c = next(c for c in stage_hydrology(run).checks if c.id == first.id)  # a plan in Iowa had 65,335 cfs, HEC-HMS's, and asked for a yes to 65,058
+    assert f"Confirm {1.004 * own.peak_inflow:,.0f} cfs" in c.message and c.value["peak (cfs)"] == run.record.get("sdf.peak_inflow_cfs") != first.value["peak (cfs)"]
+
+
 @pytest.mark.parametrize("sqmi, asks", [(20.0, False), (21.0, True)])
 def test_which_watersheds_are_asked_about(tmp_path, sqmi, asks):
     _, by = river(tmp_path, sqmi)

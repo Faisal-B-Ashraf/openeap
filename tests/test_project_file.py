@@ -99,7 +99,7 @@ def test_a_misspelled_name_is_named_in_the_first_gate(file):
 
 
 def test_the_road_class_that_openeap_itself_wrote_is_no_misspelling(file):
-    p = Project.load(file("downstream:", "downstream:\n  - {name: Mill Rd, latitude: 39.1, longitude: -77.1, river_mile: 1.0, mtfcc: S1400, rivermile: 1.0}"))
+    p = Project.load(file("downstream:", "downstream:\n  - {name: Mill Rd, latitude: 39.1, longitude: -77.1, river_mile: 1.0, mtfcc: S1400, bridges: [{number: '22630', length_ft: 324.1}], rivermile: 1.0}"))
     assert [u.split(":")[0] for u in p.unknown] == ["downstream.0.rivermile"]
 
 

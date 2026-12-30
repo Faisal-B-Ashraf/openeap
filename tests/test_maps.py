@@ -232,6 +232,48 @@ def test_the_map_set_from_the_screening_corridor(researched, tmp_path):
     assert all((ms["qgis"].parent / s).exists() for s in srcs if s.startswith("./"))
 
 
+def test_sheets_on_which_nothing_has_changed_are_not_drawn_again(researched, monkeypatch):
+    """On a PC the page "Run and review" took four to six minutes at each visit, for sheets that were there already."""
+    import shutil
+
+    from openeap.eap import kept_sheets, mapset, sheets
+
+    run, _ = researched
+    drawn, real = [], sheets.draw_sheet
+    monkeypatch.setattr(sheets, "draw_sheet", lambda sheet, *a, **k: drawn.append(sheet.number) or real(sheet, *a, **k))
+
+    def build(getter=lambda url, params: _png()):
+        drawn.clear()
+        return mapset.build_maps(run, imagery_getter=getter)
+
+    first = build()
+    files, n = [first["set"]["pdf"], *first["set"]["images"]], len(first["sheets"])
+    was = [f.stat().st_mtime_ns for f in files]
+    assert len(drawn) == n == len(first["set"]["images"])
+    again = build()
+    assert not drawn and again["set"] == first["set"] and again["credits"] == first["credits"] and [f.stat().st_mtime_ns for f in files] == was
+    files[1].write_bytes(b"somebody wrote over it")
+    build()
+    assert len(drawn) == n
+    run.project.dam.name = "Another Dam"  # it stands on every sheet
+    build()
+    assert len(drawn) == n
+    build()
+    assert not drawn
+
+    def no_answer(url, params):
+        raise OSError("no answer")
+
+    run.project.dam.name = "A Third Dam"
+    shutil.rmtree(run.outdir / "maps" / "cache")
+    for _ in range(2):  # a picture that did not come is asked for again
+        assert build(no_answer)["problems"] and len(drawn) == n
+    assert build()["credits"] and len(drawn) == n
+    build()
+    assert not drawn
+    assert kept_sheets.mark(object()) == "" != kept_sheets.mark(1) != kept_sheets.mark("1") and kept_sheets.mark({"a": 1, "b": 2}) != kept_sheets.mark({"b": 2, "a": 1})  # the order can be that of drawing
+
+
 def test_the_map_on_the_page_opens_on_the_flood_and_not_on_the_whole_river(researched):
     """Above the Hudson a model ends after 3.5 miles, and the river's line goes on for 14.7: the flood lay in a corner of the map, under the legend."""
     from openeap.eap import webmap
@@ -506,7 +548,7 @@ def test_cut_off_homes_outside_the_flood_sheets_get_their_own():
     base = SH.plan(line, [poly], [], (LON, LAT), SH.Settings())
     plan = SH.plan(line, [poly], [], (LON, LAT), SH.Settings(), street + lone)
     extra = [s for s in plan if s.access]
-    assert len(extra) == 1 and extra[0].number == len(plan) - 1 and "40 properties that lose road access" in extra[0].why
+    assert len(extra) == 1 and extra[0].number == len(plan) - 1 and extra[0].why == "40 properties outside the flood that lose road access and stand on no other sheet"
     assert [(s.scale, s.center) for s in plan[1:-1]] == [(s.scale, s.center) for s in base[1:]]  # the flood's sheets are as they were
     b = extra[0].bbox()
     assert all(b[0] < x < b[2] and b[1] < y < b[3] for x, y in street)
@@ -612,10 +654,11 @@ def test_the_title_block_text_never_overlaps(researched, monkeypatch):
     from openeap.eap.impacts import Impacts
 
     sheet = SH.Sheet(7, "detail", 600, "portrait", (LON, LAT), 7.5, 10.0)
+    part = "Validated model, miles 0.1 to 1.5 only"
     for orient in ("portrait", "landscape"):
         sheet.orient = orient
-        for screening in (True, False):
-            lay = SH.Layers(line=[], floods={}, confirmed=False, flood_labels={"screening": "Screening corridor", "sdf": "SDF BREACH LIMIT",
+        for screening, level in ((True, ""), (False, ""), (False, "Screening model, not validated"), (False, "Model on your own data, not validated"), (False, "Validated model, against an approximate FEMA study"), (False, part)):
+            lay = SH.Layers(line=[], floods={}, confirmed=level.startswith("Validated"), level=level, flood_labels={"screening": "Screening corridor", "sdf": "SDF BREACH LIMIT",
                                                               "sunny_day": "SUNNY DAY BREACH LIMIT", "sdf_no_breach": "SDF, DAM INTACT, LIMIT"},
                             locations=[], screening=screening, printed=[] if screening else ["sdf", "sunny_day", "sdf_no_breach"],
                             buildings=[{"impacted": True}], impacts=Impacts(screening=screening), parcels={"features": []},
@@ -639,8 +682,31 @@ def test_the_title_block_text_never_overlaps(researched, monkeypatch):
                     assert min(p.x1, q.x1) - max(p.x0, q.x0) <= 1 or min(p.y1, q.y1) - max(p.y0, q.y0) <= 1.5, (orient, screening, a, b)
             assert any("27 had no room here" in t.get_text() for t in ax.texts)
             said = " ".join(t.get_text() for t in ax.texts)
-            assert ("Both are approximate and not validated. Road crossings" in said and "Field verify structures." in said) != screening  # the whole of it, down to its last word
+            grade = ("Both are approximate" if lay.confirmed else "Both are approximate and not validated") + (f" ({level[0].lower()}{level[1:].removesuffix(', not validated')})" if level else "")
+            assert (f"{grade}. Road crossings" in said and "Field verify structures." in said) != screening  # the whole of it, down to its last word
             plt.close(fig)
+
+
+def test_the_legend_keeps_clear_of_the_edges_of_its_box():
+    """On Windows matplotlib has wider letters than here, and measures them on the grid of a screen, where they are narrower than in the PDF: on the upright sheets of a draft made on a PC the legend reached both edges of its box."""
+    import matplotlib.pyplot as plt
+
+    sheet = SH.Sheet(1, "detail", 600, "portrait", (LON, LAT), 0.0, 1.2)
+    names = {"sdf": "SDF BREACH LIMIT", "sunny_day": "SUNNY DAY BREACH LIMIT", "sdf_no_breach": "SDF, DAM INTACT, LIMIT"}
+    for floods in (2, 3):
+        for on in ({"dam", "road crossing", "section"}, {"dam", "road crossing", "section", "goes_on", "facility", "buildings"}):
+            lay = SH.Layers(line=[], floods={}, flood_labels=dict(list(names.items())[:floods]), locations=[], screening=False, printed=list(names)[:floods], buildings=[{"impacted": True}], sections=[{"datum": "NAVD88"}],
+                            rule_line="Limits required by FEMA P-946, high hazard dam")
+            with plt.rc_context({"font.family": "DejaVu Sans", "text.hinting": "default", "figure.dpi": 100}):
+                fig = plt.figure(figsize=SH.PAGE["portrait"])
+                SH._title_block(fig, sheet, [sheet], lay, "sdf", {"dam": "Test Dam", "nid": "SC00695"}, "", [], on)
+                plt.rcParams["text.hinting"] = "no_hinting"  # as wide as in the PDF
+                fig.set_dpi(600)
+                ax, r = fig.axes[0], fig.canvas.get_renderer()
+                leg, (left, right) = ax.get_legend(), sorted(ax.transData.transform((q.get_xdata()[0], 0))[0] for q in ax.lines)
+                has, page = leg.get_window_extent(r), ax.get_window_extent(r)
+                assert min(has.x0 - left, right - has.x1) > 0.08 * 600 and page.y0 <= has.y0 and has.y1 <= page.y1 and leg.get_texts()[0].get_fontsize() >= 5.4, (floods, sorted(on), (has.x0 - left) / 600, leg.get_texts()[0].get_fontsize())
+                plt.close(fig)
 
 
 def test_a_page_that_was_moved_says_what_it_holds():
@@ -658,6 +724,11 @@ def test_a_page_that_was_moved_says_what_it_holds():
     assert whole.why == SH.A_MILE and whole.rm_to - whole.rm_from == pytest.approx(2 * top / 5280, abs=0.03)
     assert (corner.rm_from, corner.rm_to) == (0.0, pytest.approx(300 / 5280, abs=0.011)) and corner.why == "moved to the part of the flood that only this sheet shows"
     assert fixed.why == "scale set in project.yaml" and fixed.rm_to == corner.rm_to and (still.rm_from, still.rm_to, still.why) == (1.0, 2.0, SH.A_MILE)
+    # the end of a side valley that comes in 9,500 ft below the dam, on a page without any river: "7.6 to 9.12" miles at 100 ft to the inch, in a draft for a dam in South Carolina
+    valley = np.column_stack([np.arange(0.0, 12000.0, 100.0), np.full(120, -9500.0)])
+    end = page(11000, -9500, moved=False)
+    SH._moved_pages([whole, end], fr, river, along, st, np.vstack([river, valley]), np.concatenate([along, np.full(120, 9500.0)]))
+    assert end.miles == "1.8" and "beside the river" in end.why and whole.why == SH.A_MILE and " to " in whole.miles
 
 
 def test_a_mostly_empty_sheet_zooms_in():
@@ -679,3 +750,81 @@ def test_a_mostly_empty_sheet_zooms_in():
     fixed = [SH.Sheet(1, "detail", 600, "portrait", tuple(ll(-2000, 1500)), why="scale set in project.yaml"), sheets[1]]
     SH._tighten(fixed, fr, pts, SH.Settings())
     assert fixed[0].scale == 600
+
+
+def test_the_close_up_below_the_dam_stays_where_a_coarse_sheet_shows_it_too():
+    """Conewango Creek Site 16a, New York: the valley opens into one so wide that its sheet, 1 in = 1,500 ft, covered the first miles once more. The close-up of the first mile was left out, and the next one moved to a corner."""
+    import shapely
+    from shapely.geometry import box
+
+    from openeap.research.downstream import Frame
+
+    fr = Frame(LON, LAT)
+    none, st = np.zeros((0, 2)), SH.Settings()
+    flood = shapely.union_all([box(-700, -5500, 700, 200), box(-12700, -21000, 1500, -5500), box(-12700, -5500, -8000, 200)])
+    pts = np.vstack([SH._flood_grid(flood), shapely.get_coordinates(shapely.segmentize(flood.boundary, 50))])
+    wide = (-5400.0, -10400.0)
+    for scale, stays in ((400, True), (1000, False)):  # one at 1,000 shows little that the one at 1,500 does not
+        sheets = [SH.Sheet(1, "detail", scale, "portrait", tuple(ll(0, -2600)), 0.0, 1.0), SH.Sheet(2, "detail", 1500, "portrait", tuple(ll(*wide)), 0.0, 5.0)]
+        assert SH._share(*(SH._frame_box(o, fr) for o in sheets)) > (0.8 if stays else 0.4)
+        for step in (SH._spread, SH._absorb):
+            step(sheets, fr, pts, none, none, st)
+        SH._tighten(sheets, fr, pts, st)
+        assert [o.scale for o in sheets] == ([400, 1500] if stays else [1500]), scale
+        if stays:
+            assert not sheets[0].moved and [o.number for o in sheets] == [1, 2]
+            assert flood.difference(shapely.union_all([box(*SH._frame_box(o, fr)) for o in sheets])).area < 1
+            # both sheets draw the same match line, across the close-up a quarter inch above its lower edge, where the river leaves it
+            river = np.array([[0.0, 0.0], [0.0, -6000.0], [-9000.0, -9000.0], [-13000.0, -1000.0]])
+            sta = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(river, axis=0).T))])
+            x0, y0, x1, y1 = SH._frame_box(sheets[0], fr)
+            sheets[0].rm_to = -y0 / 5280
+            for one, other in (sheets, sheets[::-1]):
+                f2 = Frame(*one.center)
+                seg, at = SH._match_geom(one, other, f2, river + f2.xy([(LON, LAT)])[0], sta, 0.0)
+                a, b = np.asarray(seg.coords) - f2.xy([(LON, LAT)])[0]
+                assert abs(a[1] - (y0 + 100)) < 5 and abs(b[1] - a[1]) < 1 and abs(abs(b[0] - a[0]) - (x1 - x0)) < 5
+                assert abs(at[0] - f2.xy([(LON, LAT)])[0][0]) < 5
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_the_name_of_the_dam_stays_on_the_sheet_and_clear_of_the_places(side):
+    """Beside the edge of its sheet the dam's name ran off the page, and its mark lay on the label of the road below it."""
+    import matplotlib.pyplot as plt
+
+    sheet = SH.Sheet(1, "detail", 400, "portrait", tuple(ll(-side * 1700, -2600)), 0.0, 1.0)  # the dam stands 340 ft from the frame, less than an inch
+    line = [ll(0, -y) for y in range(0, 5001, 250)]
+    lay = SH.Layers(line=line, floods={"sdf": {"type": "Polygon", "coordinates": [[ll(-300, 0), ll(300, 0), ll(300, -5000), ll(-300, -5000), ll(-300, 0)]]}}, flood_labels={"sdf": "SDF BREACH LIMIT"},
+                    limit_style={"sdf": {"color": "red", "style": "-", "short": "SDF breach"}}, printed=["sdf"],
+                    locations=[{"name": "Walker Rd crossing", "kind": "road crossing", "latitude": ll(0, -60)[1], "longitude": LON, "river_mile": 0.01, "results": {"sdf": {"max_depth_ft": 7.7, "arrival_hr": 0.2}}},
+                               {"name": "Swamp Rd crossing", "kind": "road crossing", "latitude": ll(0, -3000)[1], "longitude": LON, "river_mile": 0.57, "results": {"sdf": {"max_depth_ft": 4.7, "arrival_hr": None}}}])
+    fig = SH.draw_sheet(sheet, [sheet], lay, "sdf", {"dam": "Conewango Creek Site 16a Dam", "nid": "NY00557", "dam_lonlat": (LON, LAT)})
+    ax, r = fig.axes[0], fig.canvas.get_renderer()
+    said = {t.get_text().split("\n")[0]: t for t in ax.texts}
+    page, name = ax.get_window_extent(r), said["Conewango Creek Site 16a Dam"].get_window_extent(r)
+    road = said["Walker Rd crossing"].get_window_extent(r)
+    assert page.x0 <= name.x0 and name.x1 <= page.x1
+    assert min(name.x1, road.x1) - max(name.x0, road.x0) <= 1 or min(name.y1, road.y1) - max(name.y0, road.y0) <= 1
+    assert "SDF breach 0:10, 7.7 ft" in said["Walker Rd crossing"].get_text()
+    assert said["Swamp Rd crossing"].get_text().endswith("SDF breach 4.7 ft")  # the failure adds less than 1 ft there: no time, and no dash before the depth
+    plt.close(fig)
+
+
+def test_the_hour_of_the_peak_is_left_out_where_the_water_still_crept_up_at_the_end_of_the_run():
+    """A sunny-day failure in New York ran for 47 hours, and 19 rows of its table had their "peak" at 47:00: a stream's everyday water filling a flat valley."""
+    from openeap.eap import build, sections as XS
+
+    row = lambda rm, arrival, peak, sid="sunny_day": {"scenario": sid, "river_mile": rm, "max_depth_ft": 1.5, "arrival_hr": arrival, "peak_hr": peak, "peak_flow_cfs": 90.0, "peak_wse_ft": 10.0, "duration_hr": None}  # noqa: E731
+    place = lambda name, arrival, peak: {"structure": name, "scenario": "sunny_day", "river_mile": 1.0, "max_depth_ft": 0.8, "arrival_hr": arrival, "peak_hr": peak}  # noqa: E731
+    R = types.SimpleNamespace(meta={"summary": {"sunny_day": {"hours": 47.0, "breach_start_hr": 0.001}, "sdf_no_breach": {"hours": 24.0}}},
+                              scenarios={"sunny_day": [row(1.0, 0.4, 0.6), row(4.0, None, 21.5), row(8.0, None, 46.98), row(9.0, 30.0, 46.98)]},
+                              structures=[place("Mill Rd", None, 46.98), place("Oak Rd", None, 20.0)])
+    got = [s["cases"]["sunny_day"]["peak_hr"] for s in XS.collect(R, ["sunny_day"], None)]
+    assert got == [0.6, 21.5, None, 46.98]  # where the flood itself comes that late, its hour stays
+    assert not XS.creeping(R, "sdf_no_breach", row(1.0, None, 23.99, "sdf_no_breach"))
+    said = build._section_blocks({"sections": XS.collect(R, ["sunny_day"], None), "section_names": {"sunny_day": "Sunny-day"}})
+    assert "A dash under Peak: the water still crept up there when the run ended." in said[0][1] and said[1][2][2][:3] == ["8", "-", "-"]
+    table = next(b[2] for b in build._at_places(R, ["sunny_day"]) if b[0] == "table")
+    assert table[0][-2:] == ["-", "-"] and table[1][-2:] == ["-", "20:00"]
+    R.meta = {}  # results that somebody else has brought in tell nothing about their run
+    assert XS.collect(R, ["sunny_day"], None)[2]["cases"]["sunny_day"]["peak_hr"] == 46.98

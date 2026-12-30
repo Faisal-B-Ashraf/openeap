@@ -298,11 +298,22 @@ section_spike:
   of: ras
   kinds: [1d]
   means: One mistyped elevation in the channel stands in the river like a dam. The water piles up behind it and goes to critical depth there. A section that lies too low is a hole, which upsets the solution.
-  causes: ["An elevation 10 or 100 ft off, typed or read wrong.", "One section surveyed on another vertical datum than the others.", "A dam or a road bank left in the section.", "The section stands where something covers the stream in the terrain: a farm road over a culvert, a footbridge, the yard of a mill."]
+  causes: ["An elevation 10 or 100 ft off, typed or read wrong.", "One section surveyed on another vertical datum than the others.", "A dam or a road bank left in the section.", "The section stands where something covers the stream in the terrain: a farm road over a culvert, a footbridge, the yard of a mill.", "Two cross sections have each other's ground."]
   look: "View > Cross Sections: the section stands far above or below both of its neighbours. The profile plot shows it as a step in the bed."
   fix: ["Correct the elevation from the survey or the terrain.", "If a real weir or bank stands there, put it in as an inline structure or a bridge.", "If only the terrain is high there, move the section up or down the stream to where the bed can be seen."]
   keys: {}
   refs: ["Troubleshooting with HEC-RAS", "Cross Section Data"]
+
+creek_filled:
+  title: The stream's bed is missing in FEMA's cross sections
+  of: ras
+  kinds: [1d]
+  means: FEMA's cross sections were surveyed down to the bed of the stream. In this model the bed lies higher than in FEMA's file, so the stream carries less and the water stands too high. FEMA's published levels no longer confirm the model.
+  causes: ["The sections took their ground from a terrain again, for example with Elevation Profiles from Terrain in RAS Mapper. The lidar sees the surface of the water and not the bed.", "The ground of the survey was replaced by a map that has no channel."]
+  look: "View > Cross Sections: the channel has a flat bottom at the height of the water, and the points of the survey between the bank stations are gone."
+  fix: ["Take the cross sections from FEMA's geometry file again, or let OpenEAP write the model again.", "If the ground beside the stream had to change, change it there only and keep the survey between the bank stations."]
+  keys: {}
+  refs: ["Cross Section Data"]
 
 bank_leaks:
   title: Water crosses a road or railroad bank below its top
@@ -327,6 +338,18 @@ flood_stopped:
         "If it is the ground at the foot of the dam, take the streambed there from the dam's drawings, or a terrain that shows the creek."]
   keys: {ras: [roads]}
   refs: ["Modeling Bridge and Culvert Crossings"]
+
+
+lost_over_levees:
+  title: Water leaves the model over a levee, and no map shows where it goes
+  of: ras
+  means: A 1D model follows the water along the river. Where it runs over a levee or a bank, a lateral structure takes it out. In this model that structure leads nowhere, so HEC-RAS drops the water for good. FEMA's studies are often made like that, for floods that mostly stay between the levees. In a dam failure far more runs over them. The land behind the levee gets that water, and people may live there. No map shows it, and further down the flood comes out smaller than it is.
+  causes: ["The levee or bank is a lateral structure whose water goes out of the system.", "The model was made for smaller floods, such as FEMA's 100-year flood."]
+  look: "Geometric Data, Lateral Structure: the tailwater connection. And the flow over that structure in the results."
+  fix: ["Compute the flood in 2D, where the water finds its own way behind the levee.", "Or let each of these structures lead to a storage area or a 2D flow area that covers the land behind it.",
+        "Until then count the land behind the levee as flooded, up to the level of the river beside it."]
+  keys: {ras: [method]}
+  refs: ["Lateral Structures (Weirs, Gated Spillways, Culverts, and Diversion Rating Curves)"]
 
 
 road_holds:
@@ -1417,8 +1440,8 @@ breach_no_effect:
   title: The flood with the dam failing is smaller than without the failure
   of: ras
   means: The two runs do not belong together, or one of them is wrong. The difference between them is what the hazard class and the evacuation map rest on.
-  causes: ["The runs come from different versions of the model.", "The breach opens so early that the pool never fills.", "One run ended before its peak."]
-  look: "Plot the flow at one section for both plans."
+  causes: ["The runs come from different versions of the model.", "In 1D HEC-RAS worked out another table for a bridge between the two runs.", "The breach opens so early that the pool never fills.", "One run ended before its peak."]
+  look: "Plot the flow and the highest water at the place named here for both plans."
   fix: ["Run both again from the same model.", "Let the breach start at the highest pool of the design flood."]
   keys: {ras: [sdf_trigger_ft]}
   refs: ["Estimating Breach Parameters"]

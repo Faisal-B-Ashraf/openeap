@@ -890,7 +890,7 @@ def job_box(path: Path, outdir: Path, done: bool = True) -> bool:
     s = HS.state(outdir)
     if not s["what"]:
         return False
-    names = {"hms": "HEC-HMS", "ras": "HEC-RAS", "all": "HEC-HMS and HEC-RAS"}[s["what"]]
+    names = {"hms": "HEC-HMS", "ras": "HEC-RAS", "all": "HEC-HMS and HEC-RAS", "fema": "The comparison with FEMA", "inputs": "The input tests"}[s["what"]]
     if s["running"]:
         follow(outdir, names)
         return True

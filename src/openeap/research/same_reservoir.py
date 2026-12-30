@@ -23,7 +23,8 @@ def found(dam, near: list[dict], count: Any = None) -> Optional[dict]:
     here, own = (dam.longitude, dam.latitude), str(dam.nid_id or "").strip().upper()
     miles = lambda r: dams._miles(*here, *dams._xy(r))  # noqa: E731
     near = [r for r in near if dams._xy(r)]
-    named = lambda r: str(r.get("name") or "").strip().casefold() == str(dam.name or "").strip().casefold()  # noqa: E731
+    plain = lambda name: str(name or "").strip().casefold().removesuffix(" dam")  # noqa: E731
+    named = lambda r: plain(r.get("name")) == plain(dam.name)  # noqa: E731
     mine = [r for r in near if own and str(r.get("nidId") or "").strip().upper() == own]  # a dike can carry the very ID of its dam
     me = min(mine, key=lambda r: (not named(r), miles(r)), default=None)
     held = [(*here, [float(v) for v in (dam.max_storage_acft, dam.normal_storage_acft, *(dams._storage(r) for r in mine)) if v])]

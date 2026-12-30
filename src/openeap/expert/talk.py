@@ -50,7 +50,7 @@ def private(run) -> list[str]:
 def as_dict(r) -> dict:
     changes = [[{"program": c.program, "name": c.key, "label": c.label, "from": c.was, "to": c.to} for c in g] for g in r.changes]
     return {"answer": r.text, "sure": r.sure, "written_by": r.by or "OpenEAP, without a model", "sources": [{"kind": s.kind, "title": s.title, "text": s.text, "url": s.url} for s in r.sources],
-            "changes": changes, "or": r.also[:CHOICES], "not_shown": r.refused}
+            "changes": changes, "or": r.also[:CHOICES], **({"offer": {"command": r.offer.command, "what": r.offer.ahead}} if r.offer else {}), "not_shown": r.refused}
 
 
 def show(r) -> None:
@@ -135,6 +135,8 @@ def ask_command(question, project, outdir, kind, model, online, as_json):
         if r.by:
             click.secho(f"    {r.by}, {time.time() - t:.0f} s", dim=True)
         talk.append((text, r.text))
+        if r.offer:
+            _say(f"{r.offer.ahead} To start it: `openeap {r.offer.command} {project}`.", fg="cyan")
         need = ""
         for g in r.changes if run is not None else ():
             c = _which(g)

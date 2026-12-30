@@ -121,7 +121,7 @@ HEC-HMS has no way to know that a lag of 90 hours should have been 90 minutes. O
 
 ### What it learned
 
-Rules see what their writer thought of. Beside them stands a part that was trained: it knows the numbers of 16,800 storm models of 291 real dams and of 1,148 HEC-RAS runs of 65 real dams, unaltered ones and ones with a mistake planted in them.
+Rules see what their writer thought of. Beside them stands a part that was trained: it knows the numbers of 16,800 storm models of 291 real dams and of 1,344 HEC-RAS runs of 109 real dams, unaltered ones and ones with a mistake planted in them.
 
 - It **backs a finding**, or says that the numbers look more like another cause.
 - It **asks where the rules are silent**, when a run looks like those that had a mistake. It names the most likely cause and the two numbers that gave it away.

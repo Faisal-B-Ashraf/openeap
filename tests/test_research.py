@@ -18,7 +18,7 @@ from openeap.gates import Status
 from openeap.hec import ground, ras_scene
 from openeap.pipeline import Run, stage_intake, stage_research
 import openeap.project as P
-from openeap.project import Project
+from openeap.project import DownstreamStructure, Project
 from openeap.research import flow_length, reservoir
 from openeap.research import sources as S
 from openeap.research import tides
@@ -499,6 +499,8 @@ def test_downstream_locations_are_found_in_a_screening_corridor(researched):
     assert not any(n.startswith(("Mill Rd crossing", "State Hwy 9 crossing")) for n in locs)  # one crossing, both names
     mill = locs["State Hwy 9 / Mill Rd crossing"] if "State Hwy 9 / Mill Rd crossing" in locs else locs["Mill Rd / State Hwy 9 crossing"]
     assert mill["kind"] == "road crossing" and mill["river_mile"] == pytest.approx(0.69, abs=0.03)
+    assert next(x for x in ev.first("downstream.road_crossings") if "Mill Rd" in x["name"])["bridges"][0]["number"] == "B1"
+    assert not {k for x in locs.values() for k in x} - set(DownstreamStructure.model_fields)  # else the first gate asks for names that OpenEAP itself has written
     assert "NBI bridge B1" in mill["note"] and "built 1931" in mill["note"]
     course = next(x for x in ev.first("downstream.road_crossings") if "Mill Rd" in x["name"])["line"]  # of the longer piece, for finding its bank in the lidar
     assert [(x - LON) * M_LON / 0.3048 for x, _ in (course[0], course[-1])] == pytest.approx([-2000.0, 2000.0], abs=30) and "line" not in mill
@@ -882,6 +884,32 @@ def test_a_volume_on_record_that_has_no_room_in_the_lake_is_asked_about_once(res
     assert c.status == Status.INFO and "the sign-off for that curve says why" in c.message, c.message
 
 
+def test_a_busy_lidar_service_is_asked_again(monkeypatch):
+    """Then it answers with ground that has no level anywhere, without an error. One such tile was a hole in the terrain, and that terrain was kept."""
+    from shapely.geometry import box
+
+    asked, empty = {}, 1
+
+    class Busy:
+        def get_bytes(self, url, params=None):
+            x0, y0, x1, y1 = (float(v) for v in params["bbox"].split(","))
+            asked[x0] = asked.get(x0, 0) + 1
+            none = asked[x0] <= empty if x0 < 1.2e6 + 300 else False
+            return dem_tif(x0, y0, x1, y1, *(int(v) for v in params["size"].split(",")), params["bboxSR"], lambda lon, lat: np.full(len(lon), -30000.0 if none else 100.0))
+
+    monkeypatch.setattr(ground, "ASK_AGAIN_S", (0.0, 0.0))
+    monkeypatch.setattr(ground, "TILE_PX", 60)
+    area = box(1.2e6, 5.0e5, 1.2e6 + 600, 5.0e5 + 300)
+    get = lambda: ground.fetch(area, 2248, 5.0, Busy()).z  # noqa: E731
+    assert get() == pytest.approx(100.0, abs=0.01) and asked == {1.2e6: 2, 1.2e6 + 300: 1}
+    asked.clear()
+    empty = 9  # such as the sea, or the ground across the border
+    z = get()
+    assert np.isnan(z[:, :60]).all() and z[:, 60:] == pytest.approx(100.0, abs=0.01) and asked == {1.2e6: 3, 1.2e6 + 300: 1}
+    with pytest.raises(ValueError, match="asked three times"):
+        ground.fetch(box(1.2e6, 5.0e5, 1.2e6 + 250, 5.0e5 + 300), 2248, 5.0, Busy())
+
+
 def test_the_lidar_service_is_asked_for_its_newest_survey(tmp_path, monkeypatch):
     """By itself it answers cells of 11 to 34 ft from flights up to about 2012, also where there is newer lidar. The lakes at dams in Ohio, Missouri and West Virginia lie 1.5 to 3.8 ft apart in the two."""
     from shapely.geometry import box
@@ -915,7 +943,8 @@ def test_the_lidar_service_is_asked_for_its_newest_survey(tmp_path, monkeypatch)
         assert np.nanmedian(ras_scene._lidar(None, area, 2248, step, ras_scene.NO_FETCH, print).z) == pytest.approx(100.0 if again else 50.0, abs=0.01)  # and from the disk
 
 
-def test_fema_validation(researched, tmp_path):
+def test_fema_validation(researched, tmp_path, monkeypatch):
+    from openeap.hec import fema_check
     from openeap.hec.ras import RasResults
     from openeap.gates import GateReport
     from openeap.pipeline import _fema_validation
@@ -928,12 +957,14 @@ def test_fema_validation(researched, tmp_path):
     rows = [{"river_mile": mile, "peak_wse_ft": level} for mile, level in ((0.0, 12.1), (b["river_mile"], 12.0), (a["river_mile"], 5.0), (a["river_mile"] + 0.1, 4.9))]
     R = RasResults({}, {"q100_no_breach": rows})
     rep = GateReport("hydraulics")
+    assert _fema_validation(run, rep, R) is None and rep.checks[-1].status == Status.WARN and "too few of FEMA's sections" in rep.checks[-1].message  # two say too little
+    monkeypatch.setattr(fema_check, "FEWEST", 2)
     off = _fema_validation(run, rep, R)
-    assert rep.checks[-1].status == Status.PASS and off == pytest.approx(0.0, abs=0.01), rep.checks[-1].message
+    assert rep.checks[-1].status == Status.PASS and off.worst["diff_ft"] == pytest.approx(0.0, abs=0.01), rep.checks[-1].message
     for more, status in ((0.4, Status.PASS), (0.6, Status.WARN), (4.0, Status.FAIL)):  # half a foot is a match
         up = RasResults({}, {"q100_no_breach": [{**r, "peak_wse_ft": r["peak_wse_ft"] + more} for r in rows]})
         rep = GateReport("hydraulics")
-        assert _fema_validation(run, rep, up) == pytest.approx(more, abs=0.01) and rep.checks[-1].status == status, more
+        assert _fema_validation(run, rep, up).worst["diff_ft"] == pytest.approx(more, abs=0.01) and rep.checks[-1].status == status, more
     rep = GateReport("hydraulics")
     assert _fema_validation(run, rep, RasResults({}, {})) is None and rep.checks[-1].status == Status.WARN and "q100_no_breach" in rep.checks[-1].message
 
@@ -941,19 +972,22 @@ def test_fema_validation(researched, tmp_path):
 @pytest.mark.parametrize("off, status, by, says", [
     (None, "INFO", "OpenEAP", "not validated: no official source has confirmed them"),
     (None, "INFO", "", "not validated: nothing in this project shows"),
-    (0.6, "INFO", "OpenEAP", "not validated: the model and the levels that FEMA has published differ by up to 0.6 ft, and 0.5 ft would count as a match"),
-    (4.0, "INFO", "", "differ by up to 4.0 ft"),
-    (0.5, "PASS", "OpenEAP", "agree within 0.5 ft. That is a flood without a failure of the dam. The size and the time of the breach are estimates by formula, and no official source confirms the flood that comes from them"),
+    ((0.1, 0.2, 0.3, 0.6, -0.7), "INFO", "OpenEAP", "not validated: fewer than 80% of the cross sections compared agree with the levels that FEMA has published (3 of 5 sections (60%) within 0.5 ft, 100% within 1 ft and 100% within 2 ft, the largest difference -0.7 ft at mile 0.5"),
+    ((0.1,) * 79 + (0.6,) * 21, "INFO", "", "79 of 100 sections (79%)"),
+    ((0.1, 0.1, 0.1, 0.1), "INFO", "OpenEAP", "not validated"),
+    ((0.1, 0.2, 0.3, 0.5, 4.0), "PASS", "OpenEAP", "the largest difference +4.0 ft at mile 0.5 (FEMA's section 5)). That is a flood without a failure of the dam. The size and the time of the breach are estimates by formula, and no official source confirms the flood that comes from them"),
 ])
 def test_only_an_official_source_validates_a_flood(off, status, by, says):
     """OpenEAP's own checks passing says only that they found none of the mistakes that they know."""
     from openeap.gates import GateReport, load_limits
+    from openeap.hec.fema_check import Agreement
     from openeap.hec.ras import RasResults
     from openeap.pipeline import _validated
 
     rep = GateReport("hydraulics")
     rep.add("expert.checks", "hydraulics", Status.PASS, "nothing is open")
-    said = _validated(rep, RasResults({"run_by": by} if by else {}, {}), off, load_limits()["fema_validation"]["wsel_diff_warn_ft"])
+    got = off and Agreement([{"xs": str(i), "river_mile": i / 10, "diff_ft": d} for i, d in enumerate(off, 1)], load_limits()["fema_validation"])
+    said = _validated(rep, RasResults({"run_by": by} if by else {}, {}), got)
     line = rep.checks[-1]
     assert (line.id, line.status, line.message) == ("hydraulics.validated", Status[status], said) and says in said
     assert ("not validated" in said) == (status == "INFO") == ("high water marks" in said)
@@ -1183,3 +1217,20 @@ def test_side_stream_line_runs_down_its_main_stem_to_the_mouth():
             return {"features": [seg(9, (-77.03, 39.03), (-77.02, 39.02)), seg(5, (-77.01, 39.01), (-77.0, 39.0)), seg(7, (-77.02, 39.02), (-77.01, 39.01))]}
 
     assert TR.path_to_mouth(Nldi(), 5) == [(-77.03, 39.03), (-77.02, 39.02), (-77.01, 39.01), (-77.0, 39.0)]
+
+
+@pytest.mark.parametrize("longer_ft, taken", [(0.5, 0), (900.0, 1)])
+def test_of_two_roadways_of_one_road_every_computer_takes_the_same(monkeypatch, longer_ft, taken):
+    """TIGER draws each roadway of a divided road, and of both the same length is looked at. The last digit of the two sums used to decide: below Lake Needwood a PC took another roadway of Norbeck Rd than the cloud did, and with
+    the roads open the flood above it stood up to 3 ft apart."""
+    from openeap.research import downstream as D
+
+    def roadway(name, down_ft, half_ft):
+        return {"attributes": {"NAME": name, "MTFCC": "S1200"}, "geometry": {"paths": [D.Frame(LON, LAT).lonlat(np.array([[x, -down_ft] for x in (-half_ft, 0.0, half_ft)])).tolist()]}}
+
+    ways = [roadway("Norbeck Rd", 3000.0, 1000.0), roadway("Norbeck Rd", 3072.0, 1000.0 + longer_ft / 2)]
+    monkeypatch.setattr(D, "_arcgis", lambda http, url, ask, post=False: ways if url.endswith("/6") else [])
+    river = D.Frame(LON, LAT).lonlat(np.array([[1.0, 0.0], [1.0, -6000.0]])).tolist()
+    (road,) = D.crossings(None, river, LON, LAT, 1.0)
+    assert road["name"] == "Norbeck Rd crossing" and road["river_mile"] == pytest.approx(0.57, abs=0.011)
+    assert D.Frame(LON, LAT).xy(road["line"])[1][1] == pytest.approx([-3000.0, -3072.0][taken], abs=1.0)

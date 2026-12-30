@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import LineString, Point
 
 from ..breach import NAMES, rigid_kind
-from . import banks
+from . import banks, large_river
 
 FT_PER_MI = 5280.0
 SQFT_PER_ACRE = 43560.0
@@ -339,7 +339,7 @@ def add(s, run, rows: list) -> None:
                       "over it." + (f" The {cap:,.0f} cfs on record are that water." if cap else "") + f" A number here counts from {OVER_LAKE_FT:g} ft over the lake on.", units="cfs", low=0, high=5e6, source="lidar")
         else:
             q = s.add(var(r, "spillway_cfs"), f"{name}: what its spillway lets out with the water at the top of the dam", cap, ("The largest discharge on record. " if cap else "No discharge is on record. ")
-                      + (f"Low places along its top, which the lidar shows, let out {r.dam['low_cfs']:,} cfs of it." if r.dam["low_cfs"] > max(0.02 * cap, 20.0) else "0: the water gets past only over its top."), units="cfs", low=0, high=5e6, **nid)
+                      + ("What low places along its top let out, which the lidar shows, counts as a part of it." if r.dam["low_cfs"] > max(0.02 * cap, 20.0) else "0: the water gets past only over its top."), units="cfs", low=0, high=5e6, **nid)
         if q > 0:
             s.add(var(r, "spillway_ft"), f"{name}: water level at which its spillway begins to flow (project elevation)", round(max(pool, r.level - max(SPILLS_SHARE * deep, SPILLS_FT)), 1),
                   "The still water in the lidar, or, where the dam has much room above that, a level in the upper part of the dam. Enter the real crest of the spillway if you have it.", units="ft", low=-1000, high=30000, source="assumed")
@@ -390,17 +390,36 @@ def way(s, run, reach, r):
     start = float(pool) if pool is not None else r.bed + 1.0
     spills = max(float(v.get(var(r, "spillway_ft"), start)), start)
     top = max(r.level, start + OVER_LAKE_FT) if runs_over(r) else r.level
-    curve = spillway(start, spills, top, max(q - (0.0 if runs_over(r) else r.dam["low_cfs"]), 0.0), own_flow(reach, r, v))
+    river = own_flow(reach, r, v)
+    parts = {"kind": KIND, "curve": spillway(start, spills, top, max(q - (0.0 if runs_over(r) else r.dam["low_cfs"]), 0.0), river)}
+    if not runs_over(r):
+        parts["spillway"] = start, spills, top, q, river
     said = f"{'fails too, when the water reaches ' + format(float(v[var(r, 'trigger_ft')]), ',.1f') + ' ft' if fails else 'holds'}: " + (f"its spillway lets out {q:,.0f} cfs with the water at the top of the dam" if q else "the water gets past over its top")
     own = Fails(*(float(v[var(r, n)]) for n in ("trigger_ft", "bottom_ft", "bottom_width_ft", "side_slope", "formation_hr", "weir_coef")), None if pool is None else float(pool),
                 float(v.get(var(r, "storage_acft")) or 0.0), r.bed, waits=bool(v.get(var(r, "waits"), True))) if fails else None
     by = "you" if any(k.startswith(f"cascade_{r.key}_") for k in s._own) else "the National Inventory of Dams and the lidar"
-    return Way(r, "structure", parts={"kind": KIND, "curve": curve}, said=said, by=by, guesses=[], dam=own)
+    return Way(r, "structure", parts=parts, said=said, by=by, guesses=[], dam=own)
 
 
 def own_flow(reach, r, v: dict) -> float:
-    """What the stream brings to the dam before the flood."""
-    return max(float(v.get("pilot_cfs") or 0.0) + float(v.get("sunny_inflow_cfs") or 0.0), reach.mean_flow, 1.0)
+    """What the river brings to that dam before the flood: what comes from this dam, and the own flow of all the streams that join on the way. In Indiana (IN00578) a creek runs into a river, and 14 miles further down stands Lake
+    Lemon Dam. Only the creek's 6 cfs had a way out there, so HEC-RAS began every flood with that lake full to the top of its dam, 16 ft over the water that the lidar shows."""
+    return max(float(v.get("pilot_cfs") or 0.0) + float(v.get("sunny_inflow_cfs") or 0.0), reach.mean_flow, 1.0) + sum(large_river.own_flow(t) for t in reach.within(reach.side_streams, r.mile))
+
+
+def beside_its_top(way, sta: np.ndarray, z: np.ndarray, off: float) -> list[tuple[float, float]]:
+    """What the spillway of another dam lets out in a 1D model, beside the water over its top (sta, z: that top as it stands in the model): what is on record, less what this top lets over with the water that high. The low places that
+    `among` has counted along the dam's line need not stand in there: a cross section ends where the ground is high. Past the end of Lake Lemon Dam the line crosses an arm of its own lake, as if 103,640 cfs got out there, and the
+    33,500 cfs of its spillway had no place in the model at all."""
+    if (said := way.parts.get("spillway")) is None:
+        return []
+    start, spills, top, q, river = said
+    return spillway(start, spills, top, max(q - _over(top + off, sta, z), 0.0), river)
+
+
+def _over(level: float, sta: np.ndarray, z: np.ndarray) -> float:
+    """What runs over a dam's top at this level."""
+    return WEIR * float((np.clip(level - z, 0.0, None) ** 1.5 * np.gradient(sta)).sum())
 
 
 def spillway(start: float, spills: float, top: float, q: float, river: float) -> list[tuple[float, float]]:
@@ -512,15 +531,14 @@ def breach(f: Fails, starts: float, at: float, off: float, ground: float, progre
     return Breach(round(at, 1), f.width, round(max(f.bottom + off, ground + 0.1), 2), f.slope, f.slope, False, f.hours, f.coef, round(starts + off, 2), progression=progression)
 
 
-def carries(way, q: float, off: float) -> float:
-    """The level (project's elevations) at which another dam passes q over its spillway and its top."""
-    levels, flows = np.array(way.parts["curve"], float).T
-    _, s, z = way.dam.crest
-    wide = np.gradient(s)
+def carries(way, q: float, off: float, node=None) -> float:
+    """The level (project's elevations) at which another dam passes q over its spillway and its top. node: how it stands in a 1D model (road_files.Node)."""
+    levels, flows = np.array(node.curve if node is not None and node.curve else way.parts["curve"], float).T
+    s, z = way.dam.crest[1:] if node is None else node.top_up
     lo, hi = float(levels[0]), float(z.min()) - off + 60.0
     for _ in range(40):
         h = (lo + hi) / 2
-        out = float(np.interp(h, levels, flows)) + WEIR * float((np.clip(h + off - z, 0.0, None) ** 1.5 * wide).sum())
+        out = float(np.interp(h, levels, flows)) + _over(h + off, s, z)
         lo, hi = (h, hi) if out < q else (lo, h)
     return hi
 
@@ -532,7 +550,7 @@ def breaches(sc, sid: str, off: float, progression: str, brings, one: Optional[t
     for k in sc.nodes if one else sc.links:
         f = k.way.dam
         if f is not None:
-            f.starts[sid] = max(f.trigger, round(carries(k.way, brings(k.way.road.mile), off) + WAVE_FT, 2)) if f.waits else f.trigger
+            f.starts[sid] = max(f.trigger, round(carries(k.way, brings(k.way.road.mile), off, k if one else None) + WAVE_FT, 2)) if f.waits else f.trigger
             at, ground = (k.up.mid, max(k.up.bed, k.down.bed)) if one else (k.at, max(k.low))
             out.append(((*one, k.rs) if one else k.name, breach(f, f.starts[sid], at, off, ground, progression)))
     return out

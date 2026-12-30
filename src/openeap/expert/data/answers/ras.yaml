@@ -242,7 +242,7 @@
   proof: terrain.{0,500}(resolution|cell size|detail)
 - id: channel_missing
   ask: The lidar only sees the top of the river, what about the bottom? | hydro-flattened lidar | no channel under the water
-  say: Lidar shows the water surface on the day of the flight, not the bed under it. For a breach flood many times larger than the river that matters little. For small floods it matters a great deal. Put the channel into the terrain from surveyed sections, or cut a channel of the right size for the usual flow. OpenEAP cuts one from the stream's mean flow and says so.
+  say: Lidar shows the water surface on the day of the flight, not the bed under it. For a breach flood many times larger than the river that matters little. For small floods it matters a great deal. The best cure is a survey. A table of the surveyed points goes on the HEC-RAS list at "Your surveyed cross sections of the river". Without one, OpenEAP can estimate how deep the water was from the stream's mean flow, at "The bed of the river under the lidar's water" on the same list. FEMA's own model of the river has its surveyed bed already.
   proof: (bathymetr|below the water|underwater|channel).{0,400}terrain
 - id: unsteady_why
   ask: Why do I need unsteady flow for a dam break? | steady or unsteady flow

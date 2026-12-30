@@ -290,6 +290,64 @@ def test_maps_and_eap_show_the_second_dam(river):
     assert [c.id for c in rep.checks] == ["eap.cascade_contact.XX00002"] and "Mill Pond Association" in rep.checks[0].message
 
 
+def above(river, *acft):
+    """The river with small dams above it, 39 ft high each, as the inventory lists 27 above Three Mile Reservoir in Iowa."""
+    run = reload(river)
+    ev, d = run.evidence(), run.project.dam
+    ev.get("watershed.cascade_upstream")[-1].value = [C.screen_upstream({"key": f"YY{i:05d}", "nid_id": f"YY{i:05d}", "name": f"Site {i}", "position": "upstream", "distance_mi": float(i), "dam_type": "Earth", "height_ft": 39.0,
+                                                                        "max_storage_acft": float(v)}, d) for i, v in enumerate(acft, 1)]
+    ev.save()
+    return reload(river)
+
+
+def test_the_flow_of_a_small_dam_that_fails_is_one_that_its_water_can_feed(river):
+    r = C.rows(above(river, 59).project, reload(river).evidence())
+    small = next(x for x in r if x["key"] == "YY00001")
+    assert C.breach_peak(small) > 65_000  # the formula that knows the height alone: 59 acre-feet would be gone within 40 seconds
+    assert "up to 59 ac-ft arrives, at up to about 12,500 cfs (Froehlich 1995a)." in C.finding(small) and "65," not in C.finding(small)
+    assert C.fed_peak({"dam_type": "Masonry", "height_ft": 20, "crest_length_ft": 100, "max_storage_acft": 300}).endswith(" cfs")  # no formula from embankments there
+
+
+def test_the_quick_calculation_counts_no_more_water_than_the_record_gives_the_other_dam():
+    row = {"height_ft": 45.0, "crest_length_ft": 315.0, "max_storage_acft": 320.0, "surface_area_acres": 38.0, "dam_type": "Rockfill"}
+    alone = C.simulate(row)
+    assert alone.volume_acft == pytest.approx(320, rel=0.02)
+    for same in (320.0, 319.0, 200.0):  # one number for both volumes, as the inventory often has it: 781 acre-feet and twice the peak before
+        both = C.simulate({**row, "normal_storage_acft": same})
+        assert both.volume_acft == pytest.approx(320, rel=0.02) and both.peak_cfs == pytest.approx(alone.peak_cfs, rel=0.01)
+
+
+def test_the_plan_says_which_dam_could_not_be_screened(river):
+    c = next(c for c in stage_research(above(river, 0)).checks if c.id == "research.cascade.YY00001")
+    assert c.status == Status.WARN and c.headline.startswith("Site 1 (NID YY00001), about 1 mile upstream")
+    assert c.headline.endswith("could not be screened: the NID gives no height or no storage")  # the plan's table had only the dam's name and place
+
+
+def test_many_small_dams_upstream_are_judged_together_too(river):
+    from openeap.eap.build import _cascade_blocks
+
+    vol = float(reload(river).project.dam.max_storage_acft)
+    each = round(0.03 * vol)
+    run = above(river, *[each] * 4)
+    got = C.together(run.project, run.evidence())
+    assert (len(got["rows"]), got["acft"], got["pct"], got["matters"]) == (4, 4 * each, 12, True)
+    by = {c.id: c for c in stage_research(run).checks}
+    assert by["research.cascade.YY00001"].status == Status.INFO  # each alone is none
+    c = by["research.cascade_together"]
+    assert c.status == Status.WARN and f"Together they hold {4 * each:,} ac-ft, 12% of the water behind" in c.message
+    blocks = _cascade_blocks(run)
+    listed, short = (b for b in blocks if b[0] == "table")
+    assert [r[0] for r in listed[2]] == ["LOWER MILL DAM (NID XX00002)"] and len(listed[1]) == 5  # the one that is asked about keeps its reasons
+    assert [r[0] for r in short[2]] == [f"Site {i} (NID YY{i:05d})" for i in range(1, 5)] and len(short[1]) == 3
+    assert any(b[0] == "p" and b[1].startswith("4 dams upstream are taken to hold") and "The maps leave that out." in b[1] for b in blocks)
+
+    run = above(river, *[round(0.01 * vol)] * 4)  # together they matter as little as alone
+    assert not C.together(run.project, run.evidence())["matters"] and "research.cascade_together" not in {c.id for c in stage_research(run).checks}
+    assert not any("leave that out" in str(b[1]) for b in _cascade_blocks(run))
+    run = above(river, each)  # one alone has been judged already
+    assert C.together(run.project, run.evidence()) is None and len([b for b in _cascade_blocks(run) if b[0] == "table"]) == 1
+
+
 def test_imported_runs_must_say_which_cascade_they_include(river):
     from openeap.gates import GateReport
     from openeap.hec.ras import RasResults
@@ -375,6 +433,16 @@ def test_a_dam_past_the_corridor_is_not_judged_on_a_flood_that_was_not_computed(
     assert "% of the flood-day flow there, too little to change the maps" in C.finding(r) and "% of the breach flood" not in C.finding(r)
     # a small dam above a larger one in New Jersey: "3708% of the breach flood there"
     assert "37 times the breach flood there (183% of the flood-day flow there)" in C.finding({**r, "overtops_fair": True, "effect_fair_pct": 3708, "effect_pct": 183})
+
+
+def test_it_is_said_when_the_storm_alone_overtops_a_dam():
+    """Below Smith Lake Dam in Indiana 13 cfs of its failure meet 86,582 cfs of the storm at Lake Lemon Dam, whose spillway passes 33,500. The question read as if the failure overtopped that dam."""
+    row = dict(key="a", name="A", dam_type="Earth", height_ft=51.0, crest_length_ft=700.0, normal_storage_acft=13_300.0, max_storage_acft=45_700.0, max_discharge_cfs=33_500.0, river_mile=14.63)
+    said = lambda r, qb, storm: C.finding(C.overlay(C.screen_downstream(r, qb, storm, 167.0), None))  # noqa: E731
+    assert "would likely be overtopped on the flood day" in (s := said(row, 13, 86_582)) and "The storm alone is more than its spillway passes, and the failure of this dam adds less than 1% to it" in s
+    assert "the failure of this dam adds 6% to it" in said(row, 5_000, 86_582)
+    for r, qb, storm in ((row, 9_000, 86_582), (row, 13, 20_000), ({**row, "max_discharge_cfs": None}, 13, 86_582)):  # the failure counts beside the storm; the spillway passes the storm; nobody knows what it passes
+        assert "storm alone" not in said(r, qb, storm)
 
 
 def test_a_dike_of_the_same_reservoir_is_not_another_dam(monkeypatch):
@@ -550,3 +618,25 @@ def test_the_page_adds_a_dam_and_goes_to_its_question(river, monkeypatch):
     at.selectbox(key="other-dam").set_value("old_mill_dam").run()
     press("Take it off the list")
     assert not Project.load(river / "project.yaml").cascade_dams
+
+
+def test_a_dam_that_the_inventory_has_on_another_stream_is_asked_about_with_that_word(monkeypatch):
+    """The NLDI puts a dam on the nearest reach. A pond of 91 acre-feet on Double Branch stood for it on the Saluda River in South Carolina."""
+    from openeap.research import dams as DM
+
+    pond = dict(damHeight=19, nidStorage=91, maxStorage=91, normalStorage=45, primaryDamTypeId=8, longitude=LON)
+    recs = {"XX00031": dict(pond, name="SPROTT DAM", latitude=LAT - 0.02, riverName="Double Branch"), "XX00032": dict(pond, name="MILL DAM", latitude=LAT - 0.03, riverName="BIG RIVER"),
+            "XX00033": dict(pond, name="POND DAM", latitude=LAT - 0.035)}
+    fake_nid(monkeypatch, recs)
+    dam = type("D", (), dict(longitude=LON, latitude=LAT, nid_id="XX00001", river="Test Creek", max_storage_acft=137.0, normal_storage_acft=0.0))
+    line = [(LON, LAT + 0.001), (LON, LAT - 0.04)]
+    listed = [{"name": r["name"], "longitude": r["longitude"], "latitude": r["latitude"]} for r in recs.values()]
+    below, _ = DM.find(dam, line, listed, [], None, 15.0, ["Test Creek", "Big River"])
+    assert {r["name"]: r["side_stream"] for r in below} == {"SPROTT DAM": True, "MILL DAM": False, "POND DAM": False}
+    said = {r["name"]: C.finding(C.overlay(C.screen_downstream(r, 532, 10_459, 137), None)) for r in below}
+    assert "But the inventory has it on Double Branch, another stream than the one below this dam. If it stands there, this flood does not reach it" in said["SPROTT DAM"]
+    assert not any("another stream" in said[n] for n in ("MILL DAM", "POND DAM"))
+    # 91 acre-feet behind 19 ft: 17,400 cfs by the height alone, and all of it gone in four minutes
+    assert "it adds up to about 5,840 cfs (Froehlich 1995a), 11 times the breach flood there (53% of the flood-day flow there)" in said["MILL DAM"]
+    monkeypatch.setattr(DM, "MAX_RECORDS", 0)
+    assert not any(r["side_stream"] for r in DM.find(dam, line, listed, [], None, 15.0, [])[0])  # nobody knows the names of the streams below: nothing is said

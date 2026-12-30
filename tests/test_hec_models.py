@@ -950,8 +950,8 @@ def test_ras_results_reach_the_hydraulics_gate_and_go_stale(dam, fake):
     # water surfaces go back to the project's elevations
     first = next(r for r in run.cache["ras"].scenarios["sdf"] if r["xs"] == "Dam")
     assert 5 < first["peak_wse_ft"] < 20
-    assert "not validated" in by["hydraulics.model_review"].message and "19% of the cross sections were within 0.5 ft and 60% within 2 ft" in by["hydraulics.model_review"].message
-    assert "60% within 2 ft" not in by["hydraulics.validated"].message  # these words go into the plan, where such a comparison would only puzzle
+    assert "not validated" in by["hydraulics.model_review"].message and "19% of the cross sections were within 0.5 ft and 63% within 2 ft" in by["hydraulics.model_review"].message
+    assert "63% within 2 ft" not in by["hydraulics.validated"].message  # these words go into the plan, where such a comparison would only puzzle
     review = by["hydraulics.model_review"].value
     assert review["software"].startswith("HEC-RAS") and review["model"] == mark(meta["fingerprint"])  # the approval is for this run
     session.edit(dam.path, run, "ras", {"manning_n": 0.12})
@@ -972,6 +972,32 @@ def test_the_ground_right_below_the_dam_gets_a_higher_n_as_in_the_cross_sections
     assert at(1150, 2000) == pytest.approx(0.075) and at(3200, 2000) == 0.04 and at(5000, 2000) == 0.04
     assert len({name for _, name, _ in rows}) == len(rows) == 3 + 2 * ras_cover.STEPS and codes.max() == 41  # HEC-RAS finds n by the name of the class
     assert ras_cover.below_dam(codes, 0.0, 4000.0, 10.0, table, river, 100.0, 1.0, 2000.0) == (codes, table)
+
+
+def test_the_classes_of_the_land_cover_have_numbers_that_hec_ras_takes(tmp_path):
+    """South Carolina, 2D, on FEMA's model: its sections have 41 values of Manning's n, each a class of its own and again in the four steps right below the dam. The numbers went up to 267, and HEC-RAS left every cell face at one n."""
+    import h5py
+    import rasterio
+
+    def tried(many):
+        more = [(120 + i, f"FEMA's model, n {0.03 + 0.001 * i:.3f}", round(0.03 + 0.001 * i, 3)) for i in range(many)]
+        table = [(0, "NoData", 0.08), (1, "Stream channel", 0.04), (41, "Deciduous forest", 0.15), *more]
+        codes = np.resize(np.array([k for k, *_ in table], "uint16"), (30, 60))
+        got, rows = ras_cover.numbered(codes, table)
+        a, b = ({k: q for k, _, q in t} for t in (table, rows))
+        assert len({name for _, name, _ in rows}) == len(rows) == len(b) and max(b) <= 255 and got.max() <= 255 and rows[:3] == table[:3]
+        return codes, table, got, rows, max(abs(a[int(k)] - b[int(q)]) for k, q in zip(codes.ravel(), got.ravel()))
+
+    codes, table, got, rows, _ = tried(100)
+    assert got is codes and rows is table  # nothing to do
+    *_, rows, off = tried(150)
+    assert len(rows) == 153 and off == 0.0
+    *_, rows, off = tried(400)
+    assert len(rows) <= 256 and 0 < off <= 0.001
+    codes, table, *_ = tried(150)
+    hdf = ras_cover.write_layer(tmp_path / "LandCover", codes, 0.0, 300.0, 10.0, 2248, table)
+    with h5py.File(hdf) as f, rasterio.open(hdf.with_suffix(".tif")) as t:
+        assert f["Raster Map"]["ID"][()].max() == t.read(1).max() == 255
 
 
 def test_the_breach_pours_onto_low_ground_only():
@@ -1402,7 +1428,7 @@ def test_a_stream_narrower_than_a_2d_cell_is_drawn_wider_in_the_land_cover(tmp_p
     from openeap.hec import ras_scene
 
     g = ground.Ground((300 + 0.01 * np.abs(np.arange(400) * 5.0 - 997.5))[:, None].repeat(1200, axis=1).astype("float32"), 0.0, 1000.0, 5.0, 2248)
-    river, rc = np.array([[v, 0.0] for v in np.arange(0, 5001, 100.0)]), SimpleNamespace(run=SimpleNamespace(offline=True, project=SimpleNamespace(root=str(tmp_path)), outdir=tmp_path), area_at=lambda m: 2.0)
+    river, rc = np.array([[v, 0.0] for v in np.arange(0, 5001, 100.0)]), SimpleNamespace(run=SimpleNamespace(offline=True, project=SimpleNamespace(root=str(tmp_path)), outdir=tmp_path, cache={}), area_at=lambda m: 2.0)
     creek = ras_cover.bankfull_width_ft(2.0)
 
     def drawn(cell, **v):

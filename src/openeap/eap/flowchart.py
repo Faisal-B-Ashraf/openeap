@@ -134,6 +134,8 @@ def draw(contacts, level: int, path: Path, dam_name: str) -> Path:
             line += 1.3 * size / 72
     if tiers:
         ax.text(WIDE / 2, tall - 0.2, "Call in the order of the numbers. If nobody answers, call the next one and try again later.", ha="center", va="center", fontsize=8.5, color="#333")
+    else:  # a colored bar with nothing under it says nothing
+        ax.text(WIDE / 2, head + 0.3, "Nobody on the list of contacts is called at this level." if contacts else "Nobody to call has been entered yet (Guided setup, Notification contacts).", ha="center", va="center", fontsize=10.5, color="red")
     fig.savefig(path, dpi=200)
     plt.close(fig)
     return path

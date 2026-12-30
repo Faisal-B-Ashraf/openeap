@@ -292,7 +292,7 @@ confirm the number and shows OpenEAP's own beside it.
 
 A study's peak helps at small watersheds too, and west of 105° W or over 20,000 square miles, where HMR-51 has no PMP: none is needed then, and the 1,000-year storm of NOAA Atlas 14 gives the flood its shape.
 
-Without a study you can go on. The gate `hydrology.large_watershed` then asks you to confirm OpenEAP's peak. It says when the watershed answers more slowly than the storm lasts, because several days of rain can bring a larger flood there, and where
+Without a study you can go on. The gate `hydrology.large_watershed` then asks you to confirm the computed peak, HEC-HMS's once it has run. It says when the watershed answers more slowly than the storm lasts, because several days of rain can bring a larger flood there, and where
 to look for a better number: the dam's design or spillway study, the state's dam safety office, the county's flood insurance study, USGS StreamStats.
 
 ## Numbers that the record lacks
@@ -392,6 +392,9 @@ goes in the report. A sizeable dam that passes the flood is taken to hold; it st
 open it and say otherwise. A dam under the size limits is only listed in the gate report, and one past the end of the
 screening corridor is listed as not screened. OpenEAP never adds a cascade
 failure by itself, and the AI helper cannot answer this question.
+
+Many small dams upstream can matter together where none does alone: one storm falls on all of them. Where they hold 10% or more of the water behind your dam, the gate report asks the engineer to judge it (`research.cascade_together`), and
+the draft EAP says that the maps leave their failure out.
 
 **A dam that is missing.** The [national inventory](https://catalog.data.gov/dataset/national-inventory-of-dams-nid) lists dams of at least 25 ft with more than 15 ac-ft, dams
 over 6 ft with at least 50 ac-ft, and those of high or significant hazard. An old mill dam or a farm pond can be missing. At the end of All inputs open *Another dam on the

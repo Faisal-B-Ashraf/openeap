@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from textwrap import shorten
 from typing import Any, Optional
 
 from ..breach import RIGID
-from ..data.nid import stream_name
+from ..data.nid import owners, stream_name
 
 SHOWN = ("method", "length_mi", "xs_spacing_ft", "cell_ft", "sunny_day_cell_ft", "n_by", "manning_n", "channel_n", "outlet", "outlet_level_ft", "outlet_slope", "solver", "equation", "step_s", "sdf_hours", "sunny_day_hours")
 """The variables of the HEC-RAS model that a reviewer asks for first."""
@@ -27,7 +28,7 @@ ROLES = [
 
 UNITS = {"ft": "ft", "cfs": "cfs", "pct": "%", "sqmi": "sq mi", "acft": "ac-ft", "mi": "mi", "hr": "hr", "in": "in", "acres": "acres"}
 SHORT = ("nid", "fema", "pmp", "sdf", "eap", "usgs", "noaa", "nrcs")  # written in capitals
-FACTS = {"dam.line": "Dam: line of the crest", "dam.area_in_acres": "Drainage area on record, read as acres", "dam.mapped_stream": "Mapped stream near the dam that has the area on record", "dam.stream_further_off": "Next mapped stream that has the area on record", "watershed.nhdplus_comid": "Stream reach at the dam (number in the NHDPlus map)", "watershed.downstream_flowline": "Stream below the dam", "dam.nid_id": "Dam: number in the national inventory", "dam.river": "Dam: its stream", "dam.place": "Dam: where it stands",
+FACTS = {"dam.line": "Dam: line of the crest", "nid.conditionAssessDetail": "NID: condition of the dam", "nid.eapLastRevDate": "NID: last revision of the EAP", "nid.designerNames": "NID: designed by", "dam.area_in_acres": "Drainage area on record, read as acres", "dam.mapped_stream": "Mapped stream near the dam that has the area on record", "dam.stream_further_off": "Next mapped stream that has the area on record", "watershed.nhdplus_comid": "Stream reach at the dam (number in the NHDPlus map)", "watershed.downstream_flowline": "Stream below the dam", "dam.nid_id": "Dam: number in the national inventory", "dam.river": "Dam: its stream", "dam.place": "Dam: where it stands",
          "breach.sunny_day_from": "Breach: the level from which the dam fails on a sunny day",
          "downstream.mainstem_names": "Streams that the flood follows", "downstream.reach_end_area_sqmi": "Drainage area at the end of the studied reach", "downstream.river_end": "End of the river", "downstream.overland": "Where the flood runs over land, past the end of the mapped stream", "dam.own_stream": "The dam's own stream, which is not on the national map", "dam.watershed": "Watershed of the dam in the lidar", "dam.lidar_drainage_area_sqmi": "Drainage area of the dam in the lidar, beside the map's", "downstream.open_water": "Where the stream comes out into open tidal water",
          "downstream.high_tide_navd88_ft": "The sea there at high tide (mean higher high water)", "downstream.lake_level_navd88_ft": "Level of the lake at the river's end", "reservoir.water_surface_project_datum_ft": "Reservoir: water surface on the lidar's flight date (project datum)",
@@ -66,7 +67,7 @@ GONE = {"dam.crest_low_point_navd88_ft", "dam.crest_profile"}  # up to version 0
 def source_rows(facts) -> list[list[str]]:
     """The facts that came from official sources: what, how much, from where, when."""
     link = lambda url: f" ({url if len(url) <= 300 else url.split('?')[0]})" if url else ""  # noqa: E731 - a question with a whole polygon in it is no address to read
-    return [[fact_name(f.key), shorten(_said(f), 120, placeholder=" …"), f"{f.source}{link(f.url or '')}", f.retrieved[:10]] for f in facts if f.key not in GONE]
+    return [[fact_name(f.key), shorten(_said(f), 120, placeholder=" …"), f"{f.source}{link(f.url or '')}", local_day(f.retrieved)] for f in facts if f.key not in GONE]
 
 
 def input_source(text: str) -> str:
@@ -79,7 +80,7 @@ def input_source(text: str) -> str:
 def signatures(p) -> list[tuple]:
     """Everyone with a part in the plan signs it: FEMA P-64 (2013), Front Matter."""
     d, pe = p.dam, p.project.pe_of_record
-    rows = [["Dam owner", d.owner or ""], ["Professional Engineer of record", pe or ""]]
+    rows = [*(["Dam owner", x] for x in owners(d.owner) or [""]), ["Professional Engineer of record", pe or ""]]
     rows += [[c.role, " ".join(x for x in (c.organization, c.name) if x)] for c in p.contacts if not re.search(r"dam owner|\b911\b", c.role, re.I)]
     return [("p", "Everyone with a part in this plan signs it, and so shows that they know the plan and what it asks of them."),
             ("form", ["Part in the plan", "Organization and name", "Signature", "Date"], [[*r, "", ""] for r in rows])]
@@ -89,6 +90,19 @@ def validated(run) -> str:
     """Whether an official source confirms the floods on the maps, as the gate of the hydraulics stage says it."""
     rep = run.reports.get("hydraulics")
     return next((c.message for c in rep.checks if c.id == "hydraulics.validated"), "") if rep else ""
+
+
+def against_fema(run) -> list[tuple]:
+    """The river of the model against FEMA's levels, section by section. Nothing where they were never compared, or where the model has changed since: then the record has no comparison."""
+    rows = run.record.get("ras.fema_comparison") or []
+    if not rows:
+        return []
+    ways = len({x.get("way", "") for x in rows}) > 1
+    said = next((c.message for c in run.reports["hydraulics"].checks if c.id == "hydraulics.fema_validation"), "") if run.reports.get("hydraulics") else ""
+    return [("p", "The river in this model against FEMA's levels of the 100-year flood, section by section, in feet NAVD88. The miles here count along the river of the model and can differ a little from those of the maps:"),
+            ("table", [*(["Model"] if ways else []), "River mile", "FEMA's section", "FEMA's level", "This model", "Difference"],
+             [[*([x.get("way", "").upper()] if ways else []), f"{x['river_mile']:.2f}", str(x["xs"]), f"{x['fema_ft']:,.1f}", f"{x['model_ft']:,.1f}", f"{x['diff_ft']:+.1f}" if abs(x["diff_ft"]) >= 0.05 else "0.0"] for x in rows]),
+            *([("p", said)] if said else [])]
 
 
 def checked(run) -> list[tuple]:
@@ -149,12 +163,22 @@ def fact_name(key: str) -> str:
         return f"{part.upper() if part in SHORT else part.capitalize()}: {said}" if rest else said[:1].upper() + said[1:]
 
 
+def local_day(when: str) -> str:
+    """The day on this computer's clock. OpenEAP stamps what it looks up in universal time, and an evening in Maryland is the next day there."""
+    try:
+        return datetime.fromisoformat(re.sub("Z$", "+00:00", when)).astimezone().date().isoformat()
+    except (ValueError, OverflowError, OSError):
+        return when[:10]
+
+
 def fact_value(v: Any, units: str = "") -> str:
     """A value as a reader wants it: lists by their names or their length, groups of numbers one after the other with their units."""
     if isinstance(v, (list, tuple)):
         if not v:
             return "none"
-        return ", ".join(v) if all(isinstance(x, str) for x in v) and len(v) < 9 else f"{len(v)} entries"
+        return ", ".join(v) if all(isinstance(x, str) for x in v) and len(v) < 9 else f"{len(v)} {'entry' if len(v) == 1 else 'entries'}"
+    if isinstance(v, dict) and (isinstance(v.get("features"), list) or v.get("file") and isinstance(v.get("count"), int)):  # shapes, here or in a file beside the project
+        return f"{v['count'] if isinstance(v.get('count'), int) else len(v['features']):,} on the map"
     if isinstance(v, dict):
         units = "" if re.search("[,;]", units) else units  # units for several things: nobody knows which belongs to a part that does not say its own
         said = []
@@ -237,20 +261,40 @@ def how_far(ms: dict) -> Optional[str]:
     """Down to which mile the dam's failure matters. Further down the storm floods the valley by itself, which nobody can see in tables of depths alone."""
     secs = sorted(ms.get("sections") or [], key=lambda x: x["river_mile"])
     said = []
-    for sid, name in (("sdf", "In the design flood, the dam's failure raises the water by 1 ft or more"), ("sunny_day", "The sunny-day failure raises the stream by 1 ft or more")):
+    for sid, name, rest, none in (("sdf", "In the design flood, the dam's failure raises the water by 1 ft or more", "Further down the storm itself causes the flood on these maps, and the failure adds less than 1 ft to it.",
+                                   "In the design flood, the dam's failure raises the water by less than 1 ft everywhere. The storm itself causes the flood on these maps."),
+                                  ("sunny_day", "The sunny-day failure raises the stream by 1 ft or more", "Further down, the sunny-day limit on these maps is mostly the stream's everyday water, and the failure adds less than 1 ft to it.",
+                                   "The sunny-day failure raises the stream by less than 1 ft everywhere, so its limit on these maps is mostly the stream's everyday water.")):
         got = [(x["river_mile"], x["cases"][sid].get("arrival_hr")) for x in secs if sid in x["cases"]]
         hit = [rm for rm, t in got if t is not None]
         if not hit:
+            said += [none] if got else []
             continue
         ends = got[-1][0] - hit[-1] > 0.3
         said.append(f"{name} " + ("only right below the dam." if ends and hit[-1] < 0.05 else f"down to river mile {hit[-1]:g}." if ends else f"along the whole length of the maps, to river mile {got[-1][0]:g}.")
-                    + (" Further down the storm itself causes the flood on these maps, and the failure adds less than 1 ft to it." if ends and sid == "sdf" else ""))
+                    + (f" {rest}" if ends else ""))
     return " ".join(said) or None
+
+
+def _ran(v, summary: dict) -> str:
+    """How the floods were really computed, where that is not as the list has it. HEC-RAS was not stable with that, or the sunny-day flood has smaller cells of its own. The plan of a dam in Indiana named 6 seconds, and all of its
+    floods had 2. v: the interval or the solver on the list."""
+    from ..hec.ras_model import RUNS
+
+    by: dict[Any, list[str]] = {}
+    for sid, s in summary.items():
+        if isinstance(s, dict) and s.get(v.key) is not None:
+            by.setdefault(s[v.key], []).append(RUNS.get(sid, sid).lower())
+    if not by or set(by) == {v.value}:
+        return ""
+    name = lambda x: str((v.choices or {}).get(x, x)) if v.key == "solver" else f"{x:g} {v.units}"  # noqa: E731
+    has = name(next(iter(by))) if len(by) == 1 else "; ".join(f"{name(x)} ({', '.join(floods)})" for x, floods in by.items())
+    return f"{has}. The list has {name(v.value) if v.key != 'solver' else name(v.value).lower()}" + (", and HEC-RAS was not stable with that" if any("solver" in s for s in summary.values() if isinstance(s, dict)) else "")
 
 
 def model_rows(run) -> list[list[str]]:
     """The HEC-RAS model behind the maps: its main settings, as the user sees them on the list."""
-    from ..hec import ras_taken, session
+    from ..hec import level, ras_model, ras_taken, session
 
     R = run.cache.get("ras")
     if R is None or R.meta.get("run_by") != "OpenEAP":
@@ -259,7 +303,7 @@ def model_rows(run) -> list[list[str]]:
     rows: list[list[str]] = [["Program", str(R.meta.get("software", "HEC-RAS"))]]
     if theirs := R.meta.get("changed_by_hand"):
         rows.append(["Changed in HEC-RAS after OpenEAP had made the model. This goes before the settings below", ras_taken.named(theirs)])
-    have = {v.key: v for v in sheet.vars}
+    have, summary = {v.key: v for v in sheet.vars}, R.meta.get("summary") or {}
     for k in SHOWN:
         v: Any = have.get(k)
         if v is None or (k == "manning_n" and "n_by" in have and have["n_by"].value == "cover"):
@@ -270,9 +314,18 @@ def model_rows(run) -> list[list[str]]:
             if cell := R.meta.get(k):
                 rows.append([v.label, f"{cell:g} {v.units}, picked by OpenEAP"])
             continue
+        if k in ("sdf_hours", "sunny_day_hours") and (ran := max((s.get("hours") or 0.0 for sid, s in summary.items() if isinstance(s, dict) and (sid == "sunny_day") == (k == "sunny_day_hours")), default=0.0)) > float(v.value) + 0.5:
+            rows.append([v.label, f"{ran:g} {v.units}. OpenEAP made {'it' if k == 'sunny_day_hours' else 'them'} longer than the {v.shown} on the list, because the flood was still moving down the valley"])
+            continue
+        if k in ("solver", "step_s") and (ran := _ran(v, summary)):
+            rows.append([v.label, ran])
+            continue
         what = "Kind of model" if k == "method" else v.label
         rows.append([what, f"{v.shown.split(' (fast')[0]}{' ' + v.units if v.units else ''}" + (", set by the engineer" if v.changed and k != "method" else "")])
-    worst = [s["volume_error_pct"] for s in (R.meta.get("summary") or {}).values() if isinstance(s, dict) and s.get("volume_error_pct") is not None]
+        if k == "length_mi" and (there := ras_model.last(run).get("fema_miles")):
+            whose = "the HEC-RAS model that you gave" if level.whose(run) == level.YOURS else "FEMA's own HEC-RAS model"
+            rows.append([f"Where the cross sections, bridges and roughness are those of {whose}", f"mile {there[0]:.1f} to mile {there[1]:.1f}. What stands below about distances and roughness holds for the rest of the river"])
+    worst = [s["volume_error_pct"] for s in summary.values() if isinstance(s, dict) and s.get("volume_error_pct") is not None]
     if worst:
         rows.append(["Water lost or made in the computation", f"at most {max(worst):.2f}%"])
     return rows

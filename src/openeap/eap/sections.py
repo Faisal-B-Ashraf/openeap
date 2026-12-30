@@ -9,12 +9,21 @@ from typing import Optional
 import matplotlib.patheffects as pe
 import numpy as np
 
+from ..hec.road_report import WET_FT
 from ..research.downstream import VALLEY_HALF_FT, Frame, _stations, project
 
 REACH_FT = 8000.0  # half the longest section drawn
 DRY_FT = 400.0  # a section goes on over dry ground up to this wide, such as a road bank, when the flood is on both sides of it
 CHAR_W, LINE_H, TYPE_PT = 0.0523, 0.107, 6.3  # a monospaced character and a line, in inches of paper
 APART_IN = 9.0  # one section for about this much river on the paper
+
+
+def creeping(results, sid: str, row: dict) -> bool:
+    """The failure raises the water there by less than 1 ft, and it still crept up when the run ended: a flat valley that a stream's everyday water fills. The hour of its highest water is only the end of the run."""
+    s = ((getattr(results, "meta", None) or {}).get("summary") or {}).get(sid)
+    if "no_breach" in sid or not isinstance(s, dict) or not s.get("hours") or row.get("arrival_hr") is not None or row.get("peak_hr") is None:
+        return False
+    return float(row["peak_hr"]) >= float(s["hours"]) - float(s.get("breach_start_hr") or 0.0) - 0.1
 
 
 def collect(results, scenarios: list[str], offset: Optional[float]) -> list[dict]:
@@ -25,11 +34,15 @@ def collect(results, scenarios: list[str], offset: Optional[float]) -> list[dict
         for r in results.scenarios.get(sid, []):
             rm = round(r["river_mile"], 2)
             c = {k: r.get(k) for k in ("max_depth_ft", "arrival_hr", "peak_hr", "peak_flow_cfs", "duration_hr")}
+            if creeping(results, sid, c):
+                c["peak_hr"] = None
             top = r.get("peak_wse_ft")
             c["peak_wse_ft"] = None if top is None else round(top + (offset or 0.0), 1)
             same = intact.get(rm)
             if sid == "sdf" and same and top is not None and same.get("peak_wse_ft") is not None:
                 c["rise_ft"] = round(top - same["peak_wse_ft"], 1)
+            if c["max_depth_ft"] is not None and c["max_depth_ft"] <= WET_FT:  # the flood does not get there: the time of its highest water and the level are those of the bare ground
+                c |= {"max_depth_ft": 0.0, "arrival_hr": None, "peak_hr": None, "peak_wse_ft": None, "rise_ft": None, "duration_hr": None}
             out.setdefault(rm, {"river_mile": rm, "datum": "NAVD88" if offset is not None else "project datum", "cases": {}})["cases"][sid] = c
     return [out[k] for k in sorted(out)]
 
@@ -41,7 +54,7 @@ def rows(sec: dict, names: dict[str, str]) -> list[list[str]]:
     use = [s for s in names if s in sec["cases"]]
     num = lambda f: lambda v: "-" if v is None else f.format(v)  # noqa: E731
     lines = [("Arrival, h:mm", "arrival_hr", hmm), ("Peak, h:mm", "peak_hr", hmm), ("Highest water, ft", "peak_wse_ft", num("{:.1f}")),
-             ("Depth, ft", "max_depth_ft", num("{:.1f}")), ("Above dam intact, ft", "rise_ft", num("{:.1f}")),
+             ("Depth, ft", "max_depth_ft", lambda v: "-" if v is None else f"{v:.1f}" if v else "dry"), ("Above dam intact, ft", "rise_ft", num("{:.1f}")),
              ("Peak flow, cfs", "peak_flow_cfs", num("{:,.0f}")), ("Hours 1 ft up", "duration_hr", num("{:.1f}"))]
     out = [[f"RIVER MILE {sec['river_mile']:g}", *[names[s] for s in use]]]
     for title, key, show in lines:

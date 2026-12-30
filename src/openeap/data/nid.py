@@ -77,11 +77,13 @@ def describe(inv: dict[str, Any]) -> dict[str, str]:
     return out
 
 
-ID = r"[A-Z]{2}\d{5,6}(?:S\d{3})?"  # five digits, six in Virginia (VA059001), and an ending for a saddle dam or a dike of the same reservoir
+ID = r"[A-Z]{2,3}\d{5,6}(?:S\d{3})?"  # two letters and five digits, six in Virginia (VA059001), three letters in South Carolina (SCD00549), and an ending for a saddle dam or a dike of the same reservoir
 
 
 def _no_record(nid_id: str, why: str, answered: bool = True) -> str:
-    looks = "" if re.fullmatch(ID, nid_id) else " An ID is two letters and five digits, such as MD00046, or six in Virginia, such as VA059001."
+    looks = "" if re.fullmatch(ID, nid_id) else " An ID is two letters and five digits, such as MD00046, with six digits in Virginia (VA059001) and three letters in South Carolina (SCD00549)."
+    if re.fullmatch(r"SC\d{5}", nid_id):
+        looks = " South Carolina's dams have new IDs with a third letter, such as SCD00549, and other digits than before."
     return f"The National Inventory of Dams gave no record of {nid_id}: {why}.{looks}" + (" You find it by the dam's name at https://nid.sec.usace.army.mil." if answered else "")
 
 
@@ -181,6 +183,24 @@ def dam_name(inv: dict[str, Any]) -> Optional[str]:
     return next((x for x in names if not _NO_NAME.match(x)), None)
 
 
+_SAYS_IT = re.compile(r"\b(dams?|dikes?|dykes?|levees?|weirs?|embankments?|impoundments?|basins?|reservoirs?|res|lakes?|ponds?|lagoons?|structures?|sites?|frs|fwrs|grs|no|number)\b|#|\d", re.I)
+
+
+def the_dam(name: Optional[str]) -> Optional[str]:
+    """The name as a plan can use it. 17 of 100 names in the inventory say neither dam nor lake: "the failure of Fish Creek" reads as if the creek failed."""
+    return name if not name or _SAYS_IT.search(name) else f"{name} {'DAM' if name.isupper() else 'Dam'}"
+
+
+def owners(names: Optional[str]) -> list[str]:
+    """The owners of a dam, each once. The inventory has them in one field, with ";" between them: several at 9 of 229 dams, and one of these had the same one twice, once in capitals."""
+    out: dict[str, str] = {}
+    for x in re.split(r"[;|]", names or ""):
+        x = " ".join(x.split())
+        if x and out.get(x.casefold(), "A").isupper():
+            out[x.casefold()] = x
+    return list(out.values())
+
+
 def to_dam_fields(inv: dict[str, Any]) -> dict[str, Any]:
     """Map an NID inventory record to OpenEAP `Dam` fields. Missing values are left out
     so the intake gate can flag them instead of silently defaulting."""
@@ -197,7 +217,7 @@ def to_dam_fields(inv: dict[str, Any]) -> dict[str, Any]:
         "state": inv.get("state"),
         "county": inv.get("county"),
         "river": stream_name(inv.get("riverName")),
-        "owner": inv.get("ownerNames"),
+        "owner": "; ".join(owners(inv.get("ownerNames"))) or None,
         "year_completed": inv.get("yearCompleted"),
         "hazard_class": hz,
         "height_ft": _num(inv, "damHeight", "nidHeight", "hydraulicHeight", "structuralHeight"),

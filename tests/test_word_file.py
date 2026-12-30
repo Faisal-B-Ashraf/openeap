@@ -103,6 +103,8 @@ def test_tables_repeat_their_head_and_forms_have_room_to_write(written):
     assert min(form.columns[0].width, form.columns[1].width) > Inches(2) and Inches(0.8) < form.columns[2].width < Inches(1.6)
     assert sum(c.width for c in facts.columns) < Inches(3.6) < sum(c.width for c in form.columns)  # a small table is not stretched over the page
     assert facts.rows[1].cells[1].paragraphs[0].alignment is not None and facts.rows[1].cells[0].paragraphs[0].alignment is None  # numbers stand at the right
+    dry = written(("8", [("table", ["Place", "Arrival (h:mm)", "Remark"], [["Mill Rd", "-", ""], ["Elm St", "-", ""]])])).tables[-1].rows[1].cells
+    assert [c.paragraphs[0].alignment is not None for c in dry] == [False, True, False]  # so do the dashes of a flood that arrives nowhere
 
 
 def test_web_addresses_are_shown_by_their_host_and_lead_to_the_page(written):
@@ -227,10 +229,21 @@ def test_only_those_who_are_called_at_a_level_stand_on_its_chart(tmp_path, monke
     assert not {"911 Dispatch"} & {t for t, *_ in drawn(monkeypatch, tmp_path, *people, level=1)} and "911 Dispatch" in {t for t, *_ in drawn(monkeypatch, tmp_path, *people)}
 
 
+def test_an_empty_flowchart_says_why_it_is_empty(tmp_path, monkeypatch):
+    """The first draft on a PC had three charts with a title and a colored bar, and nothing under them."""
+    said = lambda *people: [t for t, *_ in drawn(monkeypatch, tmp_path, *people, level=1)]  # noqa: E731
+    assert said()[-1] == "Nobody to call has been entered yet (Guided setup, Notification contacts)." and said(person("911 Dispatch", "911", levels=[3]))[-1] == "Nobody on the list of contacts is called at this level."
+    assert not any("Nobody" in t for t in said(person("Dam Owner")))
+
+
 def test_everyone_with_a_part_signs_the_plan():
     p = SimpleNamespace(dam=SimpleNamespace(owner="Water District"), project=SimpleNamespace(pe_of_record=None), contacts=[person("Dam Owner / Operator"), person("911 Emergency Dispatch"), person("County Emergency Management", organization="Montgomery County", name="J. Smith")])
     head, rows = words.signatures(p)[1][1:]
     assert head[-2:] == ["Signature", "Date"] and [r[:2] for r in rows] == [["Dam owner", "Water District"], ["Professional Engineer of record", ""], ["County Emergency Management", "Montgomery County J. Smith"]]
+    p.dam.owner = "CATTARAUGUS COUNTY;Cattaraugus County; Conewango Watershed Commission"  # New York: one field of the inventory, and one line to sign
+    assert [r[:2] for r in words.signatures(p)[1][2]][:2] == [["Dam owner", "Cattaraugus County"], ["Dam owner", "Conewango Watershed Commission"]]
+    p.dam.owner = None
+    assert words.signatures(p)[1][2][0][:2] == ["Dam owner", ""]
 
 
 def test_where_an_input_came_from_reads_as_a_sentence():

@@ -100,8 +100,8 @@ def falls(rise: Sequence[tuple[float, float]]) -> str:
     (at, most), (mile, last) = max(rise, key=lambda x: x[1]), rise[-1]
     if most < 0.05:
         return "The dam's failure raises the design flood nowhere by as much as 0.1 ft."
-    low = [f"{ft:g} ft or less from river mile {m:.1f} on" for ft in (OPEN_FT, TIGHT_FT) if most > ft and (m := under(rise, ft)) is not None]
-    return (f"The dam's failure raises the design flood by {'up to ' if len(rise) > 1 else ''}{most:.1f} ft, {'right below the dam' if at < 0.05 else f'at river mile {at:.1f}'}." + (f" This incremental rise is {' and '.join(low)}." if low else "")
+    low = {f"{m:.1f}": f"{ft:g} ft or less from river mile {m:.1f} on" for ft in (OPEN_FT, TIGHT_FT) if most > ft and (m := under(rise, ft)) is not None}  # where both begin at one place the smaller one says it all
+    return (f"The dam's failure raises the design flood by {'up to ' if len(rise) > 1 else ''}{most:.1f} ft, {'right below the dam' if at < 0.05 else f'at river mile {at:.1f}'}." + (f" This incremental rise is {' and '.join(low.values())}." if low else "")
             + (f" At river mile {mile:.1f}, where the model ends, it is {'still ' if last > TIGHT_FT else ''}{max(last, 0.0):.1f} ft." if len(rise) > 1 else ""))
 
 

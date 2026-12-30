@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from openeap.hec import openings, ras1d_run, ras_read, road_report, road_results
+from openeap.hec.roads import Way
 
 SLOPE = 0.03
 
@@ -67,7 +68,7 @@ def test_a_road_at_a_slant_is_read_on_both_sides_of_its_own_bank(monkeypatch):
     assert side(look.beside(s)[0]) > 0  # without its crest the lowest ground lies on the other side
     look.pl.top = np.where(side(np.arange(len(x))) < 0, 480.0, 450.0)  # a pond above the bank
     look.pl.wse, look.pl.t_hr, look.flow = look.pl.top[None], np.array([1.0]), lambda s: np.array([900.0])
-    way = SimpleNamespace(road=SimpleNamespace(kind="road", s=s, crest=crest, key="r", name="Mill Rd", mile=0.57), over=477.0, said="open", by="you", guesses=(), how="open")
+    way = Way(SimpleNamespace(kind="road", s=s, crest=crest, key="r", name="Mill Rd", mile=0.57), "open", top=477.0, said="open", by="you")
     row, = road_results.rows("sdf", [way], look.pl, look, 0.0, 0.0)
     assert (row["over_road_ft"], row["over_from_hr"], row["level_above_ft"], row["level_below_ft"]) == (3.0, 1.0, 480.0, 450.0) and row["bed_fall_ft"] == round(look.pl.mesh.low[above] - look.pl.mesh.low[below], 1) > 0 and road_results.depth_over(way, look.pl, look, 10.0) == -7.0
     assert max(openings.BESIDE_FT, 150.0) == openings.BESIDE_FT and abs(x[places(monkeypatch, mesh, river, 100.0, sunny=200.0).beside(s)[0]] - s + 300.0) <= 50.0  # past the cells along the bank
@@ -81,7 +82,7 @@ def test_an_open_road_in_a_steep_valley_is_not_under_the_water_that_stands_highe
     look.pl.top, look.pl.t_hr, look.flow = mesh.low + deep, np.array([0.0, 1.0]), lambda s: np.array([0.0, 900.0])
     bed = 500.0 - SLOPE * 3000.0
     road = SimpleNamespace(kind="road", s=3000.0, crest=[(3000.0, -500.0), (3000.0, 500.0)], key="r", name="Mill Rd", mile=0.57)
-    row, = road_results.rows("sdf", [SimpleNamespace(road=road, over=bed + 14.0, said="open", by="you", guesses=(), how="open")], look.pl, look, 0.0, 0.0)
+    row, = road_results.rows("sdf", [Way(road, "open", top=bed + 14.0, said="open", by="you")], look.pl, look, 0.0, 0.0)
     assert row["over_road_ft"] == 0.0 and row["over_from_hr"] == ""  # 500 ft up the valley the water stands 15 ft higher, over the road's own level
     assert row["level_above_ft"] == pytest.approx(bed + 200.0 * SLOPE + deep + 2.5, abs=1.6) and row["level_above_ft"] - row["level_below_ft"] == pytest.approx(400.0 * SLOPE, abs=3.1)
     assert road_report.held(row) == pytest.approx(0.0, abs=0.2)  # the valley falls so much itself
@@ -95,3 +96,5 @@ def test_a_road_in_1d_is_read_at_the_cross_sections_next_to_it():
     look.s = np.array([0.0, 280.0, 940.0, 1070.0, 1600.0, 2000.0, 2400.0])
     assert look.beside(1000.0, [(0.0, 0.0), (1.0, 1.0)]) == (2, 3)  # not the one 720 ft up the river
     assert look.beside(2000.4) == (4, 6) and look.beside(-5.0) == (0, 0) and look.beside(2400.0) == (5, 6)  # on a cross section, above the first and at the last
+    look.s = np.array([0.0, 500.0, 501.5, 900.0])
+    assert look.beside(500.75) == (1, 2)  # FEMA's two sections on both sides of something thin

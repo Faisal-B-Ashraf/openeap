@@ -20,7 +20,7 @@ from shapely.geometry import LineString, MultiPolygon, Polygon, mapping
 
 from ..plain import take_away, to_yaml, write_text
 from ..research import downstream as DS
-from . import dams_above, openings, other_dams_results, road_results, shore
+from . import dams_above, openings, other_dams_results, road_results, road_tables, shore
 from .hms_model import HecError
 from .ras_files import AREA, DAM, OUTLET, POOL, seconds_of
 
@@ -168,7 +168,8 @@ def _num(v, default: float = float("nan")) -> float:
 def _in_each_cell(f) -> Optional[np.ndarray]:
     """The water in each of the river's cells when the clock starts and when it stops (two rows), in the unit of HEC-RAS's volume account. None for a run without such cells, which are those of the 1D finite
     volume solver, and for more than one reach."""
-    at, info, table, level = (f.get(k) for k in (f"{SECTIONS}/Attributes", f"{SECTIONS}/Property Tables/Cell Info", f"{SECTIONS}/Property Tables/Cell Value", f"{SERIES}/Cross Sections/Cells"))
+    tables = road_tables.hydraulic(f, "Cross Sections") or {}
+    at, info, table, level = f.get(f"{SECTIONS}/Attributes"), tables.get("Cell Info"), tables.get("Cell Value"), f.get(f"{SERIES}/Cross Sections/Cells")
     if any(x is None for x in (at, info, table, level)) or level.shape[1] != len(info) + 2 or len({(x["River"], x["Reach"]) for x in at[()]}) != 1:
         return None
     ends, rows = np.array([level[0], level[len(level) - 1]], float)[:, 1:-1], table[()].astype(float)  # a cell outside each end of the reach comes with them
@@ -279,20 +280,28 @@ class Unsolved:
     ft: float = float("nan")  # how far off the furthest was
     spread_pct: float = float("nan")  # their share without the three cells that are the furthest off most often
     places: int = 0  # how many different cells or cross sections are the furthest off in one of them
+    top_ft: float = float("nan")  # 1D: how far off the furthest was where the water stood at its highest in that step. A level that is off while the water rises or falls leaves the highest water as it is
+
+    @property
+    def spike_ft(self) -> float:
+        """1D: how far off a level was where the water stood at its highest, 0 where the file does not say."""
+        return float(np.nan_to_num(self.ft if np.isnan(self.top_ft) else self.top_ft))
 
     def matters(self, kind: str) -> str:
         """"" (nothing to say), "note", "check" (ask) or "wrong"."""
         asks, wrong = UNSOLVED_PCT.get(kind, (np.nan, np.nan))
         share = self.pct if kind == "1d" else self.spread_pct
-        return "wrong" if share > wrong else "check" if share > asks or (kind == "1d" and self.ft > SPIKE_FT) else "note" if kind == "2d" and self.pct > OFTEN else ""
+        return "wrong" if share > wrong else "check" if share > asks or (kind == "1d" and self.spike_ft > SPIKE_FT) else "note" if kind == "2d" and self.pct > OFTEN else ""
 
     def says(self, kind: str, run: str = "") -> str:
         share = "less than 0.1%" if self.pct < 0.1 else f"{self.pct:.{1 if self.pct < 10 else 0}f}%"
         wide = self.matters(kind) in ("check", "wrong")
         where = "some cross section" if kind == "1d" else "some cell" if wide else "one and the same cell" if self.places == 1 else "one of a few cells"
         return (f"In {share} of its steps{f' ({run})' if run else ''} HEC-RAS went on while the water level in {where} was still more than half a foot off, by {self.ft:.1f} ft at most"
-                + (f", and at {self.places} different cells in turn" if wide and kind == "2d" else "") + ". "
-                + ("So much of what it wrote down does not solve its own equations." if self.matters(kind) == "wrong" else "The highest water that it gives in such a place is no solution of its equations. Do not rely on it there."))
+                + (f", and at {self.places} different cells in turn" if wide and kind == "2d" else "")
+                + (f" and by {self.top_ft:.1f} ft where the water stood at its highest" if 0.05 < self.top_ft < self.ft - 0.05 else "") + ". "
+                + ("So much of what it wrote down does not solve its own equations." if self.matters(kind) == "wrong" else
+                   "The water was still rising or falling there, so the highest water is as it was." if self.top_ft <= 0.05 else "The highest water that it gives in such a place is no solution of its equations. Do not rely on it there."))
 
 
 def swinging(q: Optional[np.ndarray], t_hr: np.ndarray) -> np.ndarray:
@@ -332,15 +341,36 @@ def unsolved(f, ft: float = 1.0) -> Unsolved:
             off = np.nan_to_num(np.abs(e[()].astype(float))) * ft
             off = off if off.ndim == 1 else off[:, 0]  # 1D: a column in feet and one in cfs
             seen.append(_left(off, tries[()][:, 1:] if tries is not None and tries.ndim == 2 and len(tries) == len(off) and tries.shape[1] > 2 else None, len(off)))
-    if seen:
-        return max(seen, key=lambda x: (x.pct, x.ft))
     log, plan, t = f.get(LOG), f.get("Plan Data/Plan Information"), f.get(f"{SERIES}/Time")
     try:
-        steps = float(t[-1] - t[0]) * 86400.0 / seconds_of(_attr(plan, "Computation Time Step Base"))
         lines = STEP_LINE.findall(log[()].ravel()[0].decode(errors="replace"))
+    except (AttributeError, IndexError, TypeError):
+        lines = None  # no log
+    if seen:
+        x = max(seen, key=lambda x: (x.pct, x.ft))
+        if lines and f.get(f"{ITERATES}/2D Global") is None:
+            x.top_ft = _at_the_top(f, lines, ft)
+        return x
+    try:
+        steps = float(t[-1] - t[0]) * 86400.0 / seconds_of(_attr(plan, "Computation Time Step Base"))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return Unsolved()
-    return _left(np.abs([float(x[3]) for x in lines] or [0.0]) * ft, np.unique([" ".join(f"{x[0]} {x[1]}".split()) for x in lines] or [""], return_inverse=True)[1].reshape(-1, 1), max(steps, 1.0))
+    if lines is None:
+        return Unsolved()
+    x = _left(np.abs([float(x[3]) for x in lines] or [0.0]) * ft, np.unique([" ".join(f"{x[0]} {x[1]}".split()) for x in lines] or [""], return_inverse=True)[1].reshape(-1, 1), max(steps, 1.0))
+    x.top_ft = _at_the_top(f, lines, ft)
+    return x
+
+
+def _at_the_top(f, lines: list[tuple], ft: float) -> float:
+    """How far off a level was at most in a step that HEC-RAS gave up just when the water stood at its highest in that cross section, or could have stood there. NaN without the levels."""
+    at, z = f.get(f"{SECTIONS}/Attributes"), f.get(f"{SERIES}/Cross Sections/Water Surface")
+    if at is None or z is None:
+        return float("nan") if lines else 0.0
+    called = lambda *x: " ".join(" ".join(v.decode(errors="replace") if isinstance(v, bytes) else str(v) for v in x).split()).rstrip("*")  # noqa: E731
+    top = dict(zip((called(a["River"], a["Reach"], a["RS"]) for a in at[()]), np.nanmax(z[()], axis=0) * ft))
+    level = lambda x: (float(x[2]) + abs(float(x[3]))) * ft + UNSOLVED_FT  # noqa: E731
+    return max((abs(float(x[3])) * ft for x in lines if level(x) >= top.get(called(x[0], x[1]), -np.inf)), default=0.0)
 
 
 def _left(off: np.ndarray, at: Optional[np.ndarray], steps: float) -> Unsolved:
@@ -353,14 +383,15 @@ def _left(off: np.ndarray, at: Optional[np.ndarray], steps: float) -> Unsolved:
 
 def left_row(x: Unsolved) -> dict:
     """The steps left unsolved in the summary of a run, and back again (left_of)."""
-    return {} if np.isnan(x.pct) else {"unsolved_pct": round(x.pct, 2), "unsolved_ft": round(x.ft, 2), "unsolved_places": x.places, **({} if np.isnan(x.spread_pct) else {"unsolved_spread_pct": round(x.spread_pct, 2)})}
+    return {} if np.isnan(x.pct) else {"unsolved_pct": round(x.pct, 2), "unsolved_ft": round(x.ft, 2), "unsolved_places": x.places,
+                                         **{f"unsolved_{k}": round(v, 2) for k, v in (("spread_pct", x.spread_pct), ("top_ft", x.top_ft)) if not np.isnan(v)}}
 
 
 def left_of(row: dict) -> Optional[Unsolved]:
     """None from the results of an older OpenEAP."""
     if row.get("unsolved_pct") is None:
         return None
-    return Unsolved(*(float(row.get(f"unsolved_{k}", np.nan)) for k in ("pct", "ft", "spread_pct")), int(row.get("unsolved_places") or 0))
+    return Unsolved(*(float(row.get(f"unsolved_{k}", np.nan)) for k in ("pct", "ft", "spread_pct")), int(row.get("unsolved_places") or 0), float(row.get("unsolved_top_ft", np.nan)))
 
 
 def hydrograph(f, flow: str, column: int) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]:
@@ -1109,8 +1140,8 @@ class Places:
 
 
 def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, notes: list[str], inflow_acft: Optional[dict] = None, places_of=Places,
-                  method: str = "2d") -> dict:
-    """The results in the format of docs/ras_results_format.md, water surfaces back on the project's elevations. Returns a summary."""
+                  method: str = "2d", computed: Optional[dict[str, dict]] = None) -> dict:
+    """The results in the format of docs/ras_results_format.md, water surfaces back on the project's elevations. Returns a summary. computed: the interval (step_s) and in 1D the solver that each flood had in the end."""
     from pyproj import Transformer
 
     from .ras_scene import Reach
@@ -1160,6 +1191,12 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
         if at:
             xy = np.array([q for _, q in at])
             c, z, d = dep.cell(xy), gr.at(xy), dep.at(xy)
+            crossing = [(s.kind or "").startswith(("road", "rail")) or "crossing" in s.name.lower() for s, _ in at]
+            roads = [road_results.at_road(built.ways, q, s.name, "rail" in (s.kind or "")) if x else None for x, (s, q) in zip(crossing, at)]
+            for i, road in enumerate(roads):
+                if road is not None:  # how deep the water stands on the road, not over the streambed under it, and when the river right above it rises: the lidar's ground there is the road itself, or the next section stands below it
+                    c[i] = look.beside(road.s, road.road.crest)[0]
+                    z[i], d[i] = pl.mesh.low[c[i]], max(road_results.depth_over(road, pl, look, off), 0.0)
             miles = np.array([0.0] + [m for m, _ in secs])
             above = got[[max(int(np.searchsorted(miles, s.river_mile or 0.0, side="right")) - 1, 0) for s, _ in at]] * (method != "1d")
             a = arrival(pl, ref, c, z, above) if sid != "sdf_no_breach" else np.full(len(c), np.nan)
@@ -1168,16 +1205,12 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
                     a[i] = np.nan
                 if s.river_mile is not None and s.river_mile > secs[-1][0] + 0.25:
                     continue  # below the end of the model: no answer, not a dry one
-                crossing = (s.kind or "").startswith(("road", "rail")) or "crossing" in s.name.lower()
-                road = road_results.at_road(built.ways, xy[i]) if crossing else None
-                if road is not None:  # how deep the water stands on the road, not over the streambed under it
-                    d[i] = max(road_results.depth_over(road, pl, look, off), 0.0)
                 wet = c[i] >= 0 and d[i] > WET_FT
                 places.append({"structure": s.name, "scenario": sid, "river_mile": s.river_mile if s.river_mile is not None else "",
                                "max_depth_ft": round(float(d[i]), 2) if wet else 0.0,
                                "arrival_hr": round(float(a[i]), 3) if wet and np.isfinite(a[i]) else "",
                                "peak_hr": round(float(pl.top_hr[c[i]]) - zero, 3) if wet else "",
-                               "over": ("road" if road is not None else "ground") if crossing else ""})
+                               "over": ("road" if roads[i] is not None else "ground") if crossing[i] else ""})
         kept = openings.held(pl, look, built.banks, off)
         crossed += road_results.rows(sid, built.ways, pl, look, off, zero)
         dams += other_dams_results.rows(sid, built.of(sid).ways, built.of(sid).scene, pl, off, zero)
@@ -1203,7 +1236,7 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
                         **({"volume_error_hec_pct": round(pl.hec_volume_pct, 3)} if abs(pl.hec_volume_pct - pl.volume_error_pct) > 0.5 else {}),
                         **({} if np.isnan(pl.made_early_pct) else {"volume_error_early_pct": round(pl.made_early_pct, 3)}),
                         "ws_error_ft": None if np.isnan(furthest := float(np.fmax(pl.ws_error_ft, pl.unsolved.ft))) else round(furthest, 4), **left_row(pl.unsolved), "compute_time": pl.seconds,
-                        "inflow_acft": round((inflow_acft or {}).get(sid, 0.0), 1), "banks": kept}
+                        "inflow_acft": round((inflow_acft or {}).get(sid, 0.0), 1), "hours": round(float(pl.t_hr[-1] - pl.t_hr[0]), 2), "banks": kept, **(computed or {}).get(sid, {})}
     _csv(out / "profiles.csv", rows)
     if places:
         _csv(out / "structures.csv", places)

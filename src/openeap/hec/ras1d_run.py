@@ -16,7 +16,7 @@ from .. import progress
 from ..plain import take_away
 from . import falls, kept_runs, kept_tables, ras1d_files, ras_files, ras_read, ras_run, road_tables, timing
 from .hms_model import HecError
-from .ras1d import FALLS_FT, Scene1D, Stretches, between, side_valleys, stays_of
+from .ras1d import FALLS_FT, Scene1D, Stretches, between, side_valleys, stays_of, switching
 from .ras_read import BASE, HYDRO, LEVELS, SERIES, Mesh, Plan, _attr, _num, headwater, hydrograph, structures, volume_error
 
 FURTHER = (1.0, 1.8, 3.0)  # how much further than the list says a section may go for high ground, one look after the other
@@ -29,6 +29,7 @@ WORST_SWINGS = 1.0  # and so it does when the flow at a section jumps up and dow
 LOOK_CLOSER = 0.3  # from this part of it on the check for swings has a look, too: what a shorter interval can calm is not left to the user
 RIM_PASSED = 4  # a flood with two peaks passes the rim of still ground four times. Where the water does so more often, that ground switches on and off
 SAME_FT = 0.05  # the highest water of all steps and of the ones written to the file is the same, up to this much
+AT_RIM_FT = 0.25  # so close to such a rim the water stands at it
 RIM_FT = 1000.0  # and this far above and below such a place it then stays still as well
 START_HR = 0.25  # in this time HEC-RAS's first guess of the water in the river gives way to the storm's flow
 UNSETTLED, SETTLES_LONGER = 0.2, 4.0  # a flow this far off at the start, against the largest there later, asks for so many times the hours to settle
@@ -222,8 +223,9 @@ class Places1D:
         return shapely.unary_union([self.depth.sides.closed.buffer(w), LineString(self.depth.sc.valley[-1].line[[0, -1]]).buffer(w), self.sea.buffer(w)])
 
     def beside(self, s: float, crest=()) -> tuple[int, int]:
-        """The cross sections next to a road, above and below it. The ones after them can stand 700 ft away."""
-        up, down = np.flatnonzero(self.s < s - 1.0), np.flatnonzero(self.s > s + 1.0)
+        """The cross sections next to a road, above and below it, without one that stands on its bank. The ones after them can stand 700 ft away."""
+        near = 1.0 if np.count_nonzero(np.abs(self.s - s) <= 1.0) < 2 else 0.1  # two of them are no bank's: they stand on both sides of something thin in FEMA's model
+        up, down = np.flatnonzero(self.s < s - near), np.flatnonzero(self.s > s + near)
         return int(up[-1]) if len(up) else 0, int(down[0]) if len(down) else len(self.s) - 1
 
 
@@ -255,7 +257,7 @@ def errors(r: Plan, scene, look: bool = False) -> list[tuple[float, str]]:
     left = 0.0 if look else float(np.nan_to_num(r.unsolved.pct))  # the finite volume solver tells this only in its log
     return [(r.ws_error_ft / WORST_WS_FT, f"a water surface error of {r.ws_error_ft:.2f} ft"), (abs(r.volume_error_pct) / WORST_VOLUME_PCT, f"a volume error of {abs(r.volume_error_pct):.2f}%"),
             (swing / WORST_SWINGS, f"a flow that jumps up and down {_so_far(scene.valley[at].s)} below the dam"),
-            (left / ras_read.UNSOLVED_PCT["1d"][0], f"{left:.0f}% of its steps left before the water levels had settled")]
+            (left / ras_read.UNSOLVED_PCT["1d"][0], f"{left:.{0 if left >= 1 else 1}f}% of its steps left before the water levels had settled")]
 
 
 def swings(pl: Plan) -> tuple[float, int]:
@@ -279,6 +281,12 @@ def asked_about(hdf: Path) -> bool:
         return False
 
 
+def _another_fits(some: Sequence, closest_ft: float) -> bool:
+    """Whether another section can stand between two of these neighbors. None is put between two of FEMA's own (their_model.py): in South Carolina the whole model was made and run again for nothing."""
+    theirs = [getattr(x, "theirs", None) is not None for x in some]
+    return any(b.s - a.s > 1.5 * closest_ft and not (theirs[i] and theirs[i + 1]) for i, (a, b) in enumerate(zip(some, some[1:])))
+
+
 def sparse(pl: Plan, scene, closest_ft: float) -> Optional[tuple[float, float]]:
     """From where to where (feet below the dam) the flow swings, where the cross sections there can still stand closer together. A small flood in a narrow stream fills its flat banks within a few
     inches. Where the stream also falls by more than about a foot between two sections, HEC-RAS lets that place open and close again and again: in Nebraska 280 to 650 cfs, for hours."""
@@ -291,7 +299,7 @@ def sparse(pl: Plan, scene, closest_ft: float) -> Optional[tuple[float, float]]:
     while b < len(s) - 1 and more[b + 1] > 0.25 * more.max():
         b += 1
     a, b = max(a - 1, 0), min(b + 1, len(s) - 1)
-    return (float(s[a]), float(s[b])) if np.diff(s[a:b + 1]).max() > 1.5 * closest_ft else None
+    return (float(s[a]), float(s[b])) if _another_fits(scene.valley[a:b + 1], closest_ft) else None
 
 
 def made_pct(pl: Plan) -> float:
@@ -311,7 +319,7 @@ def makes_water(hdf: Path, scene, pl, closest_ft: float) -> Optional[tuple[float
     s, own = [x.s for x in scene.valley], np.abs([0.0 if x.rs in pl.side_inflows else made[rs.index(x.rs)] for x in scene.valley[:-1]])  # a side stream's water would look the same
     i = int(own.argmax())
     a, b = max(i - 1, 0), min(i + 2, len(s) - 1)
-    return (float(s[a]), float(s[b])) if own[i] > 0.5 * much and np.diff(s[a:b + 1]).max() > 1.5 * closest_ft else None
+    return (float(s[a]), float(s[b])) if own[i] > 0.5 * much and _another_fits(scene.valley[a:b + 1], closest_ft) else None
 
 
 def rims(pl: Plan, scene) -> list[tuple[float, float]]:
@@ -322,16 +330,27 @@ def rims(pl: Plan, scene) -> list[tuple[float, float]]:
     if len(more) != len(s) or more.max() <= WORST_SWINGS:
         return []
     loud = np.flatnonzero(more > 0.25 * WORST_SWINGS)
-    places = [g for g in np.split(loud, np.flatnonzero(np.diff(loud) > 1) + 1) if any(_passed(pl.wse[:, i], scene.valley[i]) > RIM_PASSED for i in g)]
+    places = [g for g in np.split(loud, np.flatnonzero(np.diff(loud) > 1) + 1) if any(_passed(pl.wse[:, i], scene.valley[i]) > RIM_PASSED or _at_the_rim(pl.face_flow[:, i], pl.wse[:, i], scene.valley[i]) for i in g)]
     return [(float(s[g[0]]) - RIM_FT, float(s[g[-1]]) + RIM_FT) for g in places]
 
 
 def _passed(level: np.ndarray, x) -> int:
     """How often the water at a cross section passes the rim of ground that begins to carry flow there."""
-    if x.lasts or not x.ineffective:
+    if not (tops := switching(x)):
         return 0
-    over = level[:, None] > np.array([top for *_, top in x.ineffective])
+    over = level[:, None] > np.array(tops)
     return int((over[1:] != over[:-1]).sum(axis=0).max())
+
+
+def _at_the_rim(flow: np.ndarray, level: np.ndarray, x) -> bool:
+    """Whether the flow at a cross section jumps back and forth while the water stands right at such a rim. The water can pass it and fall back within seconds, and the results are a minute apart: below a dam in Indiana (IN00578) the
+    flow jumped between 16,000 and 150,000 cfs for four hours, and by the results the water passed the rim four times."""
+    if not (tops := switching(x)):
+        return False
+    step, off = np.diff(flow), np.abs(level[:, None] - np.array(tops)).min(axis=1)
+    back = np.where(step[1:] * step[:-1] < 0, np.minimum(np.abs(step[1:]), np.abs(step[:-1])), 0.0)
+    there = np.minimum(np.minimum(off[1:-1], off[2:]), off[:-2]) < AT_RIM_FT
+    return bool(back[there].sum() > 0.5 * back.sum() > 0.0)
 
 
 def another_way_may_help(why: str) -> bool:
@@ -365,21 +384,68 @@ def after_look(allowed: list[tuple[str, float]], ways: list[tuple[str, float]], 
     return left + [x for x in allowed if x not in left]
 
 
+def _ends(name: str, step: road_tables.Step) -> str:
+    return f"HEC-RAS's table for {name} ends at {step.lo:,.0f} cfs, and {'up to ' if step.hi > 2 * step.lo else ''}{step.hi:,.0f} cfs come to it. Past its end HEC-RAS guesses the water above the road."
+
+
+def _broken_off(hdf: Path, sc, first: list[float]) -> list:
+    """road_tables.broken_off for a run that HEC-RAS did not finish. Its result file can be missing or cut short."""
+    said = hdf.with_suffix(".computeMsgs.txt")
+    try:
+        return road_tables.broken_off(hdf, sc, first, said.read_text(encoding="cp1252", errors="replace") if said.exists() else "")
+    except (OSError, KeyError):
+        return []
+
+
 def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], timeout_s: float, say: Callable[[str], None], look: bool = False, longer: bool = False,
-            closest_ft: float = 0.0, still: bool = False, weirs: bool = False) -> Plan:
+            closest_ft: float = 0.0, still: bool = False, weirs: bool = False, stands: Optional[Callable[[Plan], bool]] = None, same_tables: bool = False) -> Plan:
     """One plan with the first way of computing it that works; `tries` is left starting there, for the plans after it. When none works cleanly, the finished
     run with the smallest errors is kept, and the checks tell the user about them. look: only for a first look at the water levels, so errors up to five
     times larger will do. longer: give the river more time to settle where it needs it. closest_ft: raise Swings where the flow swings between sections that stand further apart than this.
-    still: and where it swings because ground beside the stream switches on and off. weirs: raise Held where HEC-RAS holds too much water above blocked roads."""
+    still: and where it swings because ground beside the stream switches on and off. weirs: raise Held where HEC-RAS holds too much water above blocked roads.
+    stands: only for a flow that is held (held.py): whether its levels have come to rest. Then they solve HEC-RAS's equations, whatever was wrong with the steps before. same_tables: the roads keep the tables that they have."""
     from .ras_model import _interval
 
+    def called(k, level: float) -> tuple[str, float]:
+        """A road's name, and a level on the project's datum. The bridges of FEMA's own model have no road of ours."""
+        return (k.way.road.name if hasattr(k, "way") else k.name), level - b.datum
+
     hdf, version = prj.with_suffix(f".p{i:02d}.hdf"), ras_run.version_text(prog)
-    best: Optional[tuple[float, Plan, list]] = None  # how large its errors are against what is allowed, the run, the tries from there on
+    best: Optional[tuple[float, Plan, list, tuple]] = None  # how large its errors are against what is allowed, the run, the tries from there on, the model that it had (as_then)
     last: dict[str, float] = {}  # the volume error of the last run by solver
     allowed = 5.0 if look else 1.0
-    again, seen = 0 if look else road_tables.TRIES, []
+    tables = road_tables.Tries(b.scene, 0 if same_tables else road_tables.LOOK_TRIES if look else road_tables.TRIES)
     rounds, tries_up, never = 0 if look else falls.ROUNDS, falls.TRIES, set()  # of weirs at steep falls of the ground, of higher ones after HEC-RAS broke off, and the falls where one is wrong for this flood
     why = ""
+
+    def as_then(roads: list, weirs_: dict, mark: str) -> None:
+        """The model of the run that stays, for the floods after it, too. Another table for a bridge that came with a later try stayed in the model once. So in Indiana the design flood with the dam failing ran on another one than
+        with the dam intact, and stood 2.6 ft lower above that bridge."""
+        if kept_tables.mark(prj, pl.geometry) == mark:
+            return
+        tables.back(roads)
+        _written_again(prj, b.scene, version, look)
+        if weirs_ or pl.geometry > 1:
+            falls.give(b.scene, pl, i, weirs_, prj, version)
+        for n in {1, pl.geometry}:
+            kept_tables.take(prj, n)
+
+    def other_tables(new: list) -> None:
+        _written_again(prj, b.scene, version, look)
+        if pl.geometry > 1:
+            falls.give(b.scene, pl, i, b.scene.falls[pl.sid], prj, version)
+        progress.of(say).start("look" if look else pl.sid, timing.plan_s(b, pl, fresh=True))
+        k, how, step = new[0]
+        if step and step.ends:
+            say(f"{_ends(called(k, 0.0)[0], step)} Running it again {how}")
+        elif step and step.steady is not None:
+            say("HEC-RAS's table for {} has FEMA's flow of".format(called(k, 0.0)[0]) + f" {step.lo:,.0f} cfs at a level of {step.level - b.datum:.1f} ft (project datum) above it. HEC-RAS's steady flow in FEMA's own model has it at "
+                f"{step.steady - b.datum:.1f} ft. Running it again {how}")
+        elif step:
+            say("HEC-RAS's table for {} holds the water above it at a level of {:.1f} ft (project datum)".format(*called(k, step.level)) + f" from {step.lo:,.0f} to {step.hi:,.0f} cfs, about {step.over_ft:.1f} ft too high. "
+                f"Running it again {how}")
+        else:
+            say(f"HEC-RAS's table for {' and '.join(called(q, 0.0)[0] for q, _, _ in new)} {how}")
 
     def without(why: str) -> None:
         nonlocal rounds
@@ -406,21 +472,12 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
                     say(f"{b.scene.valley[far].s / 5280:.1f} miles below the dam the river had not settled after {was:g} hours: it carries {r.face_flow[0, far]:,.0f} cfs instead of {first[far]:,.0f} "
                         f"when the run starts. Running it again with {pl.one.warmup_hr:g} hours to settle")
                     continue
-                bad = [] if look else road_tables.wrong(hdf, b.scene, r.face_flow)
-                r.wrong_tables = [(k.way.road.name, step.level - k.off, step) for k, step in bad]
-                if bad and again and not any(q is k and abs(z - step.level) < 0.5 and 0.8 < step.lo / max(lo, 1e-9) < 1.25 for k, step in bad for q, z, lo in seen):  # once is chance, twice is HEC-RAS's way
-                    seen += [(k, step.level, step.lo) for k, step in bad]
-                    again, (k, step) = again - 1, max(bad, key=lambda x: x[1].over_ft)
-                    for one, _ in bad:
-                        road_tables.resize(b.scene, one, road_tables.MORE * one.most)
-                    was = prj.with_suffix(".g01").stat().st_mtime
-                    ras_files.put(prj.with_suffix(".g01"), ras1d_files.geometry(b.scene, version))
-                    kept_runs.still(prj, was)
-                    if pl.geometry > 1:
-                        falls.give(b.scene, pl, i, b.scene.falls[pl.sid], prj, version)
-                    progress.of(say).start(pl.sid, timing.plan_s(b, pl, fresh=True))
-                    say(f"HEC-RAS's table for {k.way.road.name} holds the water above it at {step.level - k.off:.1f} ft from {step.lo:,.0f} to {step.hi:,.0f} cfs, about {step.over_ft:.1f} ft too high. "
-                        "Running it again with other points in that table")
+                # Of a flow that is held only what is left when the levels have come to rest: at its first moment a road can pass more than ever after, and that has nothing to do with its table
+                flows = r.face_flow if stands is None else r.face_flow[int(np.searchsorted(r.t_hr, r.t_hr[-1] * 2 / 3)):]
+                bad = road_tables.wrong(hdf, b.scene, flows, set() if look else None, 60.0 * float(np.diff(r.t_hr).min(initial=np.inf)))
+                r.wrong_tables = [(*called(k, steps[0].level), steps[0]) for k, steps, _ in bad]
+                if new := tables.next(bad, None if look else r.wse):
+                    other_tables(new)
                     continue
                 if pl.sid == "sunny_day":
                     settle(r, first)
@@ -444,15 +501,18 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
                     continue
                 r.held_falls = [q for q in there if q.high_ft > road_tables.HELD_FT]
                 off = errors(r, b.scene, look)
+                if stands is not None and stands(r):
+                    return r
                 if own and max(k for k, _ in off) > allowed:
                     without(f"it finished with {' and '.join(x for k, x in off if k > allowed)}")
                     continue
                 swing = off[2][0] * WORST_SWINGS
                 sooner = any(m == solver and x < every for m, x in tries[1:])  # a shorter interval costs no more than the flood itself. Closer sections need HEC-RAS's tables of every road anew
                 made = 0.0 if look else made_pct(r) / MADE_PCT
-                bad, size = [x for k, x in off if k > allowed], max(made, *(k for k, _ in off))
-                if not bad and sooner and (made > 1 or swing > LOOK_CLOSER * WORST_SWINGS and asked_about(hdf)):
-                    bad = [off[1 if made > 1 else 2][1]]
+                spike = 0.0 if look else r.unsolved.spike_ft / ras_read.SPIKE_FT  # one level that is feet off at the height of the flood is no share of the steps worth a word, and still the highest water there
+                bad, size = [x for k, x in off if k > allowed], max(made, spike, *(k for k, _ in off))
+                if not bad and sooner and (made > 1 or spike > 1 or swing > LOOK_CLOSER * WORST_SWINGS and asked_about(hdf)):
+                    bad = [off[1 if made > 1 else 3 if spike > 1 else 2][1]]
                 if made > 1 and not sooner and swing <= WORST_SWINGS and closest_ft and (where := makes_water(hdf, b.scene, pl, closest_ft)):
                     raise Swings(off[1][1], where, water=True)
                 if not bad and (best is None or size <= best[0]):
@@ -469,11 +529,15 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
                 same = max(off[0][0], off[2][0], off[3][0]) <= allowed and abs(last.get(solver, 1e9) - abs(r.volume_error_pct)) < 0.25 * last.get(solver, 0.0)
                 last[solver] = abs(r.volume_error_pct)
                 if best is None or size < best[0]:
-                    best = size, r, list(tries)
+                    best = size, r, list(tries), (tables.now(), dict(own), kept_tables.mark(prj, pl.geometry))
                     shutil.copy2(hdf, hdf.with_suffix(".best"))
                 if same:  # a shorter interval does not change the error, so the run is not unstable, and other ways of computing will not help
                     break
             except HecError as e:
+                bad = _broken_off(hdf, b.scene, ras1d_files.first_flows(b.scene, pl)[2:]) if "unstable" in str(e).lower() else []
+                if bad and (new := tables.next(bad)):
+                    other_tables(new)
+                    continue
                 if own := b.scene.falls.get(pl.sid):
                     low = "unstable" in str(e).lower()
                     up = falls.higher(own, never) if tries_up and low else falls.proven(own, never)
@@ -487,6 +551,8 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
                         + f"Trying again with {'higher ones' if any(w.over_ft > own[rs].over_ft for rs, w in up.items()) else 'fewer'}")
                     continue
                 if (len(tries) == 1 and best is None) or not another_way_may_help(str(e)):
+                    if bad:
+                        raise HecError(f"{e} {_ends(called(bad[0][0], 0.0)[0], bad[0][1][0])}") from e
                     raise
                 why = str(e)[:300]
             tries.pop(0)
@@ -498,15 +564,48 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
             raise HecError(why)
         if look and best[1].ws_error_ft > LOST_FT:
             raise HecError(f"HEC-RAS stayed unstable in the first look at how high the flood rises. The best of its runs missed the water surface by {best[1].ws_error_ft:.0f} ft")
-        _, r, tries[:] = best
+        _, r, tries[:], then = best
+        as_then(*then)
         _write(prog, prj, i, pl, b, *tries[0])
-        kept_runs.away(prj, i)
-        shutil.copy2(hdf.with_suffix(".best"), hdf)
+        kept_runs.back(prog, prj, i, hdf.with_suffix(".best"))
         say(f"No other way of computing the {pl.title.lower()} does better than {words(tries[0])}. OpenEAP keeps that run, with a volume error of {abs(r.volume_error_pct):.1f}% and a water "
             f"surface error of {r.ws_error_ft:.2f} ft" + (", and with a flow that jumps up and down in places" if swings(r)[0] > WORST_SWINGS else ""))
         return r
     finally:
         take_away(hdf.with_suffix(".best"))
+
+
+def on_the_same_tables(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], timeout_s: float, say: Callable[[str], None]) -> Optional[Plan]:
+    """A flood once more, because the one that it is compared with, which came after it, needed another table for a road: HEC-RAS can hold the water above a bridge feet higher with one table than with another, and the failure of a dam
+    would seem to lower the flood there, or to raise it by too much. The model stays as that flood left it. None: HEC-RAS does not get through this way, and the results from before stay."""
+    hdf, version, tables = prj.with_suffix(f".p{i:02d}.hdf"), ras_run.version_text(prog), road_tables.Tries(b.scene, 0)
+    first, was, roads, model = hdf.with_suffix(".first"), kept_runs._here(prj, i), tables.now(), kept_tables.mark(prj)
+    plan, how = hdf.with_suffix(""), (pl.one, pl.interval)
+    text = plan.read_bytes()
+    shutil.copy2(hdf, first)
+    try:
+        if pl.geometry > 1:
+            falls.give(b.scene, pl, i, b.scene.falls[pl.sid], prj, version)
+        return compute(prog, prj, i, pl, b, list(tries), timeout_s, say, same_tables=True)
+    except HecError as e:
+        say(f"HEC-RAS does not get through the {pl.title.lower()} that way ({str(e)[:200]}). OpenEAP keeps the results from before")
+        pl.one, pl.interval = how
+        plan.write_bytes(text)
+        kept_runs.again(prj, i, first, was)
+        return None
+    finally:
+        take_away(first)
+        if kept_tables.mark(prj) != model:  # as with ground beside a road that this smaller flood does not reach
+            tables.back(roads)
+            _written_again(prj, b.scene, version)
+            kept_tables.take(prj)
+
+
+def _written_again(prj: Path, sc, version: str, look: bool = False) -> None:
+    """The geometry file with other tables for the roads. The floods that are there stay the ones of this model."""
+    was = prj.with_suffix(".g01").stat().st_mtime
+    ras_files.put(prj.with_suffix(".g01"), ras1d_files.geometry(sc, version, look))
+    kept_runs.still(prj, was)
 
 
 def _write(prog, prj: Path, i: int, pl, b, solver: str, step: float) -> None:

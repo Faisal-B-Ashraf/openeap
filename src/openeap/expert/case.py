@@ -16,9 +16,11 @@ from types import SimpleNamespace
 from typing import Any, Callable, Collection, Iterable, Optional
 
 import numpy as np
+from shapely import LineString, STRtree
 
-from ..hec import falls, road_tables
+from ..hec import falls, road_tables, slots
 from ..hec.ras_read import HYDRO, STEP_LINE, UNSOLVED_FT, Cuts, Mesh as Cells, above_roads, first_water, inside, left_row, swinging, through_structures, unsolved, volume_error
+from ..hec.still import mean_n
 from . import friction, geometry, ridges
 from .texts import boundaries, breaches, clock, first_flows, start_levels, value, window
 
@@ -28,6 +30,7 @@ PLACES = 25  # places down the valley where flow, level and size of the stream a
 LATE, NEAR_FT = 6, 0.5  # the levels that a 1D run wrote last, and how close to them something has to lie to have to do with its end
 OFTEN_S = 30.0  # HEC-RAS's hydrographs at the dam can be written every few seconds; they are kept about this far apart
 WET_FT = 0.1
+MEETS_FT = 40.0  # a cross section that begins so close past the end of another one
 BANK_FOOT = 2.5  # how far the slope of a road's bank reaches out, times its height
 FT = 0.3048
 CFS = 0.028316846592
@@ -88,7 +91,7 @@ class Case:
 def _plain(x: Any) -> Any:
     if isinstance(x, np.ndarray):
         return x.tolist()
-    if isinstance(x, (np.integer, np.floating)):
+    if isinstance(x, np.generic):  # numpy's True and False, too: as text both count as true
         return x.item()
     return str(x)
 
@@ -1078,6 +1081,15 @@ def _spread(m: Mesh, cells: np.ndarray, size: np.ndarray, ft: float, n: int = 6)
     return [[round(float(m.at[cells[j]][0] / ft), 1), round(float(m.at[cells[j]][1] / ft), 1), round(float(size[j]), 1)] for j in out]
 
 
+def _least_step(r: Reader, name: str) -> Optional[float]:
+    """The shortest step in seconds that a 2D run took. HEC-RAS 6.6 writes the step down at every output. 6.2 does not, and there the solver's clock says it, one time in days for every step. Without either it is the plan's interval."""
+    dt = r.get(f"{SERIES}/2D Flow Areas/{name}/Computations/Time Step")
+    if dt is None and (t := r.get("Results/Unsteady/Output/Output Blocks/Computation Block/Global/Time")) is not None:
+        dt = 86400 * np.diff(t.astype(float).ravel())
+    dt = np.zeros(0) if dt is None else dt[np.isfinite(dt) & (dt > 0.001)]
+    return round(float(dt.min()), 3) if dt.size else r.c.plan.get("step_s")
+
+
 def _speeds(r: Reader, m: Mesh, name: str, wse: np.ndarray) -> None:
     v = r.get(f"{BASE}/Summary Output/2D Flow Areas/{name}/Maximum Face Velocity")
     if v is None:
@@ -1089,8 +1101,7 @@ def _speeds(r: Reader, m: Mesh, name: str, wse: np.ndarray) -> None:
     if ok.any():
         d = np.hypot(*(m.at[a] - m.at[b]).T)
         r.c.mesh.update(fastest_fps=float(v[ok].max()), fast_99_fps=float(np.percentile(v[ok], 99)), fast_50_fps=float(np.percentile(v[ok], 50)))
-        dt = r.get(f"{SERIES}/2D Flow Areas/{name}/Computations/Time Step")
-        step = float(np.nanmin(dt)) if dt is not None and np.isfinite(dt).any() and np.nanmin(dt) > 0 else r.c.plan.get("step_s")
+        step = _least_step(r, name)
         if step:
             r.c.mesh.update(courant_99=float(np.percentile(v[ok] * step / d[ok], 99)), courant_max=float((v[ok] * step / d[ok]).max()), least_step_s=float(step))
     x = r.get(f"{SERIES}/2D Flow Areas/{name}/Computations/Max Face Velocity")
@@ -1220,12 +1231,12 @@ def _one(r: Reader) -> None:
         added[reach] = 0.0 if top_rs is None else top_rs + 1.0 - rs[of[reach][-1]]
         top_rs = rs[of[reach][0]] + added[reach]
     way = Way({k: added[k] for k in joined}, [(*river[i], text(at[i]["RS"])) for i in keep], np.array([rs[i] + added[river[i]] for i in keep]), s)
-    geo = [v[int(info[i][0]):int(info[i][0]) + int(info[i][1])].astype(float) * r.ft for i in keep]
+    geo = [slots.without(v[int(info[i][0]):int(info[i][0]) + int(info[i][1])].astype(float) * r.ft) for i in keep]
     low = np.array([g[:, 1].min() for g in geo])
     between = [g[(g[:, 0] >= (number(at[i]["Left Bank"]) or 0.0) * r.ft - 0.01) & (g[:, 0] <= (number(at[i]["Right Bank"]) or 0.0) * r.ft + 0.01), 1] for i, g in zip(keep, geo)]
     top = h[:, keep].max(axis=0)
     ends = np.array([[g[0, 1], g[-1, 1]] for g in geo])
-    ends[_over_the_side(r, way.sections)] = np.inf
+    ends[_over_the_side(r, way.sections) | _at_another(r, keep)] = np.inf
     ends = ends.min(axis=1)
     built = np.array([x for x in (way.at(text(a["River"]), text(a["Reach"]), a["RS"]) for a in (st if st is not None else ())) if x is not None])
     across = ((built[:, None] < way.rs[:-1]) & (built[:, None] > way.rs[1:])).any(axis=0) if len(built) else np.zeros(max(len(keep) - 1, 0), bool)
@@ -1235,6 +1246,8 @@ def _one(r: Reader) -> None:
               "zero_lengths": int((np.delete(len_[:-1], after - 1) <= 0).sum()), "deepest_ft": float((top - low).max()), **_lengths(r, way, keep, len_, across, np.array([np.ptp(g[:, 0]) for g in geo]))}
     over = np.flatnonzero(top > ends + 0.05)
     c.mesh["edge_at"] = [[way.called(i), round(float(top[i] - ends[i]), 1)] for i in over[np.argsort(-(top - ends)[over])][:8]]
+    if gone := _sideways(r, way):
+        c.mesh["sideways"] = gone
     if len(keep) > 1:
         i = int(np.argmax(len_[:-1]))
         c.mesh["longest_gap_at"] = [way.called(i), way.called(i + 1)]
@@ -1309,7 +1322,7 @@ def _cuts(r: Reader) -> list[ridges.Section]:
     cuts = []
     for i, g, h in zip(river.keep, river.geo, river.top):
         n = nv[int(ni[i][0]):int(ni[i][0]) + int(ni[i][1])].astype(float) * [r.ft, 1.0] if ni is not None and nv is not None else None
-        blocks = [(b["Left Sta"] * r.ft, b["Right Sta"] * r.ft, b["Elevation"] * r.ft, b["Permanent"]) for b in bv[int(bi[i][0]):int(bi[i][0]) + int(bi[i][1])]] if bi is not None and bv is not None else []
+        blocks = [(b["Left Sta"] * r.ft, b["Right Sta"] * r.ft, road_tables.rim(b) * r.ft, b["Permanent"]) for b in bv[int(bi[i][0]):int(bi[i][0]) + int(bi[i][1])]] if bi is not None and bv is not None else []
         banks = tuple((number(at[i][k]) or 0.0) * r.ft for k in ("Left Bank", "Right Bank"))
         stands = [float(at[i][k]) * r.ft for k in levees] if levees[0] in at.dtype.names else None
         cuts.append(ridges.Section(g, banks, float(h), n, blocks, (stands[:2], stands[2:]) if stands else None))
@@ -1342,9 +1355,9 @@ def _in_the_flood(q: np.ndarray, t: np.ndarray) -> np.ndarray:
 def _still(r: Reader) -> None:
     """How much of the ground beside the channel a 1D model keeps still, as ineffective ground or behind levees: ridges.kept_still."""
     river = getattr(r, "river", None)
-    still = ridges.kept_still(_cuts(r)) if river is not None else None
+    still = ridges.kept_still(cuts := _cuts(r)) if river is not None else None
     if still:
-        r.c.mesh["still"] = still
+        r.c.mesh["still"] = {**still, "at": [[str(river.way.called(i)), round(cuts[i].level, 2), [[round(v, 2) for v in q] for q in ridges.shut(cuts[i])]] for i in still["at"]]}
 
 
 def _held(r: Reader) -> None:
@@ -1467,15 +1480,21 @@ def _opposite(r: Reader, keep: list[int], cuts: list[ridges.Section]) -> Callabl
     return onto
 
 
+def _tables(r: Reader, of: str) -> tuple:
+    """The tables that HEC-RAS makes of the cross sections ("XSEC") or of the finite volume solver's cells ("Cell"), as they stand in the file: (where each begins and how long it is, all of them). None for one that isn't there."""
+    g = road_tables.hydraulic(r.f, "Cross Sections") or {}
+    return g.get(f"{of} Info"), g.get(f"{of} Value")
+
+
 def _above_the_dam(r: Reader, above: list[int]) -> None:
     """The cross sections above the dam (numbers, downstream) hold water of the reservoir too. It is added to the storage area's curve: a model made with care has taken it off there."""
     c, more = r.c, 0.0
     if not above or not c.reservoir.get("curve"):
         return
     z, v = np.array(c.reservoir["curve"], float).T
-    cells, table = (r.get(f"Geometry/Cross Sections/Property Tables/Cell {k}") for k in ("Info", "Value"))
+    cells, table = _tables(r, "Cell")
     if cells is not None and table is not None and len(cells) > max(above):  # the finite volume solver's own tables: level, volume, area
-        for first, n in cells[above][:, :2]:
+        for first, n in cells[()][above][:, :2]:
             level, volume, area = table[int(first):int(first) + int(n)].astype(float).T[:3]
             more = more + (np.interp(z / r.ft, level, volume) + np.maximum(z / r.ft - level[-1], 0.0) * area[-1]) * r.ft**3
     else:
@@ -1501,9 +1520,42 @@ def _over_the_side(r: Reader, sections: list[tuple[str, str, str]]) -> np.ndarra
     return out
 
 
+def _at_another(r: Reader, keep: list[int]) -> np.ndarray:
+    """(section, 0 left and 1 right): where the way on past that end meets another cross section within MEETS_FT. At the inside of a bend the sections stand together like the spokes of a wheel: the ground farther on belongs to the
+    next one, and no water is missing."""
+    info, at, out = r.get("Geometry/Cross Sections/Polyline Info"), r.get("Geometry/Cross Sections/Polyline Points"), np.zeros((len(keep), 2), bool)
+    if info is None or at is None:
+        return out
+    lines = [at[int(a):int(a) + int(n)].astype(float) * r.ft for a, n, *_ in info]
+    tree = STRtree([LineString(q) if len(q) > 1 else LineString() for q in lines])
+    for i, k in enumerate(keep):
+        q = lines[k][np.r_[True, np.hypot(*np.diff(lines[k], axis=0).T) > 0]] if len(lines[k]) > 1 else ()
+        for side, (end, before) in enumerate(((q[0], q[1]), (q[-1], q[-2])) if len(q) > 1 else ()):
+            on = (end - before) / np.hypot(*(end - before))
+            out[i, side] = any(j != k for j in tree.query(LineString([end, end + MEETS_FT * on]), predicate="intersects").tolist())
+    return out
+
+
+def _sideways(r: Reader, way: Way) -> list[dict]:
+    """What runs out of the river over each lateral structure (a levee, a bank) and where the model puts it: "to" is empty where it takes the water out for good. What comes back counts against it."""
+    at, runs, t = r.get("Geometry/Structures/Attributes"), r.f.get(f"{SERIES}/Lateral Structures"), r.get(f"{SERIES}/Time")
+    if at is None or runs is None or t is None or "DS Type" not in at.dtype.names:
+        return []
+    out = []
+    for a in at:
+        where, x = [text(a[k]) for k in ("River", "Reach", "RS")], way.at(text(a["River"]), text(a["Reach"]), a["RS"])
+        d = runs.get(f"{' '.join(where)}/Structure Variables") if text(a["Type"]).lower().startswith("lateral") and x is not None else None
+        cols = [text(k[0]) for k in d.attrs.get("Variable_Unit", ())] if d is not None else []
+        if "Total Flow" in cols:
+            q = np.nan_to_num(d[()][:, cols.index("Total Flow")].astype(float)) * r.cfs
+            to = text(a["DS SA/2D"]) or ", ".join(k for k in (text(a[f"DS {n}"]) for n in ("River", "Reach", "RS")) if k)
+            out.append({"rs": where[2], "s_ft": round(float(np.interp(-x, -way.rs, way.s)), 1), "to": to, "peak_cfs": round(float(q.max()), 1), "acft": round(float(np.trapezoid(q, t.astype(float) * 86400.0)) / 43560, 2)})
+    return out
+
+
 def _carries(r: Reader, i: int) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """(levels, areas, widths) of the part of section i that carries the flow, without the water that only stands there: from the table HEC-RAS makes of every section."""
-    info, v = (r.f.get(f"Geometry/Cross Sections/Property Tables/XSEC {k}") for k in ("Info", "Value"))
+    info, v = _tables(r, "XSEC")
     if info is None or v is None or i >= len(info):
         return None
     cols, (first, n) = _columns(v), info[i][:2]
@@ -1794,17 +1846,9 @@ def wetted(g: np.ndarray, h: float) -> tuple[float, float]:
     return float(a.sum()), float(w.sum())
 
 
-def mean_n(g: np.ndarray, n: np.ndarray, h: float) -> float:
-    """Manning's n of the wet part of a section, weighted by area."""
-    mid = (g[:-1, 0] + g[1:, 0]) / 2
-    d = np.clip(h - (g[:-1, 1] + g[1:, 1]) / 2, 0.0, None) * np.diff(g[:, 0])
-    k = np.clip(np.searchsorted(n[:, 0], mid, side="right") - 1, 0, len(n) - 1)
-    return float((n[k, 1] * d).sum() / d.sum()) if d.sum() > 0 else float("nan")
-
-
 def _friction(r: Reader) -> None:
     """How much less each section of a 1D finite volume run carries than HEC-RAS's table of it says, and how much higher the water stands for it."""
-    at, (info, v) = getattr(r, "river", None), (r.f.get(f"Geometry/Cross Sections/Property Tables/XSEC {k}") for k in ("Info", "Value"))
+    at, (info, v) = getattr(r, "river", None), _tables(r, "XSEC")
     if at is None or v is None or info is None or "volume" not in (r.c.plan.get("method_1d") or ""):
         return
     info, v, cols = info[()], v[()].astype(float), _columns(v)
@@ -1839,7 +1883,7 @@ def _from_rest(r: Reader, tables: list) -> None:
         rubs = float(at.gap[i] * (q.mean() / max(np.mean(carries), 1e-9)) ** 2)
         lost = h[0] - h[1] + (v[0] ** 2 - v[1] ** 2) / 64.4 - rubs
         out.append({"rs": at.way.sections[i][2], "s_ft": float(at.way.s[i]), "lost_ft": float(lost), "rest_ft": friction.from_rest(through, at.gap[i], v[0], r.c.plan.get("step_s") or 0.0),
-                    "head_ft": v[0] ** 2 / 64.4, "across_ft": through, "on_ft": float(at.gap[i]), "deep_ft": float(h[0] - at.geo[i][:, 1].min()), "dam": i == 0})
+                    "head_ft": v[0] ** 2 / 64.4, "across_ft": through, "on_ft": float(at.gap[i]), "deep_ft": float(h[0] - at.geo[i][:, 1].min()), "dam": bool(i == 0)})
     if out:
         r.c.mesh["from_rest"] = out
 

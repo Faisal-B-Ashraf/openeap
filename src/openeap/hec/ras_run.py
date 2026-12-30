@@ -30,6 +30,7 @@ TERRAIN_TIMEOUT_S = 1800
 LOOK_EVERY_S = 5.0
 OPENING_S = 30.0  # its windows appear in this time
 STILL_S = 1800.0  # no step forward in this time: it is stuck, not slow
+CLOSES_S = 900.0  # its results are complete, nothing was added to them in this time, and it is still open
 DAY_S = 24 * 3600.0  # a flood that moves on and will be through within a day goes on past the usual limit
 SHOW_MINIMIZED, SHOW = 7, 9  # SW_SHOWMINNOACTIVE, SW_RESTORE
 MESSAGE_BOX = "#32770"
@@ -38,6 +39,9 @@ WINDOWS = ".windows.txt"  # what its message windows said, beside the plan
 MAX_PATH = 250  # characters; Windows' limit is 259, and HEC-RAS makes files with longer names than those that are there
 TIMES = "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series/Time"
 QUIET = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+
+
+STEADY_LEVELS = "Results/Steady/Output/Output Blocks/Base Output/Steady Profiles/Cross Sections/Water Surface"
 
 
 def _env(root: Path) -> dict:
@@ -203,6 +207,14 @@ def too_long(took_s: float, timeout_s: float, done: Optional[float], read_s: flo
         + (f" It had computed {100 * done:.0f}% of the flood, and at that pace all of it would take {whole / 3600:,.0f} hours." if done else "")
 
 
+def left_open(hdf: Path, now: float, for_s: float) -> bool:
+    """HEC-RAS wrote the last of its results so long ago, and it has not closed. At a dam in South Carolina it stood like that until its time was up, and a finished run was thrown away."""
+    try:
+        return now - hdf.stat().st_mtime > for_s and not verdict(hdf)
+    except OSError:  # not there yet
+        return False
+
+
 def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callable[[str], None] = lambda s: None) -> Path:
     """Compute one plan. Returns its result file (.p##.hdf); raises HecError with HEC-RAS's own words when it fails."""
     if sys.platform != "win32":
@@ -228,7 +240,7 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
     told, shown = t0, say if isinstance(say, Progress) else None
     tells = "HDF Flush=1" in plan.read_text(errors="replace")  # else its results come in lumps, and nothing new does not mean that it is stuck
     hours, looked, done, moved, asked = plan_hours(plan), t0, None, t0, _Windows(p.pid, plan.with_name(plan.name + WINDOWS))
-    read, goes_on = t0, False
+    read, goes_on, at_end = t0, False, t0
     try:
         while p.poll() is None:
             now = time.time()
@@ -237,10 +249,17 @@ def compute(prog: Program, prj: Path, number: int, timeout_s: float, say: Callab
                 t0 += time.time() - now
                 continue
             _minimize(p.pid)
-            if stop := asked.stopped():
+            stop, late = asked.stopped(), too_long(now - t0, timeout_s, done, read - t0)
+            if stop or late or now - at_end > 60:
+                at_end = now
+                if left_open(hdf, now, 0.0 if stop or late else CLOSES_S):
+                    _stop(p)
+                    say("HEC-RAS had computed all of it but did not close. OpenEAP closed it and keeps the results")
+                    break
+            if stop:
                 _stop(p)
                 raise HecError(f"HEC-RAS stopped and shows a message: {' '.join(stop.split())[:600]}", words(prj, number), "ras")
-            if late := too_long(now - t0, timeout_s, done, read - t0):
+            if late:
                 _stop(p)
                 raise HecError(f"{late} Larger cells or a longer computation interval make it faster. {messages(prj, number)}", f"{late}\n{words(prj, number)}", "ras")
             if now - looked > LOOK_EVERY_S and (done or 0.0) < 0.95:  # not at the end, when HEC-RAS renames the file
@@ -408,10 +427,12 @@ def verdict(hdf: Path) -> str:
     import h5py
 
     try:
-        with h5py.File(hdf, "r") as f:
+        with h5py.File(hdf, "r", locking=False) as f:  # HEC-RAS may still hold it
             s = f.get("Results/Unsteady/Summary")
-            if s is None:
-                return "the result file holds no unsteady results."
+            if (still := f.get("Results/Steady/Summary")) is not None and s is None:  # a steady plan (fema_check)
+                s = still
+            if s is None:  # a version could write the levels of a steady plan and no summary
+                return "" if STEADY_LEVELS in f else "the result file holds no unsteady results."
             sol = s.attrs.get("Solution", b"")
             sol = sol.decode() if isinstance(sol, bytes) else str(sol)
             return "" if "success" in sol.lower() else f"{sol or 'the solution did not finish'}."

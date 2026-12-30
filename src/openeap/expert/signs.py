@@ -705,6 +705,13 @@ def rocks(c: Case, i: int) -> float:
     return 2 * float(np.nanpercentile(np.abs(h - even), 95)) if len(even) and np.isfinite(h - even).any() else NAN
 
 
+def shakes(c: Case, i: int) -> float:
+    """How far the flow at a place goes up and down with its quick swings, from low to high, as a part of its peak there."""
+    q = c.flow[:, i]
+    even = _evened(q, float(np.median(np.diff(c.t))), num(c.plan.get("step_s"))) if len(c.t) > 2 else q
+    return 2 * float(np.nanpercentile(np.abs(q - even), 95)) / max(float(np.nanmax(q)), 1.0) if len(even) and np.isfinite(q - even).any() else NAN
+
+
 def flickers(c: Case, i: int) -> bool:
     """Whether only the flow at a place goes up and down from one result to the next: the level there moves no more than above and below it, or by less than 0.3 ft, and the largest flow is theirs too."""
     move, beside = rocks(c, i), [rocks(c, k) for k in (i - 1, i + 1)]
@@ -914,13 +921,14 @@ def part_of_road(c: Case) -> tuple[float, dict]:
     return max(((q["part"]["high_ft"], q) for q in c.mesh.get("roads") or () if q.get("part") and q["part"]["cfs"] > 0.25 * q["flow_cfs"]), key=lambda x: x[0], default=(0.0, {}))
 
 
-def odd_section(c: Case, beside: float = 100.0) -> tuple[float, int, bool]:
+def odd_section(c: Case, beside: float = 100.0, but: Sequence[int] = ()) -> tuple[float, int, bool]:
     """(feet, which of all sections, beside a road): the bed between the banks of a 1D model that stands farthest above both its neighbours, or below them (less than 0). Beside a road it counts
-    by half: the bed is cut for the opening there, and the next section is close by."""
+    by half: the bed is cut for the opening there, and the next section is close by. but: these don't count."""
     s, bed = (np.asarray(c.along.get(k, ()), float) for k in ("path_s", "path_channel" if "path_channel" in c.along else "path_bed"))
     if len(bed) < 3:
         return 0.0, 0, False
     off = bed[1:-1] - np.clip(bed[1:-1], np.minimum(bed[:-2], bed[2:]), np.maximum(bed[:-2], bed[2:]))
+    off[[i - 1 for i in but if 0 < i <= len(off)]] = 0.0
     road = np.zeros(len(off), bool)
     for q in c.mesh.get("roads") or []:
         road |= np.abs(s[1:-1] - q["s_ft"]) < beside
@@ -942,6 +950,15 @@ def steepest(along: dict, over: float = 200.0, most: float = 0.1) -> tuple[float
     while j < len(s) - 1 and z[j] - z[j + 1] > most * (s[j + 1] - s[j]):
         j += 1
     return float(fall), float(s[i]), float(s[j]), float(z[i] - z[j])
+
+
+def against_fema(c: Case) -> float:
+    """ln(Manning's n between the banks / what OpenEAP gave FEMA's sections there), the middle one of them. FEMA's levels confirm its model with FEMA's roughness, and the land cover has no say in it. NaN where no more than half
+    of the measured sections are FEMA's."""
+    gave = {str(q[0]): q[5] for q in (c.known or {}).get("fema") or () if len(q) > 5 and q[5]} if c.kind == "1d" else {}
+    rs = [str(q) for q in c.mesh.get("stations") or ()]
+    off = [math.log(v / gave[k]) for k, v in zip(rs, np.asarray(c.along.get("n_channel", ()), float).tolist()) if k in gave and v > 0]
+    return middle(off) if len(off) > 0.5 * len(rs) else NAN
 
 
 def against_cover(held: Sequence, table: Sequence, area: Sequence = ()) -> float:
@@ -1012,7 +1029,7 @@ def _valley(x: Look, c: Case, o: dict) -> None:
     o["rough.back_n"] = middle(back)
     o["rough.back_ratio"] = middle(np.log(np.where(ok, back, np.nan) / n))
     by_class = against_cover(c.mesh.get("n_held") or [], x.sug.get("n_table") or [], c.mesh.get("n_area") or [])
-    o["rough.vs_suggested"] = by_class if by_class == by_class else log(middle(n), x.sug.get("n"))
+    o["rough.vs_suggested"] = next((v for v in (against_fema(c), by_class) if v == v), log(middle(n), x.sug.get("n")))
     froude = v / np.sqrt(G * np.maximum(R, 0.05))
     o["speed.mid"], o["speed.most"] = middle(v[A > 1]), most(v[A > 1])
     o["speed.froude"], o["speed.froude_most"] = middle(froude[A > 1]), most(froude[A > 1])

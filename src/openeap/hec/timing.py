@@ -73,8 +73,8 @@ def road_steps(run) -> list[Step]:
 
 
 def ras_steps(run, sheet) -> list[Step]:
-    """What run_model in ras_model.py goes through, with sizes from the variable list."""
-    from . import roads
+    """What run_model in ras_model.py goes through, with sizes from the variable list, and before it the search for FEMA's model of the river."""
+    from . import fema_model, roads
     from .ras_model import RUNS, wanted
     from .ras_settings import OWN_MESH, finer_step, mesh_sqft, sunny_mesh
     from .ras_scene import LOOK_CELLS, NO_FETCH, Reach
@@ -84,7 +84,8 @@ def ras_steps(run, sheet) -> list[Step]:
     area = mesh_sqft(reach, float(v["margin_ft"]), miles)
     have, fetch_s = _ground(run, v, miles, area)
     banks = roads.measured(run, reach, v, NO_FETCH) or []
-    out = [Step("ground", "Ground of the valley: " + ("already downloaded" if have else "lidar download") + ", and the terrain for HEC-RAS", fetch_s, "" if have else "web")]
+    out = [Step(fema_model.STEP, "Looking for FEMA's own HEC-RAS model of this river, and FEMA's 100-year flow through what is found", fema_model.TAKES_S)] if fema_model.due(run) else []
+    out += [Step("ground", "Ground of the valley: " + ("already downloaded" if have else "lidar download") + ", and the terrain for HEC-RAS", fetch_s, "" if have else "web")]
     settle = float(v.get("warmup_hr") or 0.0)
     hours = {"sunny_day": float(v["sunny_day_hours"]) + settle}
     size = area / float(v["cell_ft"]) ** 2 if how == "2d" else _sections(reach.sections, miles, v) + (1.3 * len(banks) if v["banks"] == "open" else 0)

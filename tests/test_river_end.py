@@ -378,6 +378,51 @@ def test_the_check_for_a_river_that_is_too_short_is_silent_at_the_sea():
     assert ask() == ["river_too_short"] == ask({"mile": 6.0, "tidal_from": 1.0}) and ask({"mile": 2.71, "tidal_from": 1.0}) == []
 
 
+@pytest.mark.parametrize("whose, said", [("", "FEMA's own HEC-RAS model"), ("yours", "the HEC-RAS model that you gave")])
+def test_the_draft_says_where_the_river_is_not_openeaps_own(mouth, monkeypatch, whose, said):
+    """The table of the model's settings named OpenEAP's roughness and distances alone, also where FEMA's cross sections stand."""
+    from openeap.hec import level, ras_model
+
+    run = mouth(method="1d")
+    run.cache["ras"] = NS(meta={"run_by": "OpenEAP", "software": "HEC-RAS 6.6"})
+    assert not any("roughness are those of" in a for a, _ in words.model_rows(run))
+    monkeypatch.setattr(ras_model, "last", lambda run: {"fema_miles": [0.12, 2.61]})
+    monkeypatch.setattr(level, "whose", lambda run: level.YOURS if whose else level.FEMAS)
+    rows = words.model_rows(run)
+    i = next(i for i, (a, _) in enumerate(rows) if a.endswith(f"roughness are those of {said}"))
+    assert rows[i][1].startswith("mile 0.1 to mile 2.6. ") and "Length of river" in rows[i - 1][0] and "Distance between" in rows[i + 1][0]
+
+
+def test_the_draft_names_the_length_that_the_runs_really_had(mouth):
+    """OpenEAP makes a run longer where the flood still moves at its end. The plan named the hours on the list: 10 instead of 25 at a dam in South Carolina, 16 instead of 64 at one in Ohio."""
+    run = mouth()
+    run.cache["ras"] = NS(meta={"run_by": "OpenEAP", "software": "HEC-RAS 6.6"})
+    listed = {a: b for a, b in words.model_rows(run)}
+    hours = float(listed["Design flood runs: length"].split()[0])
+    run.cache["ras"].meta["summary"] = {"sdf": {"hours": 2 * hours}, "sdf_no_breach": {"hours": 2 * hours}, "sunny_day": {"hours": float(listed["Sunny-day run: length"].split()[0])}}
+    rows = {a: b for a, b in words.model_rows(run)}
+    assert rows["Design flood runs: length"] == f"{2 * hours:g} hr. OpenEAP made them longer than the {hours:g} on the list, because the flood was still moving down the valley"
+    assert rows["Sunny-day run: length"] == listed["Sunny-day run: length"]
+
+
+def test_the_draft_names_the_interval_and_the_solver_that_the_runs_really_had(mouth):
+    """HEC-RAS was not stable at 6 seconds at a dam in Indiana, and all floods ran with 2. The plan named the 6 on the list."""
+    run = mouth(method="1d")
+    run.cache["ras"] = NS(meta={"run_by": "OpenEAP", "software": "HEC-RAS 6.6"})
+    listed = dict(words.model_rows(run))
+    n = float(listed["Computation interval"].split()[0])
+    summary = run.cache["ras"].meta["summary"] = {k: {"step_s": n, "solver": "fv"} for k in ("sunny_day", "sdf_no_breach", "sdf")}
+    assert dict(words.model_rows(run)) == listed
+    for x in summary.values():
+        x.update(step_s=n / 2, solver="fd")
+    rows = dict(words.model_rows(run))
+    assert rows["Computation interval"] == f"{n / 2:g} s. The list has {n:g} s, and HEC-RAS was not stable with that"
+    assert rows["Solution method"].startswith("Finite difference. The list has finite volume, and HEC-RAS")
+    summary["sunny_day"]["step_s"] = n
+    said = dict(words.model_rows(run))["Computation interval"]
+    assert said.startswith(f"{n:g} s (sunny-day breach); {n / 2:g} s (design flood, dam intact, design flood breach). The list has {n:g} s")
+
+
 def test_the_draft_names_what_sets_the_water_at_the_lower_end(mouth):
     run = mouth()
     run.cache["ras"] = NS(meta={"run_by": "OpenEAP", "software": "HEC-RAS 6.6"})

@@ -65,6 +65,14 @@ def test_a_refusal_that_nobody_has_written_down_is_quoted(tmp_path):
     assert messages.explain(ras_run.words(tmp_path / "openeap.prj", 1) + "\nit wrote no results.")[0].id == "ras_no_results"
 
 
+def test_a_flood_that_passes_the_end_of_a_bridges_table_is_told_with_its_place():
+    """HEC-RAS 6.6 below a dam in Lexington, Kentucky, on FEMA's own bridges."""
+    said = ("*****  Warning!  Extrapolated above/beyond Rating Curve (Bridge/Culvert/etc.)  *****\r\n(The extrapolation may have been caused by model instability)\r\n"
+            "At River   River      Reach   Below dam      R.S.   30196\r\n\r\nUnsteady Went Unstable\r\n")
+    f = messages.explain(said, "ras")[0]
+    assert f.id == "ras_unstable" and "the bridge or culvert at river station 30196" in f.says and any("HTab" in x for x in f.problem.fix)
+
+
 def test_a_finished_run_whose_own_tables_failed_gets_a_note_and_no_question(tmp_path):
     """HEC-RAS 6.2 at Lake Needwood, Maryland: all floods were there, and beside two plans stood a file with an error."""
     from openeap.expert import checks
@@ -479,6 +487,45 @@ def test_volumes_that_were_converted_twice():
     assert "a second conversion" in run(0.8107).says and run(1.0) is None and run(0.9) is None
 
 
+def test_a_dam_that_stands_dry_and_lets_out_next_to_nothing(monkeypatch):
+    """A dry dam in South Carolina (SC02468) has 0.1 acre-feet on record at its normal pool. The model's two cross sections in the reservoir hold 0.9, and the failure lets out 41 cfs: three questions about a flood that nobody would see."""
+    import numpy as np
+
+    from openeap.expert import checks, doctor
+    from openeap.expert.case import Case
+
+    def made(more=0.75, size=1.0, times=1.0):
+        t = np.arange(0.0, 3.0, 1 / 60)
+        flow = size * (4.2 + 37.0 * np.exp(-(((t - 1.0) / 0.1) ** 2)))
+        c = Case(kind="1d", t=t, s=np.array([100.0, 2000.0]), flow=np.stack([flow, flow], axis=1), level=np.full((len(t), 2), 100.0))
+        curve = [[100.0, 0.0], [104.0, 0.1], [106.0, 0.7], [117.0, 130.0], [120.0, 200.0]]
+        c.series.update(pool=np.interp(t, [0.0, 1.0, 1.2, 3.0], [104.0, 104.0, 100.5, 100.5]), dam_flow=flow)
+        c.reservoir["curve"] = [[z, times * v + (more if 100.0 < z < 110.0 else 0.0)] for z, v in curve]
+        c.dam.update(breach=True, name="Dam", bottom_width_ft=10.0, bottom_ft=100.0, breach_hr=1.0, formed_hr=0.05, set={"hours": 0.05}, crest=[[0.0, 117.0], [500.0, 117.0]])
+        c.plan["step_s"] = 30.0
+        c.known = {"flood": "sunny_day", "curve": curve, "dam": {"height_ft": 17.0, "crest_ft": 117.0, "bed_ft": 100.0, "pool_ft": 104.0, "normal_acft": 0.1, "max_acft": 137.0}}
+        return c
+
+    def run(**k):
+        return {f.id: f for f in checks.examine(made(**k))}
+
+    f = run()
+    assert "storage_off" not in f and [f[k].severity for k in ("pilot_high", "step_long")] == ["note"] * 2, {k: (v.severity, v.says) for k, v in f.items()}
+    assert all("lets out no more than 41.2 cfs, which stays in the stream's channel, so nothing in the plan hangs on it." in f[k].says for k in ("pilot_high", "step_long"))
+    f = run(size=100.0)  # the same shares in a flood of 4,120 cfs
+    assert all(f[k].severity in ("check", "wrong") and "lets out no more" not in f[k].says for k in ("pilot_high", "step_long"))
+    assert f["storage_off"].severity == "wrong"  # here the water at the normal pool is the whole flood
+    assert run(more=8.0)["storage_off"].severity == "wrong"  # 8 acre-feet are a twentieth of the full reservoir
+    assert "storage_off" in run(times=1.6)  # the full reservoir counts as before
+
+    past = []
+    monkeypatch.setattr(doctor.trained, "join", lambda kind, z, found, flood: past.append(kind) or found)
+    doctor.seen(made())
+    assert past == []  # nor does the trained part ask: it learned from floods
+    doctor.seen(made(size=100.0))
+    assert past == ["1d"]
+
+
 def test_a_levee_between_two_basins_stands_on_no_river(tmp_path):
     """In HEC's example of the L40 levee the river of the model lies elsewhere, 40 ft lower. The levee's breach must not be measured by it."""
     import h5py
@@ -777,6 +824,27 @@ def test_a_peak_that_the_reservoir_cannot_give_is_told():
     assert says(1.6, weir_coef=2.6).severity == says(1.6, weir_coef=26.0).severity == "wrong"
 
 
+def test_a_river_in_flood_is_not_held_against_the_formulas_for_the_failure():
+    """Lewiston Dam, California: 755,000 cfs came out of the dam, 1.9 times the largest formula, but 376,000 cfs of it were the river's own flood, which ran out before the dam failed."""
+    import numpy as np
+
+    from openeap.expert import checks
+    from openeap.expert.case import Case
+
+    def says(before, peak=755000.0, formula=404545.0, breach_hr=1.0):
+        t = np.linspace(0, 5, 301)
+        c = Case(kind="1d", t=t)
+        c.series.update(pool=np.full(301, 130.0), dam_flow=np.where(t < 1.5, before, peak))
+        c.dam.update(breach=True, bottom_width_ft=50.0, breach_hr=breach_hr, set={})
+        return {f.id: f for f in checks.examine(c, {"peak.vs_largest_known": math.log(peak / formula), "breach.wanted": 1.0})}.get("peak_out_of_range")
+
+    assert says(376000.0) is None
+    f = says(3000.0)
+    assert f.severity == "check" and f.says == "The peak out of the dam (755,000 cfs) is 1.9 times the largest that the formulas from past failures give for this dam." and f.numbers["expected"] == pytest.approx(407545)
+    assert "is 2 times the largest" in (f := says(100000.0, peak=1009090.0)).says and f.says.endswith("give for this dam, with the 100,000 cfs that came out of it before it failed.")
+    assert says(376000.0, breach_hr=None) is not None  # nobody knows when it failed
+
+
 def test_a_breach_without_a_bottom_is_told_only_where_the_dam_is_piping():
     """HEC-RAS lets water through the hole of a piping dam only over the breach's bottom width, whatever its side slopes."""
     share = opening_pace()[1]
@@ -911,8 +979,8 @@ def test_a_cross_section_with_a_typing_error_is_told():
     assert said(10.0, road=2050.0) is None and said(14.0, road=2050.0).numbers["has"] == pytest.approx(12.0)  # beside a road the bed is cut for the opening
 
 
-def river(path, start, end, unit="Acre Feet", reaches=1):
-    """A result file of a 1D finite volume run: three cells of one acre each, with this much water at the start and at the end. 2 acre-feet come in and 17 go out."""
+def river(path, start, end, unit="Acre Feet", reaches=1, tables="Property Tables"):
+    """A result file of a 1D finite volume run: three cells of one acre each, with this much water at the start and at the end. 2 acre-feet come in and 17 go out. tables: what HEC-RAS calls the group of its tables."""
     import h5py
     import numpy as np
 
@@ -921,8 +989,8 @@ def river(path, start, end, unit="Acre Feet", reaches=1):
     acre = 43560.0 if unit == "Acre Feet" else 1000.0
     with h5py.File(path, "w") as f:
         f[f"{R.SECTIONS}/Attributes"] = np.array([(b"Creek", f"reach {k % reaches}".encode(), b"%d" % (900 - k)) for k in range(3)], dtype=[("River", "S16"), ("Reach", "S16"), ("RS", "S8")])
-        f[f"{R.SECTIONS}/Property Tables/Cell Info"] = np.array([[0, 3], [3, 2], [5, 2]])
-        f[f"{R.SECTIONS}/Property Tables/Cell Value"] = np.array([[100, 0, acre], [104, 4 * acre, acre], [120, 20 * acre, acre], [90, 0, acre], [93, 3 * acre, acre], [80, 0, acre], [90, 10 * acre, acre]])
+        f[f"{R.SECTIONS}/{tables}/Cell Info"] = np.array([[0, 3], [3, 2], [5, 2]])
+        f[f"{R.SECTIONS}/{tables}/Cell Value"] = np.array([[100, 0, acre], [104, 4 * acre, acre], [120, 20 * acre, acre], [90, 0, acre], [93, 3 * acre, acre], [80, 0, acre], [90, 10 * acre, acre]])
         f[f"{R.SERIES}/Cross Sections/Cells"] = np.array([[150, 100 + a, 90 + b, 80 + c, 70] for a, b, c in (start, (9, 9, 9), end)], dtype="float32")
         v = f.create_group(R.ACCOUNT)
         v.attrs.update({"Error": -2.5, "Error Percent": 6.25, "Volume Starting": 38.0, "Volume Ending": 20.5, "Total Boundary Flux of Water In": 2.0, "Total Boundary Flux of Water Out": 17.0, "Vol Accounting in": unit})
@@ -969,6 +1037,8 @@ def test_the_volume_error_of_a_finite_volume_run_comes_from_the_cells_and_not_fr
         assert all(type(x) is float for x in got)  # a number of numpy's own kind could not be written into the results' YAML file
     lost, pct, said = of((10, 10, 10), (5, 3, 5))
     assert (lost, pct, said) == pytest.approx((-2.0, 100 * 2 / 37, 6.25), rel=1e-4)  # water that is really missing is told
+    # HEC-RAS 6.2 has another name for its tables: at a dam in Iowa OpenEAP took HEC-RAS's 7.9% there, tried other ways to compute the flood and asked about water that wasn't missing
+    assert of((10, 10, 10), (5, 5, 5), tables="Hyd Property Tables") == pytest.approx((0.0, 0.0, 6.25), abs=1e-4)
     assert of((10, 10, 10), (5, 5, 5), reaches=2) == (-2.5, 6.25, 6.25)  # cells of several reaches are not told apart: HEC-RAS's own number then
 
     def says(own, hec, **known):
@@ -995,8 +1065,11 @@ def test_steps_that_hec_ras_left_unsolved_are_counted_from_the_steps_and_not_fro
     log = ("Maximum iteration location              \t\tRS\t WSEL\tERROR\tITERATIONS\r\n01JAN2030 07:49:48  River           \tBelow dam       \t21827   \t  819.11\t   0.142\t20\r\n"
            "01JAN2030 07:50:42  River           \tBelow dam       \t21827   \t  819.11\t  -0.711\t20\r\n01JAN2030 07:51:30  River           \tBelow dam       \t1200.5* \t  -19.12\t   0.641\t20\r\n")
 
-    def of(two=None, one=None, log=None, ft=1.0, cells=None):
+    def of(two=None, one=None, log=None, ft=1.0, cells=None, top=None):
         with h5py.File(tmp_path / "x.hdf", "w") as f:
+            if top is not None:
+                f[f"{R.SECTIONS}/Attributes"] = np.array([(b"River", b"Below dam", b"21827"), (b"River", b"Below dam", b"1200.5*")], dtype=[(k, "S16") for k in ("River", "Reach", "RS")])
+                f[f"{R.SERIES}/Cross Sections/Water Surface"] = np.array([[800.0, -30.0], top], "float32")
             f.create_group("Results/Unsteady/Summary").attrs["Maximum WSEL Error"] = 0.0004
             f[f"{R.SERIES}/Time"] = np.linspace(0.0, 1 / 24, 13)
             f.create_group("Plan Data/Plan Information").attrs["Computation Time Step Base"] = b"6SEC"
@@ -1022,12 +1095,16 @@ def test_steps_that_hec_ras_left_unsolved_are_counted_from_the_steps_and_not_fro
     assert (x.pct, x.ft) == pytest.approx((0.0, 0.2))  # its second column is a flow
     x = of(log=log)  # the finite volume solver leaves a line for each such step, and an hour has 600 of 6 seconds
     assert (x.pct, x.ft, x.places) == pytest.approx((100 * 2 / 600, 0.711, 2))
-    assert of(log="Finished Unsteady Flow Simulation") == R.Unsolved(0.0, 0.0, 0.0, 0) and np.isnan(of().pct) and R.left_row(of()) == {}  # a file that does not say
+    assert of(log="Finished Unsteady Flow Simulation") == R.Unsolved(0.0, 0.0, 0.0, 0, 0.0) and np.isnan(of().pct) and R.left_row(of()) == {}  # a file that does not say
     assert of(two=[0.01, 0.6], log=log).pct == 50.0
+    assert np.isnan(x.top_ft) and [round(of(log=log, top=q).top_ft, 3) for q in ([830.0, 5.0], [820.2, 5.0], [830.0, -18.1], [820.5, -10.0])] == [0.0, 0.711, 0.641, 0.0]  # where the water stood at its highest
+    both = of(one=[[0.01, 900.0], [0.711, 5.0]], log=log, top=[830.0, 5.0])  # HEC's Linux solver writes both, the table and the lines
+    assert (both.pct, both.ft, both.top_ft) == pytest.approx((50.0, 0.711, 0.0))
+    assert of(log=log, top=[2461.0, 5.0], ft=3.0).top_ft == pytest.approx(0.0) and of(log=log, top=[819.9, 5.0], ft=3.0).top_ft == pytest.approx(2.133, abs=0.001)
 
 
 @pytest.mark.parametrize("kind, left, severity", [  # share of the steps, furthest off, share without the three cells that are off most often, how many cells
-    ("1d", (0.6, 0.7, 0.0, 1), None), ("1d", (0.05, 3.0, 0.0, 1), "check"), ("1d", (6.7, 0.9, 0.0, 1), "check"), ("1d", (48.0, 6.0, 0.0, 1), "wrong"),
+    ("1d", (0.6, 0.7, 0.0, 1), None), ("1d", (0.05, 3.0, 0.0, 1), "check"), ("1d", (0.02, 3.7, 0.0, 1, 0.0), None), ("1d", (0.02, 3.7, 0.0, 1, 1.4), "check"), ("1d", (6.7, 3.7, 0.0, 1, 0.0), "check"), ("1d", (6.7, 0.9, 0.0, 1), "check"), ("1d", (48.0, 6.0, 0.0, 1), "wrong"),
     ("2d", (3.0, 8.0, 0.0, 2), None), ("2d", (48.4, 4.4, 0.1, 7), "note"), ("2d", (23.9, 10.2, 6.1, 10), "check"), ("2d", (89.2, 15.5, 26.4, 31), "wrong")])
 def test_a_run_that_went_on_without_having_solved_its_steps_is_told(kind, left, severity):
     from openeap.expert import checks
@@ -1040,6 +1117,7 @@ def test_a_run_that_went_on_without_having_solved_its_steps_is_told(kind, left, 
     assert (f and f.severity) == severity
     if f:
         assert f"{left[1]:.1f} ft at most" in f.says and ("much of what it wrote down" in f.says) == (severity == "wrong") and f.places[0].says == ("river station 52" if kind == "1d" else "cell 52 of Valley")
+        assert ("1.4 ft where the water stood at its highest" in f.says, "still rising or falling there" in f.says) == (left[4:] == (1.4,), left[4:] == (0.0,))  # Kansas: 3.7 ft off, 17 ft below the highest water there
         assert ("less than 0.1% of its steps" in f.says) == (left[0] < 0.1) and (f"at {left[3]} different cells in turn" in f.says) == (kind == "2d" and severity != "note")
 
 
@@ -1108,7 +1186,7 @@ def test_the_sections_above_the_dam_belong_to_the_reservoir(tmp_path):
 
     from openeap.expert.case import Reader, _above_the_dam
 
-    def of(cells, si=1.0):
+    def of(cells, si=1.0, tables="Property Tables"):
         path = tmp_path / "x.hdf"
         path.unlink(missing_ok=True)
         with h5py.File(path, "w") as f:
@@ -1117,8 +1195,8 @@ def test_the_sections_above_the_dam_belong_to_the_reservoir(tmp_path):
             box = np.array([[0, 50], [0, 10], [100, 10], [100, 50]]) / si  # 100 ft wide, its bed at 10 ft
             f[f"{g}/Station Elevation Info"], f[f"{g}/Station Elevation Values"] = np.array([[0, 4], [4, 4], [8, 4]]), np.vstack([box] * 3)
             if cells:  # as HEC-RAS 6.6 has them: from section to section, and a quarter of the length across the dam
-                f[f"{g}/Property Tables/Cell Info"] = np.array([[0, 2], [2, 2], [4, 2]])
-                f[f"{g}/Property Tables/Cell Value"] = np.array([[z / si, w * (z - 10) * 100 / si**3, w * 100 / si**2] for w in (20.0, 5.5, 5.5) for z in (10, 20)])
+                f[f"{g}/{tables}/Cell Info"] = np.array([[0, 2], [2, 2], [4, 2]])
+                f[f"{g}/{tables}/Cell Value"] = np.array([[z / si, w * (z - 10) * 100 / si**3, w * 100 / si**2] for w in (20.0, 5.5, 5.5) for z in (10, 20)])
         with h5py.File(path, "r") as f:
             r = Reader(f, path)
             r.ft = si
@@ -1127,7 +1205,8 @@ def test_the_sections_above_the_dam_belong_to_the_reservoir(tmp_path):
             return np.array(r.c.reservoir["curve"])
 
     for si in (1.0, 1 / 0.3048):
-        assert of(True, si)[:, 1] == pytest.approx([0.0, 1.0, 2.0 + 25.5 * 500 / 43560, 9.0 + 25.5 * 3000 / 43560], rel=1e-6)  # above the end of a cell's table the walls go on straight
+        for tables in ("Property Tables", "Hyd Property Tables"):  # HEC-RAS 6.6 and 6.2
+            assert of(True, si, tables)[:, 1] == pytest.approx([0.0, 1.0, 2.0 + 25.5 * 500 / 43560, 9.0 + 25.5 * 3000 / 43560], rel=1e-6)  # above the end of a cell's table the walls go on straight
         assert of(False, si)[:, 1] == pytest.approx([0.0, 1.0, 2.0 + 20 * 500 / 43560, 9.0 + 20 * 3000 / 43560], rel=1e-6)  # finite difference: from the sections themselves
     assert of(True)[:, 0].tolist() == [5, 10, 15, 40]
 
@@ -1313,6 +1392,64 @@ def test_water_above_the_end_of_a_section_goes_over_a_lateral_structure(tmp_path
     assert got[:, 1].tolist() == [True] * 3 + [False] * 6 and got[:, 0].tolist() == [False] * 3 + [True] * 2 + [False] * 4
 
 
+def test_what_runs_over_a_levee_and_out_of_the_model_is_read(tmp_path):
+    import h5py
+    import numpy as np
+
+    from openeap.expert.case import SERIES, Reader, Way, _sideways
+
+    path, names = tmp_path / "x.hdf", ["Type", "River", "Reach", "RS", "US Type", "DS Type", "DS River", "DS Reach", "DS RS", "DS SA/2D"]
+    rows = [("Lateral", "Stream", "Below dam", "8.5", "XS", "--", "", "", "", ""), ("Lateral", "Stream", "Below dam", "5.5", "XS", "SA", "", "", "", "Behind the levee"),
+            ("Lateral", "Stream", "Below dam", "4.5", "XS", "XS", "Creek", "Upper", "7", ""), ("Lateral", "Other", "Below dam", "3.5", "XS", "--", "", "", "", ""), ("Bridge", "Stream", "Below dam", "2.5", "XS", "XS", "", "", "", "")]
+    with h5py.File(path, "w") as f:
+        f["Geometry/Structures/Attributes"] = np.array([tuple(x.encode() for x in r) for r in rows], dtype=[(k, "S20") for k in names])
+        f[f"{SERIES}/Time"] = np.array([0.0, 0.5, 1.0])
+        for rs, q in (("8.5", [0.0, 200.0, 0.0]), ("5.5", [0.0, 50.0, -50.0]), ("4.5", [10.0, 10.0, 10.0])):
+            d = f.create_dataset(f"{SERIES}/Lateral Structures/Stream Below dam {rs}/Structure Variables", data=np.array([[7.0, x] for x in q]))
+            d.attrs["Variable_Unit"] = np.array([[b"Stage HW", b"ft"], [b"Total Flow", b"cfs"]])
+    with h5py.File(path, "r") as f:
+        way = Way({("Stream", "Below dam"): 0.0}, [("Stream", "Below dam", str(k)) for k in range(9, 0, -1)], np.arange(9.0, 0.0, -1.0), np.arange(9) * 100.0)
+        got = _sideways(Reader(f, path), way)
+    assert [(x["rs"], x["s_ft"], x["to"], x["peak_cfs"]) for x in got] == [("8.5", 50.0, "", 200.0), ("5.5", 350.0, "Behind the levee", 50.0), ("4.5", 450.0, "Creek, Upper, 7", 10.0)]
+    assert [x["acft"] for x in got] == pytest.approx([100 * 86400 / 43560, 12.5 * 86400 / 43560, 10 * 86400 / 43560], abs=0.01)  # what comes back counts against it
+
+
+def test_water_that_leaves_the_model_over_a_levee_is_asked_about():
+    """In Nebraska 64% of a sunny-day flood ran over FEMA's levees and out of the model, and OpenEAP blamed a closed road that was not there."""
+    import numpy as np
+
+    from openeap.expert import checks
+
+    def ask(*gone, rule=checks.lost_over_levees):
+        c = wave_1d(sideways=[{"rs": rs, "s_ft": s, "to": to, "peak_cfs": q, "acft": v} for rs, s, to, q, v in gone])
+        return next(rule(checks.Exam(c)), None)
+
+    c = wave_1d()
+    flood = float(np.trapezoid(c.flow, c.t, axis=0).max()) * 3600 / 43560
+    f = ask(("7698", 5000.0, "", 200.0, 0.3 * flood), ("6109", 8000.0, "", 100.0, 0.2 * flood), ("5000", 9000.0, "Behind the levee", 100.0, 0.2 * flood))
+    assert f.severity == "check" and f.says.startswith("At 2 places from 0.9 to 1.5 miles below the dam (river stations 7698 to 6109) ") and " 50% of this flood" in f.says and "No map shows it" in f.says
+    assert "7698" in f.evidence[0] and "200 cfs" in f.evidence[0] and f.places[0].mile == pytest.approx(0.95, abs=0.05) and f.numbers["has"] == pytest.approx(0.5 * flood)
+    one = ask(("7698", 5000.0, "", 20.0, 0.05 * flood))
+    assert one.severity == "note" and one.says.startswith("At 0.9 miles below the dam (river station 7698) ")
+    assert ask(("7698", 5000.0, "", 20.0, 0.01 * flood)) is None and ask(("7698", 5000.0, "Pond", 500.0, 0.5 * flood)) is None and ask() is None
+
+
+def test_a_flood_that_leaves_over_the_levees_is_not_held_by_a_road():
+    import numpy as np
+
+    from openeap.expert import checks
+
+    def ask(aside):
+        c = wave_1d(sideways=[{"rs": "7698", "s_ft": 8000.0, "to": "", "peak_cfs": aside, "acft": 20.0}])
+        low = c.s > 7900.0
+        c.flow[:, low] *= 0.2
+        c.along["path_top"] = np.where(low, c.along["path_top"], np.maximum(c.along["path_top"], np.interp(7900.0, c.s, c.along["path_top"]) + 12.0))
+        c.dam.update(breach=True, bottom_width_ft=50.0, breach_hr=1.0)
+        return next(checks.flood_stopped(checks.Exam(c, {"peak.vs_own_breach": 0.0, "breach.wanted": 1.0})), None)
+
+    assert "stops most of this flood" in ask(50.0).says and ask(700.0) is None
+
+
 def test_a_waiting_count_that_hec_ras_does_not_take_is_named_as_the_cause():
     """HEC-RAS 6.6 takes a number over 100 as 1 and says nothing."""
     import numpy as np
@@ -1347,6 +1484,9 @@ def test_a_flood_of_two_or_three_cells_is_asked_about():
     f = across(250.0)["cells_coarse"]
     assert f.severity == "check" and "2.5 cells" in f.says and f.numbers["expected"] == pytest.approx(250 / 6, abs=0.1)
     assert across(140.0)["cells_coarse"].severity == "wrong" and "cells_coarse" not in across(320.0) and "cells_coarse" not in across(320.0, flood="sdf")
+    f = across(6.0, cell=20.0)["cells_coarse"]  # 34 cfs below a dry dam in South Carolina: OpenEAP lays no smaller cells
+    assert f.severity == "check" and "only about 6 ft wide" in f.says and "20 ft is the smallest cell that OpenEAP lays" in f.says and f.numbers["least"]
+    assert across(6.0, cell=20.0, flood="sdf")["cells_coarse"].severity == "wrong"
     f = across(4200.0, cell=600.0, flood="sdf")["cells_coarse"]  # wide enough for seven cells, but six times the cells that this model should have
     assert f.severity == "check" and "6 times the 100 ft" in f.says and f.numbers["expected"] == pytest.approx(100.0) and "cells_coarse" not in across(4200.0, cell=375.0, flood="sdf")
 
@@ -1825,6 +1965,151 @@ def test_sections_that_suit_the_largest_flood_are_not_asked_about_for_a_smaller_
     assert f.severity == "check" and "names 30 ft" in f.says and f.numbers["expected"] == pytest.approx(500.0)
 
 
+def test_a_section_that_ends_where_the_next_one_begins_is_not_too_short(tmp_path):
+    """At the inside of a bend in Oklahoma FEMA's sections stand together like the spokes of a wheel, 3 to 14 ft apart, and the check asked why they end under water (find 370). Sections side by side in a straight valley don't meet."""
+    import h5py
+    import numpy as np
+
+    from openeap.expert.case import Reader, _at_another
+
+    lines = [[(0, 0), (500, 0), (1000, 0)], [(8, 6), (300, 400)], [(20, 1000), (1000, 1000)], [(20, 1022), (1000, 1022), (1000, 1022)], [(1060, 1022), (2000, 1022)]]  # the last one begins 60 ft past the end of the one before it
+    path = tmp_path / "x.hdf"
+    with h5py.File(path, "w") as f:
+        n = np.array([len(q) for q in lines])
+        f["Geometry/Cross Sections/Polyline Info"] = np.column_stack([np.r_[0, np.cumsum(n)[:-1]], n, 0 * n, 0 * n + 1])
+        f["Geometry/Cross Sections/Polyline Points"] = np.array([p for q in lines for p in q], float)
+    with h5py.File(path, "r") as f:
+        assert _at_another(Reader(f, path), [0, 1, 2, 3]).tolist() == [[False, False], [True, False], [False, False], [False, False]]
+
+
+def test_a_creek_that_is_gone_from_femas_sections_is_named():
+    """In the exam on FEMA's rivers a creek filled up to the height of its water by 5 to 10 ft at every section got no question: only FEMA's file knows where the bed is (find 372). The whole model on another datum is another mistake."""
+    import numpy as np
+
+    from openeap.expert import checks
+
+    def run(more, some=1.0):
+        c = wave_1d()
+        n = len(c.s)
+        rs, bed = [str(9000 - 10 * i) for i in range(n)], np.array(c.along["path_bed"], float)
+        now = bed + np.where(np.arange(n) < some * n, more, 0.0)
+        c.mesh.update(path_rs=rs, stations=rs)
+        c.along.update(path_bed=now, path_channel=now)
+        c.known["fema"] = [[r, float(z), 1000.0, 1100.0, 500.0, 0.04] for r, z in zip(rs, bed)]
+        return {f.id: f for f in checks.examine(c)}.get("creek_filled")
+
+    wave = 7.0 + 2.0 * np.sin(np.arange(31))
+    f = run(wave)
+    assert f.severity == "wrong" and "At 31 of the 31 cross sections" in f.says and "by 7.0 ft in the middle" in f.says and "no longer confirm" in f.says and run(wave, some=0.3).severity == "wrong"
+    assert run(0.0) is None and run(7.0) is None and run(-wave) is None and run(30 * wave) is None and run(wave, some=0.08) is None  # one or two sections may be another matter (section_spike)
+
+
+def test_the_roughness_of_femas_sections_is_held_against_femas():
+    """FEMA's levels confirm its model with FEMA's roughness. In Oklahoma (OK02087) it is twice what the land cover gives, and the check asked about it (find 371). A roughness that somebody changed since shows much sooner."""
+    import numpy as np
+
+    from openeap.expert import checks, signs
+
+    def run(n, theirs=0.12, share=1.0):
+        c = wave_1d()
+        rs = [str(9000 - 10 * i) for i in range(len(c.s))]
+        c.mesh["stations"], a = rs, np.ones(len(c.s))
+        c.along.update(n=n * a, n_channel=0.8 * n * a, n_beside=1.6 * n * a)
+        c.known["suggested"].update(n=0.055, channel_n=0.04)
+        if theirs:
+            c.known["fema"] = [[r, 500.0, 1000.0, 1100.0, 500.0, 0.8 * theirs] for r in rs[:int(share * len(rs))]]
+        assert signs.signs(c)["rough.vs_suggested"] == pytest.approx(np.log(n / (theirs if theirs and share > 0.5 else 0.055)))
+        return next((f for f in checks.examine(c) if f.id in ("n_low", "n_high")), None)
+
+    assert run(0.12) is None and run(0.12, theirs=None).id == "n_high" and run(0.12, share=0.4).id == "n_high"  # few of FEMA's sections say nothing about the others
+    assert run(0.15).severity == "check" and "FEMA's model" in run(0.15).says and run(0.15).numbers["expected"] == pytest.approx(0.12) and run(0.06).severity == "wrong" and run(0.06).id == "n_low"
+
+
+def test_what_femas_own_model_has_so_is_no_question():
+    """FEMA's sections are surveyed: a scour hole, a wide channel or a long way between two of them is no mistake of the user's. A section that was changed since stays one."""
+    import numpy as np
+
+    from openeap.expert import checks
+
+    def run(ident, hole=(), channel=100.0, given=True, gone=0, scour=20.0):
+        c = wave_1d(1500.0)
+        n = len(c.along["path_bed"])
+        rs = [str(9000 - 10 * i) for i in range(n)]
+        bed = np.array(c.along["path_bed"], float)
+        theirs = bed.copy()
+        theirs[4] -= scour  # FEMA's own model has a hole there
+        now = theirs.copy()
+        for i, deep in hole:
+            now[i] -= deep
+        c.along.update(path_bed=now, path_channel=now, channel=np.full(len(c.s), channel), low_width=np.full(len(c.s), 4.0))
+        c.mesh.update(path_rs=rs, stations=[rs[int(np.argmin(np.abs(c.along["path_s"] - s)))] for s in c.s])
+        if given:
+            c.known["fema"] = [[r, float(z), 1000.0, 1100.0] for r, z in zip(rs, theirs)] + [["1", 0.0, 0.0, 1.0]] * gone
+        return {f.id: f for f in checks.examine(c)}.get(ident)
+
+    f = run("section_spike")
+    assert f.severity == "note" and "FEMA's own model has it so" in f.says and run("section_spike", given=False).severity in ("check", "wrong")
+    f = run("section_spike", hole=[(8, 12.0)])  # smaller than FEMA's own hole, but not FEMA's
+    assert f.severity in ("check", "wrong") and "river station 8920" in f.says and "FEMA" not in f.says
+    assert run("section_spike", hole=[(3, -30.0)]).severity in ("check", "wrong")  # the one beside it was changed
+    f = run("banks_wide")
+    assert f.severity == "note" and "FEMA's own model has them there" in f.says and run("banks_wide", channel=140.0).severity == "wrong" and run("banks_wide", given=False).severity == "wrong"
+    f = run("sections_sparse", scour=0.0)
+    assert f.severity == "note" and "as in FEMA's own model" in f.says and run("sections_sparse", gone=1, scour=0.0).severity == "check"  # one of FEMA's sections is missing
+
+
+@pytest.mark.parametrize("given, severity", [(None, "check"), (200.0, "note"), (10.0, "check")])
+def test_a_reach_length_that_femas_own_file_has_wrong_is_no_question(given, severity):
+    """South Carolina: a section stands 10 ft below another one, whose length still goes to the next but one, 200 ft away. The user can't know better than the published model."""
+    from openeap.expert import checks
+
+    c = wave_1d(1500.0)
+    c.mesh["length_odd"] = ["8920", 200, 10]
+    if given:
+        c.known["fema"] = [["8920", 500.0, 1000.0, 1100.0, given]]
+    f = {f.id: f for f in checks.examine(c)}["lengths_wrong"]
+    assert f.severity == severity and ("FEMA's own model has it so" in f.says) == (severity == "note")
+
+
+@pytest.mark.parametrize("fema", [False, True])
+def test_water_over_the_ends_of_femas_sections_has_another_way_out(fema):
+    """FEMA's end at its 100-year flood. OpenEAP makes them as long as it can by itself, so the list's margin changes nothing there: only 2D does."""
+    from types import SimpleNamespace
+
+    from openeap.expert import checks, fixes
+    from openeap.hec.settings import Var
+
+    c = wave_1d(1500.0)
+    c.mesh.update(edge_wet=20, edge_cells=60, edge_deepest_ft=9.0, edge_at=[["8920", 9.0], ["8910", 4.0]])
+    if fema:
+        c.known["fema"] = [["8920", 500.0, 1000.0, 1100.0]]
+    f = {f.id: f for f in checks.examine(c)}["sections_narrow"]
+    assert f.severity == "wrong" and ("FEMA drew its cross sections for the 100-year flood" in f.says) == fema
+    of = lambda key, now, choices=None: Var(key, "ras", "", key, now, "", "", value=now, choices=choices or {}, kind="choice" if choices else "number")  # noqa: E731
+    ways = fixes.ways(f, fixes.Desk({"ras": SimpleNamespace(vars=[of("margin_ft", 500.0), of("xs_rise", 0.0), of("method", "1d", {"1d": "1D", "2d": "2D"})])}))
+    assert ("margin_ft" in str([w.changes for w in ways])) != fema and any(w.changes.get("ras", {}).get("method") == "2d" and ("no longer confirm" in w.effect) == fema for w in ways)
+
+
+def test_sections_far_apart_that_samuels_would_allow_are_measured_against_openeaps_own_spacing():
+    """The text said "1,404 ft apart, and the rule asks for about 4,340 ft or less": no reason to ask at all."""
+    from openeap.expert import checks
+
+    def run(suggested, slope):
+        c = wave_1d(1400.0, suggested)
+        bed = 500.0 - slope * c.s
+        rise = bed - c.along["bed"]
+        c.along.update(bed=bed, top=c.along["top"] + rise)
+        c.level = c.level + rise
+        for k in ("path_bed", "path_top"):
+            if k in c.along:
+                c.along[k] = c.along[k] + rise
+        return {f.id: f for f in checks.examine(c)}.get("sections_sparse")
+
+    f = run(700.0, 0.0002)
+    assert "1,400 ft apart, 2 times the 700 ft that OpenEAP takes at most" in f.says and "allows up to" in f.says and "or less" not in f.says
+    assert run(None, 0.0002) is None  # a study's own sections, close enough by the rule
+
+
 def test_a_stream_too_steep_for_1d_is_named_as_the_cause_of_the_swings():
     """Below a dam in New Hampshire the stream falls 135 ft within 600 ft. HEC gives 1 in 10 as the limit for 1D."""
     import numpy as np
@@ -1924,6 +2209,11 @@ def test_a_larger_streams_flood_that_stops_the_dams_flood_for_an_hour_is_no_swin
     assert "up to 0.5" in run(*quick, loss=0.5 * at)["oscillation"].says and "Loss coefficients" not in run(*quick, loss=0.5 * np.roll(at, -5))["oscillation"].says
     says = run(*quick, cfs_per_ft=10000.0)["oscillation"].says
     assert "moves by 0." in says and "hardly touched" in says
+    # above the mouth of a stream eight times as large in South Carolina: 5,000 cfs go up and down by 500 from minute to minute for hours, and the level stands still
+    small = [(1.0 + 0.1 * k, 0.02, 400.0) for k in range(60)]
+    f = run(*small, cfs_per_ft=10000.0)["oscillation"]
+    assert f.severity == "note" and "of its peak from one result to the next" in f.says and "Take the flow from the places beside this one" in f.says
+    assert run(*small, cfs_per_ft=500.0)["oscillation"].severity != "note"  # there the level moves with it
 
 
 def test_a_1d_flow_that_jumps_between_the_measured_places_is_seen():
@@ -2535,6 +2825,32 @@ def test_a_failure_that_still_matters_at_the_end_is_not_asked_about_at_a_large_r
     assert ask(river, brings=60000.0) == ["river_too_short"] and ask({**river, "mile": 5.0, "end_mi": 5.2}) == ["river_too_short"]
 
 
+def test_a_failure_that_lowers_the_design_flood_is_asked_about():
+    """At a dam in Indiana the design flood stood 2.6 ft lower at mile 7.2 with the dam failing than with the dam intact, because HEC-RAS had another table for a bridge in the second flood. Nothing asked: only the flows were compared."""
+    import numpy as np
+
+    from openeap.expert import checks
+    from openeap.expert.case import Case
+
+    def ask(lower, kind="1d", apart=0.0, breaks=True):
+        t, s, way = np.arange(4.0), np.array([0.0, 5280.0, 10560.0]), np.linspace(0.0, 10560.0, 9)
+        runs = {}
+        for sid in ("sdf", "sdf_no_breach"):
+            fails = sid == "sdf"
+            c = Case(kind=kind, t=t, s=s + 0.0, flow=np.full((4, 3), 20000.0 + 5000.0 * fails), level=np.full((4, 3), 100.0), known={"flood": sid, "reach": {}})
+            top = np.linspace(110.0, 90.0, 9) + 0.5 * fails
+            top[5] -= (0.5 + lower) * fails
+            c.along = {"bed": np.array([95.0, 85.0, 75.0]), "top": top[[0, 4, 8]], "q_peak": np.full(3, 20000.0 + 5000.0 * fails), "path_s": way + apart * fails, "path_top": top, "path_bed": top - 12.0}
+            c.mesh.update(stations=["10560", "5280", "0"], path_rs=[f"{10560 - x:g}" for x in way])
+            c.dam.update({"breach": True, "bottom_width_ft": 40.0} if fails and breaks else {})
+            runs[sid] = c
+        return [f for f in checks.compare(runs) if f.id == "breach_no_effect"]
+
+    f, = ask(2.6)
+    assert f.severity == "wrong" and "1.25 miles below the dam (river station 3960) is 2.6 ft lower than with the dam holding" in f.says and f.numbers["has"] == pytest.approx(-2.6)
+    assert not ask(0.4) and not ask(-0.5) and not ask(2.6, kind="2d") and not ask(2.6, apart=300.0) and not ask(2.6, breaks=False)
+
+
 def test_a_bank_that_stops_the_flood_is_told_and_a_waterfall_is_not():
     """At a dam in Iowa a closed road half a mile down let 1 of 16,500 cfs past, and in Nebraska one 400 ft below the dam drowned the breach. Every run finished without a word."""
     import numpy as np
@@ -2571,6 +2887,31 @@ def test_a_bank_that_stops_the_flood_is_told_and_a_waterfall_is_not():
     assert "holds this flood back 0.19 miles" in drowned.says and "stands against the dam, so the breach lets out 20,000 cfs at most, where 28,600 cfs would come" in drowned.says
     assert drowned.numbers["at_dam"] == 20000.0 and drowned.numbers["free"] == pytest.approx(28571, abs=1) and "free" not in f.numbers
     assert ask(bank=1000.0, past=0.9) is None and ask(bank=6000.0, past=0.9, own=0.7) is None
+
+
+def test_a_rough_valley_right_below_the_dam_is_no_bank_across_it():
+    """South Carolina, design flood on FEMA's cross sections: with the doubled roughness that HEC advises right below a dam that fails the water falls by 3.8 ft from 400 to 800 ft below it, and the breach lets out a quarter less than on its
+    own. The question named a closed road, a railroad or another dam, where there is only the valley."""
+    import numpy as np
+
+    from openeap.expert import checks
+    from openeap.expert.case import Case
+
+    s = np.arange(0.0, 20001.0, 400.0)
+
+    def ask(n, fall=4.5, roads=()):
+        top = np.where(s <= 400.0, 968.6, 968.6 - fall - 0.002 * (s - 800.0))
+        c = Case(kind="1d", t=np.linspace(0, 5, 51), s=s[::3], flow=np.full((51, 17), 40000.0), level=np.tile(top[::3], (51, 1)), known={"flood": "sdf"})
+        c.along.update(path_s=s, path_bed=top - 33.0, path_top=top, top=top[::3], bed=top[::3] - 33.0, q_peak=np.full(17, 40000.0), flow_area=np.full(17, 7100.0), flow_width=np.full(17, 400.0), n=np.full(17, n))
+        c.mesh.update(roads=[{"s_ft": x} for x in roads])
+        c.series.update(dam_flow=np.full(51, 40000.0), pool=np.full(51, 975.0))
+        c.dam.update(breach=True, bottom_width_ft=150.0, breach_hr=1.0)
+        return next(checks.flood_stopped(checks.Exam(c, {"peak.vs_own_breach": math.log(0.75), "breach.wanted": 1.0})), None)
+
+    assert ask(0.18) is None  # 4.0 of the 4.5 ft by Manning's equation
+    bank = ask(0.09)  # 1.0 ft: something else holds the water
+    assert bank.id == "flood_stopped" and "holds this flood back 0.08 miles below the dam" in bank.says and "A closed road, a railroad or another dam does that" in bank.says
+    assert "13.2 ft there" in ask(0.18, fall=14.0).evidence[0] and "where a road crosses the river" in ask(0.18, roads=[430.0]).says  # Iowa, a railroad's bank; and a closed road, whatever the valley does
 
 
 def test_the_flood_is_stopped_by_what_stands_in_the_model_and_not_by_a_road_of_the_map():
@@ -2754,14 +3095,14 @@ def test_more_water_through_a_narrow_cross_section_than_fits(tmp_path):
 
     from openeap.expert import case, checks
 
-    def ask(above=15.3, below=5.3, flow=12000.0, road=False, wide=20.0, si=False):
-        """Six sections of a valley 600 ft wide, 500 ft apart, with a bank and its opening in the fourth. road: the bank is a structure of the model, between the third and the fourth."""
+    def ask(above=15.3, below=5.3, flow=12000.0, road=False, wide=20.0, si=False, tables="Property Tables"):
+        """Six sections of a valley 600 ft wide, 500 ft apart, with a bank and its opening in the fourth. road: the bank is a structure of the model, between the third and the fourth. tables: HEC-RAS 6.2 calls them otherwise."""
         m, s = 0.3048 if si else 1.0, 500.0 * np.arange(6)
         bed, h, rise = 100.0 - 0.002 * s, np.linspace(0.0, 40.0, 81), np.array([0.2, 0.6, 1.0, 0.8])[:, None]
         area, width = (lambda i: wide * h + 2 * h**2 if i == 3 else 600.0 * h), (lambda i: wide + 4 * h if i == 3 else np.full(81, 600.0))
         with h5py.File(tmp_path / "x.hdf", "w") as f:
             f.create_group("Geometry").attrs["SI Units"] = str(si)
-            g = f.create_group("Geometry/Cross Sections/Property Tables")
+            g = f.create_group(f"Geometry/Cross Sections/{tables}")
             g["XSEC Info"] = np.array([[81 * i, 81] for i in range(6)])
             v = g.create_dataset("XSEC Value", data=np.vstack([np.column_stack([(b + h) * m, 0 * h, area(i) * m**2, 0 * h, width(i) * m]) for i, b in enumerate(bed)]))
             v.attrs["Variables"] = np.array([[c.encode()] for c in ("Elevation", "Area LOB", "Area Chan", "Area ROB", "Top Width")])
@@ -2774,8 +3115,8 @@ def test_more_water_through_a_narrow_cross_section_than_fits(tmp_path):
             r.c.mesh["path_rs"], r.c.along["path_s"] = [f"{2501 - x:.0f}" for x in s], s
             return r.c.mesh.get("squeezes") or [], list(checks.squeezed(checks.Exam(r.c, {})))
 
-    for si in (False, True):
-        (x,), (f,) = ask(si=si)
+    for si, tables in ((False, "Property Tables"), (True, "Property Tables"), (False, "Hyd Property Tables")):
+        (x,), (f,) = ask(si=si, tables=tables)
         # critical flow in that opening: 7,760 cfs with 15.3 ft of water above it, and 18.9 ft for 12,000
         assert x["at"] == 3 and x["flow_cfs"] == pytest.approx(12000, rel=1e-3) and x["fits_cfs"] == pytest.approx(7760, rel=0.01) == x["most_cfs"] and x["higher_ft"] == pytest.approx(3.6, abs=0.1), x
         assert f.severity == "check" and "river station 1001" in f.says and "1.5 times what fits" in f.says and "a cross section where the water is 81 ft wide" in f.says and f.places[0].mile == pytest.approx(0.28, abs=0.01), f.says
@@ -2852,6 +3193,27 @@ def test_more_water_through_a_narrow_opening_than_fits(tmp_path):
     assert f.severity == "note" and f.says.endswith("higher than the maps show. How large it is, the dam decides.")
     (x,), (f,) = ask(flow=15000.0, above=18.0, below=16.0)  # with deep water on both sides critical flow would nearly let it through
     assert x["higher_ft"] == pytest.approx(1.9, abs=0.1) and f.severity == "note"
+
+
+def test_the_shortest_step_of_a_2d_run_is_known_in_every_version(tmp_path):
+    """HEC-RAS 6.2 does not write its steps down at the outputs. Taken for the plan's interval, a run that had halved it by itself would look as if the water crossed several cells in one step."""
+    import h5py
+    import numpy as np
+
+    from openeap.expert import case
+
+    def least(**tables):
+        with h5py.File(tmp_path / "x.hdf", "w") as f:
+            f.create_group("Geometry")
+            for k, v in tables.items():
+                f[{"steps": f"{case.SERIES}/2D Flow Areas/Valley/Computations/Time Step", "clock": "Results/Unsteady/Output/Output Blocks/Computation Block/Global/Time"}[k]] = v
+            r = case.Reader(f)
+            r.c.plan["step_s"] = 8.0
+            return case._least_step(r, "Valley")
+
+    clock = np.cumsum([0.0, 8.0, 8.0, 4.0, 2.0, 2.0, 4.0, 8.0]) / 86400  # days
+    assert least(steps=[[8.0], [2.0], [8.0]], clock=clock) == least(clock=clock) == 2.0
+    assert least() == least(clock=[0.0]) == 8.0
 
 
 def test_a_lone_high_cell_counts_inside_the_mesh_not_at_its_edge():
@@ -3002,3 +3364,13 @@ def test_the_roughness_of_a_2d_model_is_held_against_the_land_cover_class_by_cla
     area = [[round(0.4334 * n, 4), 0.1] for n in (0.15, 0.09, 0.038, 0.045, 0.035, 0.2812, 0.1687, 0.0712, 0.0844, 0.026)]
     assert math.exp(against_cover(few, table, area)) == pytest.approx(0.4334, rel=0.01)
     assert math.isnan(against_cover(few, table, [[0.05, 0.4], [0.061, 0.3], [0.1, 0.2], [0.131, 0.1]]))  # another map of the land
+
+
+def test_true_and_false_stay_what_they_are_in_a_kept_case(tmp_path):
+    import numpy as np
+
+    from openeap.expert.case import Case
+
+    c = Case(kind="1d", mesh={"from_rest": [{"dam": np.bool_(False), "rs": np.str_("25427"), "ft": np.float32(2.5), "n": np.int64(3)}]})
+    c.save(tmp_path / "case.npz")
+    assert Case.load(tmp_path / "case.npz").mesh["from_rest"] == [{"dam": False, "rs": "25427", "ft": 2.5, "n": 3}]

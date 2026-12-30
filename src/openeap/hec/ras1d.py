@@ -53,6 +53,7 @@ TAKEN = 0.03  # of the reservoir's storage: from there on the user hears about l
 SCOUR_FT = 2640.0  # how far below the dam the channel may be cut down to the streambed
 FOOT_FT = 250.0  # the ground at the foot of the dam is the lowest this far below the first section
 POUR_FT = 150.0  # so far below the first section the ground is cleared for the breach: the foot of the dam can still lie there, with a narrow channel through it
+WATER_FT, TIMES_THE_CURVE = 0.5, 2.0  # water in the lidar is level to so much; it counts as the stream so many times the width of the nationwide curve to each side
 NEXT_VALLEY_FT = 2.0  # ground this much lower than the stream's own bed belongs to another valley
 SAME_WATER = 1.0, 0.5  # unless the flood of the look before stands there too, at most so many feet lower and over so much of that ground: then it gets behind the ridge from further up or down the valley
 LEVEL_FT = 0.1  # water in the lidar is as level as this from bank to bank
@@ -99,6 +100,8 @@ class Section:
     crest: Optional[np.ndarray] = None  # (width, level) of the part of a road's crest that has no room in this section below it, see `rest_of_crest`
     behind: bool = False  # it stands close behind the first section below the dam or a road, see `close_behind`
     above: bool = False  # it stands close above the last section before an open road, see `close_above`
+    theirs: Optional[object] = None  # taken from FEMA's own model: their_model.TheirSection
+    table: Optional[tuple[float, float]] = None  # the highest water and the largest flow for HEC-RAS's table of the study's bridge below it
 
     @property
     def low(self) -> float:
@@ -112,6 +115,9 @@ class Section:
 
     @property
     def at(self) -> np.ndarray:
+        if len(self.line) > 2:
+            p = LineString(self.line).interpolate(self.mid / max(float(self.sta[-1]), 1e-9), normalized=True)
+            return np.array([p.x, p.y])
         a, b = self.line[0], self.line[-1]
         return a + (b - a) * self.mid / max(np.hypot(*(b - a)), 1e-9)
 
@@ -417,9 +423,24 @@ def over_the_beach(way: Optional[np.ndarray], p: np.ndarray, ang: float, t: np.n
 
 def poured_out(sta: np.ndarray, z: np.ndarray, c: float, floor: float, half: float, slope: float) -> tuple[np.ndarray, np.ndarray]:
     """A section at the foot of the dam as the breach leaves it: the breach goes on through whatever is left of the dam there. Otherwise the flood stands behind that sill, and the flow
-    through the breach swings once the reservoir is nearly empty."""
+    through the breach swings once the reservoir is nearly empty. What a section ends at stays, a hill or another section: below a dam in Alabama (AL01079) the breach is nearly as wide as the way to the side of the
+    valley, and the flood stood 37 ft above the end of the section."""
     s = np.unique(np.r_[sta, [x for x in (c - half, c + half) if sta[0] < x < sta[-1]]])
-    return s, np.minimum(np.interp(s, sta, z), floor + np.maximum(np.abs(s - c) - half, 0.0) / max(slope, 0.1))
+    down = np.minimum(np.interp(s, sta, z), floor + np.maximum(np.abs(s - c) - half, 0.0) / max(slope, 0.1))
+    down[[0, -1]] = z[[0, -1]]
+    return s, down
+
+
+def water_at(sta: np.ndarray, z: np.ndarray, c: float) -> tuple[float, float]:
+    """From where to where the water lies that the lidar saw at the stream: level ground on both sides of its lowest point."""
+    i = int(np.argmin(np.abs(sta - c)))
+    level = z <= z[i] + WATER_FT
+    a, b = i, i
+    while a > 0 and level[a - 1]:
+        a -= 1
+    while b < len(z) - 1 and level[b + 1]:
+        b += 1
+    return float(sta[a]), float(sta[b])
 
 
 def middle_of_the_channel(sta: np.ndarray, z: np.ndarray, at: float, width: float) -> float:
@@ -842,7 +863,7 @@ def _across(m: _Span, apart: float) -> float:
 def _nodes(spans: list[_Span], out: list[Section], gr: G.Ground, channel: np.ndarray, off: float, end: float, weirs: Collection[str] = ()) -> list:
     """The roads as nodes, each between its two sections. In the file the two stand closer together than on the ground (see `_across`). The length that takes away goes to the stretches above and below.
     weirs: the keys of blocked roads that are to stand in the model as weirs across the river, see road_tables.held_up."""
-    from .other_dams import standing
+    from .other_dams import beside_its_top, standing
     from .road_files import RATED, Node, road_width
     from .road_ground import as_met, profile
 
@@ -883,7 +904,7 @@ def _nodes(spans: list[_Span], out: list[Section], gr: G.Ground, channel: np.nda
             m.way.top = round(float(sides[0][1].min()) - off, 2)
             up.ineffective = [(a, b, min(rim, round(_lowest_between(sides[0], a, b), 2))) for a, b, rim in up.ineffective]
         weir = m.way.road.key in weirs and m.way.how != "open" and not brim and m.way.parts.get("kind", "wall") == "wall"
-        nodes.append(Node(m.way, f"{round(end - m.s) + 1}", up, down, sides[0], sides[1], off, 1.0, wide, pipe, brim=brim, weir=weir))
+        nodes.append(Node(m.way, f"{round(end - m.s) + 1}", up, down, sides[0], sides[1], off, 1.0, wide, pipe, brim=brim, weir=weir, curve=beside_its_top(m.way, *sides[0], off)))
     return nodes
 
 
@@ -953,9 +974,9 @@ def rest_of_crest(k) -> Optional[np.ndarray]:
         """Foot by foot, from low to high."""
         at = np.arange(line[0][0] + 0.5, line[0][-1], 1.0)
         z = np.interp(at, *line)
-        for a, b, level in x.ineffective:
+        for a, b, level in x.ineffective if x.theirs is None else [(a - x.theirs.sta[0], b - x.theirs.sta[0], level) for a, b, level, _ in x.theirs.still()]:
             z = np.where((at >= a) & (at <= b), np.maximum(z, level), z)
-        return np.sort(z)
+        return np.sort(z[z < np.inf])  # some of FEMA's sections have ground that never carries flow
 
     above, below = crest(k.up, k.top_up), crest(k.down, k.top_down)
     lacks = np.maximum.accumulate(np.arange(1, len(above) + 1) - np.searchsorted(below, above, side="right"))  # feet of it up to each level
@@ -1123,15 +1144,15 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
             c = opening_at(sta, z, c, tops[s][3])
         elif s not in beside:
             c = where_the_bed_is(sta, z, c)
-        b = (max(c - width / 2, sta[0] + 1.0), min(c + width / 2, sta[-1] - 1.0))
-        b = (round(b[0], 1), round(b[1], 1))
+        b = (round(max(c - width / 2, sta[0] + 1.0), 1), round(min(c + width / 2, sta[-1] - 1.0), 1))
+        w = (c, c) if own or s in tops or s - first <= POUR_FT else water_at(sta, z, c)  # right at the foot of the dam level ground is the dam's own
         if s in tops:  # a bridge has no woods in it: the stream's own n from one side of the opening to the other
             b = slot(sta, z, c, tops[s][3], max(3 * width, 100.0)) or b
-        return sta, z, ends, c, b, opened, t[0]
+        return sta, z, ends, c, b, opened, t[0], w, width
 
     found = [(x, got) for x, limit in zip(lines, most) if (got := drawn(*x, limit)) is not None]
     leaves = way_out_of_the_cut([(s - first, sta, z, b) for (s, *_), (sta, z, _, _, b, *_) in found])
-    for (s, q, ang), (sta, z, ends, c, b, (open_l, open_r), at) in found:
+    for (s, q, ang), (sta, z, ends, c, b, (open_l, open_r), at, w, width) in found:
         inside, bottom = (sta > b[0]) & (sta < b[1]), bed - 0.1 - 0.0002 * (s - first)
         floor = max(bottom, leaves)
         if s - first <= FOOT_FT and inside.any():
@@ -1139,6 +1160,9 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
         if s - first <= SCOUR_FT and inside.any() and z[inside].min() > floor:
             cut = (max(cut[0], float(z[inside].min()) - floor), s - first)
             z = np.where(inside, floor, z)
+        behind_a_beach = s == lines[-1][0] and beach_ is not None  # there the level water is a marsh or the bay, and the river has only its own way through the beach
+        if w[1] - w[0] > width and not behind_a_beach:  # a river wider than the curve says, up to so many times. Only its banks: below the dam no more ground is cut away than for the curve's width, level ground can be a dry valley floor
+            b = (round(max(min(b[0], w[0]), c - TIMES_THE_CURVE * width, sta[0] + 1.0), 1), round(min(max(b[1], w[1]), c + TIMES_THE_CURVE * width, sta[-1] - 1.0), 1))
         if v["breach_floor"] and breaches and s - first <= POUR_FT:
             # down to the breach's bottom at the first section only, then to the valley floor. All of it down to the bottom is a hole, and in Oklahoma it kept a tenth of a small dam's flood
             x, down = poured_out(sta, z, c, max(floor, plain) if out else bottom, pour, slope)
@@ -1188,7 +1212,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
             # HEC-RAS turns the loss at a section into a force on the water around it. At the section above a road that is the water of the whole plain. It rocked against that force, by 20,000 cfs at
             # a road in Illinois. So the opening gets both losses, and both numbers are the same: HEC-RAS 6.6 takes the one for an expansion where the water contracts.
             a.loss = (min(float(v["bank_expansion"]) + float(v["bank_contraction"]), 1.0),) * 2
-    run.cache[SWITCHES] = sum(bool(x.ineffective) and not x.lasts for x in out)
+    run.cache[SWITCHES] = sum(bool(switching(x)) for x in out)
     mean = [(float(line.project(Point(to.transform(*t["mouth"])))), large_river.own_flow(t)) for t in rc.joining(float(v["length_mi"])) if t.get("mouth")]
     nodes = _nodes(spans, out, gr, channel, off, end, weirs)
     carries = lambda s: float(v["pilot_cfs"]) + float(v["sunny_inflow_cfs"]) + sum(q for k, q in mean if k <= s)  # noqa: E731
@@ -1310,7 +1334,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     say(f"1D model: {len(out)} cross sections over {end / FT_PER_MI:.1f} miles, on average {np.mean([x.sta[-1] for x in out]):,.0f} ft long")
     walls = [Bank(b.s, b.sta, b.z, a.sta, a.z) for a, b in zip(out[:-2], out[1:-1]) if b.bank] + [Bank(m.way.road.s, *m.top_up, m.up.sta, m.up.z) for m in nodes if m.way.how == "open"]
     return S2.Built(sc, gr, epsg, off, shift + from_left, shift, shift + L, low, river[:np.searchsorted(val.sta, end) + 1], ax, notes, cover, walls, there, secs, dry if math.isfinite(dry) else math.nan,
-                    sea=bay, tide=S2._tide(rc, v))
+                    sea=bay, tide=S2._tide(rc, v), crests=crests, channel=channel)
 
 
 class Stretches:
@@ -1495,6 +1519,11 @@ def _far_side(p: np.ndarray, q: np.ndarray, seen: np.ndarray, wider: float) -> P
     n = n if n @ (seen - (p + q) / 2) < 0 else -n
     p, q = p - wider * u - n, q + wider * u - n
     return Polygon([p, q, q + 2 * SIDE_FT * n, p + 2 * SIDE_FT * n])
+
+
+def switching(x: Section) -> list[float]:
+    """The levels at which ground beside the stream begins to carry flow with all of its depth. FEMA's own sections say it in their file."""
+    return [rim for *_, rim, how in x.theirs.still() if how != "T"] if x.theirs is not None else [] if x.lasts else [rim for *_, rim in x.ineffective]
 
 
 def _hydraulics(x: Section, deep: float = 30.0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

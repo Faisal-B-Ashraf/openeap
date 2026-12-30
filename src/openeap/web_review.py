@@ -12,7 +12,7 @@ from typing import Any, Callable
 import pandas as pd
 import streamlit as st
 
-from openeap import web_longer
+from openeap import web_fema, web_inputs, web_longer
 from openeap.gates import Check, GateReport, SignoffLog, Status, who
 from openeap.hec import by_hand
 from openeap.pipeline import STAGES, Run, map_steps, run_stages
@@ -59,8 +59,11 @@ def page(path: Path, engineer: str, bar_in: Callable, job: Callable[..., bool] =
     for tab, s in zip(tabs, STAGES):
         with tab:
             _stage(r, s, engineer, lambda: web_longer.box(path, r, busy))
+            if s == "hydraulics":
+                web_fema.box(path, r, busy)
+                web_inputs.box(path, r, busy)
     with tabs[len(STAGES)]:
-        _draft(r)
+        _draft(r, bar_in)
     with tabs[len(STAGES) + 1]:
         _maps(r, bar_in)
     with tabs[len(STAGES) + 2]:
@@ -193,7 +196,7 @@ def _approved(done: list[Check], log: SignoffLog, engineer: str) -> None:
 # ------------------------------------------------------------------ the draft, its maps and its numbers
 
 
-def _draft(r: Run) -> None:
+def _draft(r: Run, bar_in: Callable) -> None:
     ss, files = st.session_state, r.cache.get("eap_files", {})
     if not files:
         st.write("There is no draft yet.")
@@ -209,6 +212,7 @@ def _draft(r: Run) -> None:
         else:
             for f in sorted((r.outdir / "figures").glob("*.png")):
                 st.image(str(f), caption=f.stem.replace("flowchart_level", "Notification flowchart, emergency level ").replace("_", " "))
+    _writer(r, bar_in)
     from openeap.guide.assistant import claude_status
 
     if claude_status()[0] and st.button("Ask Claude to draft narrative (purpose, project, response)", help="Not needed: the draft has text of its own in these three sections. Claude needs an account. "
@@ -219,6 +223,29 @@ def _draft(r: Run) -> None:
             ag = EAPAgent(r, signoff_callback=lambda *a: {"decision": "deferred"}, project_file=r.project.root and Path(r.project.root) / "project.yaml")
             ss["narrative"] = ag.draft_narrative(printer=lambda s: None)
         st.success("Narrative drafted. Press 'Run pipeline' to rebuild the EAP.")
+
+
+def _writer(r: Run, bar_in: Callable) -> None:
+    """The button for the EAP writer. Nobody sees it who does not have the model."""
+    from openeap.eap import writer
+
+    ss = st.session_state
+    if said := ss.pop("writer_said", ""):
+        st.success(said)
+    if not writer.there() or not st.button("Let the EAP writer write the plan's text", help="A small open AI model on this computer. It writes the purpose, the description of the dam, what a failure does downstream, two phone "
+                                           "calls and the steps at each problem. Every text is held against the project's numbers, and OpenEAP's own wording stays where a check finds something. 10 to 20 minutes without a graphics card."):
+        return
+    shown = st.progress(0.0)
+    try:
+        out = writer.write(r, lambda share, words: shown.progress(share, words))
+    except (RuntimeError, OSError) as e:
+        st.error(f"The EAP writer stopped: {e}. What it had written is kept, and the button goes on from there.")
+        return
+    shown.empty()
+    room = st.empty()
+    run_stages(r, STAGES[-1:], narrative=ss.get("narrative", {}), watch=bar_in(room))
+    ss["writer_said"] = "The draft has the new texts. Read them before you approve it." + (f" OpenEAP's own wording stays for: {'; '.join(x for x, _ in out)}." if out else "")
+    st.rerun()
 
 
 def _maps(r: Run, bar_in: Callable) -> None:
@@ -256,7 +283,7 @@ def _maps(r: Run, bar_in: Callable) -> None:
     _impacts(ms.get("impacts"))
     det = [x for x in ms["sheets"] if x.kind == "detail"]
     with st.expander("The map sheet and its scale" if len(det) == 1 else f"The {len(det)} map sheets and their scales"):
-        st.dataframe(pd.DataFrame([{"sheet": x.number, "river miles": f"{x.rm_from:g} to {x.rm_to:g}", "scale (1 in =)": f"{x.scale:,} ft", "orientation": x.orient, "labeled places": x.labels,
+        st.dataframe(pd.DataFrame([{"sheet": x.number, "river miles": x.miles, "scale (1 in =)": f"{x.scale:,} ft", "orientation": x.orient, "labeled places": x.labels,
                                     "why this scale": x.why} for x in det]), width="stretch", hide_index=True)
         st.caption("Fix any stretch's scale in project.yaml: mapping: overrides: [{from_rm: 2, to_rm: 4, scale: 200}]")
 

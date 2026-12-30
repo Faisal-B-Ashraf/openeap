@@ -2,7 +2,7 @@
 
 **DRAFT prepared with OpenEAP. Not for use until reviewed, revised as needed, and sealed by the Professional Engineer of record. Automated checks do not replace engineering judgment.**
 
-NID ID MD00046 | Prepared by OpenEAP demo | Draft 2026-12-28
+NID ID MD00046 | Prepared by OpenEAP demo | Draft 2026-12-30
 
 ## EAP Signatures
 
@@ -142,7 +142,7 @@ The limits this EAP maps are set by Maryland Department of the Environment, Dam 
 
 Each limit is the ground where the maximum depth in the engineer-supplied HEC-RAS results is over 0.1 ft, drawn as its own line on one map set. Arrival is when the water rises 1 ft above the dam-intact run at the same time, and not only because the storm's flood comes a few minutes sooner (for the sunny-day failure: above the river's level before it), measured from the start of the breach and rounded to 5 minutes (FEMA P-946, Section 11.3.2.5). Structures inside a breach limit are marked as impacted. The map set is an index sheet and 5 detail sheets on 11 x 17 paper, each at its own scale (1 in = 300 to 800 ft): maps/inundation_maps.pdf, with the limits as shapefiles (maps/gis), the GIS layers, an interactive map and a QGIS project in the same folder.
 
-These floods are not validated: nothing in this project shows that an official source has confirmed them. OpenEAP's checks find mistakes that they know, and a flood can be wrong without one of these. FEMA's published model or flood profile of this river at the same flow, a stream gauge or high water marks of a real flood can confirm the model.
+Model on your own data, not validated. Its floods were computed outside OpenEAP. These floods are not validated: nothing in this project shows that an official source has confirmed them. OpenEAP's checks find mistakes that they know, and a flood can be wrong without one of these. FEMA's published model or flood profile of this river at the same flow, a stream gauge or high water marks of a real flood can confirm the model.
 
 Note: The limits end at river mile 6.5 because the HEC-RAS model ends there. The flood goes on down the river.
 
@@ -254,35 +254,35 @@ What the engineer decides:
 
 | To approve or decide | Decision |
 |---|---|
-| Confirm hazard potential classification: High | approved by Test Engineer, PE, 2026-12-28 |
-| Approve the level of the normal pool, 28.6 ft, or enter the real one: nothing on the record gives it | approved by Test Engineer, PE, 2026-12-28 |
-| Confirm which other dams stand on the stream below, within the study reach: none known | approved by Test Engineer, PE, 2026-12-28 |
-| Spillway design flood for a High hazard dam: PMF | approved by Test Engineer, PE, 2026-12-28 |
-| Confirm PMP depth 34.7 in from: NOAA HMR-51, 24-hr all-season PMP | approved by Test Engineer, PE, 2026-12-28 |
-| Sunny-day (fair weather) piping failure at normal pool: approve the breach after Froehlich (2008) | approved by Test Engineer, PE, 2026-12-28 |
-| Approve that the sunny-day failure starts from the normal pool, with about 19,300 cfs at the dam: from the spillway's crest it would be 84,100 | approved by Test Engineer, PE, 2026-12-28 |
-| Hydrologic overtopping failure during the SDF: approve the breach after Froehlich (2008) | approved by Test Engineer, PE, 2026-12-28 |
-| Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters | approved by Test Engineer, PE, 2026-12-28 |
-| Proposed project update: Offset from the project datum to NAVD88: 300.6 ft | approved by Test Engineer, PE, 2026-12-28 |
-| Proposed project update: Normal pool elevation (project datum): 23.9 ft | approved by Test Engineer, PE, 2026-12-28 |
+| Confirm hazard potential classification: High | approved by Test Engineer, PE, 2026-12-30 |
+| Approve the level of the normal pool, 28.6 ft, or enter the real one: nothing on the record gives it | approved by Test Engineer, PE, 2026-12-30 |
+| Confirm which other dams stand on the stream below, within the study reach: none known | approved by Test Engineer, PE, 2026-12-30 |
+| Spillway design flood for a High hazard dam: PMF | approved by Test Engineer, PE, 2026-12-30 |
+| Confirm PMP depth 34.7 in from: NOAA HMR-51, 24-hr all-season PMP | approved by Test Engineer, PE, 2026-12-30 |
+| Sunny-day (fair weather) piping failure at normal pool: approve the breach after Froehlich (2008) | approved by Test Engineer, PE, 2026-12-30 |
+| Approve that the sunny-day failure starts from the normal pool, with about 19,300 cfs at the dam: from the spillway's crest it would be 84,100 | approved by Test Engineer, PE, 2026-12-30 |
+| Hydrologic overtopping failure during the SDF: approve the breach after Froehlich (2008) | approved by Test Engineer, PE, 2026-12-30 |
+| Confirm the HEC-RAS model (terrain, Manning's n, boundary conditions, breach inputs) was reviewed and matches the approved breach parameters | approved by Test Engineer, PE, 2026-12-30 |
+| Proposed project update: Offset from the project datum to NAVD88: 300.6 ft | approved by Test Engineer, PE, 2026-12-30 |
+| Proposed project update: Normal pool elevation (project datum): 23.9 ft | approved by Test Engineer, PE, 2026-12-30 |
 
 What the checks found:
 
 | Stage | Finding | Sign-off |
 |---|---|---|
-| Intake | Project is flagged as a demonstration; some inputs are assumed and marked as such | approved by Test Engineer, PE, 2026-12-28 |
-| Intake | There is no stage-storage table | approved by Test Engineer, PE, 2026-12-28 |
-| Intake | Outlet 'Emergency spillway' crest 51.9 ft, length 180 ft is back-calculated from NID maxDischarge (25,652 cfs) at top of dam, C = 3.0 (ASSUMED) | approved by Test Engineer, PE, 2026-12-28 |
-| Hydrology | The dam is at the edge of a stippled region of the HMR-51 maps (Sec 1.4.2, terrain effects not evaluated, estimates might be deficient) | approved by Test Engineer, PE, 2026-12-28 |
-| Hydrology | HEC-HMS has not run yet | approved by Test Engineer, PE, 2026-12-28 |
-| Hydrology | The SDF, PMF, overtops the dam by 1.86 ft | approved by Test Engineer, PE, 2026-12-28 |
-| Breach | Sunny-day (fair weather) piping failure at normal pool, Froehlich (2008): average breach width / dam height = 1.23: below the typical range (>= 2.0) | approved by Test Engineer, PE, 2026-12-28 |
-| Breach | Hydrologic overtopping failure during the SDF: simulated peak (Froehlich (2008)) / regression median = 2.12: above the typical range (<= 2.0) | approved by Test Engineer, PE, 2026-12-28 |
-| Hydraulics | These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model | approved by Test Engineer, PE, 2026-12-28 |
-| Hydraulics | The model ends too early | approved by Test Engineer, PE, 2026-12-28 |
-| Hydraulics | FEMA has an effective 1% profile on this reach (121 lettered cross sections) but no 100-yr no-breach run was imported | approved by Test Engineer, PE, 2026-12-28 |
-| Research | Normal pool (project datum) vs the lidar pool on the flight date, tied to the project datum through the dam crest: project uses 28.6 ft, but 23.9 ft | approved by Test Engineer, PE, 2026-12-28 |
-| Research | No stage-storage table and no reservoir survey found for a dam completed in 1965 | approved by Test Engineer, PE, 2026-12-28 |
+| Intake | Project is flagged as a demonstration; some inputs are assumed and marked as such | approved by Test Engineer, PE, 2026-12-30 |
+| Intake | There is no stage-storage table | approved by Test Engineer, PE, 2026-12-30 |
+| Intake | Outlet 'Emergency spillway' crest 51.9 ft, length 180 ft is back-calculated from NID maxDischarge (25,652 cfs) at top of dam, C = 3.0 (ASSUMED) | approved by Test Engineer, PE, 2026-12-30 |
+| Hydrology | The dam is at the edge of a stippled region of the HMR-51 maps (Sec 1.4.2, terrain effects not evaluated, estimates might be deficient) | approved by Test Engineer, PE, 2026-12-30 |
+| Hydrology | HEC-HMS has not run yet | approved by Test Engineer, PE, 2026-12-30 |
+| Hydrology | The SDF, PMF, overtops the dam by 1.86 ft | approved by Test Engineer, PE, 2026-12-30 |
+| Breach | Sunny-day (fair weather) piping failure at normal pool, Froehlich (2008): average breach width / dam height = 1.23: below the typical range (>= 2.0) | approved by Test Engineer, PE, 2026-12-30 |
+| Breach | Hydrologic overtopping failure during the SDF: simulated peak (Froehlich (2008)) / regression median = 2.12: above the typical range (<= 2.0) | approved by Test Engineer, PE, 2026-12-30 |
+| Hydraulics | These hydraulic results are SYNTHETIC demonstration data, not a HEC-RAS model | approved by Test Engineer, PE, 2026-12-30 |
+| Hydraulics | The model ends too early | approved by Test Engineer, PE, 2026-12-30 |
+| Hydraulics | FEMA has an effective 1% profile on this reach (121 lettered cross sections) but no 100-yr no-breach run was imported | approved by Test Engineer, PE, 2026-12-30 |
+| Research | Normal pool vs the lidar pool on the flight date, tied to the project datum through the dam crest | approved by Test Engineer, PE, 2026-12-30 |
+| Research | No stage-storage table and no reservoir survey found for a dam completed in 1965 | approved by Test Engineer, PE, 2026-12-30 |
 
 Checks by stage:
 
@@ -298,7 +298,7 @@ Checks by stage:
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-28 | Initial draft (OpenEAP 0.13.0) | OpenEAP demo |
+| 0 | 2026-12-30 | Initial draft (OpenEAP 0.14.0) | OpenEAP demo |
 
 Reviews of this plan, at least once a year:
 
@@ -357,10 +357,10 @@ Supplies and equipment for an emergency, and where they are:
 | NID: foundation | Rock | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
 | NID: spillway type | Uncontrolled | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
 | NID: purposes | Recreation; Flood Risk Reduction | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
-| NID: designer names | URS Consultants (2007 repair);USDA NRCS;USDA SCS (1965 orig design) | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
-| NID: EAP last rev date | 2024-04-30 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: designed by | URS Consultants (2007 repair);USDA NRCS;USDA SCS (1965 orig design) | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: last revision of the EAP | 2024-04-30 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
 | NID: inspection date | 2024-06-20 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
-| NID: condition assess detail | FAIR | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
+| NID: condition of the dam | FAIR | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
 | NID: state regulatory agency | Maryland Dam Safety | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
 | NID: spillway width | 180 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |
 | NID: data updated | 2026-10-06 | USACE National Inventory of Dams (https://nid.sec.usace.army.mil/api/dams/MD00046/inventory) | 2026-12-21 |

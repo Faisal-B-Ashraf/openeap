@@ -570,6 +570,10 @@ def test_only_the_sunny_day_flood_gets_smaller_cells_when_only_it_is_too_narrow(
     assert any(x.get("cell_ft") == 40.0 for x in way("sdf", run))
     label = lambda run: [x.label for x in fixes.ways(Finding("cells_coarse", "check", "", run="sunny_day", numbers={"has": 100.0, "expected": 42.0}), doctor.desk(run)) if "sunny_day_cell_ft" in x.changes["ras"]]  # noqa: E731
     assert label(run) == ["Cells for the sunny-day flood: 40 ft instead of the 100 ft that OpenEAP picked"]  # not "instead of 0 ft"
+    small = Finding("cells_coarse", "check", "", run="sunny_day", numbers={"has": 20.0, "least": 1.0})  # the smallest cells: the same model written again is no way out
+    small.fixes = fixes.ways(small, doctor.desk(run))
+    q = fixes.question(small, doctor.desk(run))
+    assert [x.changes for x in small.fixes] == [{"ras": {"method": "1d"}}] and q.options[q.recommended].label == fixes.KEEP and len(q.options) == 2
     own = change(dam, "ras", sunny_day_cell_ft=100)
     assert {"sunny_day_cell_ft": None} in way("sunny_day", own)  # back to the size that OpenEAP finds
     assert label(own) == ["Cells for the sunny-day flood: the size that OpenEAP picks instead of 100 ft", "Cells for the sunny-day flood: 40 ft instead of 100 ft"]

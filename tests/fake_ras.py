@@ -24,7 +24,8 @@ def tables(geometry: Path) -> str:
         n = [0.08]
         if "Land Cover Filename" in a:
             with h5py.File(geometry.parent / a["Land Cover Filename"].decode().replace("\\", "/")) as h:
-                n = list(h["Variables"]["ManningsN"])
+                if h["Raster Map"]["ID"][()].max() <= 255:  # with a higher number of a class HEC-RAS 6.6 leaves the tables as they are, without a word
+                    n = list(h["Variables"]["ManningsN"])
         k = f"Geometry/2D Flow Areas/{AREA}/Faces Area Elevation Values"
         if k in f:
             del f[k]

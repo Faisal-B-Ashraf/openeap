@@ -59,14 +59,14 @@ def test_how_much_too_high_the_water_stands_follows_from_the_table_and_ends_at_a
     assert friction.too_high(tables, top, flow, gap, across, normal=True)[5] == pytest.approx(more, abs=0.05)
 
 
-def looked_at(tmp_path, ft: float = 1.0, solver: str = "Finite Volume") -> Case:
-    """The case that is read from a result file with the property tables of an even valley. ft: the length of a foot in the file's unit."""
+def looked_at(tmp_path, ft: float = 1.0, solver: str = "Finite Volume", tables: str = "Property Tables") -> Case:
+    """The case that is read from a result file with the property tables of an even valley. ft: the length of a foot in the file's unit. tables: what this version of HEC-RAS calls them."""
     import h5py
 
     _, top, flow, gap, across, _ = reach()
     bed = top - 11.0
     with h5py.File(tmp_path / f"r{ft:.2f}.hdf", "w") as f:
-        g, rows = f.create_group("Geometry/Cross Sections/Property Tables"), [table(b, ft=ft) for b in bed]
+        g, rows = f.create_group(f"Geometry/Cross Sections/{tables}"), [table(b, ft=ft) for b in bed]
         g["XSEC Info"] = np.array([[len(rows[0]) * i, len(rows[0])] for i in range(len(rows))])
         v = g.create_dataset("XSEC Value", data=np.vstack(rows))
         v.attrs["Variables"] = np.array([[c.encode()] for c in COLS])
@@ -78,8 +78,9 @@ def looked_at(tmp_path, ft: float = 1.0, solver: str = "Finite Volume") -> Case:
 def test_the_measure_is_the_same_in_feet_and_in_metres_and_only_for_the_finite_volume_solver(tmp_path):
     a, b = looked_at(tmp_path), looked_at(tmp_path, ft=FT)
     assert a.along["path_high"] == pytest.approx(reach()[-1], abs=0.05) and a.along["path_carries"].max() < 0.95
+    c = looked_at(tmp_path, tables="Hyd Property Tables")  # HEC-RAS 6.2: the check kept silent there
     for k in ("path_high", "path_carries", "path_fold"):
-        assert b.along[k] == pytest.approx(a.along[k], rel=0.02, abs=0.02)
+        assert b.along[k] == pytest.approx(a.along[k], rel=0.02, abs=0.02) and c.along[k] == pytest.approx(a.along[k])
     assert not looked_at(tmp_path, solver="Finite Difference").along
 
 

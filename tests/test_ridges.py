@@ -109,6 +109,7 @@ def test_a_run_that_broke_off_where_such_ground_switches_names_it(tmp_path):
     flat = {"block": (-1000, 50, 14.0, 0)}
     q = of([15.0, 14.6, 14.2, 1e6], **flat)  # the last level of a run that broke off is any number
     assert q["falls"] and q["rs"] == "900" and q["level_ft"] == pytest.approx(14.0) and q["gain"] == pytest.approx(1.0, abs=1e-3)
+    assert of([15.0, 14.6, 14.2, 1e6], block=(-1000, 50, np.nan, 0)) is None  # some models name no level: that ground never carries flow
     assert of([18.0, 17.0, 16.0], **flat) is None and of([15.0, 14.6, 14.2]) is None and of([12.0, 13.8], levee=(50.0, 14.0))["levee"]
     metric = of([15.0, 14.6, 14.2], si=1 / 0.3048, **flat)
     assert metric["level_ft"] == pytest.approx(14.0 * 0.3048, abs=1e-3) and metric["unit"] == "m" and metric["wide_ft"] == pytest.approx(1000.0, abs=0.5)
@@ -152,7 +153,7 @@ def test_the_ground_behind_a_levee_is_read_from_the_results_and_asked_about(tmp_
 
     for si in (1.0, 1 / 0.3048):
         assert of(si)["share"] == pytest.approx(0.5, abs=1e-4) and of(si)["many"] == 4
-        assert of(si, block=(-1000, 50, 18, 0)) is None and of(si, block=(-1000, 50, 13, 0))["many"] == 4
+        assert of(si, block=(-1000, 50, 18, 0)) is None and of(si, block=(-1000, 50, np.nan, 0)) is None and of(si, block=(-1000, 50, 13, 0))["many"] == 4
         assert of(si, levee=(50, 20)) is None and of(si, levee=(50, 13))["many"] == 4
         # the first section ends on the ridge. On another map it lies further to the left, so its own water stands where the far valley is below it
         short = (VALLEYS[4:], VALLEYS, VALLEYS, VALLEYS)
