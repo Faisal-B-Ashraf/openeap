@@ -298,7 +298,7 @@ Checks by stage:
 
 | Revision | Date | Description | By |
 |---|---|---|---|
-| 0 | 2026-12-31 | Initial draft (OpenEAP 0.14.1) | OpenEAP demo |
+| 0 | 2026-12-31 | Initial draft (OpenEAP 0.14.2) | OpenEAP demo |
 
 Reviews of this plan, at least once a year:
 

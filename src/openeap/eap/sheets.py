@@ -728,6 +728,7 @@ class Layers:
     section_names: dict[str, str] = field(default_factory=dict)  # breach limit id -> its short name in the section labels
     limit_changes: dict[str, list[dict]] = field(default_factory=dict)  # limit id -> what the clean-up added and left out (eap/limits.py)
     model_end: float = 0.0  # the river mile where the HEC-RAS model ends while the river goes on; 0: not known
+    end_line: list = field(default_factory=list)  # the last cross section of OpenEAP's own model, or the lower edge of its 2D area (lon/lat): the limits stop along it
     end_river: str = ""  # the large river it ends at, with room for the flood
     end_road: str = ""  # the closed road that holds the whole flood back there, inside the model
     goes_on: list[dict] = field(default_factory=list)  # where a printed limit is no shore, because the model ends beside the river too (open_ends)
@@ -742,6 +743,7 @@ STYLE = {
 }
 ROAD_STYLE = {"closed": dict(color="#ff6d00", lw=2.0), "cut": dict(color=STATUS_COLOR["access"], lw=1.8, ls=(0, (4, 2)))}
 OPEN_END = dict(color="#212121", lw=2.0, ls=(0, (6, 3)))  # the model ends there, the flood goes on
+LAST_NEAR_FT, LAST_BESIDE_FT = 1000.0, 40.0  # the model's last line is this near to where the limits leave the river, and a limit that stops along it so near to it
 DAM_COLOR = {True: "#ff9100", False: "#e0e0e0"}  # another dam that fails too, or not
 MARK = {"road crossing": ("s", "#fdd835"), "railroad crossing": ("P", "#fdd835"), "buildings": ("o", "#ff7043")}
 
@@ -969,7 +971,7 @@ def draw_sheet(sheet: Sheet, sheets: list[Sheet], layers: Layers, scenario: str,
                     txt += f"\n{lab} not reached"
                 else:
                     when = "" if r.get("arrival_hr") is None and dep is not None else hmm(r.get("arrival_hr")) + ("" if dep is None else ", ")  # no time where the failure adds less than 1 ft
-                    txt += f"\n{lab} {when}" + (f"{dep:.1f} ft" + (" over the ground" if r.get("over") == "ground" else "") if dep is not None else "")
+                    txt += f"\n{lab} {when}" + (f"{dep:.1f} ft" + (f" over the {r['over']}" if r.get("over") in ("ground", "streambed") else "") if dep is not None else "")
         lines = txt.split("\n")
         tw, th = max(len(t) for t in lines) * char_w * sheet.scale, len(lines) * line_h * sheet.scale
         spot = None
@@ -1305,7 +1307,8 @@ def limits_end(line: list, floods: list, dam: tuple[float, float], least_ft: flo
 def _model_end(sheet: Sheet, layers: Layers, fr: Frame, lxy: np.ndarray, sta: np.ndarray, s0: float):
     """(line across the flood, the river's point on it) where the HEC-RAS model ends, if this sheet shows it: the limits stop there, the flood does not."""
     import shapely
-    from shapely.geometry import LineString
+    from shapely.geometry import LineString, Point
+    from shapely.ops import substring
 
     from . import sections as XS
 
@@ -1317,6 +1320,11 @@ def _model_end(sheet: Sheet, layers: Layers, fr: Frame, lxy: np.ndarray, sta: np
     if abs(x) > gw / 2 or abs(y) > gh / 2:
         return None
     wide = shapely.union_all([XS._local(g, fr) for sid in layers.printed for g in _geoms(layers.floods.get(sid))])
+    if layers.end_line and not layers.end_road and (last := LineString(fr.xy(layers.end_line))).distance(Point(x, y)) <= LAST_NEAR_FT:
+        # a line square to the stream ran through the middle of the flood in West Virginia: the last cross section stands turned there, from high ground to high ground
+        at = [last.project(Point(q)) for q in shapely.get_coordinates(shapely.intersection(last, wide.buffer(LAST_BESIDE_FT)))]
+        if at and max(at) - min(at) > 1.0:
+            return substring(last, min(at), max(at)), (x, y)
     seg = next((q for q in (XS.across(s - back, lxy, sta, wide) for back in (0.0, 100.0, 250.0, 500.0)) if q is not None), None)
     return None if seg is None else (LineString(seg), (x, y))
 
@@ -1381,12 +1389,14 @@ def _open_ends(ax, sheet: Sheet, layers: Layers, fr: Frame, placed: list) -> boo
 def _match_line(ax, sheet: Sheet, tags: tuple[str, ...], seg, river_at: tuple, placed: list, color: str = "#f50057") -> None:
     """Draw a match line and its tag ("MATCH LINE: SEE SHEET n") on the line, beside the flood, clear of
     everything already placed; a shorter tag ("SEE SHEET n") where the long one has no room."""
-    from shapely.geometry import Point
+    from shapely.geometry import LineString, Point
 
     gw, gh = sheet.ground_ft
     px, py = river_at
-    (x0, y0), (x1, y1) = seg.coords[0], seg.coords[-1]
-    ax.plot([x0, x1], [y0, y1], color=color, lw=2.0, ls=(0, (6, 3)), zorder=9)
+    q = np.asarray(seg.coords)[:, :2]
+    ax.plot(q[:, 0], q[:, 1], color=color, lw=2.0, ls=(0, (6, 3)), zorder=9)
+    k = int(np.argmax(np.hypot(*np.diff(q, axis=0).T)))  # the tag stands on the longest straight piece
+    (x0, y0), (x1, y1) = q[k], q[k + 1]
     ang = np.degrees(np.arctan2(y1 - y0, x1 - x0))
     if ang > 90:
         ang -= 180
@@ -1395,7 +1405,7 @@ def _match_line(ax, sheet: Sheet, tags: tuple[str, ...], seg, river_at: tuple, p
     u = sheet.scale
     ca, sa = abs(np.cos(np.radians(ang))), abs(np.sin(np.radians(ang)))
     # the tag goes beside the flood rather than on it: the spots furthest from where the river crosses first
-    tr = seg.project(Point(px, py), normalized=True)
+    tr = LineString([(x0, y0), (x1, y1)]).project(Point(px, py), normalized=True)
     spots = sorted(np.linspace(0.1, 0.9, 9), key=lambda t: -abs(t - tr))
     # a line hugging the page edge gets its tag just inside the page, beside the line
     ln = float(np.hypot(x1 - x0, y1 - y0)) or 1.0

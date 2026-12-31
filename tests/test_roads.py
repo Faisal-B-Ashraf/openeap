@@ -388,20 +388,24 @@ def test_what_holds_with_the_roads_blocked_and_open_is_told_once(banks, fake):  
     (_, says), (_, head, body), *_, (_, _, did) = road_report.blocks(load_results(ras_model.results(run)).roads)
     assert "ran twice" in says and head[2:4] == ["Roads blocked", "Roads open"] and len(body) == 3 and len(did) == 6  # what stood there in one row, what the floods did in two
     assert all(b[2] == "blocked" and b[3].startswith("open") for b in body) and did[0][0].endswith(" (blocked)") and did[1][0].endswith(" (open)")
+    # a road that has a place in one of the two models alone had an empty cell there: a railway in Michigan, which stands as in FEMA's model when it can't be blocked
+    rows = load_results(ras_model.results(run)).roads
+    _, (_, _, less), *_ = road_report.blocks([r for r in rows if r["road"] != body[-1][0] or r["run"] == "open"])
+    assert less[:-1] == body[:-1] and less[-1][2] == "not in this model, no room for it" and less[-1][3:] == body[-1][3:]
     (kind, told), = build._two_ways(load_results(ras_model.results(run)))
     assert kind == "p" and "takes the worse of the two" in told and "can come from different runs" in told
 
 
 def at_places(banks, *more):
-    """The results of a run with three places on its list: a road that stands in the model, one that does not, and a home. more: further ones, as (name, miles below the first road, kind)."""
+    """The results of a run with three places on its list: a road that stands in the model, one that does not, and a home. more: further ones, as (name, miles below the first road, kind, feet east of the stream)."""
     from openeap.hec.ras import load_results
 
     run, _ = measured(banks, roads="blocked")
     way = roads.decide(session.sheet(run, "ras"), run, ras_scene.Reach.of(run), roads.measured(run, ras_scene.Reach.of(run), session.sheet(run, "ras").values(), object()))[0]
     y = yaml.safe_load(banks.path.read_text())
-    place = lambda name, mile, kind: {"name": name, "latitude": TR.LAT - mile * 5280 / FT, "longitude": TR.LON, "river_mile": mile, "kind": kind}  # noqa: E731
+    place = lambda name, mile, kind, aside=0.0: {"name": name, "latitude": TR.LAT - mile * 5280 / FT, "longitude": float(TR.LON + aside / (FT * np.cos(np.radians(TR.LAT)))), "river_mile": mile, "kind": kind}  # noqa: E731
     y["downstream"] = [place("State Hwy 9 crossing", way.road.mile, "road crossing"), place("Long Bridge Rd crossing", 1.2, "road crossing"), place("The Millers", 1.3, "home"),
-                       *(place(name, way.road.mile + below, kind) for name, below, kind in more)]
+                       *(place(name, way.road.mile + below, kind, *aside) for name, below, kind, *aside in more)]
     banks.path.write_text(yaml.safe_dump(y))
     run = banks.hms_run(banks())
     ras_model.run_model(run, lambda s: None, PROG, http=object())
@@ -440,7 +444,7 @@ def test_a_crossing_does_not_take_the_level_of_another_road(banks, fake):  # noq
     assert at("Old Mill Rd crossing", way("Low dam in FEMA's model", 10, "weir")) is None and at("Old Mill Rd crossing", way("Low dam", 10, "weir"), way("Mill Rd", 60)) == "Mill Rd"
     R = at_places(banks, ("Old Mill Rd crossing", 0.03, "road crossing"), ("Rail crossing (RM 1)", 0.0, "railroad crossing"))
     over, deep = ({r["structure"]: r[k] for r in R.structures if r["scenario"] == "sdf"} for k in ("over", "max_depth_ft"))
-    assert over["State Hwy 9 crossing"] == "road" and over["Old Mill Rd crossing"] == "ground" == over["Rail crossing (RM 1)"] and deep["Old Mill Rd crossing"] > deep["State Hwy 9 crossing"]
+    assert over["State Hwy 9 crossing"] == "road" and over["Old Mill Rd crossing"] == "streambed" == over["Rail crossing (RM 1)"] and deep["Old Mill Rd crossing"] > deep["State Hwy 9 crossing"]
 
 
 def test_a_depth_under_a_bridge_is_not_taken_for_water_on_the_road(banks, fake):  # noqa: F811
@@ -448,12 +452,56 @@ def test_a_depth_under_a_bridge_is_not_taken_for_water_on_the_road(banks, fake):
     from openeap.eap import build
 
     R = at_places(banks)
-    assert {r["structure"]: r["over"] for r in R.structures} == {"State Hwy 9 crossing": "road", "Long Bridge Rd crossing": "ground", "The Millers": ""}
+    assert {r["structure"]: r["over"] for r in R.structures} == {"State Hwy 9 crossing": "road", "Long Bridge Rd crossing": "streambed", "The Millers": ""}
     assert build._two_ways(R) == [] == build._two_ways(None)  # it ran once
     says = build._at_places(R, ["sdf", "sunny_day"])
     names = [[r[0] for r in b[2]] for b in says if b[0] == "table"]
     assert names == 2 * [["State Hwy 9 crossing", "Long Bridge Rd crossing *", "The Millers"]]
-    assert [b[1].startswith("* Depth over the ground where the road crosses the stream, not over the road. The road's own level is not known there") for b in says if b[0] == "p"] == [False, True, False]  # said once
+    assert [b[1].startswith("* Depth over the streambed where the road crosses the stream, not over the road. The road's own level is not known there") for b in says if b[0] == "p"] == [False, True, False]  # said once
+
+
+def test_a_bridge_whose_point_on_the_map_lies_on_the_bank_has_the_water_under_it(banks, fake):  # noqa: F811
+    """In West Virginia three bridges were "not reached", though the flood ran 3 to 9 ft deep in the stream under them. The road map has its crossings some feet beside the stream, there on the high bank."""
+    side = (150.0, 280.0, 900.0)
+    R = at_places(banks, *((f"Hill Rd {ft:.0f} crossing", 0.4, "road crossing", ft) for ft in (0.0, *side)), ("Up the hill", 0.4, "home", 280.0))
+    for sid in ("sdf", "sunny_day"):
+        rows = {r["structure"]: r for r in R.structures if r["scenario"] == sid}
+        there = rows["Hill Rd 0 crossing"]
+        assert there["over"] == "streambed" and there["max_depth_ft"] > 1.0 and there["arrival_hr"] is not None
+        assert all({**rows[f"Hill Rd {ft:.0f} crossing"], "structure": ""} == {**there, "structure": ""} for ft in side[:2])
+        assert rows["Hill Rd 900 crossing"]["over"] == "ground"  # it crosses something else
+        assert rows["Up the hill"]["over"] == "" and rows["Up the hill"]["max_depth_ft"] < there["max_depth_ft"]
+        near = min(R.scenarios[sid], key=lambda r: abs(r["river_mile"] - there["river_mile"]))
+        assert there["max_depth_ft"] == pytest.approx(near["max_depth_ft"], abs=0.5)
+
+
+def test_a_place_past_the_end_of_the_model_is_not_called_dry(banks, fake):  # noqa: F811
+    """In West Virginia a highway a quarter mile past the last cross section was "not reached" in the plan. The flood went on there, and nobody had computed it."""
+    R = at_places(banks)
+    road, end = (next(r["river_mile"] for r in R.structures if r["structure"] == "State Hwy 9 crossing"), max(r["river_mile"] for r in R.scenarios["sdf"]))
+    R = at_places(banks, ("Before the end crossing", end - 0.1 - road, "road crossing"), ("Past the end crossing", end + 0.15 - road, "road crossing"), ("Home past the end", end + 0.15 - road, "home"))
+    for sid in ("sdf", "sunny_day"):
+        rows = {r["structure"]: r for r in R.structures if r["scenario"] == sid}
+        assert rows["Before the end crossing"]["max_depth_ft"] > 1.0
+        assert "Past the end crossing" not in rows and "Home past the end" not in rows
+
+
+def test_a_place_that_only_one_flood_covers_is_named_under_the_table_of_the_other(banks, fake):  # noqa: F811
+    """In Michigan the last crossing stands a little past the end of the model. The design flood covers it, and in the table of the sunny day it was missing without a word."""
+    from openeap.eap import build
+
+    R = at_places(banks)
+    under = lambda: [b[1] for b in build._at_places(R, ["sdf", "sunny_day"]) if b[0] == "p" and b[1].startswith("Not in")]  # noqa: E731
+    without = lambda name, sid: [r for r in R.structures if (r["structure"], r["scenario"]) != (name, sid)]  # noqa: E731
+    assert under() == []
+    for r in R.structures:
+        if r["structure"] == "The Millers":
+            r["river_mile"] = max(x["river_mile"] for x in R.scenarios["sunny_day"]) + 0.05
+    R.structures = without("The Millers", "sunny_day")
+    past = "Not in this table: The Millers. It lies further down than the model goes, and what this flood does there was not computed. That does not mean that the flood stops before it."
+    assert under() == [past]
+    R.structures = without("State Hwy 9 crossing", "sdf")  # results that somebody else brought
+    assert under() == ["Not in this table: State Hwy 9 crossing. The results hold no depth there for this flood.", past]
 
 
 def test_a_blocked_road_that_holds_the_flood_is_named():

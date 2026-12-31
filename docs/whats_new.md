@@ -1,3 +1,27 @@
+# What is new in OpenEAP 0.14.2
+
+A small version that mends sixteen mistakes of 0.14.1 ([the list](training_record.md#after-version-0141-december-31-2026)). Most came to light in whole trials at dams on FEMA's rivers, when the finished plans were read from the first line to the last with the maps beside them.
+
+- **A flood could stop at a blocked road, and every place below that road looked dry.** This concerns 1D models on FEMA's cross sections with blocked roads. FEMA's model can keep the ground beside a road without flow up to a level that is higher than the lowest place of the road. HEC-RAS then lets next to nothing over that road, however high the water stands.
+  Below a dam in Lexington, Kentucky, 25,400 cfs came down the valley on the sunny day, the water stood 21 ft over the lowest point of a highway, and 260 cfs went on. A 2D model of that valley has 13,500 cfs there, and OpenEAP now has 17,300. 0.14.1 told you that the highway stops the flood, but it took that for what a blocked road does. A new check looks at HEC-RAS's table for every road and says so where the table is the reason. If your model stands on FEMA's cross sections and a road is blocked, run HEC-RAS again.
+- **Where a dam above yours fails first on the sunny day, the flood below your dam came out too small.** The flood from above fills your reservoir, and your dam then fails with far more water behind it than on a normal day. HEC-RAS had that water. But the breach that it
+  let grow was worked out for the normal pool. At a dam in Michigan it was 36 ft wide and is 70 ft now. HEC-RAS's flood there went from 5,500 to 6,232 cfs, and OpenEAP's quick estimate from 2,501 to 6,786. If you said yes to a dam above yours, run the breach stage and HEC-RAS again.
+- **On FEMA's cross sections the water above a blocked road could stand feet too high.** HEC-RAS lets water over a road only where the road stands over the ground of the cross sections right above and below it. FEMA's sections can stand hundreds of feet from a road that its model lacks, turned another way, and then a part of the road's length was lost. At 33 roads below seven dams HEC-RAS found 76% of the room on average, and 13% at one.
+  OpenEAP now gives every road its whole length there, and HEC-RAS finds 97 to 108% of the room. Above one road in Kentucky the design flood stands almost 10 ft lower with that, and within 0.8 ft of a 2D model of the same valley. Too high is the safe side above a road, but less of the flood gets over it: right below that one the water had stood 0.8 ft too low.
+- **HEC-RAS could refuse a 1D model with open roads.** It said "The GUI sent the station/elevation points out of order" before the first flood. That happened where the line of a road passed a point of the ground beside it at almost exactly its level.
+- **HEC-RAS could give up in 1D where a second dam below yours holds.** The lidar shows the lake behind it as flat ground, and in Ohio HEC-RAS's 1D solver broke off over the film of water on it, long before the storm came. The lake has a floor now, as deep as its storage on record asks for.
+- **The plan could call a place "not reached" that the flood does reach.** One was a bridge whose point on the map lies on the bank: the plan now gives the depth over the bed of the stream under it, and says so. One lay past the end of the model, where nobody had computed anything: it has no depth now, and the plan says why. And one lay in a seam a few feet wide between two parts of the 1D map, which is closed.
+- On the maps the line "HEC-RAS model ends here" is the model's last cross section. It could run through the middle of the flood. And in a bend the line of a cross section no longer runs on down the next stretch of the valley or up a side valley.
+- Where the model ends on the plain of a larger river, the edges of the flood beside the last cross section are drawn as what they are, "The model ends here, the flood goes on", and no longer as shores.
+- A volume that OpenEAP has guessed itself is told as its own guess, and no longer as one on record. And where a dam's storage on a normal day is not known, its room for a flood from above is told as not known, and no longer as 0 acre-feet.
+- Where you let OpenEAP look over a finished sunny-day run without its project, it no longer takes the stream's everyday flow for a storm.
+- After an update OpenEAP says so where an older version has made the floods of a project and the new one builds the model in another way. 0.14.1 took the floods of 0.14.0 for up to date without a word. And the new run takes the finished floods whose model comes out as it was. The news of 0.14.1 had promised that already, but it computed all of them again.
+- A full disk is told as a full disk, with how much is free, and no longer as a mistake of OpenEAP's own. OpenEAP looks before HEC-RAS starts, and warns where less than 3 GB is free.
+
+**What to run again**: HEC-RAS, in 1D and in 2D. The page and the terminal ask for it at every project that an older version has finished. OpenEAP builds the model once more and takes every finished flood whose model comes out as it was. It computes only the others. After 0.14 these are mostly 1D floods with blocked roads on FEMA's cross sections or with a second dam below that you take to hold, and after 0.13 as a rule all 1D floods, because 0.14 brought another 1D model. Where you have taken OpenEAP's guess for the storage at normal pool, HEC-HMS has to run again, too. The depths at your places and bridges it reads anew in any case. Where FEMA's or your own HEC-RAS model is part of a 1D model and had been compared with FEMA's levels, OpenEAP makes that comparison again by itself after the floods. Then make the draft plan and its maps again.
+
+What 0.14.1 brought:
+
 # What is new in OpenEAP 0.14.1
 
 A small version that mends nine mistakes of 0.14.0 ([the list](training_record.md#after-version-0140-december-30-2026)). Six came to light in longer trials, on rivers of FEMA's with many bridges and on made-up ones, and three in a check of HEC-RAS 7.
@@ -9,7 +33,7 @@ A small version that mends nine mistakes of 0.14.0 ([the list](training_record.m
 - Two more mistakes concern blocked roads that stand close to a low dam or to each other on FEMA's cross sections.
 - Whoever gives OpenEAP the wrong HEC-RAS file as a model of the river now reads what is wrong with it. A run that broke off names its reason, without a harmless note of HEC-RAS before it. And `openeap selftest` knows the floods of HEC-RAS 7.
 
-**What to run again**: your 1D floods. OpenEAP builds the model once more. Floods whose model comes out as it was are taken as they are, and only the others are computed again. 2D floods are not concerned.
+**What to run again**: your 1D floods. 2D floods are not concerned.
 
 What 0.14.0 brought:
 

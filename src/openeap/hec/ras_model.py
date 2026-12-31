@@ -47,7 +47,7 @@ MORE_ROOM = 2  # so many times a mesh is made wider because of it
 SELDOM = {"hydrograph_s": 300.0, "mapping_interval": "10MIN"}  # how often a first look in 2D writes its flows and its water. It is after the highest water, which HEC-RAS keeps at every step
 VOLUME, ROUGHER = "volume_times", "roughness_times"  # Run.cache: the reservoir's volume times this, and the roughness of FEMA's sections, for the input tests (input_tests.py)
 LOOKED, LOOKS = "looked_1d", "looks_1d"  # run.cache: what the quick looks found, and those of another run to take instead, so that both have the same cross sections (input_tests)
-BUILT = 2  # one more whenever OpenEAP builds the HEC-RAS model in another way: results made the old way are out of date then, whatever the inputs say
+BUILT = 3  # one more in every version that builds the HEC-RAS model, or reads its results, in another way than the one before: results made the old way are out of date then, whatever the inputs say
 LOOK_SETTLES_HR = 1.0  # the river settles no longer than this before a first look, which is after the highest water only
 
 
@@ -109,7 +109,8 @@ def current(run) -> tuple[Optional[dict], str]:
     except (OSError, ValueError, HecError) as e:
         return None, f"The HEC-RAS results cannot be matched to the inputs ({e}). Run HEC-RAS again."
     if meta.get("built") != BUILT:
-        return None, "An older OpenEAP made these HEC-RAS results. This one builds the model better, so they are out of date. Run HEC-RAS again."
+        return None, ("An older OpenEAP made these HEC-RAS results. This one builds the model better, so they are out of date. It takes the finished floods whose model comes out as it was, and computes only the others. "
+                      "Run HEC-RAS again.")
     if meta.get("fingerprint") != now:
         return None, "The inputs changed since HEC-RAS ran, so its results are out of date. Run HEC-RAS again."
     # somebody may have moved, renamed or copied the folder since, or opened it on another computer: the models are where the folder is now
@@ -626,6 +627,11 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
                     f"{' and others' if len(miles) > 8 else ''}). HEC-RAS holds it there with a wall, so the water in the model is too deep and too narrow. The flood leaves the valley at such places: use 2D for this dam.")
     for pl in plans:
         for name, level, step in done[pl.sid].wrong_tables:
+            if step.shut is not None:
+                wide.append(f"In the {pl.title.lower()} run HEC-RAS lets hardly any water over {name}, however high the flood stands above it. With the water as high as in this run its table for that road holds {step.shut[0]:,.0f} cfs, also after new "
+                            f"runs with other points in it, and by the weir formula the road's crest lets {step.shut[1]:,.0f} cfs over. So the water above that road stands far too high, and the places below it get hardly any of the flood. Do not go by this "
+                            "run, neither above that road nor below it. Use 2D for this dam.")
+                continue
             if step.ends:
                 wide.append(f"In the {pl.title.lower()} run HEC-RAS's table for {name} ends at {step.lo:,.0f} cfs, and {step.hi:,.0f} cfs came to it, also after new runs with other points in that table. Past its end HEC-RAS guesses how high the "
                             "water stands above the road. Do not go by the depths there, or use 2D for this dam.")
@@ -652,6 +658,9 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
     if low := list(dict.fromkeys(ras1d_run.unseen_ponds(done.values(), b.scene))):
         wide.append(f"HEC-RAS {prog.version} does not write how high the water stands right above a road in 1D. Where the stream falls {ras1d.FALLS_FT:g} ft or more under a road, its level there can be feet too low, so that a "
                     f"flooded road looks dry: {_listed(low)}. Go by the level at the next place up the river, or compute it with HEC-RAS 6.6 or newer.")
+    if any(r.uncounted for r in done.values()):
+        wide.append(f"OpenEAP does not find all of HEC-RAS {prog.version}'s own tables of the river in its result files. So the volume errors here are those of HEC-RAS's account, which can name some percent where no water is lost, and what "
+                    "OpenEAP checks with these tables (friction, narrow cross sections, water made between two of them) says less than usual. It knows the files of HEC-RAS 6.2, 6.6 and 7.0.1. Compute these floods with one of them.")
     p.start("results")
     if (prog.folder / "RasProcess.exe").exists():
         try:

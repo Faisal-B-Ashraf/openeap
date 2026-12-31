@@ -613,7 +613,9 @@ def test_places_past_the_end_of_the_model_need_no_results():
     assert got["structures_past_the_end"].status == Status.INFO and f"arrival time: Thruway. The model ends at river mile 3.5, where {why}." in got["structures_past_the_end"].message
     assert beside == {"Thruway": f"further down than the flood was computed: at river mile 3.5 {why}"}
     got, beside = said(p, "")  # the flood goes on past the end of the model
-    assert got["structures_covered"].status == Status.WARN and "Thruway" in got["structures_covered"].message and not beside and len(got) == 1
+    assert got["structures_past_the_end"].status == Status.WARN and "Thruway. The model ends at river mile 3.5, and the flood goes on past it." in got["structures_past_the_end"].message
+    assert beside == {"Thruway": "further down than the flood was computed: at river mile 3.5 the model ends, and the flood goes on past it"} and got["structures_covered"].status == Status.PASS
+    assert said(p, "")[0].keys() == got.keys() and "structures_past_the_end" not in (none := said(NS(downstream=p.downstream[:1]), "")[0]) and none["structures_covered"].message == "All 1 downstream locations have results."
     got, _ = said(NS(downstream=[*p.downstream, place("School", 2.0)]), why)
     assert got["structures_covered"].status == Status.WARN and got["structures_covered"].message.endswith("for: School")
     assert words.past_the_model(NS(reports={})) == {}

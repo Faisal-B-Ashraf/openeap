@@ -214,8 +214,13 @@ class Suggestion:
     def official(self) -> bool:
         return self.origin in OFFICIAL_ORIGINS
 
+    @property
+    def named(self) -> str:
+        """The source without the comma that some have at their end, for the sentence "…, gives 56.7"."""
+        return self.source.rstrip(",")
+
     def source_text(self) -> str:
-        bits = [self.source]
+        bits = [self.named]
         if self.url:
             bits.append(self.url)
         if self.quote:
@@ -1161,7 +1166,7 @@ def accept_suggestion(draft: Draft, req: Requirement, s: Suggestion) -> Any:
     v = coerce(req, s.value)
     kind = "" if s.source.startswith(("document:", "chat:", "research:")) else "research: "
     draft.record(req.path, v, f"{kind}{s.source_text()} (accepted {today()})")
-    _mark_reviewed(draft, req, f"chose {s.source}")
+    _mark_reviewed(draft, req, f"chose {s.named}")
     return v
 
 

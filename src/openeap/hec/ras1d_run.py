@@ -53,7 +53,7 @@ def read(hdf: Path, sid: str, sc: Scene1D, trigger: Optional[float] = None) -> P
             wse, q = xs["Water Surface"][()].astype(float), xs["Flow"][()].astype(float)
             for i, level in ras_read.above_roads(f).items():
                 wse[:, i] = np.fmax(wse[:, i], level)
-            blind = ras_read.no_cells(f)
+            blind, uncounted = ras_read.no_cells(f), ras_read.uncounted(f)
             pool = f[f"{SERIES}/{LEVELS}"][()][:, 0].astype(float)
             below = rs.index(sc.sections[1].rs)
             fine = f.get(f"{HYDRO}/Cross Sections/Cross Section Attributes")
@@ -99,7 +99,8 @@ def read(hdf: Path, sid: str, sc: Scene1D, trigger: Optional[float] = None) -> P
     else:
         high, when = wse.max(axis=0), t[wse.argmax(axis=0)]
     return Plan(sid, mesh, t, wse, high, when, q, often[1], often[2], br, width, q[:, -1], err, ws_err, str(took or ""), dam_hr=often[0], hec_volume_pct=says, structures=across,
-                at_dam=float(np.nanmax(above if above is not None else there)), unsolved=left, no_cells=blind)
+                at_dam=float(np.nanmax(above if above is not None else there)), unsolved=left, no_cells=blind,
+                uncounted=uncounted)
 
 
 def unseen_ponds(runs, scene) -> list[str]:
@@ -147,6 +148,20 @@ def _from(pl: Plan, i: int, k: int) -> None:
             pl.top[i], pl.top_hr[i] = pl.wse[j, i], pl.t_hr[j]
 
 
+def _seam(sides) -> float:
+    """How wide the seam can be between the ground of the sections and the pixels of the water beside them: a pixel whose middle lies between the sections counts as theirs, and the part of it that lies outside belongs to neither."""
+    return 0.8 * sides.step + 0.5
+
+
+def _seamless(area, sides):
+    """The ground of the sections and that of the water beside them as one, without the seam."""
+    if sides.ground.is_empty:
+        return area
+    both, w = area.union(sides.ground), _seam(sides)
+    closed = both.buffer(w / 2, join_style="mitre").buffer(-w / 2, join_style="mitre")
+    return shapely.unary_union([both, closed.intersection(sides.ground.buffer(w)).difference(sides.closed)])
+
+
 class Depth1D:
     """The highest water of one plan over the terrain grid. Low ground that the water does not reach from the river stays dry. tide: as in ras_read.Depth."""
 
@@ -163,11 +178,26 @@ class Depth1D:
         # Beyond the ends of the sections the water of a side valley stands as high as the river where it comes in. The model has that water as storage only,
         # so its ground is added to the map here.
         self.sides = side_valleys(v, pl.top, ground, sc.past, sc.dam_line, foot=True, stays=stays_of(pl, v))
-        self.area = self.area.union(self.sides.ground)
+        self.area = _seamless(self.area, self.sides)
+
+    def _onto(self, xy, drawn=None) -> np.ndarray:
+        """The points, and for one that lies just beside the ground of the model the nearest place on it. Between the sections' ground and the water beside it runs a seam of a few feet that belongs to neither of the two grids, and the
+        drawn line of the flood (drawn) has its corners rounded. In Kentucky a bridge lay in the seam, and the plan had it as not reached by a flood that stood 24 ft over it."""
+        p = np.array(xy, float).reshape(-1, 2)
+        has = lambda q: (self.between.of(q)[0] >= 0) | shapely.contains_xy(self.sides.ground, q[:, 0], q[:, 1])  # noqa: E731
+        lost = np.flatnonzero(~has(p))
+        lost = lost[np.any([shapely.contains_xy(g, p[lost, 0], p[lost, 1]) for g in (self.area, drawn) if g is not None], axis=0)]
+        for r in max(_seam(self.sides), 2 * self.step) * np.linspace(0.2, 1.0, 5) if len(lost) else ():
+            for a in np.arange(8) * np.pi / 4:
+                q = p[lost] + r * np.array([np.cos(a), np.sin(a)])
+                ok = has(q)
+                p[lost[ok]] = q[ok]
+                lost = lost[~ok]
+        return p
 
     def cell(self, xy) -> np.ndarray:
         """The nearest cross section to each point, -1 outside the model."""
-        p = np.asarray(xy, float).reshape(-1, 2)
+        p = self._onto(xy, self.limit())
         i, f = self.between.of(p)
         out = np.where(i < 0, -1, i + (f > 0.5))
         up = (i < 0) & shapely.contains_xy(self.sides.ground, p[:, 0], p[:, 1])
@@ -176,6 +206,7 @@ class Depth1D:
         return out
 
     def surface(self, p: np.ndarray) -> np.ndarray:
+        p = self._onto(p)
         i, f = self.between.of(p)
         k = np.maximum(i, 0)
         z = self.pl.top[k] * (1 - f) + self.pl.top[np.minimum(k + 1, len(self.pl.top) - 1)] * f
@@ -187,7 +218,7 @@ class Depth1D:
 
     def at(self, xy) -> np.ndarray:
         p = np.asarray(xy, float).reshape(-1, 2)
-        d = self.surface(p) - self.ground.at(p)
+        d = self.surface(self._onto(p, self.limit())) - self.ground.at(p)
         wet = shapely.contains_xy(self.limit().buffer(self.step), p[:, 0], p[:, 1])
         return np.where(self.cell(p) < 0, np.nan, np.where(wet, np.nan_to_num(np.fmax(d, 0.0)), 0.0))
 
@@ -218,9 +249,10 @@ class Places1D:
         return np.minimum(q[:, i], np.nanmax(q[:, [i - 1, i + 1]])).astype(float) if 0 < i < q.shape[1] - 1 else q[:, i].astype(float)
 
     def ends(self):
-        """The dam, the ground past the lower end of the model and the open water that it reaches into: the flood's outline is cut there on purpose."""
+        """The dam, the model's last cross section from end to end and the open water that it reaches into: the flood's outline is cut there on purpose, and the maps have words for it. Not all of the ground past the model's end:
+        beside that section the outline is cut at it, too, and nothing on the map said so. In Michigan the flood of a creek stood on the plain of the river that it runs into, and was drawn there with straight shores of half a mile."""
         w = max(4 * self.depth.step, 60.0)
-        return shapely.unary_union([self.depth.sides.closed.buffer(w), LineString(self.depth.sc.valley[-1].line[[0, -1]]).buffer(w), self.sea.buffer(w)])
+        return shapely.unary_union([self.depth.sides.behind.buffer(w), LineString(self.depth.sc.valley[-1].line[[0, -1]]).buffer(w), self.sea.buffer(w)])
 
     def beside(self, s: float, crest=()) -> tuple[int, int]:
         """The cross sections next to a road, above and below it, without one that stands on its bank. The ones after them can stand 700 ft away."""
@@ -385,6 +417,8 @@ def after_look(allowed: list[tuple[str, float]], ways: list[tuple[str, float]], 
 
 
 def _ends(name: str, step: road_tables.Step) -> str:
+    if step.shut is not None:
+        return f"HEC-RAS's table for {name} holds {step.shut[0]:,.0f} cfs with the water as high as in this flood, and the road's own crest lets {step.shut[1]:,.0f} cfs over by the weir formula. So hardly any of the flood gets over that road."
     return f"HEC-RAS's table for {name} ends at {step.lo:,.0f} cfs, and {'up to ' if step.hi > 2 * step.lo else ''}{step.hi:,.0f} cfs come to it. Past its end HEC-RAS guesses the water above the road."
 
 
@@ -445,7 +479,7 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
             say("HEC-RAS's table for {} holds the water above it at a level of {:.1f} ft (project datum)".format(*called(k, step.level)) + f" from {step.lo:,.0f} to {step.hi:,.0f} cfs, about {step.over_ft:.1f} ft too high. "
                 f"Running it again {how}")
         else:
-            say(f"HEC-RAS's table for {' and '.join(called(q, 0.0)[0] for q, _, _ in new)} {how}")
+            say(road_tables.said([called(q, 0.0)[0] for q, _, _ in new], how))
 
     def without(why: str) -> None:
         nonlocal rounds

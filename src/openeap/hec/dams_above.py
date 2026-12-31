@@ -5,16 +5,20 @@ the reservoir whole, a little later: what the valley between the two dams holds 
 
 Sunny day: the dam above fails first. Where its flood brings the reservoir to the top of this dam, this dam fails then and not before. Where it does not, this dam fails when the reservoir stands
 highest: FEMA P-946 (Section 8.2) has the flood of a dam above routed through the reservoir of this one on a fair-weather day too. The list has the other way: this dam fails at the start as it would
-without it, and the flood from above comes on top. Design flood: both fail in the same storm, and the flood from above gets to the reservoir when that is at its highest."""
+without it, and the flood from above comes on top. Design flood: both fail in the same storm, and the flood from above gets to the reservoir when that is at its highest.
+
+The breach formulas go by the water behind the dam when it fails. So on the sunny day the breach is worked out for that fuller reservoir (`first`) and not for the normal pool: at a dam in Michigan 180
+acre-feet stood behind it by then, and not 57."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import numpy as np
 
 from .. import cascade as C
+from ..plain import in_a_row
 
 GROUP = "Other dams above this one"
 MPH = 5.0  # how fast a dam-break flood runs down a valley (the same as in the screening corridor's first guess)
@@ -87,6 +91,18 @@ class Sunny:
         return np.r_[self.inflow, np.full(max(more, 0), self.inflow[-1])]
 
 
+class First(NamedTuple):
+    """What it means for this dam that others above it fail first on the sunny day."""
+    level_ft: float  # of its reservoir when it fails, on the project's datum
+    over: bool  # the water has reached the top of the dam
+    who: str  # the dams above
+
+    def label(self, kind: str) -> str:
+        """The name of the failure. kind: how the dam would fail without them, "piping" or "structural"."""
+        how = "overtopping" if self.over and kind == "piping" else kind
+        return f"Sunny-day (fair weather) {how} failure after {self.who} failed" + ("" if self.over else f", with the pool at {self.level_ft:,.1f} ft")
+
+
 def var(row: dict, name: str) -> str:
     from .other_dams import _key
 
@@ -118,10 +134,14 @@ def add(s, run) -> None:
         s.add(var(r, "peak_cfs"), f"{name}: peak of its breach flood", round(float(h.peak_cfs), -1), "Worked out from its height, its storage and the breach that the breach stage asks you to approve. The whole of it is taken to reach the reservoir.",
               units="cfs", low=1, high=5e7, source="OpenEAP's breach simulation")
         s.add(var(r, "acft"), f"{name}: water that its breach brings", round(C.storage(r)), "All that its reservoir holds at the top of the dam.", units="ac-ft", low=1, high=5e7, source="National Inventory of Dams")
-        s.add(var(r, "lag_hr"), f"{name}: time its flood takes to the reservoir", round(float(r.get("distance_mi") or 0.0) / MPH, 2), f"Its distance at {MPH:g} miles an hour.", units="hr", low=0, high=72)
+        s.add(var(r, "lag_hr"), f"{name}: time its flood takes to the reservoir", _lag(r), f"Its distance at {MPH:g} miles an hour.", units="hr", low=0, high=72)
     if any(r["include"] for r in rows):
         s.add("above_sunny_day", f"Sunny day: {top} fails", "highest", "Where the flood from above brings the reservoir to the top of the dam, it fails then, whatever stands here. Where it does not, FEMA P-946 (Section 8.2) still "
               "has that flood routed through the reservoir. The more water stands behind the dam when it fails, the larger the flood below it.", kind="choice", choices=WHEN)
+
+
+def _lag(row: dict) -> float:
+    return round(float(row.get("distance_mi") or 0.0) / MPH, 2)
 
 
 def waves(run, v: dict) -> list[Wave]:
@@ -134,7 +154,8 @@ def waves(run, v: dict) -> list[Wave]:
         q, t = np.r_[q[:end], 0.0], np.r_[t[:end], t[end - 1] + 0.05]
         k = float(v.get(var(r, "peak_cfs")) or h.peak_cfs) / float(q.max())
         long = float(v.get(var(r, "acft")) or C.storage(r)) / (k * float(np.trapezoid(q, t)) * 3600 / SQFT_PER_ACRE)
-        out.append(Wave(str(r.get("name") or r["key"]), t * long, q * k, float(v.get(var(r, "lag_hr")) or 0.0)))
+        lag = v.get(var(r, "lag_hr"))
+        out.append(Wave(str(r.get("name") or r["key"]), t * long, q * k, _lag(r) if lag is None else float(lag)))
     return out
 
 
@@ -150,6 +171,17 @@ def sunny(run, v: dict, start_ft: float, hours: float) -> Optional[Sunny]:
     t = np.arange(int(np.ceil(long * 60 / STEP_MIN)) + 1) * STEP_MIN / 60.0
     q = float(v.get("sunny_inflow_cfs") or 0.0) + sum(w.at(t, w.lag_hr) for w in ws)
     return Sunny(q, np.asarray(route(Reservoir(d), q, STEP_MIN / 60.0, start_ft, substeps=2).elev, float), float(d.crest))
+
+
+def first(run, start_ft: float) -> Optional[First]:
+    """At which level this dam fails on the sunny day when dams above it fail first. For the breach stage, which comes before the HEC-RAS list: of that only what somebody has changed counts here.
+    None where no dam above fails, and where this one fails at the start as it would without them."""
+    mine = run.project.models
+    v = {k: mine.number("ras", k) for k in mine.ras if str(k).startswith("above_")}
+    v.update(sunny_inflow_cfs=mine.number("ras", "sunny_inflow_cfs"), above_sunny_day=str(mine.ras.get("above_sunny_day") or "").strip().lower())
+    wave = sunny(run, v, start_ft, 1.0)
+    late = wave.fails(v) if wave is not None else None
+    return First(late[0], wave.tops_hr is not None, in_a_row([str(r.get("name") or r["key"]) for r in failing(run)])) if late is not None else None
 
 
 def fails_at(elev: np.ndarray, trigger_ft: float) -> int:

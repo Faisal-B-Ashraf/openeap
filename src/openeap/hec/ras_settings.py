@@ -343,15 +343,19 @@ def _breach(s: Sheet, run, one: bool) -> None:
         s.add(f"{sid}_formation_hr", f"{w}: time to form", got.get("tf_hr", rec.get(f"breach.{sid}.selected_tf_hr")), f"{m}. Shorter gives a higher peak.",
               units="hr", low=0.02, high=48)
         mode = rec.get(f"breach.{sid}.suggested_mode") or rec.get(f"breach.{sid}.mode")
+        filled = sid == "sunny_day" and rec.get("breach.sunny_day.calm_pool_elev_ft") is not None  # by the flood of a dam above
         s.add(f"{sid}_mode", f"{w}: how it fails", mode, "HEC-RAS's word for an opening that grows from the top of the dam down, as when a wall gives way. The water need not stand above the dam for it." if wall else
-              "The design flood goes over the dam." if mode == "overtopping" else
+              ("The flood from above goes over the dam." if filled else "The design flood goes over the dam.") if mode == "overtopping" else
               ("Fair weather, so water erodes a pipe through the dam." if sid == "sunny_day" else "The design flood stays below the crest, so it fails by piping."),
               kind="choice", choices={"overtopping": "Overtopping", "piping": "Piping"})
         coef, of = {None: (2.6, "HEC-RAS default for an earth breach."), "arch": (3.1, "HEC's manual gives 3.1 to 3.3 for concrete arch dams."),
                     "crib": (2.6, "HEC-RAS default.")}.get(wall, (2.6, "HEC's manual gives 2.6 to 3.0 for concrete gravity dams."))
         s.add(f"{sid}_weir_coef", f"{w}: breach weir coefficient", coef, of, low=1.5, high=3.5)
-        s.add(f"{sid}_trigger_ft", f"{w}: starts when the pool reaches", round(float(rec.get(f"breach.{sid}.failure_pool_elev_ft")) - 0.1, 2),
+        level = float(rec.get(f"breach.{sid}.failure_pool_elev_ft") if sid == "sdf" else sunny_day.calm(rec)[0])
+        s.add(f"{sid}_trigger_ft", f"{w}: starts when the pool reaches", round(level - 0.1, 2),
               "Just under the highest pool HEC-HMS gives, so that it starts at the peak." if sid == "sdf" else
+              f"Just under {sunny_day.at(d, run.project.breach)}, where the reservoir stands before anything happens. The flood from above comes first, and OpenEAP lets the dam fail when that has filled the reservoir to about "
+              f"{float(rec.get('breach.sunny_day.failure_pool_elev_ft')):,.1f} ft." if filled else
               f"Just under {sunny_day.at(d, run.project.breach)}, so that it starts with the run.",
               units="ft, project datum")
     s.input("breach.bottom_elev_ft", "Bottom of the breach", "The streambed at the dam. The size and the time of the breach follow from its height, from here to the top of the dam. "
@@ -376,7 +380,7 @@ NEAR_SEA_MI = 25.0  # so near to the dam the sea is worth going on to
 
 def calm_pool(run, v: dict) -> float:
     """The level of the lake when the sunny-day failure begins, on the project's datum. v: the values of the list."""
-    return max(float(run.record.get("breach.sunny_day.failure_pool_elev_ft") or 0.0), float(v.get("sunny_day_trigger_ft") or 0.0))
+    return max(float(sunny_day.calm(run.record)[0] or 0.0), float(v.get("sunny_day_trigger_ft") or 0.0))
 
 
 def runs_off(run, v: dict) -> float:

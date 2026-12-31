@@ -38,7 +38,7 @@ def test_a_model_is_validated_only_with_the_comparison_behind_it(dam, fake, monk
     run = ran(dam)
     began = []
     monkeypatch.setattr(session, "start_fema", lambda *a: began.append(a))
-    monkeypatch.setattr(fema_check, "river_mark", lambda r: "now")
+    monkeypatch.setattr(fema_check, "river_mark", lambda r, *_: "now")
     r = advisor.ask("Is my model good?", None, run)
     assert "it is not validated" in r.text and r.offer.key == "fema" and not began
 

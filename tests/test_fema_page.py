@@ -33,7 +33,7 @@ def shown(dam, fake, monkeypatch):  # noqa: F811
     ran(dam)
     began = []
     monkeypatch.setattr(session, "start_fema", lambda path, outdir, model=None, whose="fema", way="": began.append(way or (model if model is None else (model, whose))))
-    monkeypatch.setattr(fema_check, "river_mark", lambda r: "now")
+    monkeypatch.setattr(fema_check, "river_mark", lambda r, built=0: f"way {built}" if built else "now")
 
     def show(diffs=None, mark="now"):
         if diffs is not None:
@@ -63,7 +63,9 @@ def test_the_words_follow_the_comparison(shown):
     said = words(shown((0.1, -4.0, 0.2, 0.6, 0.1)))
     assert "3 of 5 sections" in said and "the largest difference -4.0 ft" in said and "not validated" in said and "Screening model, not validated" in said
     said = words(shown((0.1, -0.4, 0.2), "before"))
-    assert "of an older version of the model" in said and "no longer counts" in said and "not validated" in said
+    assert "of an older version of the model" in said and "The ground, the channel," in said and "no longer counts" in said and "not validated" in said
+    said = words(shown((0.1, -0.4, 0.2), "way 1"))
+    assert "An older OpenEAP compared this model with FEMA's levels, and this one builds it in another way, so that comparison no longer counts. Compare again." in said and "The ground, the channel," not in said
 
 
 def test_how_much_of_the_flow_still_fills_the_valley():

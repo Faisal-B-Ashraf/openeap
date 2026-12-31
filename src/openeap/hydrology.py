@@ -271,6 +271,7 @@ class Reservoir:
 
     dam: Dam
     keep_top: bool = False  # the engineer stands by the volume on record for the top of the dam, although it does not go with the level of the normal pool
+    guessed: bool = False  # the storage at normal pool is OpenEAP's own guess (volumes.guessed), so it can't tell where that pool stands
     elev_storage: Callable[[float], float] = field(init=False)
     storage_elev: Callable[[float], float] = field(init=False)
     fit_note: str = field(init=False, default="")
@@ -285,7 +286,10 @@ class Reservoir:
         d = self.dam
         self.normal_pool_given = d.normal_pool_elev_ft is not None
         one = "The record gives one number for the storage at normal pool and at the top of the dam, which does not tell where the pool stands" if 0 < d.max_storage_acft <= SAME * d.normal_storage_acft else ""
-        if not self.normal_pool_given:
+        if not self.normal_pool_given and self.guessed:
+            self.normal_pool_unknown = f"No record gives that level or the water behind the dam at it. The {d.normal_storage_acft:,.0f} acre-feet that the project has for it are OpenEAP's own guess"
+            d.normal_pool_elev_ft, self.normal_pool_assumed = stand_in_pool(d)
+        elif not self.normal_pool_given:
             if d.stage_storage:
                 at, why = on_table(d)
             else:

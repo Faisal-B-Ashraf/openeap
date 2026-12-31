@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 from openeap.eap import build, mapset
 from openeap.eap import sections as XS
@@ -81,6 +81,20 @@ def test_a_section_goes_on_over_a_road_bank_in_the_flood():
     flood = Polygon([(-300, 0), (900, 0), (900, -10000), (-300, -10000)]).difference(Polygon([(200, -20000), (260, -20000), (260, 20000), (200, 20000)]))
     seg = XS.across(5000.0, river, np.array([0.0, 10000.0]), flood)
     assert sorted(seg[:, 0]) == pytest.approx([-300, 900])
+
+
+def test_a_section_does_not_run_up_a_side_valley_or_down_the_next_bend():
+    """On the maps of a dam in West Virginia the line at mile 11.2 ran on through half a mile of the valley below the bend, as if its water level held there. At 31 of 177 sections of five dams it was so, most often into a side valley."""
+    river, sta = np.array([[0.0, 0.0], [0.0, -10000.0]]), np.array([0.0, 10000.0])
+    valley, side = Polygon([(-300, 0), (300, 0), (300, -10000), (-300, -10000)]), Polygon([(250, -4900), (4000, -4900), (4000, -5100), (250, -5100)])
+    seg = XS.across(5000.0, river, sta, valley.union(side))
+    assert np.hypot(*(seg[0] - seg[1])) == pytest.approx(600, rel=0.35) and min(seg[:, 0]) == pytest.approx(-300) and max(seg[:, 0]) == pytest.approx(300)
+    assert LineString(seg).distance(Point(0, -5000)) < 1.0  # it still crosses the river at its mile
+    # where the model ends, or at the dam, a turned line would leave the flood through that end
+    wide = Polygon([(-1000, 0), (1000, 0), (1000, -10000), (-1000, -10000)])
+    for mile in (9900.0, 100.0):
+        seg = XS.across(mile, river, sta, wide)
+        assert sorted(seg[:, 0]) == pytest.approx([-1000, 1000]) and seg[:, 1] == pytest.approx([-mile, -mile])
 
 
 def test_the_base_flow_counts_in_the_volume_check(needwood):
@@ -246,3 +260,53 @@ def test_where_a_limit_is_no_shore_the_map_and_the_checks_say_that_the_flood_goe
     assert small.status == Status.PASS and "0.4 ft, near river mile 1.2" in small.message
     large, = check(sdf=[cut("sdf", 0.4, 900)], sunny_day=[cut("sunny_day", None, 900)])  # all of a fair-weather flood comes from the failure
     assert large.status == Status.WARN and "At 1 place " in large.message and "9.0 ft" in large.message and "2D model follows it all the way" in large.message
+
+
+def test_the_limits_stop_on_the_straight_line_between_the_ends_of_the_last_section(tmp_path):
+    """The flood between two cross sections is drawn from end to end. The last one in Michigan has bends, and stood up to 350 ft inside the flood that ends on it."""
+    import json
+    from types import SimpleNamespace
+
+    bent, f = [[-85.0, 42.0], [-85.01, 42.0], [-85.02, 42.01]], tmp_path / "hec" / "ras" / "layout.geojson"
+    f.parent.mkdir(parents=True)
+
+    def end(*names):
+        parts = [{"type": "Feature", "properties": {"name": n}, "geometry": {"type": "LineString", "coordinates": bent}} for n in names]
+        f.write_text(json.dumps({"type": "FeatureCollection", "features": parts}))
+        return mapset.own_end(SimpleNamespace(outdir=tmp_path))
+
+    assert end("Dam", "Downstream end", "Cross section at river mile 2.20") == [bent[0], bent[-1]]
+    assert end("Dam", "Downstream end") == bent and end("Dam") == []  # the lower edge of a 2D area
+
+
+def test_the_line_at_the_end_of_the_model_is_its_last_cross_section():
+    """In West Virginia the last cross section stands turned, from high ground to high ground. A line square to the stream said "HEC-RAS model ends here" through the middle of the flood."""
+    import matplotlib.pyplot as plt
+    import shapely
+    from shapely.geometry import Point, Polygon, mapping
+
+    from openeap.eap import sheets as SH
+
+    fr = SH.Frame(-79.0, 38.0)
+    far = lambda *xy: [[float(a), float(b)] for a, b in fr.lonlat(np.array(xy, float))]  # noqa: E731
+    river = np.array([[0.0, 0.0], [0.0, 6000.0]])  # to the north
+    last = [(-500.0, 5000.0), (0.0, 5000.0), (2000.0, 5700.0)]  # with one end turned up the page
+    flood = Polygon([(-400, 0), (400, 0), (1800, 5600), *[(x, y - 5.0) for x, y in last[::-1]][1:2], (-400, 4995)])
+    sheet = SH.Sheet(2, "detail", 1000, "portrait", (-79.0, 38.0 + 5000 / fr.ky))
+    here = SH.Frame(*sheet.center)
+    lay = SH.Layers(line=far(*river), floods={"sdf": mapping(shapely.transform(flood, fr.lonlat))}, flood_labels={}, locations=[], printed=["sdf"], model_end=5000 / 5280, end_line=far(*last))
+    lxy = here.xy(lay.line)
+    draw = lambda: SH._model_end(sheet, lay, here, lxy, np.array([0.0, 6000.0]), 0.0)  # noqa: E731
+    line, at = draw()
+    ends = np.asarray(line.coords)
+    assert len(ends) == 3 and at == pytest.approx((0.0, 0.0), abs=2.0) and ends[1] == pytest.approx((0.0, 0.0), abs=2.0)
+    assert ends[0] == pytest.approx((-440.0, 0.0), abs=15.0) and ends[2][0] == pytest.approx(1840.0, abs=30.0) and ends[2][1] == pytest.approx(ends[2][0] * 0.35, abs=5.0)
+    ax = plt.figure().gca()
+    SH._match_line(ax, sheet, ("HEC-RAS MODEL ENDS HERE", "ENDS"), line, at, [], "#212121")
+    drawn, tag = ax.lines[0].get_xydata(), ax.texts[0]
+    assert drawn == pytest.approx(ends) and Point(tag.get_position()).distance(line) < 300 and tag.get_rotation() == pytest.approx(np.degrees(np.arctan(0.35)), abs=0.5)  # beside its long piece
+    plt.close("all")
+    for away in (dict(end_line=[]), dict(end_line=far((-500.0, 2000.0), (500.0, 2000.0))), dict(end_road="Mill Rd")):  # not known, another place, or a road inside the model holds the flood back
+        lay.end_line, lay.end_road = away.get("end_line", far(*last)), away.get("end_road", "")
+        a, b = np.asarray(draw()[0].coords)
+        assert a[1] == pytest.approx(b[1], abs=1.0)

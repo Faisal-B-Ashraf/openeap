@@ -14,7 +14,7 @@ from openeap.expert.finding import Finding
 from openeap.gates import GateReport, Status
 from openeap.expert import context
 from openeap.hec import dams_above, ground, other_dams, other_dams_results, ras1d, ras_files, ras_model, ras_scene, road_tables, roads, session
-from openeap.pipeline import Run, stage_hydraulics
+from openeap.pipeline import Run, breach_scenarios, stage_hydraulics
 from openeap.project import Project
 from test_expert import wave_1d
 from test_hec_models import PROG, dam, fake  # noqa: F401 - the fixtures
@@ -81,13 +81,37 @@ def test_the_second_dam_is_found_with_its_water_and_goes_on_the_list(two):
 
 def test_a_dam_that_holds_has_no_breach_on_the_list(two):
     v = session.sheet(two(include=False), "ras").values()
-    assert "cascade_old_mill_spillway_cfs" in v and "cascade_old_mill_trigger_ft" not in v
+    assert "cascade_old_mill_spillway_cfs" in v and "cascade_old_mill_trigger_ft" not in v and "cascade_old_mill_storage_acft" not in v
+
+
+@pytest.mark.parametrize("record, said", [({}, "on record"), ({"normal_storage_acft": None}, "A third of its area times its depth")])
+def test_the_lake_of_a_dam_that_holds_has_a_floor_in_a_1d_model(two, record, said):
+    """At a dam in Ohio (OH00197) another one stands a mile further down. The lidar shows its lake as flat ground, so in the 1D model the river's own 6.5 cfs ran over it as a film of water an inch deep, to a rating curve that begins at that
+    same level. HEC-RAS broke off there with every solver and time step, 45 minutes into the run and long before the storm."""
+    run = two(ras={"method": "1d"}, include=False, **record)
+    row = next(x for x in session.sheet(run, "ras").vars if x.key == "cascade_old_mill_storage_acft")
+    assert row.value == (pytest.approx(17.4 * 20 / 3, rel=0.1) if record else 110) and said in row.why and row.advanced and "film of water" in row.why
+    b, _ = _site(run, "1d")
+    k = next(k for k in b.scene.nodes if k.way.road.kind == "dam")
+    assert k.way.dam is None and "holds" in k.way.said and not k.brim
+    assert 219 <= k.up.bed < POND - 12  # the ground right below the dam is at 220, less a little
+    assert k.curve[0] == (pytest.approx(POND - 300, abs=0.1), 0.0)  # and the water still stands where the lidar shows it
+    x, y = k.way.road.at
+    assert np.nanmin(b.ground.at(np.array([[x, y + d] for d in range(60, 400, 20)]))) >= POND - 0.1  # as on the maps: they tell how deep a flood stands over the lake
+
+
+def test_a_2d_model_leaves_the_lake_of_a_dam_that_holds_as_the_lidar_shows_it(two):
+    """Its cells would start empty, and the flood would have to fill that lake before it goes on."""
+    b, _ = _site(two(include=False), "2d")
+    w = next(w for w in b.ways if w.road.kind == "dam")
+    x, y = w.road.at
+    assert "lake" not in w.parts and not b.scene.fills and np.nanmin(b.ground.at(np.array([[x, y + d] for d in range(60, 400, 20)]))) >= POND - 0.1
 
 
 def test_a_dam_that_holds_a_full_pond_back_stays_in_a_1d_model(two, monkeypatch):
     """In South Carolina the water of the second pond stands 0.9 ft below the lowest place on its dam. OpenEAP took that dam for a road in the bed of the stream and left it out."""
     monkeypatch.setitem(globals(), "POND", 242.0)  # the notch in its top is at 242.5
-    run = two(ras={"method": "1d"}, include=False)
+    run = two(ras={"method": "1d", "cascade_old_mill_storage_acft": 0}, include=False)  # 0: its lake stays as the lidar shows it
     for spills in (True, False):  # the dam with its spillway, and a closed road in its place
         if not spills:
             monkeypatch.setattr(other_dams, "way", lambda s, run, reach, r: roads.Way(r, "wall", said="blocked", by="you"))
@@ -390,13 +414,39 @@ def test_this_dam_fails_at_its_highest_pool_where_the_flood_from_above_does_not_
     dt, q = p.pool_inflow
     assert (len(q) - 1) * dt / 60 >= p.hours  # a flow for the whole run
     assert any("fails when its reservoir stands highest" in n for n in notes)
+    case, = (c for c in breach_scenarios(run) if c["id"] == "sunny_day")
+    assert case["failure_elev"] == pytest.approx(ft, abs=0.01) and case["mode"] == "piping" and case["label"].endswith(f"piping failure after UPPER DAM failed, with the pool at {ft:,.1f} ft")
     # the other way is a choice
     run.project.models.ras["above_sunny_day"] = "start"
+    case, = (c for c in breach_scenarios(run) if c["id"] == "sunny_day")
+    assert case["failure_elev"] == 30.0 and case["after"] is None
     v = session.sheet(run, "ras").values()
     b, (plans, notes) = _site(run, "2d")
     p = next(p for p in plans if p.sid == "sunny_day")
     assert wave.fails(v) is None and p.breach.trigger_elev - b.datum <= 30.0 and p.hours == v["sunny_day_hours"]
     assert any("under the top of" in n and "comes on top" in n for n in notes)
+
+
+def test_the_breach_is_worked_out_for_the_reservoir_that_the_dam_above_has_filled(two, fake):  # noqa: F811
+    """In Michigan 180 acre-feet stood behind a dam when it failed, on the day that the dam above it fails first. Its breach was worked out for the 57 of the normal pool: half as wide, and with 2,500 cfs for 6,800."""
+    alone = two(include=False).record
+    run = _above(two, max_storage_acft=6000)
+    now, was, d = (lambda k: run.record.get(f"breach.sunny_day.{k}")), (lambda k: alone.get(f"breach.sunny_day.{k}")), run.project.dam
+    assert (was("failure_pool_elev_ft"), was("calm_pool_elev_ft"), was("mode")) == (30.0, None, "piping")
+    assert (now("failure_pool_elev_ft"), now("mode")) == (d.crest, "overtopping") and now("vw_acft") == pytest.approx(run.reservoir().elev_storage(d.crest), abs=1) and now("vw_acft") > 1.5 * was("vw_acft")
+    assert (now("calm_pool_elev_ft"), now("calm_acft")) == (30.0, was("vw_acft"))
+    assert now("selected_bavg_ft") > 1.2 * was("selected_bavg_ft") and now("peak_outflow_cfs") > 2 * was("peak_outflow_cfs")
+    assert run.cache["breach"]["sunny_day"]["scenario"]["label"] == "Sunny-day (fair weather) overtopping failure after UPPER DAM failed"
+    s = session.sheet(run, "ras")
+    starts = s.var("sunny_day_trigger_ft")
+    assert starts.value == 29.9 and "filled the reservoir to about 50.0 ft" in starts.why and s.var("sunny_day_mode").why == "The flood from above goes over the dam."
+    assert context.from_run(run, "sunny_day")["breach"]["volume_acft"] == pytest.approx(was("vw_acft") + 6000, rel=0.01)  # each of the two is counted once
+
+    ras_model.run_model(run, prog=PROG, http=object())
+    stage_hydraulics(run)
+    run.record.put("breach.sunny_day.peak_outflow_cfs", run.record.get("ras.sunny_day.peak_at_dam_cfs") / 1.6)
+    c = next(c for c in stage_hydraulics(run).checks if c.id == "hydraulics.sunny_day.peak_vs_screening")
+    assert c.status == Status.WARN and "HEC-RAS has the water of UPPER DAM in it, which failed before" in c.message
 
 
 def test_a_flood_from_above_that_hardly_shows_changes_nothing(two):

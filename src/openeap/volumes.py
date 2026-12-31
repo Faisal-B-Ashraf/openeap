@@ -108,6 +108,14 @@ def on_table(dam) -> tuple[float, str]:
                                                           f"{apart}. At {found[0][0]:,.1f} ft {found[0][1]}, and at {found[1][0]:,.1f} ft {found[1][1]}. That is the middle of the two")
 
 
+GUESS = "a rough guess from the"
+
+
+def guessed(sources: Optional[dict], name: str) -> bool:
+    """Whether a volume of the project is OpenEAP's own rough guess (`from_the_other`), which somebody took in the guided setup. Then no record has it, and it can't tell where the normal pool stands either."""
+    return f"OpenEAP, {GUESS}" in str((sources or {}).get(f"dam.{name}") or "")
+
+
 def from_the_other(dam, name: str, pool_ft: Optional[float] = None) -> Optional[tuple[float, str]]:
     """A rough guess at the storage at the top of the dam ("max_storage_acft") from the one at normal pool, or the other way round, where the record gives only one of the two; and in words what it goes by.
     pool_ft: where the normal pool stands when the project doesn't say it."""
@@ -122,9 +130,9 @@ def from_the_other(dam, name: str, pool_ft: Optional[float] = None) -> Optional[
     stands = f"the normal pool {deep:.0f} ft above the streambed{f' ({where})' if where else ''} and the top of the dam at {full:.0f} ft"
     if name == "max_storage_acft" and normal > 0:
         by = f"the lake's {figures(acres, 4)} acres, which widen with the level" if acres > 0 else "storage growing with the third power of the depth, as in most reservoirs"
-        return normal * (full / deep) ** exponent(deep, normal, acres), f"a rough guess from the {normal:,.0f} acre-feet at normal pool, with {stands}, and with {by}"
+        return normal * (full / deep) ** exponent(deep, normal, acres), f"{GUESS} {normal:,.0f} acre-feet at normal pool, with {stands}, and with {by}"
     if name == "normal_storage_acft" and top > 0:
-        return top * (deep / full) ** USUAL, f"a rough guess from the {top:,.0f} acre-feet at the top of the dam, with {stands}, and with storage growing with the third power of the depth, as in most reservoirs"
+        return top * (deep / full) ** USUAL, f"{GUESS} {top:,.0f} acre-feet at the top of the dam, with {stands}, and with storage growing with the third power of the depth, as in most reservoirs"
     return None
 
 

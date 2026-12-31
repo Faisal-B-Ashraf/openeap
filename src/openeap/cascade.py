@@ -87,6 +87,12 @@ def room(row: dict) -> float:
     return max(float(row["max_storage_acft"]) - float(row["normal_storage_acft"]), 0.0)
 
 
+def own_room(dam) -> Optional[float]:
+    """The same of the project's dam, by the volumes that the project has now. None while one of them is not known: that is no room of 0. A dam that holds back floods has 0 at its normal pool, and all of it is room."""
+    top, pool = dam.max_storage_acft, dam.normal_storage_acft
+    return None if not top or pool is None else max(float(top) - float(pool), 0.0)
+
+
 def sizeable(row: dict) -> bool:
     return (row.get("height_ft") or 0.0) >= MIN_HEIGHT_FT or storage(row) >= MIN_STORAGE_ACFT
 
@@ -235,18 +241,27 @@ def screen_upstream(row: dict, dam) -> dict:
         return {**r, "ask": False, "overtops": None}
     own, add = breach_peak(row), storage(row)
     cap = float(dam.nid_max_discharge_cfs or 0.0)
-    free = max(vol - float(dam.normal_storage_acft or vol), 0.0)
+    free = own_room(dam)
     # Froehlich (1995a): the formula whose peak grows with the volume (USBR 1982 uses the height alone)
     base, more = (p.get("froehlich_1995a", next(iter(p.values())))[0] for p in (own_peaks(dam, v) for v in (vol, vol + add)))
     fair = held_back(add, own, cap)
-    r.update(arriving_cfs=round(own), volume_acft=round(add), breach_peak_cfs=round(own), room_acft=round(free),
+    r.update(arriving_cfs=round(own), volume_acft=round(add), breach_peak_cfs=round(own), room_acft=None if free is None else round(free),
              to_store_acft=round(fair), effect_pct=round(100 * add / vol), peak_up_pct=round(100 * (more / base - 1)),
-             overtops_fair=bool(fair > free), overtops=bool(fair > free))
+             overtops_fair=bool(fair > (free or 0.0)), overtops=bool(fair > (free or 0.0)))
     r["ask"] = bool(add >= MIN_EFFECT * vol)
     return r
 
 
 # ------------------------------------------------------------------ the project's list
+
+def _room_now(r: dict, dam) -> dict:
+    """A dam upstream with the room that the project's dam has for its flood by the volumes that the project has now: at the look-up one of them may not have been known, or was another one."""
+    if r.get("position") != "upstream" or r.get("to_store_acft") is None or dam is None:
+        return r
+    free = own_room(dam)
+    over = bool(r["to_store_acft"] > (free or 0.0))
+    return {**r, "room_acft": None if free is None else round(free), "overtops_fair": over, "overtops": over}
+
 
 def rows(project, ev) -> list[dict]:
     """Every other dam research screened, with the engineer's decisions and values laid over it, then the dams the
@@ -256,7 +271,7 @@ def rows(project, ev) -> list[dict]:
     out = []
     for fact in ("watershed.cascade_downstream", "watershed.cascade_upstream"):
         for r in (ev.first(fact) if ev is not None else None) or []:
-            out.append(overlay(r, said.pop(r["key"], None)))
+            out.append(overlay(_room_now(r, getattr(project, "dam", None)), said.pop(r["key"], None)))
     for key, c in said.items():  # not found by research
         c = c if isinstance(c, dict) else c.model_dump()
         if c.get("height_ft"):
@@ -383,8 +398,9 @@ def finding(r: dict, dam_name: str = "this dam") -> str:
         return "the breach flood that reaches it is not known, because the look-up of the ground below this dam failed"
     cap = r.get("max_discharge_cfs") if r["position"] == "downstream" else None
     if r["position"] == "upstream":
-        s = (f"If it fails, up to {r['volume_acft']:,} ac-ft arrives, at up to about {fed_peak(r)}. {dam_name} has "
-             f"{r['room_acft']:,} ac-ft of room between normal pool and the top of dam, so it "
+        room = (f"{dam_name} has {r['room_acft']:,} ac-ft of room between normal pool and the top of dam, so it " if r.get("room_acft") is not None else
+                f"How much room {dam_name} has between its normal pool and the top of the dam is not known. Without any, it ")
+        s = (f"If it fails, up to {r['volume_acft']:,} ac-ft arrives, at up to about {fed_peak(r)}. {room}"
              + ("would likely be overtopped even from normal pool" if r["overtops"] else
                 "would likely hold from normal pool, but its pool is higher on the flood day"))
         return s + (f". That is {r['effect_pct']}% on top of the water {dam_name} releases alone, and about "
@@ -397,7 +413,7 @@ def finding(r: dict, dam_name: str = "this dam") -> str:
     if r["storm_cfs"]:
         s += f", on top of up to {r['storm_cfs']:,} cfs already in the river on the flood day, counted as if the valley held none of it back"
     s += (f". Its spillway passes {cap:,.0f} cfs" if cap else f". {'No spillway capacity was entered' if r.get('by_hand') else 'The NID gives no spillway capacity'}, so none is counted")
-    s += (f" and it has {r['room_acft']:,} ac-ft of room above normal pool, so it " if r.get("normal_storage_acft") is not None or not r.get("by_hand") else
+    s += (f" and it has {r['room_acft']:,} ac-ft of room above normal pool, so it " if r.get("normal_storage_acft") is not None else
           ". Without its storage on a normal day no room above the pool is counted either. It ")
     if not r["overtops"]:
         return s + "should pass the flood without being overtopped"

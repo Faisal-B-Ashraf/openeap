@@ -161,6 +161,8 @@ def run(folder: Path, name: str, bar: Callable[[], Any]) -> list[dict[str, Any]]
     f, kept = make(folder), folder / RESULT
     made, done = made_with(programs), read_kept(kept, {})
     if done.get("made_with") != made:
+        if done:  # the floods of the test before stand beside its models. This one is to show that the programs run here today
+            ras_model.forget_floods(session.open_run(f, offline=True))
         done = {"made_with": made, "cases": {}}
     if name not in done["cases"]:
         r = session.open_run(f, offline=True)

@@ -27,10 +27,10 @@ from . import progress, states, sunny_day, volumes
 from .computer import awake
 from .data import atlas14
 from .gates import GateReport, SignoffLog, Status, load_limits, mark, range_check, same_value
-from .hec import large_river, longer, ras_read, river_end
+from .hec import dams_above, large_river, longer, ras_read, river_end
 from .hec import level as model_level
 from .hydrology import LAG_CN, ONE_STORM_SQMI, SCS_TYPES, Reservoir, design_inflow, lag_cn, route, sdf_requirement, storm_without_atlas14
-from .plain import Unreadable, read_text, take_away, write_text
+from .plain import Unreadable, in_a_row, read_text, take_away, write_text
 from .project import CalcRecord, HazardClass, Project
 from .research import flow_length, gaps, low_places, overland, own_stream, record_area, same_reservoir, sources
 
@@ -58,7 +58,8 @@ class Run:
     # -- helpers -------------------------------------------------------------
     def reservoir(self) -> Reservoir:
         if "reservoir" not in self.cache:
-            self.cache["reservoir"] = r = Reservoir(self.project.dam, keep_top=bool((self.project.input_sources or {}).get("dam.max_storage_acft#reviewed")))
+            self.cache["reservoir"] = r = Reservoir(self.project.dam, keep_top=bool((self.project.input_sources or {}).get("dam.max_storage_acft#reviewed")),
+                                                         guessed=volumes.guessed(self.project.input_sources, "normal_storage_acft"))
             if self.measured_volumes:
                 r.fit_note = "stage-storage table from the ground above the lake in the USGS 3DEP lidar" + self.project.input_sources["dam.stage_storage"].partition("above the lake")[2].partition(", https")[0]
         return self.cache["reservoir"]
@@ -488,7 +489,8 @@ def _volume_check(run: Run, rep: GateReport) -> None:
     from .research import reservoir as RS
 
     p, d = run.project, run.project.dam
-    got = RS.of(run.evidence(), d.model_copy(update={"normal_storage_acft": None}) if RS.by_lidar(p.input_sources, "normal_storage_acft") else d, p.datum_offset_ft)
+    got = RS.of(run.evidence(), d.model_copy(update={"normal_storage_acft": None}) if RS.by_lidar(p.input_sources, "normal_storage_acft") or volumes.guessed(p.input_sources, "normal_storage_acft") else d,
+                p.datum_offset_ft)
     if got is None:
         return
     rows, below = got
@@ -498,10 +500,11 @@ def _volume_check(run: Run, rep: GateReport) -> None:
         rep.add("intake.volume_at_top", "intake", Status.INFO, f"{says} No record gives a volume to hold it against.", value=round(top))
         return
     if run.measured_volumes:
-        other, what = float(d.max_storage_acft), "The dam's record has"
+        other, what = float(d.max_storage_acft), "OpenEAP's guess for the project was" if volumes.guessed(p.input_sources, "max_storage_acft") else "The dam's record has"
         after = "The flood is computed with the lidar's volumes. If drawings or a survey bear the record out, enter their storage table."
     else:
-        other, what = used, "The flood is computed with your storage table, which has" if d.stage_storage else "The flood is computed with a curve through the volumes on the dam's record, which has"
+        other, what = used, "The flood is computed with your storage table, which has" if d.stage_storage else "The flood is computed with a curve through the volumes of the project, one of them a guess of OpenEAP's, which has" if any(
+            volumes.guessed(p.input_sources, k) for k in ("normal_storage_acft", "max_storage_acft")) else "The flood is computed with a curve through the volumes on the dam's record, which has"
         after = "The size of the breach flood follows this volume. Take the lidar's table (guided setup offers it), or keep yours if drawings or a survey bear it out."
     ratio = other / top
     apart = max(ratio, 1 / ratio)
@@ -554,7 +557,7 @@ def stage_intake(run: Run) -> GateReport:
     rec.put("dam.nid_id", d.nid_id, method="NID")
     def whose(k: str) -> str:
         src = p.input_sources.get(f"dam.{k}", "")
-        return "measured in the research" if src.startswith("research:") and "National Inventory" not in src else "NID / user"
+        return "OpenEAP's own guess" if volumes.guessed(p.input_sources, k) else "measured in the research" if src.startswith("research:") and "National Inventory" not in src else "NID / user"
 
     rec.put("dam.height_ft", d.height_ft, "ft", whose("height_ft"))
     rec.put("dam.crest_length_ft", d.crest_length_ft, "ft", whose("crest_length_ft"))
@@ -1178,11 +1181,15 @@ def breach_scenarios(run: Run) -> list[dict]:
     d = run.project.dam
     rr = run.cache.get("sdf_routing")
     kind, mode = ("structural", "overtopping") if d.dam_type in br.RIGID else ("piping", "piping")  # the opening of a wall that gives way grows from the top down, as HEC-RAS lets it only when overtopped
+    calm = sunny_day.start(d, run.project.breach)
+    above = dams_above.first(run, calm)  # dams above that fail first and fill this reservoir
     scen = [{
         "id": "sunny_day",
-        "label": f"Sunny-day (fair weather) {kind} failure {sunny_day.words(d, run.project.breach)}",
-        "mode": mode,
-        "failure_elev": sunny_day.start(d, run.project.breach),
+        "label": above.label(kind) if above else f"Sunny-day (fair weather) {kind} failure {sunny_day.words(d, run.project.breach)}",
+        "mode": "overtopping" if above and above.over else mode,
+        "failure_elev": above.level_ft if above else calm,
+        "calm_elev": calm,
+        "after": above,
         "inflow_cfs": 0.0,
     }]
     if rr is not None:
@@ -1282,6 +1289,9 @@ def stage_breach(run: Run) -> GateReport:
         rec.put(f"breach.{sid}.hw_ft", round(hw, 2), "ft", "failure pool - bottom of the breach")
         rec.put(f"breach.{sid}.vw_acft", round(vw), "ac-ft", run.reservoir().fit_note)
         rec.put(f"breach.{sid}.failure_pool_elev_ft", round(sc["failure_elev"], 2), "ft")
+        if sc.get("after"):  # see sunny_day.calm
+            rec.put(f"breach.{sid}.calm_pool_elev_ft", round(sc["calm_elev"], 2), "ft", "pool before a dam above fails")
+            rec.put(f"breach.{sid}.calm_acft", round(res.elev_storage(sc["calm_elev"])), "ac-ft", "storage at that pool")
 
         if hw <= 0:
             rep.add(f"breach.{sid}.head", "breach", Status.FAIL, f"{sc['label']}: no head on the breach (hw = {hw:.2f} ft).")
@@ -1385,7 +1395,8 @@ def stage_breach(run: Run) -> GateReport:
                 f"screening peak outflow {hsel.peak_cfs:,.0f} cfs." + (_how_much_goes(run, sc, rigid, hb, bottom, res, step) if rigid else ""),
                 est.reference, {**_breach_values(est, hsel, "your values" if own is not None else br.NAMES[selected]), "failure elevation (ft)": round(float(sc["failure_elev"]), 2)})
         if sid == "sunny_day":
-            _sunny_day_level(run, rep, sc["failure_elev"], hsel.peak_cfs, lambda e: _own_breach(run, "sunny_day", e, hb))
+            mine = lambda e: _own_breach(run, "sunny_day", e, hb)  # noqa: E731
+            _sunny_day_level(run, rep, sc["calm_elev"], sunny_day.peak_cfs(d, run.project.breach, res, sc["calm_elev"], mine) if sc["after"] else hsel.peak_cfs, mine)
         results[sid] = {"scenario": sc, "ensemble": ens, "sims": sims, "selected": selected}
         _write_breach_hydrograph(run.outdir / f"breach_{sid}.csv", hsel)
     run.cache["breach"] = results
@@ -1551,13 +1562,16 @@ def stage_hydraulics(run: Run) -> GateReport:
             limits = lim["peak_flow"]["ras_vs_screening"]
             c = range_check(rep, f"hydraulics.{sid}.peak_vs_screening", peaks[0] / sc, {**limits, "fail_below": None} if share >= DROWNED else limits,
                             f"{flood}: HEC-RAS peak at dam / OpenEAP screening peak", "", lim["peak_flow"]["source"])
+            first = [r["name"] for r in dams_above.failing(run)] if sid == "sunny_day" and run.record.get("breach.sunny_day.calm_pool_elev_ft") is not None and meta.get("cascade_dams") else []
+            if first and c.status == Status.WARN and peaks[0] > sc:
+                c.message += f". HEC-RAS has the water of {in_a_row(first)} in it, which failed before. OpenEAP's own quick calculation has only what stood behind this dam at its failure"
             if share >= DROWNED and c.status == Status.WARN and peaks[0] < sc:
                 c.message += (f". Right below the dam the water rises to {share:.0%} of the depth that the reservoir has over the bottom of the breach. That holds the flow back in HEC-RAS, while OpenEAP's own "
                               "calculation lets the water fall freely")
         if sid in R.hydrographs:
             t, q = R.hydrographs[sid]
             vol = float(np.trapezoid(q, t) * 3600 / 43560)
-            avail = run.record.get(f"breach.{sid}.vw_acft")
+            avail = sunny_day.calm(run.record)[1] if sid == "sunny_day" else run.record.get(f"breach.{sid}.vw_acft")
             if avail:
                 inflow_vol = float(((meta.get("summary") or {}).get(sid) or {}).get("inflow_acft") or 0.0)  # OpenEAP's own runs say it
                 rr = run.cache.get("sdf_routing")
@@ -1719,18 +1733,21 @@ def _ras_results(run: Run) -> tuple[Optional[Path], str]:
 
 
 def _places_covered(rep: GateReport, p: Project, R, why: str) -> None:
-    """Whether every listed place has results. Places further down than a model that may end there have none and need none. why: what _model_end returns."""
+    """Whether every listed place has results. Places further down than the model goes have none, and need none where it may end there. why: what _model_end returns."""
     have = {r["structure"] for r in R.structures}
     missing, mile = [s for s in p.downstream if s.name not in have], max((r["river_mile"] for rows in R.scenarios.values() for r in rows), default=0.0)
-    past = [s.name for s in missing if why and s.river_mile is not None and s.river_mile > mile + 0.1]
+    past = [s.name for s in missing if mile and s.river_mile is not None and s.river_mile > mile + 0.01]
     rest = sorted({s.name for s in missing} - set(past))
     if rest:
         rep.add("hydraulics.structures_covered", "hydraulics", Status.WARN, "No modeled depth or arrival time for: " + ", ".join(rest), value=";".join(rest))
     elif p.downstream:
         rep.add("hydraulics.structures_covered", "hydraulics", Status.PASS, f"All {len(p.downstream) - len(past)} downstream locations {'down to the end of the model ' if past else ''}have results.")
     if past:
-        rep.add("hydraulics.structures_past_the_end", "hydraulics", Status.INFO, f"Further down than the HEC-RAS model goes, so without a depth or an arrival time: {', '.join(past)}. The model ends at river mile {mile:.1f}, where "
-                f"{why}. The draft says so beside them. Take them out of the list of locations if nobody has to be told there.", value={"places": past, "mile": round(mile, 1), "why": why})
+        ends = f"Further down than the HEC-RAS model goes, so without a depth or an arrival time: {', '.join(past)}. The model ends at river mile {mile:.1f}, "
+        rep.add("hydraulics.structures_past_the_end", "hydraulics", Status.INFO if why else Status.WARN,
+                f"{ends}where {why}. The draft says so beside them. Take them out of the list of locations if nobody has to be told there." if why else
+                f"{ends}and the flood goes on past it. The draft says so beside them. To get results for them, raise Length of river modeled on the HEC-RAS list and run HEC-RAS again.",
+                value={"places": past, "mile": round(mile, 1), "why": why or "the model ends, and the flood goes on past it"})
 
 
 def _model_end(rep: GateReport, R, thr: float, river: Optional[large_river.LargeRiver] = None, end: Optional[river_end.RiverEnd] = None, far: Optional[longer.Longer] = None) -> str:
@@ -2028,8 +2045,9 @@ def _fema_checked(run: Run, rep: GateReport, done: dict):
     L, src = run.limits["fema_validation"], "FEMA National Flood Hazard Layer, cross sections and their 1% levels"
     said, rows = fema_check.in_words(done, L), done["table"]
     if done["old"]:
-        rep.add("hydraulics.fema_validation", "hydraulics", Status.WARN,
-                "The ground, the channel, the roughness, the roads or the reach of this model changed after it was compared with FEMA's levels, so that comparison no longer counts. Compare again.", src, "stale")
+        why = ("An older OpenEAP compared this model with FEMA's levels, and this one builds it in another way" if fema_check.by_an_older_one(run) else
+               "The ground, the channel, the roughness, the roads or the reach of this model changed after it was compared with FEMA's levels")
+        rep.add("hydraulics.fema_validation", "hydraulics", Status.WARN, f"{why}, so that comparison no longer counts. Compare again.", src, "stale")
         return None
     if rows:
         run.record.put("ras.fema_comparison", rows, "ft NAVD88", "FEMA's 100-year flood in this model vs FEMA's levels", src)

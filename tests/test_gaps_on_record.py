@@ -16,7 +16,7 @@ from openeap.guide import lookup
 from openeap.guide.catalog import load_catalog
 from openeap.intake import project_from_nid
 from openeap.pipeline import Run, stage_intake, stage_research
-from openeap.research import find_dam, place
+from openeap.research import find_dam, place, reservoir
 from openeap.research.collect import LOCATIONS_STEP, NO_VOLUME, PLACE_STEP
 from openeap.research.evidence import EvidenceLog
 
@@ -108,6 +108,18 @@ def test_without_the_lidar_a_rough_guess_is_offered_and_not_filled_in(tmp_path, 
     assert "a rough guess from the" in s.message and "Use it?" in s.message
     E.accept_suggestion(d, s.req, s.suggestions[0])
     assert by_path(E.assess(d))[path].status == "done" and "a rough guess" in d.sources[path]
+    assert not any(", (" in x or ",," in x for x in (d.sources[path], d.sources.get(path + "#reviewed", "")))  # "… as in most reservoirs, (accepted 2026-12-31)" stood in the plan's list of sources
+    # and nothing calls it a number on record: in Michigan the plan had "the 57 acre-feet on record for it"
+    ev = with_shape(d)
+    p, name = d.validate()[0], path.partition(".")[2]
+    run = Run(p, tmp_path / "out", offline=True)
+    says = {c.id: c.message for c in stage_intake(run).checks}["intake.volume_at_top"]
+    assert run.record.values[path]["method"] == "OpenEAP's own guess" and "one of them a guess of OpenEAP's" in says and "on the dam's record" not in says, says
+    other = "normal_storage_acft" if name == "max_storage_acft" else "max_storage_acft"
+    level = {"max_storage_acft": p.dam.crest, "normal_storage_acft": p.dam.normal_pool_elev_ft}
+    assert _held(run, level[name], name).endswith(" ac-ft (an estimate: no record gives it)") and "estimate" not in _held(run, level[other], other)
+    assert getattr(reservoir.on_record(p.dam, p.input_sources), name) is None and getattr(reservoir.on_record(p.dam, p.input_sources), other) is not None
+    assert ev.first("reservoir.shape")
 
 
 def test_a_guess_needs_a_level_and_a_volume():

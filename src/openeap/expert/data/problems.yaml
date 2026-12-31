@@ -637,10 +637,11 @@ road_part:
     - The road's line was copied from the upstream side to the downstream side, where the stations of the cross section begin somewhere else.
     - The section below the road crosses ground that is higher than the road.
     - The ineffective flow area below the road has an elevation higher than the road.
+    - "The ineffective flow area above the road has an elevation higher than the low part of the road that lies behind it. HEC-RAS can then make a table for that road that ends at a small flow, and lets next to nothing over it, however high the water stands. At a highway in Kentucky 260 cfs went on, and in a 2D model 13,500."
   look: "Geometric Data, Bridge and Culvert data: compare the stretch of road that goes under water in the upper and in the lower section."
   fix:
     - "Make the cross section below the road as long as the stretch of road that goes under. Where the valley is narrower than that, add ground a little lower than the road past the section's end, behind a wall. Give that ground a permanent ineffective flow area with the road's lowest level there as its elevation: it then carries no flow, and the road still counts. Then give the deck its whole line on the downstream side."
-    - "Set the elevations of the other ineffective flow areas below the road no higher than the road."
+    - "Set the elevations of the other ineffective flow areas beside the road, above it and below it, no higher than the road's lowest point there."
   keys: {ras: [roads]}
   refs: ["Entering and Editing Bridge Data", "High Flow Computations", "Defining Ineffective Flow Areas"]
 

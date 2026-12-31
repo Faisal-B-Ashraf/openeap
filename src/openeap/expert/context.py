@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 import numpy as np
 
+from .. import sunny_day
 from ..hec import large_river
 from ..hec.ras_cover import near_dam
 from ..hec.ras_settings import manning_table
@@ -40,7 +41,7 @@ def known(flood: str, dam: dict, record: dict, datum: float, curve=None, storm: 
     out: dict[str, Any] = {
         "flood": flood,
         "dam": {"kind": dam.get("dam_type"), "height_ft": float(crest) - bed, "crest_ft": up(crest), "bed_ft": up(bed), "pool_ft": up(dam.get("normal_pool_elev_ft")), "crest_length_ft": dam.get("crest_length_ft"),
-                "fails_from_ft": up(record.get("breach.sunny_day.failure_pool_elev_ft")),  # on a sunny day: the normal pool, or the level that the engineer has chosen
+                "fails_from_ft": up(sunny_day.calm(record)[0]),  # on a sunny day: the normal pool, or the level that the engineer has chosen
                 "spillway_ft": up(min((o["crest_elev_ft"] for o in dam.get("outlets") or []), default=None)), "normal_acft": dam.get("normal_storage_acft"),
                 "max_acft": dam.get("max_storage_acft"), "acft_by": dam.get("acft_by"), "acres": dam.get("surface_area_acres"), "sqmi": dam.get("drainage_area_sqmi"),
                 "foot_ft": foot_ft, "bottom_ft": up(bottom_ft)},
@@ -129,10 +130,11 @@ def _above(run, out: dict[str, Any], values: dict, crest: float) -> dict[str, An
     b = out.get("breach")
     ws = dams_above.waves(run, values) if b else []
     if ws:
-        b["volume_acft"] = float(b["volume_acft"] or 0.0) + sum(w.acft for w in ws)
-        b.update(peak_cfs=None, peak_hr=None, regressions={})
         out["above"] = {"acft": sum(w.acft for w in ws)}
-        start = float(run.record.get("breach.sunny_day.failure_pool_elev_ft") or 0.0)
+        start, held = sunny_day.calm(run.record)
+        start = float(start or 0.0)
+        b["volume_acft"] = float((held if out["flood"] == "sunny_day" else b["volume_acft"]) or 0.0) + sum(w.acft for w in ws)  # before the flood from above comes, which is counted by itself
+        b.update(peak_cfs=None, peak_hr=None, regressions={})
         wave = dams_above.sunny(run, values, start, 1.0)
         late = wave.fails(values)
         if out["flood"] == "sunny_day":

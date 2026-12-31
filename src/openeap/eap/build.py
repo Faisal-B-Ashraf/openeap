@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from .. import DISCLAIMER, __version__, breach, progress
 from ..data.nid import owners, stream_name
@@ -60,8 +60,11 @@ def _fmt(v: Any, nd: int = 0) -> str:
 def _held(run, level: float, name: str) -> str:
     """The storage at a level as the flood is computed with it, and the record's where that is another number."""
     from ..research.reservoir import by_lidar
+    from ..volumes import guessed
 
     used, on_record = float(run.reservoir().elev_storage(level)), getattr(run.project.dam, name)
+    if guessed(run.project.input_sources, name):
+        return f"{_fmt(used)} ac-ft (an estimate: no record gives it)"
     if by_lidar(run.project.input_sources, name):
         return f"{_fmt(used)} ac-ft, measured in the lidar; none on record"
     if abs(used - on_record) <= 0.02 * on_record:
@@ -251,7 +254,7 @@ def default_sections(run) -> dict[str, list[Block]]:
     blocks += _cascade_blocks(run) + _same_reservoir_blocks(run) + _low_place_blocks(run)
     for fp in (ms.get("set") or {}).get("images", []):
         blocks.append(("img", fp, "Index sheet" if fp.stem.endswith("index") else "Sheet " + fp.stem[-2:].lstrip("0")))
-    blocks += [] if ms.get("is_screening") else _two_ways(R) + _at_places(R, rule.all)
+    blocks += [] if ms.get("is_screening") else _two_ways(R) + _at_places(R, rule.all, list(words.past_the_model(run)))
     blocks += _section_blocks(ms)
     blocks += _impact_blocks(run, ms)
     if det:
@@ -722,19 +725,20 @@ def _two_ways(R) -> list[tuple]:
                   "So the times of two neighboring places can come from different runs.")]
 
 
-def _at_places(R, sids: list[str]) -> list[tuple]:
-    """A table for each flood: how deep the water stands at the places below the dam, and when it comes there."""
+def _at_places(R, sids: list[str], past: Sequence[str] = ()) -> list[tuple]:
+    """A table for each flood: how deep the water stands at the places below the dam, and when it comes there. past: the places further down than the model goes."""
     from .scenarios import scenario as scen
     from .sections import creeping
 
     blocks: list[tuple] = []
     starred = False
+    every = {r["structure"]: r for r in (R.structures if R else []) if r["scenario"] in sids}
     for sid in sids:
         rows = {r["structure"]: r for r in (R.structures if R else []) if r["scenario"] == sid}
         if not rows:
             continue
         intact = "no_breach" in sid  # nothing arrives there: the arrival is counted against this very flood
-        table = [[k + (" *" if v.get("over") == "ground" else ""), _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), *_times({**v, "peak_hr": None} if creeping(R, sid, v) else v)[intact:]] for k, v in rows.items()]
+        table = [[k + (" *" if v.get("over") in ("ground", "streambed") else ""), _fmt(v.get("river_mile"), 2), _fmt(v.get("max_depth_ft"), 1), *_times({**v, "peak_hr": None} if creeping(R, sid, v) else v)[intact:]] for k, v in rows.items()]
         late, before = not intact and any(r[3] == "-" for r in table), any(x.startswith("-") and len(x) > 1 for r in table for x in r[3:])
         blocks.append(("p", f"{scen(sid)['label']}: critical locations ({'times on the same clock as the breach run, for comparison' if intact else 'times from the start of the breach'})."
                        + (f" A dash: the failure raises the water there by less than 1 ft{'' if sid == 'sunny_day' else ' over the same flood without a failure'}." if late else "")
@@ -742,9 +746,17 @@ def _at_places(R, sids: list[str]) -> list[tuple]:
         blocks.append(("table", ["Location", "River mile", "Max depth (ft)", *([] if intact else ["Arrival (h:mm)"]), "Peak (h:mm)"], table))
         if not starred and any(r[0].endswith(" *") for r in table):
             starred = True
-            blocks.append(("p", "* Depth over the ground where the road crosses the stream, not over the road. The road's own level is not known there: the lidar shows no bank of its own, because it crosses on a bridge, lies on the valley floor "
+            blocks.append(("p", f"* Depth over the {'ground' if any(v.get('over') == 'ground' for v in rows.values()) else 'streambed'} where the road crosses the stream, not over the road. The road's own level is not known there: the lidar shows no bank of its own, because it crosses on a bridge, lies on the valley floor "
                                 "or runs close beside another road, a railroad or a dam. "
                                 "Compare the highest water with the road's own level before you plan a closure or a way out over it. At the other crossings the depth is over the lowest place of the road."))
+        ends = max((r["river_mile"] for r in R.scenarios.get(sid, [])), default=float("inf"))
+        for beyond in (True, False):  # places that another flood has. Right past the model's end the larger flood can cover one that the smaller one does not
+            names = [k for k, r in every.items() if k not in rows and ((r.get("river_mile") or 0.0) > ends + 0.01) == beyond]
+            if names:
+                blocks.append(("p", f"Not in this table: {', '.join(names)}. " + ("The results hold no depth there for this flood." if not beyond else
+                               f"{'They lie' if len(names) > 1 else 'It lies'} further down than the model goes, and what this flood does there was not computed. That does not mean that the flood stops before {'them' if len(names) > 1 else 'it'}.")))
+    if blocks and past:
+        blocks.append(("p", f"Not in these tables, because {'they lie' if len(past) > 1 else 'it lies'} further down than the flood was computed: {', '.join(past)}. That does not mean that the flood stops before {'them' if len(past) > 1 else 'it'}."))
     return blocks
 
 

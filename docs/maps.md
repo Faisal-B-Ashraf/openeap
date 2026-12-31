@@ -48,8 +48,8 @@ a required limit has no results. On the sheets:
   does not; the gate `hydraulics.model_end` says whether the breach still matters at that point, and offers a longer run where it does. At a large river with room for the flood, and
   at the sea, the line names what it ends at.
 - **Where a limit is no shore**: the same dashed line along the limit, with *The model ends here, the flood goes on*, wherever the
-  model ends beside the river although lower ground lies past it. A 1D model follows a flood up a side valley for 5,000 ft; a 2D mesh or the terrain
-  can end too soon. The gate `hydraulics.flood_goes_on` says how much of the water there comes from the dam's failure. The lines are in
+  model ends beside the river although lower ground lies past it. A 1D model follows a flood up a side valley for 5,000 ft, and where it ends on the plain of a larger river the
+  flood stops beside its last cross section, too; a 2D mesh or the terrain can end too soon. The gate `hydraulics.flood_goes_on` says how much of the water there comes from the dam's failure. The lines are in
   `out/maps/layers/model_ends.geojson`.
 - **Notes**: limits and times are approximate, road crossings within the limits are assumed impassable, and
   structures are to be field verified. With OpenEAP's own runs the sheets also say that limits and times are not

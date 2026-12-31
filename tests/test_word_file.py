@@ -3,6 +3,7 @@ import errno
 import re
 import zipfile
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,7 @@ from docx.oxml.ns import qn
 from docx.shared import Inches
 from PIL import Image
 
-from openeap import mistakes, plain
+from openeap import computer, mistakes, plain
 from openeap.eap import build, flowchart, word_file, words
 from openeap.plain import outside
 
@@ -185,6 +186,35 @@ def test_the_program_that_has_a_file_open_is_named(monkeypatch):
     for has, says in ((["LibreOffice Calc"], "LibreOffice Calc has profiles.csv open. Close it there and run again."), (["A", "B"], "A and B have profiles.csv open. Close it there and run again.")):
         monkeypatch.setattr(plain, "who_has", lambda path, has=has: has)
         assert outside(e) == says
+
+
+def test_a_disk_without_room_is_told_whatever_the_error_says(tmp_path, monkeypatch):
+    """Two whole trials broke off on a full disk. What wrote the map said "Write failed", and what read HEC-RAS's results "Unable to synchronously open object". OpenEAP called both a mistake of its own."""
+    monkeypatch.setenv("OPENEAP_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("OPENEAP_DEBUG", raising=False)
+    (tmp_path / "dams").mkdir()
+    free = {tmp_path: 40e9, tmp_path / "dams": 12.4e6}
+    monkeypatch.setattr(computer.shutil, "disk_usage", lambda p: SimpleNamespace(free=free.get(Path(p), 40e9)))
+    monkeypatch.setattr(mistakes.sys, "argv", ["openeap", "run", "--through", "eap"])
+    e = KeyError("Unable to synchronously open object (len not positive after adjustment for EOA)")
+    assert "a mistake of its own" in mistakes.own(e, "openeap run")  # the project's disk is not known, and this one has room
+    said = mistakes.own(e, "page 2", tmp_path / "dams" / "gone" / "project.yaml")
+    assert said.startswith(f"The disk with {tmp_path / 'dams'} is full: 12 MB of it are free. ") and "len not positive" in said and "Make room on that disk and run again" in said and "mistake" not in said
+    monkeypatch.setattr(mistakes.sys, "argv", ["openeap", "run", str(tmp_path / "dams" / "project.yaml")])
+    assert mistakes.own(e, "openeap run") == said
+
+
+def test_the_fullest_disk_counts_and_one_that_is_gone_does_not(tmp_path, monkeypatch):
+    def usage(p):
+        if Path(p) == tmp_path / "gone":
+            raise OSError("The device is not ready")
+        return SimpleNamespace(free=1e9 if Path(p) == tmp_path else 5e9)
+
+    (tmp_path / "gone").mkdir()
+    monkeypatch.setattr(computer.shutil, "disk_usage", usage)
+    monkeypatch.chdir(tmp_path / "gone")
+    assert computer.room(tmp_path / "gone") == (5000.0, Path(computer.tempfile.gettempdir()))
+    assert computer.room(tmp_path / "gone", tmp_path / "a" / "b" / "c.yaml", "no\0path") == (1000.0, tmp_path) and computer.full(tmp_path) == ""
 
 
 def test_other_errors_stay_mistakes_of_openeap(tmp_path, monkeypatch):

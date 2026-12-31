@@ -344,6 +344,8 @@ def add(s, run, rows: list) -> None:
             s.add(var(r, "spillway_ft"), f"{name}: water level at which its spillway begins to flow (project elevation)", round(max(pool, r.level - max(SPILLS_SHARE * deep, SPILLS_FT)), 1),
                   "The still water in the lidar, or, where the dam has much room above that, a level in the upper part of the dam. Enter the real crest of the spillway if you have it.", units="ft", low=-1000, high=30000, source="assumed")
         if not fails:
+            if r.dam["water"] is not None and s.get("method") == "1d":
+                _storage(s, r, x, nid, "the water that the lidar shows", " HEC-RAS's 1D solver can break off where a lake is only a film of water over flat ground.", advanced=True)
             continue
         b = next((c for c in run.record.get("cascade.dams") or [] if c["key"] == r.dam["key"]), None)
         if b is None:
@@ -366,10 +368,16 @@ def add(s, run, rows: list) -> None:
         s.add(var(r, "weir_coef"), f"{name}: weir coefficient of its breach", 3.1 if arch else 2.6, "HEC's manual gives 3.1 to 3.3 for a concrete arch dam." if arch else "HEC's value for earth, gravity and masonry dams.", low=1.0,
               high=4.0, advanced=True)
         if r.dam["water"] is not None:
-            normal = float(x.get("normal_storage_acft") or 0.0)
             s.add(var(r, "pool_ft"), f"{name}: water level in its reservoir before the flood (project elevation)", r.dam["water"], "The level water that the lidar shows.", units="ft", low=-1000, high=30000, source="lidar")
-            s.add(var(r, "storage_acft"), f"{name}: what its reservoir holds below that level", normal or round(r.dam["acres"] * (r.dam["water"] - r.bed) / 3.0, 1), "The normal storage on record. The lidar shows the water and not the "
-                  "bed under it, so OpenEAP digs the bed as deep as this asks for." if normal else "A third of its area times its depth at the dam: no normal storage is on record.", units="ac-ft", low=0, high=5e6, **(nid if normal else {"source": "assumed"}))
+            _storage(s, r, x, nid, "that level")
+
+
+def _storage(s, r, x: dict, nid: dict, below: str, why: str = "", **more) -> None:
+    """What the reservoir of another dam holds before the flood: the bed under the lidar's water is dug as deep as this asks for (prepare). x: its record."""
+    normal = float(x.get("normal_storage_acft") or 0.0)
+    s.add(var(r, "storage_acft"), f"{r.name}: what its reservoir holds below {below}", normal or round(max(r.dam["acres"] * (r.dam["water"] - r.bed) / 3.0, 0.1), 1), ("The normal storage on record." if normal else
+          "A third of its area times its depth at the dam: no normal storage is on record.") + " The lidar shows the water and not the bed under it, so OpenEAP digs the bed as deep as this asks for." + why, units="ac-ft", low=0, high=5e6,
+          **(nid if normal else {"source": "assumed"}), **more)
 
 
 def runs_over(r) -> bool:
@@ -394,6 +402,8 @@ def way(s, run, reach, r):
     parts = {"kind": KIND, "curve": spillway(start, spills, top, max(q - (0.0 if runs_over(r) else r.dam["low_cfs"]), 0.0), river)}
     if not runs_over(r):
         parts["spillway"] = start, spills, top, q, river
+    if not fails and v.get(var(r, "storage_acft")):  # in 1D
+        parts["lake"] = float(v[var(r, "storage_acft")])
     said = f"{'fails too, when the water reaches ' + format(float(v[var(r, 'trigger_ft')]), ',.1f') + ' ft' if fails else 'holds'}: " + (f"its spillway lets out {q:,.0f} cfs with the water at the top of the dam" if q else "the water gets past over its top")
     own = Fails(*(float(v[var(r, n)]) for n in ("trigger_ft", "bottom_ft", "bottom_width_ft", "side_slope", "formation_hr", "weir_coef")), None if pool is None else float(pool),
                 float(v.get(var(r, "storage_acft")) or 0.0), r.bed, waits=bool(v.get(var(r, "waits"), True))) if fails else None
@@ -439,19 +449,26 @@ def spillway(start: float, spills: float, top: float, q: float, river: float) ->
 # ------------------------------------------------------------------ in the ground and in the plans
 
 
-def prepare(gr, river: np.ndarray, crests: list, off: float) -> None:
-    """Make the ground ready for the dams that fail too: a floor for each reservoir, and the way of the breach through the dam. crests: (roads.Way, its crest line, the number of the point at the stream), as
-    road_ground.shape gives them; off: the terrain's datum over the project's."""
+def prepare(gr, river: np.ndarray, crests: list, off: float) -> list[tuple[Pool, np.ndarray]]:
+    """Make the ground ready for the other dams. One that fails too gets a floor for its reservoir and the way of the breach through the dam. One that holds gets the floor in 1D only: a 2D model would have to fill the reservoir
+    first, and one that starts empty takes a part of the flood away. In 1D the water stands at the spillway from the start, and without a floor that is a film of an inch or two over flat ground, with the river's own few cfs in it. At
+    a dam in Ohio HEC-RAS broke off there with every solver and time step, 45 minutes into the run and long before the storm. crests: (roads.Way, its crest line, the number of the point at the stream), as road_ground.shape gives them;
+    off: the terrain's datum over the project's. Returns the lakes of those that hold, each with its ground as the lidar has it: see put_back."""
     from .ras_cover import channel_line
     from .road_ground import profile
 
-    stream = None
+    stream, held = None, []
     for w, line, i in crests:
         f, r = w.dam, w.road
-        if f is None:
+        if f is None and "lake" not in w.parts:
             continue
         toe, top = r.bed + off, r.level + off
         bank = banks.Bank(line, i, r.angle, r.height, top, toe, 0.0)
+        if f is None:
+            if (lake := water_behind(gr, bank, toe)) is not None:
+                held.append((lake, gr.z[lake.rows, lake.cols].copy()))
+                dig(gr, bank, lake, toe, w.parts["lake"])
+            continue
         f.crest = (line, *profile(gr, line))
         if f.pool is not None and f.acft > 0:
             f.water = water_behind(gr, bank, toe)
@@ -460,6 +477,13 @@ def prepare(gr, river: np.ndarray, crests: list, off: float) -> None:
                 f.holds = dig(gr, bank, f.water, min(toe, f.bottom + off - UNDER_FT), max(f.acft + more, 0.1)) - more
         stream = channel_line(gr, river) if stream is None else stream
         _cut(gr, LineString(stream), bank, f, off)
+    return held
+
+
+def put_back(gr, held: list[tuple[Pool, np.ndarray]]) -> None:
+    """The lakes of the dams that hold as they were, once the cross sections have their floor: the maps tell how deep a flood stands over a lake, and not how deep the lake is."""
+    for lake, z in held:
+        gr.z[lake.rows, lake.cols] = z
 
 
 def _cut(gr, stream: LineString, bank: banks.Bank, f: Fails, off: float) -> None:

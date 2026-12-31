@@ -293,6 +293,7 @@ class Node:
     weir: bool = False  # a blocked one that stands in the model as a weir across the river, because HEC-RAS holds too much water above its deck (road_tables.held_up)
     outlet: list[tuple[float, float]] = field(default_factory=list)  # (level, flow): how the river's own flow gets past such a weir (road_tables.outlet)
     curve: list[tuple[float, float]] = field(default_factory=list)  # another dam's spillway in this model, in place of the way's own curve (other_dams.beside_its_top)
+    rest: tuple = (None, None)  # of a road on the study's sections: the parts of its crest that have no room in the one above and in the one below it (ras1d.lacking)
 
     @property
     def runs(self) -> bool:

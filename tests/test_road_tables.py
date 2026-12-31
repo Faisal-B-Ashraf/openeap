@@ -150,6 +150,18 @@ def test_hec_ras_has_to_run_on_the_table_that_it_was_given():
     assert not own.taken(its(own.free, [own.below[0], *own.below[2:], own.below[1]])) and not own.taken(its([(1.01 * q, z) for q, z in own.free], own.below))
 
 
+def test_several_roads_are_told_in_one_sentence():
+    """At a dam in Ohio five of FEMA's bridges stood in one sentence, each with "FEMA's bridge" and "miles below the dam", and after them "counts on ground beside it"."""
+    first, double, last = (f"FEMA's bridge {x} miles below the dam" for x in ("3.36", "5.18", "6.24"))
+    told, R = road_tables.said, road_tables
+    assert told([first], R.BACK) == f"HEC-RAS's table for {first} {R.BACK}"
+    assert told([double, double], R.DRY) == f"HEC-RAS's table for {double} {R.DRY}"  # two openings in one road
+    assert told([first, double, double, last], R.DRY).startswith("HEC-RAS's tables for FEMA's bridges 3.36, 5.18 and 6.24 miles below the dam count on ground beside them that")
+    assert told([first, "Mill Road", last], R.REFUSED).startswith("HEC-RAS's tables for Mill Road and FEMA's bridges 3.36 and 6.24 miles below the dam were given without their wrong parts")
+    assert told(["Mill Road", first], R.PASSED_OVER).startswith(f"HEC-RAS's tables for Mill Road and {first} were given")
+    assert told(["Mill Road", "County Road 9"], R.BACK) == "HEC-RAS's tables for Mill Road and County Road 9 did not get better that way. Going back to the best ones"
+
+
 def test_a_wrong_level_counts_from_the_last_right_flow_on(banks, fake):  # noqa: F811
     """HEC-RAS draws straight up to a wrong level from the point before it. With other points in that table the design flood brought 93,233 cfs to that highway, the wrong level began at 93,340, and OpenEAP called the table right.
     The water stood 6 ft too high above the bridge, and the flow could not grow past it."""
@@ -804,6 +816,80 @@ def test_a_road_of_which_hec_ras_counts_only_a_part_is_found(tmp_path):
         for name in ("Creek, Upper (150)", "Creek, Upper (90)"):
             f[f"Geometry/Structures/Property Tables/{name}/Info"], f[f"Geometry/Structures/Property Tables/{name}/Values"] = np.array([[0, 3]]), np.array([[0, 100.0], [10, 110], [20, 121]])
         assert {k: t.crest for k, t in road_tables.read(f).items()} == {"150": 120.0, "90": np.inf}
+
+
+LOW = ([(0, 90), (1000, 90)], [(0, 120), (400, 100), (600, 100), (1000, 120)])  # a valley, and a road across it with a low part of 200 ft
+CUT_OFF = [(0.0, 90.0), (60.0, 98.0), (130.0, 115.4), (270.0, 120.8), (790.0, 126.3), (1129.0, 154.8)]  # about what HEC-RAS had for New Circle Road
+
+
+def weir(level):
+    """What that road lets over by the weir formula, foot by foot."""
+    return 2.6 * float((np.clip(level - np.interp(np.arange(1000.0), *np.array(LOW[1], float).T), 0, None) ** 1.5).sum())
+
+
+def table_of(path, curve, unit=1.0):
+    """HEC-RAS's table for that road as OpenEAP reads it from a file. unit: of the model, in feet."""
+    two = tuple([(a / unit, b / unit) for a, b in k] for k in LOW)
+    two_lines(path, two, two).close()
+    with h5py.File(path, "r+") as f:
+        g = "Geometry/Structures/Property Tables/Creek, Upper (150)"
+        f[f"{g}/Info"], f[f"{g}/Values"] = np.array([[0, len(curve)]]), np.array([(q / unit**3, z / unit) for q, z in curve])
+    with h5py.File(path, "r") as f:
+        return road_tables.read(f)["150"]
+
+
+def test_a_road_that_lets_hardly_any_water_over_is_found(tmp_path):
+    """At a highway in Lexington, Kentucky (KY00209) HEC-RAS cut the table off at 1,129 cfs. The flood of a dam failure stood 21 ft over the road's low part, 260 cfs went on, and everything below the highway looked dry. What came to the
+    road stayed within its table, so the check for tables that end too early had nothing to say."""
+    t = table_of(tmp_path / "cut.hdf", CUT_OFF)
+    assert t.crest == 100.0 and road_tables.ends_early(t, 260.0) is None and not t.steps()
+    assert road_tables.shut_off(t, 121.2) == pytest.approx((309.7, weir(121.2)), rel=0.01) and weir(121.2) > 100_000
+    assert road_tables.shut_off(t) == road_tables.shut_off(t, 140.0) == pytest.approx((790.0, weir(126.3)), rel=0.01)  # past the last level that HEC-RAS found the table says nothing
+    assert road_tables.shut_off(t, 101.5) is None  # the flood hardly reaches the road
+    metre = 1 / 0.3048
+    assert road_tables.shut_off(table_of(tmp_path / "metres.hdf", CUT_OFF, metre), 121.2 / metre, metre) == pytest.approx((309.7, weir(121.2)), rel=0.02)
+    right = [(0.0, 90.0), *((weir(z), z) for z in (101.0, 104.0, 110.0, 115.0, 120.0))]
+    assert road_tables.shut_off(table_of(tmp_path / "right.hdf", right)) is None
+    half = table_of(tmp_path / "half.hdf", [(0.44 * q, z) for q, z in right])  # the least at a road that HEC-RAS counts as it should, 22 ft under a flood in Kentucky
+    assert road_tables.shut_off(half) is None
+    end = table_of(tmp_path / "end.hdf", [*right, (1.01 * weir(120.0), 145.0), (1.02 * weir(120.0), 146.0)])  # wrong at its end only, which a small flood does not reach
+    assert road_tables.shut_off(end) is not None and road_tables.shut_off(end, 119.0) is None
+    assert road_tables.shut_off(None) is None and road_tables.shut_off(road_tables.Table("a road", "9", t.q, t.z)) is None  # a file that lacks the road's crest
+
+
+def test_a_flood_that_stops_at_a_road_is_told(banks, fake, monkeypatch):  # noqa: F811
+    run, _ = answer(banks, method="1d", roads="blocked")
+    said, tops, whole = [], {}, fake_ras.road_curve
+
+    def curve(k):
+        q, z = whole(k)
+        road = np.interp(np.arange(k.top_up[0][0], k.top_up[0][-1]), *k.top_up)
+        road = tops[f"River, Below dam ({k.rs})"] = road - road.min() + k.up.low + 2.0  # low enough for every made-up flood to run over it
+        return q, road.min() + (6 if "State Hwy 9" in k.way.road.name else 1) * (z - z[0])  # its table holds the flood, with the water far too high
+
+    monkeypatch.setattr(fake_ras, "road_curve", curve)
+    monkeypatch.setattr(road_tables, "crests", lambda f, every=False: {n: (None, None, z) for n, z in tops.items()} if every else {})
+    meta = ras_model.run_model(run, said.append, PROG, http=object())
+    again = [x for x in said if "So hardly any of the flood gets over that road. Running it again with other points in that table" in x]
+    assert again and all(x.startswith("HEC-RAS's table for State Hwy 9") for x in again)
+    told = [x for x in meta["notes"] if "however high the flood stands above it" in x]
+    assert all("hardly any water over State Hwy 9" in x and "the places below it get hardly any of the flood" in x and "Use 2D for this dam." in x for x in told)
+    assert {x.split(" run HEC-RAS")[0] for x in told} == {"In the sunny-day breach", "In the design flood, dam intact", "In the design flood breach"} and len(set(told)) == len(told)
+    assert len(again) <= 2 * len(told)  # once in the first look and once in the run: another table with the same fault, and it stays as it is
+
+
+def test_the_checks_name_a_road_that_lets_hardly_any_water_over():
+    c = Case(kind="1d", s=np.array([0.0, 5000.0, 10000.0]), t=np.arange(4.0), flow=np.ones((4, 3)), level=np.ones((4, 3)))
+    road = {"rs": "150", "s_ft": 5200.0, "table_cfs": 1129.0, "flow_cfs": 260.0, "top_ft": 994.7, "step": None, "part": None, "under": None, "shut": {"table_cfs": 260.0, "crest_cfs": 37669.0, "over_ft": 21.2}}
+    c.mesh = {"stations": ["300", "200", "100"], "roads": [road]}
+    asked = lambda: [f for f in checks.examine(c, signs.signs(c)) if f.id == "road_part"]  # noqa: E731
+    one, = asked()
+    assert one.severity == "wrong" and "hardly any water over the road at river station 150 (0.98 miles below the dam)" in one.says and "holds 260 cfs there" in one.says and "lets 37,700 cfs over" in one.says
+    assert "stands 21.2 ft over the lowest point of the road" in one.says and one.fixes is not None and one.places[0].says == "0.95 miles below the dam (river station 200)"
+    c.along["path_s"], c.mesh["path_rs"] = np.array([0.0, 5000.0, 5200.0, 5260.0, 10000.0]), ["300", "200", "150.5", "149.5", "100"]  # the section above the road is none of the measured ones
+    assert asked()[0].places[0].says == "0.98 miles below the dam (river station 150.5)"
+    road["shut"] = None
+    assert not asked()
 
 
 def test_the_checks_ask_about_a_road_that_counts_only_in_part():

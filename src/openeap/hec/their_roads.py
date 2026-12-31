@@ -8,6 +8,7 @@ Another dam that holds is not put in: FEMA's model has it if it matters there, a
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Callable, Collection, Optional, Sequence
@@ -17,9 +18,9 @@ import shapely
 from shapely.geometry import LineString
 
 from . import other_dams, road_ground, road_tables
-from .ras1d import CLEAR_FT, FALLS_FT, HOLDS_FT, Section, _feet, _joins, _over_ground, _stream_beside, rest_of_crest
+from .ras1d import CLEAR_FT, FALLS_FT, HOLDS_FT, OVER_GROUND_FT, Section, _feet, _joins, _lowest_between, _over_ground, _stream_beside, lacking, rest_of_crest, takes_streams
 from .ras_scene import FT_PER_MI
-from .road_files import RATED, Node, road_width
+from .road_files import RATED, Node, barrels, road_width
 from .roads import CULVERTS, KINDS, Way
 from .still import MAX_BLOCKS
 
@@ -30,6 +31,11 @@ JOINS_FT = 1000.0  # a stream may come in this far from its mouth before a secti
 APART_FT = 100.0  # and so far apart the two stand then, see _for_a_stream
 LEAST_WIDE_FT = 5.0  # a road between two sections of the study that has no structure there
 BEHIND_SHARE, BEHIND_FT = 0.25, 25.0  # the double of the section below a low dam stands this share of the way across the dam behind it, and no closer than this, see close_behind
+PIECE_FT = 2.0  # a road is laid in pieces of this length, see _laid
+OVER_IT_FT = (3.0, 6.0, 12.0, 24.0)  # the room over a road is compared with the water so high above its lowest place
+ITS_ROOM = 0.95  # with this share of the most room that a section can leave it, a road stays where the map has it
+BESIDE_FT = 10.0  # so far to each side of an opening the road over it goes along
+NEAR_FT = 0.5  # a foot of the road that stands no more than this too high over the section has its room there, see stand
 
 
 def kind(block: list[str]) -> int:
@@ -119,34 +125,76 @@ def _stations(x: Section, p: np.ndarray, far: float = 1e4) -> np.ndarray:
     return on / max(LineString(q).length, 1e-9) * float(x.sta[-1])
 
 
-def _tops(b, r: Here, up: Section, down: Section, channel: np.ndarray) -> Optional[list[tuple[np.ndarray, np.ndarray]]]:
-    """The road's top by the stations of the section above it and of the one below it. It is the lidar's, as on the list of roads and in a 2D model: a railroad in Arkansas has a second opening beside the stream, which is part of
+def _wide(w: Way) -> float:
+    """From the first to the last opening under a road. 0 where there is none."""
+    at = barrels(w, 0.0) if "count" in w.parts else [0.0]
+    return at[-1] - at[0] + float(w.parts["width_ft"]) if w.how == "structure" and "width_ft" in w.parts else 0.0
+
+
+def _there(sta: np.ndarray, z: np.ndarray, x: Section) -> tuple[np.ndarray, np.ndarray]:
+    """A road's line by the stations of a section as the map has it. Past the ends of what is known the road goes on level."""
+    o, end = np.argsort(sta, kind="stable"), float(x.sta[-1])
+    at = np.unique(np.round(np.concatenate([[0.0, end], sta[(sta > 0) & (sta < end)]]), 1))
+    return at, np.interp(at, sta[o], z[o])
+
+
+def _laid(sta: np.ndarray, across: np.ndarray, z: np.ndarray, x: Section, wide: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """A road's line by the stations of a section of the study: as the map has it, where the water finds the road's own room over it so. Else its lowest part stands over the ground that the water in the section gets to first,
+    and so on up. sta: where its places lie on the section, also past its ends; across: how far they are from the stream, square to the valley; wide: of an opening at the stream, over which the road stays as it is.
+
+    HEC-RAS lets water over a road only where the road stands over the ground of the section beside it, and over as much of it as lies along the section. Our own sections stand beside a road and square to the valley. The study's
+    stand where FEMA needed them, hundreds of feet away where its model does not have the road, and turned as the valley is there. In Kentucky (KY00052) the low part of a road lay beside the channel of a section 570 ft up the valley,
+    around a bend, and with half of its length. A quarter of the room over the road was left, and the design flood stood feet too high above it. How long the road is at each height stays the same, and the flow over it depends on nothing else."""
+    there, o, end = _there(sta, z, x), np.argsort(across, kind="stable"), float(x.sta[-1])
+    s, z, n = across[o], z[o], max(int(end / PIECE_FT), 1)
+    step = end / n
+    u, v = (np.arange(n) + 0.5) * step, np.arange(s[0] + step / 2, s[-1], step)
+    if not len(v):
+        return there
+    ground, road, half = np.interp(u, x.sta, x.z) + OVER_GROUND_FT, np.interp(v, s, z), wide / 2 + BESIDE_FT if wide else -1.0
+    m = min(int(x.mid / step), n - 1)
+    comes = np.r_[np.maximum.accumulate(ground[m::-1])[::-1], np.maximum.accumulate(ground[m:])[1:]]  # from which level on
+    mine, best = np.abs(u - x.mid) <= half, np.empty(n)
+    best[mine] = np.interp(u[mine] - x.mid, s, z)
+    order = np.lexsort((np.abs(u - x.mid), comes))
+    order, rest = order[~mine[order]], np.sort(road[np.abs(v) > half])
+    best[order] = rest[np.minimum(np.arange(len(order)), len(rest) - 1)] if len(rest) else road.max()
+
+    def room(y: np.ndarray) -> float:
+        """What gets over it, as a share of what gets over the road by itself."""
+        return np.mean([(np.clip(road.min() + h - np.maximum(y, ground), 0.0, None) ** 1.5).sum() / (np.clip(road.min() + h - road, 0.0, None) ** 1.5).sum() for h in OVER_IT_FT])
+
+    now = np.interp(u, *there)
+    sticks_out = mine.any() and now[mine].min() < best[mine].min() - 0.5  # the opening would, of the road
+    if not sticks_out and ITS_ROOM <= room(now) / max(room(best), 1e-9) <= 1 / ITS_ROOM:
+        return there
+    return np.r_[0.0, u, end], np.r_[best[0], best, best[-1]]
+
+
+def _tops(b, r: Here, up: Section, down: Section, channel: np.ndarray) -> Optional[tuple[list[tuple[np.ndarray, np.ndarray]], Optional[np.ndarray]]]:
+    """(the road's top by the stations of the section above it and of the one below it; the whole of its crest foot by foot, from low to high, where it need not have room on them). It is the lidar's, as on the list of roads and in a 2D model: a railroad in Arkansas has a second opening beside the stream, which is part of
     its low place there. FEMA's file has the rails over both, 18 ft higher. The road surface of the study's bridge serves where the lidar shows no bank."""
     if len(r.line) > 1:
         x, z = road_ground.profile(b.ground, r.line)
         reach = _feet(b.ground, channel, r.way.road, r.line[r.at], b.datum, max(r.way.stream, 40.0), CLEAR_FT - 50.0, r.line)
         z = road_ground.as_met(b.ground, r.line, x, z, *(_stream_beside(channel, r.line[r.at], r.way.road.angle, sign * reach[sign]) for sign in (-1, 1)))
-        p = shapely.get_coordinates(shapely.line_interpolate_point(LineString(r.line), x))
-        rows = [(_stations(q, p), z) for q in (up, down)]
-    elif r.block is not None and (got := deck(r.block)) is not None:
-        ok = np.isfinite(got[1][0]) & np.isfinite(got[1][1])
-        if ok.sum() < 2:
-            return None
-        st = got[1][0][ok] - up.theirs.sta[0]
-        rows = [(st + m, got[1][1][ok]) for m in (0.0, down.mid - up.mid)]
-    else:
+        p, valley = shapely.get_coordinates(shapely.line_interpolate_point(LineString(r.line), x)), np.array([math.cos(r.way.road.angle), math.sin(r.way.road.angle)])
+        across = (p - r.line[r.at]) @ np.array([valley[1], -valley[0]])  # to the right, as the stations run
+        z = np.maximum(z, np.nan_to_num(b.ground.at(p - reach[-1] * valley), nan=-1e4) + OVER_GROUND_FT)  # the water has to get over the ground above it, too, where our own section would stand
+        o = np.argsort(across, kind="stable")
+        return [_over_ground(_laid(_stations(q, p), across, z, q, _wide(r.way)), q) for q in (up, down)], np.sort(np.interp(np.arange(across.min() + 0.5, across.max(), 1.0), across[o], z[o]))
+    if r.block is None or (got := deck(r.block)) is None:
         return None
-    out = []
-    for q, (sta, z) in zip((up, down), rows):
-        o, end = np.argsort(sta, kind="stable"), float(q.sta[-1])
-        at = np.unique(np.round(np.concatenate([[0.0, end], sta[(sta > 0) & (sta < end)]]), 1))
-        out.append(_over_ground((at, np.interp(at, sta[o], z[o])), q))  # past the ends of what is known the road goes on level
-    return out
+    ok = np.isfinite(got[1][0]) & np.isfinite(got[1][1])
+    if ok.sum() < 2:
+        return None
+    at = got[1][0][ok] - up.theirs.sta[0]
+    return [_over_ground(_there(at + m, got[1][1][ok], q), q) for q, m in ((up, 0.0), (down, down.mid - up.mid))], None  # the study's sections stand right beside its own bridge
 
 
-def stand(b, r: Here, row: list[Section], nodes: list, channel: np.ndarray, weirs: Collection[str] = (), above: Optional[Section] = None) -> Optional[Node]:
+def stand(b, r: Here, row: list[Section], nodes: list, channel: np.ndarray, weirs: Collection[str] = (), above: Optional[Section] = None, reach: Callable[[float], float] = lambda s: -math.inf) -> Optional[Node]:
     """The road between two of these sections as the list says, or None where they have no room for it or its lowest place holds nothing back. row: the study's sections with our last one above and our first one below them;
-    nodes: the roads that stand already; weirs: as in ras1d._nodes; above: the section of the row that the study has right above it, where it has this road, too."""
+    nodes: the roads that stand already; weirs: as in ras1d._nodes; above: the section of the row that the study has right above it, where it has this road, too. reach: up to which level the sections go at a distance down the river, a little over the flood."""
     s = r.way.road.s
     if above is not None:
         n = next(i for i, x in enumerate(row) if x is above)
@@ -164,21 +212,33 @@ def stand(b, r: Here, row: list[Section], nodes: list, channel: np.ndarray, weir
         if wide < LEAST_WIDE_FT:
             return None
         dist = 1.0 if parts in CULVERTS or r.block is not None else round(float(np.clip((s - up.s) / max(down.s - up.s, 1.0) * long - wide / 2, 1.0, long - wide - 1.0)), 1)
-    tops = _tops(b, r, up, down, channel)
-    if tops is None:
+    got = _tops(b, r, up, down, channel)
+    if got is None:
         return None
+    tops, crest = got
+    if crest is not None:
+        crest = crest[crest < max(min(up.z[0], up.z[-1]), reach(up.s))]
     brim = min(float(z.min()) for _, z in tops) < max(up.bed, down.bed) + HOLDS_FT
     if brim and (up.bed < down.bed + FALLS_FT or parts not in ("wall", *RATED)):
         return None
     if r.block is None:  # the study's lengths beside the channel can be shorter than the road is wide
         up.lengths = tuple(max(q, round(dist + wide + 1.0, 1)) for q in up.lengths)
     r.way.top = round(float(tops[0][1].min()) - b.datum, 2)
+    if up.theirs is None:
+        up.ineffective = [(p, q, min(rim, round(_lowest_between(tops[0], p, q), 2))) for p, q, rim in up.ineffective]
+    for q, top in zip((up, down), tops):
+        if q.theirs is not None and (q is up or not q.theirs.after):
+            q.theirs = q.theirs.no_stiller(top)
     k = Node(r.way, "", up, down, *tops, b.datum, dist, wide, max(long - dist - 1.0, 1.0), brim=brim, weir=r.way.road.key in weirs and not brim and parts == "wall")
     if k.weir:
         k.stands = road_tables.outlet(k, 1.0, 1.0)[1][0] - max(up.bed, down.bed)
-    crest, q = None if k.inline else rest_of_crest(k), down.theirs
-    if crest is not None and (q is None or len(q.still()) < MAX_BLOCKS and len(q.sta) + len(crest) + 2 <= q.room()):
-        down.crest = crest
+    fits = lambda x, c: c is not None and (x.theirs is None or len(x.theirs.still()) < MAX_BLOCKS)  # noqa: E731
+    # The lowest 35 ft of an underpass in Kentucky (KY00209) stood a few tenths of a foot too high over the section. With a strip for them, too, they counted twice, and 19,700 cfs ran over the road where a 2D model has 13,500
+    above = None if crest is None else lacking(crest, up, k.top_up, NEAR_FT)
+    if fits(up, above):  # over the strip past that section's end, as below it (road_files.node)
+        k.top_up = np.r_[k.top_up[0], up.sta[-1] + 1.0 + above[:, 0]], np.r_[k.top_up[1], above[:, 1]]
+    below = None if k.inline else rest_of_crest(k)
+    k.rest = (above if fits(up, above) else None, below if fits(down, below) else None)
     return k
 
 
@@ -254,7 +314,7 @@ def _again(x: Section, y: Section, nodes: list, at: dict[int, np.ndarray]) -> Se
     at[id(z)] = at[id(y)] + by
     for k in nodes:
         if k.down is y:
-            k.down, y.crest = z, None
+            k.down = z
     return z
 
 
@@ -304,7 +364,7 @@ def for_the_streams(out: list[Section], nodes: list, mouths: list[float], at: di
             up = [(a.s + b.s) / 2 for k in every for a, b in [(k.up, k.down)]]
             side = lambda s: sum(x < s for x in up)  # noqa: E731, B023
             near = min((i for i in range(1, len(out) - 1) if out[i].theirs is not None and any(out[i].lengths) and side(out[i].s) == side(mouth)), key=lambda i: abs(out[i].s - mouth), default=None)  # noqa: B023
-            if near is None or abs(out[_joins(out, every, mouth)].s - mouth) <= (far := max(JOINS_FT, 2 * abs(out[near].s - mouth))):
+            if near is None or abs(out[_joins(out, every, mouth)].s - mouth) <= (far := max(JOINS_FT, 2 * abs(out[near].s - mouth))) and (not wide or takes_streams(out, every)):  # none left where every section stands beside a structure. Steady flow has no inflows, only flows at sections
                 break
             out = _for_a_stream(out, near, mouth, far, every, nodes, at, lambda s: side(s) == side(mouth)) if wide else out[:near] + [_again(out[near - 1], out[near], nodes, at)] + out[near:]  # noqa: B023
     return out

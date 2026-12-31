@@ -1,5 +1,6 @@
 """Floods that HEC-RAS has finished are taken and not computed again, and only where nothing in the model has changed. fake_ras.py stands in for HEC-RAS."""
 
+import hashlib
 import json
 import os
 import re
@@ -9,13 +10,14 @@ import sys
 import time
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from openeap import computer, progress
-from openeap.hec import hms_model, kept_runs, programs, ras1d_run, ras_cover, ras_files, ras_model, ras_run, road_tables, session
+from openeap.hec import fema_model, hms_model, kept_runs, programs, ras1d_run, ras_cover, ras_files, ras_model, ras_run, road_tables, session
 from test_hec_models import PROG, dam, fake  # noqa: F401 - the fixtures
 from test_research import researched  # noqa: F401 - the fixture
 
@@ -71,6 +73,35 @@ def test_a_run_that_was_cut_off_goes_on_from_the_floods_that_are_finished(ras, m
     assert ras.run() == [*short, first[-1]] and ras.summary == summary
     assert sum("nothing in its model has changed since" in x for x in ras.said) == len(first) - len(short) - 1
     assert ras.run() == short and ras.summary == summary
+
+
+def of_version(version):
+    """kept_runs.mark as OpenEAP had it up to 0.14.1, for that version."""
+    def mark(prog, prj, number):
+        h = hashlib.sha256(f"OpenEAP {version}, HEC-RAS {prog.version}, plan {number}".encode())
+        for x in kept_runs._given(prj, number):
+            h.update(len(x).to_bytes(8, "little"))
+            h.update(x)
+        return [h.hexdigest()[:24]]
+    return mark
+
+
+@pytest.mark.parametrize("method", ["1d", "2d"])
+def test_an_update_takes_the_finished_floods_whose_model_comes_out_as_it_was(ras, monkeypatch, method):
+    """The news of 0.14.1 said so, and it computed all of them again: its marks held its own number."""
+    with monkeypatch.context() as older:
+        older.setattr(kept_runs, "_marks", of_version("0.14.1"))
+        first = ras.run(method=method)
+        short, summary = ras.run(), ras.summary  # what comes again at every run (HEC-RAS's Manning's n of the cell faces)
+    assert len(first) > len(short) + 2 and ras.run() == short and ras.summary == summary
+    assert ras.run() == short  # and from now on under the new marks
+    if method == "1d":
+        assert ras.run(sunny_day_side_slope=1.0) == [x for x in first if x[0] == 3]
+        ras_model.forget_floods(ras.dam())
+        with monkeypatch.context() as unknown:
+            unknown.setattr(kept_runs, "_marks", of_version("0.11.0"))
+            ras.run(sunny_day_side_slope=None)
+        assert ras.run() == first
 
 
 def test_a_change_to_one_flood_computes_that_flood_only(ras):
@@ -211,7 +242,7 @@ def test_all_that_hec_ras_reads_for_a_flood_counts_and_nothing_else(model, monke
     look = after("openeap.g01", ras_files.BY_COVER, "")  # a first look takes one value for the whole valley, and finds the layer of the last run beside it
     layer(model, 0.10)
     assert after("openeap.g01", ras_files.BY_COVER, "") == look
-    monkeypatch.setattr(kept_runs, "__version__", "99.0")
+    monkeypatch.setattr(kept_runs, "WAY", kept_runs.WAY + 1)
     assert mark() != first
 
 
@@ -361,3 +392,31 @@ def test_what_takes_long_keeps_the_computer_awake():
 
     for f in (session.run_programs, session.measure_roads, session.check_fema, session.find_fema, session.take_fema, input_tests.check, ras_model.run_model, run_stages, collect.collect, assistant.pull, others._hms, mapset.build_maps):
         assert hasattr(f, "__wrapped__"), f
+
+
+def test_a_disk_without_room_is_told_before_the_run_and_after_one_that_broke_off(dam, fake, monkeypatch):  # noqa: F811
+    """The disk filled up during the second flood at two dams. A program that breaks off so leaves words that lead elsewhere, and OpenEAP would have tried it again with shorter steps."""
+    run, free, did = dam.hms_run(dam()), [9000.0], []
+
+    def breaks(r, say, prog):
+        did.append(prog.version)
+        raise hms_model.HecError("HEC-RAS did not finish the plan: Unsteady Went Unstable")
+
+    monkeypatch.setattr(kept_runs, "ROOM_GB", 3.0)
+    monkeypatch.setattr(session, "room", lambda *places: (free[0], Path("Dams")))
+    monkeypatch.setattr(ras_model, "run_model", breaks)
+    monkeypatch.setattr(programs, "find_ras", lambda: PROG)
+    monkeypatch.setattr(fema_model, "first", lambda r, prog, say: None)
+    assert session.ahead(run, "ras")["room"] == ""
+    free[0] = 1234.0
+    said = session.ahead(run, "ras")["room"]
+    assert said.startswith("Only 1.2 GB are free on the disk with Dams. ") and said.endswith("begins at the first one again.") and said in session.ahead_text(run, "ras")
+    free[0] = 300.0
+    with pytest.raises(hms_model.HecError, match="^Only 300 MB are free on the disk with Dams.* and run again.$"):
+        session.run_programs(dam.path, "ras", lambda s: None, offline=True)
+    assert did == []
+    free[0] = 1234.0
+    monkeypatch.setattr(session, "full", lambda *places: "The disk with Dams is full: 12 MB of it are free.")
+    with pytest.raises(hms_model.HecError) as e:
+        session.run_programs(dam.path, "ras", lambda s: None, offline=True)
+    assert str(e.value).startswith("The disk with Dams is full: 12 MB of it are free. That is most likely why HEC-RAS did not finish.") and str(e.value).endswith("Went Unstable") and len(did) == 1

@@ -502,7 +502,7 @@ def test_only_a_present_match_at_most_sections_counts(tmp_path, monkeypatch, dif
     from openeap.gates import GateReport, load_limits
 
     run, rep, R = NS(outdir=tmp_path, limits=load_limits(), record=NS(put=lambda *a: None)), GateReport("hydraulics"), NS(meta={"run_by": "OpenEAP"}, scenarios={})
-    monkeypatch.setattr(fema_check, "river_mark", lambda r: "now")
+    monkeypatch.setattr(fema_check, "river_mark", lambda r, *_: "now")
     checked(run, diffs, mark)
     got = pipeline._fema_validation(run, rep, R)
     assert (got and got.worst["diff_ft"]) == off and rep.checks[-1].status.value == status
@@ -690,6 +690,10 @@ def test_a_stream_comes_in_beside_a_bridge_and_not_half_a_mile_above_it(model):
     assert at == 2700.0 and [(x.s, x.theirs.again) for x in out if 1000 < x.s < 3200] == [(1200.0, False), (2700.0, False), (3000.0, True), (3100.0, False)]
     out, at = comes_in(row(0.0, 1200.0, 2980.0, 3100.0, 3250.0, 6500.0, 8000.0, over=(3100.0,)), 3050.0)  # only where there is no room beside the bridge
     assert at == 2880.0 and [(x.s, x.theirs.again) for x in out if 1000 < x.s < 3200] == [(1200.0, False), (2880.0, True), (2980.0, False), (3100.0, False)]
+    crowded = row(0.0, 600.0, 1200.0, 1800.0, 2400.0, over=(0.0, 1200.0))  # every section stands beside a bridge, and HEC-RAS would refuse the model for the stream. Seen on made-up rivers only
+    assert not ras1d.takes_streams(crowded, beside(crowded))
+    out, at = comes_in(crowded, 900.0)
+    assert at == 700.0 and [out[i].s for i in ras1d.takes_streams(out, beside(out))] == [700.0] and long(out) == [2400.0] * 3
     out, at = comes_in(far(), 3300.0, wide=False)  # steady flow does not mind two that stand close, and 100 ft further on a narrow section holds the water higher
     assert at == 3490.0 and [x.s for x in out if 3000 < x.s < 4000] == [3490.0, 3500.0, 3600.0, 3650.0]
 
@@ -999,7 +1003,7 @@ def test_ground_of_femas_that_carries_only_the_water_above_its_rim(model, monkey
     assert T.told(calm.scene)[0].startswith(f"At 1 of FEMA's cross sections, mile {at.s / 5280:.2f}, ground beside the stream carries only the water above its rim.")
 
 
-def _scene(b_model, roads=(), water=118.0, further=True, change=lambda r: None, level=112.0, flow=None, used=False, **more):
+def _scene(b_model, roads=(), water=118.0, further=True, change=lambda r: None, level=112.0, flow=None, used=False, ground=None, **more):
     """OpenEAP's own model of a straight river, 1,040 ft from the dam to the study's lower end, with the study's three sections in it. roads: (roads.Way, its crest)."""
     from types import SimpleNamespace as NS
 
@@ -1011,7 +1015,7 @@ def _scene(b_model, roads=(), water=118.0, further=True, change=lambda r: None, 
     pool = [NS(rs="", at=np.array([100.0, y]), theirs=None) for y in (1090.0, 1040.0)]
     scene = NS(valley=valley, sections=[*pool, *valley], nodes=[], inflows=[], dam_rs="", river_line=np.array([[100.0, 1040.0], [100.0, 440.0]]), outlet_line=None, outlet_slope=0.01, outlet_level=None, dam_profile=[(0.0, 130.0), (200.0, 130.0)])
     # a valley, and across it the road at the top of the second picture's 850 or 750 ft
-    ground = lambda q: np.where(np.abs(np.asarray(q)[:, 1] % 100 - 50) < 15, 113.0 + 0.01 * np.abs(np.asarray(q)[:, 0] - 100), 112.0 + 0.05 * np.abs(np.asarray(q)[:, 0] - 100))  # noqa: E731
+    ground = ground or (lambda q: np.where(np.abs(np.asarray(q)[:, 1] % 100 - 50) < 15, 113.0 + 0.01 * np.abs(np.asarray(q)[:, 0] - 100), 112.0 + 0.05 * np.abs(np.asarray(q)[:, 0] - 100)))
     b = NS(scene=scene, river=np.array([[100.0, 1040.0], [100.0, 440.0]]), ground=NS(at=ground, step=5.0), banks=[], ways=[w for w, _ in roads], notes=[], datum=1.0,
            crests=[(w, line, len(line) // 2) for w, line in roads], channel=None)
     r = T.read(b_model)
@@ -1114,7 +1118,8 @@ def test_a_closed_road_stands_on_femas_sections_and_not_its_bridge(model, monkey
     assert k.up is x and not x.theirs.after and x.theirs.closed and k.down is b.scene.sections[4] and int(x.rs) > int(k.rs) > int(k.down.rs)
     assert (k.dist, k.wide_ft, k.room_ft) == (10.0, 40.0, 89.0) and k.way.top == pytest.approx(112.0, abs=0.1) and [w.how for w in b.ways] == ["wall"]
     lo = float(x.theirs.sta[0])  # the section is longer than in the file, and the crest of the lidar goes on over it
-    assert lo < 950 and np.interp([1000 - lo, 1100 - lo, 1200 - lo], *k.top_up) == pytest.approx([114, 113, 114], abs=0.1) and k.top_up[1][0] == pytest.approx(x.z[0] + 0.2, abs=0.05)
+    assert lo < 950 and np.interp([1080 - lo, 1100 - lo, 1120 - lo], *k.top_up) == pytest.approx([113.2, 113, 113.2], abs=0.1) and k.top_up[1][0] == pytest.approx(x.z[0] + 0.2, abs=0.05)
+    assert np.interp([1000 - lo, 1200 - lo], *k.top_up) == pytest.approx([117.2, 117.2], abs=0.1)  # the hillside beside it stands higher there, and the water has to get over that
     text = _their_section(x, Scene(), "now", {}, road=road_files.node(k))
     heads = [y.split("=")[1].split(",")[:2] for y in text if y.startswith("Type RM")]
     assert [(int(a), int(c)) for a, c in heads] == [(1, int(x.rs)), (3, int(k.rs))]
@@ -1131,6 +1136,158 @@ def test_a_closed_road_stands_on_femas_sections_and_not_its_bridge(model, monkey
     # the comparison with FEMA's levels has FEMA's bridge, whatever the list says
     b = _scene(model, [(_way(), line)], change=change, further=False)
     assert not b.scene.nodes and b.scene.sections[3].theirs.after and not b.ways
+
+
+def _over(line, x, low, up=(3.0, 6.0, 12.0, 24.0), rims=()):
+    """What HEC-RAS lets over a road with this line in front of a section, as a share of what the road alone would let over it: (level less crest) ^ 1.5 for every foot. low: its own levels, foot for foot."""
+    u = np.arange(0.5, x.sta[-1], 1.0)
+    ground = np.interp(u, x.sta, x.z)
+    for a, b, level in rims:
+        ground = np.where((u >= a) & (u <= b), np.maximum(ground, level), ground)
+    crest = np.maximum(np.interp(u, *line), ground)
+    return np.mean([(np.clip(low.min() + h - crest, 0, None) ** 1.5).sum() / (np.clip(low.min() + h - low, 0, None) ** 1.5).sum() for h in up])
+
+
+def test_a_closed_road_keeps_its_room_on_a_section_that_stands_elsewhere():
+    """In Kentucky the low part of a road lay beside the channel of FEMA's section above it, 570 ft up the valley and around a bend, and with half of its length. The hill in that section took half of the rest, and the flood stood
+    feet too high."""
+    from types import SimpleNamespace as NS
+
+    from openeap.hec.their_roads import _laid
+
+    x = NS(sta=np.array([0.0, 500.0, 600.0, 640.0, 740.0, 1000.0]), z=np.array([160.0, 112.0, 100.0, 100.0, 112.0, 160.0]), mid=620.0)
+    sta = np.arange(0.0, 1001.0, 5.0)
+    z = 110.0 + 0.08 * np.maximum(np.abs(sta - 300.0) - 120.0, 0.0)  # its low part is 240 ft wide and lies 320 ft to the left
+    foot = np.interp(np.arange(0.5, 1000.0, 1.0), sta, z)
+    top = _laid(sta, sta - 300.0, z, x)
+    assert _over((sta, z), x, foot) < 0.35 and _over(top, x, foot) > 0.75
+    lowest = top[0][top[1] < 110.05]
+    assert lowest.min() == pytest.approx(500.0, abs=5.0) and lowest.max() == pytest.approx(740.0, abs=5.0)  # over the lowest ground, which is 240 ft wide there
+    u = np.arange(0.5, 1000.0, 1.0)
+    assert np.sort(np.interp(u, *top)) == pytest.approx(np.sort(foot), abs=0.2)  # as long at each height as it is
+    left, right = top[1][top[0] < 620.0], top[1][top[0] > 620.0]
+    assert (np.diff(left) <= 1e-9).all() and (np.diff(right) >= -1e-9).all()  # and it rises to both sides
+    # one that stands right already stays where the map has it, a longer one brings its lowest part, and a shorter one goes on level
+    over = z[np.clip(np.arange(len(z)) - 64, 0, None)]
+    stays = _laid(sta, sta - 620.0, over, x)
+    assert stays[1] == pytest.approx(np.interp(stays[0], sta, over)) and len(stays[0]) == 201
+    far = _laid(sta - 700.0, sta - 300.0, z, x)  # the low part lies past the section's left end
+    assert _over(far, x, foot) > 0.75
+    short = _laid(np.array([250.0, 350.0]), np.array([-50.0, 50.0]), np.array([112.0, 110.0]), x)
+    assert short[1].min() == pytest.approx(110.0, abs=0.1) and short[1].max() == pytest.approx(112.0, abs=0.1)
+    # where the section stands across the road the map would have it too short on it, and at a bend of the section too long
+    flat, low = NS(sta=np.array([0.0, 1.0, 999.0, 1000.0]), z=np.array([160.0, 100.0, 100.0, 160.0]), mid=500.0), lambda line: float((np.interp(u, *line) < 110.05).sum())
+    for turned in (0.5, 1.0, 1.02, 2.0):
+        by = _laid(500.0 + turned * (sta - 300.0), sta - 300.0, z, flat)
+        assert low(by) == pytest.approx(240.0, abs=6.0) and (len(by[0]) > 202) == (turned in (0.5, 2.0))
+    # over an opening the road stays the road at the stream
+    kept = _laid(sta, sta - 700.0, z, x, wide=30.0)
+    there = np.abs(kept[0] - 620.0) < 15.0
+    assert kept[1][there] == pytest.approx(np.interp(kept[0][there] + 80.0, sta, z), abs=0.05) and kept[1][there].min() > 130.0 and _over(kept, x, foot) > 0.5
+
+
+def test_a_closed_road_longer_than_femas_sections_keeps_its_whole_crest(model, monkeypatch):
+    """The valley at a road can be wider than at FEMA's sections above and below it. At a road in Kentucky (KY00052) a third of its low part had no room over the section above. HEC-RAS takes the smaller flow of the road's two lines, so both get
+    the rest over a strip past their section's end."""
+    from openeap.hec import road_files, road_ground, their_roads
+
+    monkeypatch.setattr(road_ground, "as_met", lambda gr, line, x, z, above, below: z)
+    monkeypatch.setattr(their_roads, "_feet", lambda *a: {-1: 30.0, 1: 30.0})
+    line = np.array([[600.0, 850.0], [100.0, 850.0], [-400.0, 850.0]])
+
+    def wide(q):  # at the road, and only there, the valley is 1,000 ft wide. FEMA's sections stand 50 ft above it and below it
+        off, far = np.abs(np.asarray(q)[:, 0] - 100), np.abs(np.asarray(q)[:, 1] - 850)
+        return np.select([far < 15, far < 45], [113.0 + 0.004 * off, 105.0 + 0.004 * off], 112.0 + 0.05 * off)
+
+    def take(rows, n, per_row):  # the next n numbers of a file with 8 characters each
+        return [float(y[8 * i:8 * i + 8]) for y in [next(rows) for _ in range(-(-n // per_row))] for i in range(len(y.rstrip()) // 8)]
+
+    drop = lambda r: r[0].sections[0].after.clear()  # noqa: E731
+    (k,) = _scene(model, [(_way(), line)], change=drop, ground=wide).scene.nodes
+    deck = iter(road_files.node(k))
+    next(y for y in deck if y.startswith("Deck Dist"))
+    counts = [int(v) for v in next(deck).split(",")[4:6]]
+    lines = [[take(deck, n, 10) for _ in range(3)] for n in counts]  # stations, top, underside
+    crest = 113.0 + 0.004 * np.abs(np.arange(-499.5, 500.0, 1.0))
+    room = lambda z, level: (np.maximum(level - z, 0.0) ** 1.5).sum()  # noqa: E731
+    for x, (sta, top, _) in zip((k.up, k.down), lines):
+        text = iter(_their_section(x, Scene(), "now", dict.fromkeys(("300", "200", "100"), "1")))
+        n = int(next(y for y in text if y.startswith("#Sta/Elev")).split("=")[1])
+        ground = np.array(take(text, 2 * n, 10)).reshape(-1, 2).T
+        assert x.sta[-1] == 320.0 and ground[0][-1] == pytest.approx(sta[0] + 1120.0, abs=1.5) and ground[1][-1] > 170.0  # FEMA's section itself stays as wide as it is
+        at = np.arange(ground[0][0] + 0.5, ground[0][-1])
+        over = np.maximum(np.interp(at, sta, top), np.interp(at, *ground))
+        assert all(room(over, level) == pytest.approx(room(crest, level), rel=0.02) for level in (114.0, 115.0, 117.0))
+        assert "    1260    2060   113.4" in list(text) or x is k.down  # and no water runs along the valley under the road there
+    # so does one whose section has all the points that HEC-RAS takes already
+    def full(r):
+        drop(r)
+        x = r[0].sections[0]
+        sta = np.unique(np.r_[np.linspace(1000.0, 1200.0, 487).round(2), 1080.0, 1120.0])
+        x.sta, x.z = sta, np.interp(sta, [1000.0, 1010.0, 1080.0, 1100.0, 1120.0, 1190.0, 1200.0], [190.0, 110.0, 105.0, 100.0, 105.0, 110.0, 190.0])
+
+    (f,) = _scene(model, [(_way(), line)], change=full, ground=wide).scene.nodes
+    assert len(f.up.theirs.sta) > 480 and f.rest[0][-1][0] > 750.0 and len(f.up.theirs.with_strip(f.rest[0], 1.0).sta) <= f.up.theirs.room()
+    # one that has room there needs none
+    (k,) = _scene(model, [(_way(), line)], change=drop).scene.nodes
+    assert k.up.crest is None and k.down.crest is None and k.rest == (None, None)
+
+
+def test_the_low_part_of_a_closed_road_has_its_room_only_once(model, monkeypatch):
+    """At a highway in Kentucky (KY00209) the lowest 35 ft of an underpass stood a few tenths of a foot too high over FEMA's section, HEC-RAS had them once more over a strip past the section's end, and 19,700 cfs ran over the road. In 2D
+    it was 13,500."""
+    from openeap.hec import road_ground, their_roads
+
+    monkeypatch.setattr(road_ground, "as_met", lambda gr, line, x, z, above, below: z)
+    monkeypatch.setattr(their_roads, "_feet", lambda *a: {-1: 30.0, 1: 30.0})
+
+    def ground(q):  # a road 130 ft high with a low place of 40 ft on its right side
+        x, far = np.asarray(q)[:, 0], np.abs(np.asarray(q)[:, 1] - 850)
+        return np.select([far < 15, far < 45], [np.where(np.abs(x - 160) < 20, 112.0, 130.0), np.full(len(x), 105.0)], 112.0)
+
+    def change(bench):
+        def on(r):
+            x = r[0].sections[0]
+            x.after.clear()
+            x.sta, x.z = np.array([1000.0, 1080.0, 1100.0, 1120.0, 1135.0, 1185.0, 1200.0]), np.array([114.0, 105.0, 100.0, 105.0, bench, bench, 114.0])
+        return on
+
+    line = np.array([[-400.0, 850.0], [100.0, 850.0], [600.0, 850.0]])
+    (k,) = _scene(model, [(_way(), line)], change=change(111.9), ground=ground).scene.nodes
+    low = np.interp(k.up.mid + np.arange(47.0, 74.0), *k.top_up)
+    assert low == pytest.approx(np.full(27, 112.1), abs=0.02) and np.interp(k.up.mid + np.array([-20.0, 0.0, 20.0]), *k.top_up).min() > 129.0  # it stands where the map has it
+    assert k.rest == (None, None) and k.up.crest is None and k.top_up[0][-1] == k.up.sta[-1]
+    monkeypatch.setattr(their_roads, "NEAR_FT", 0.0)
+    (k,) = _scene(model, [(_way(), line)], change=change(111.9), ground=ground).scene.nodes
+    assert k.rest[0] is not None and k.rest[0][0].tolist() == [0.0, 112.0] and k.rest[0][-1][0] > 25.0
+
+
+def test_ground_beside_a_closed_road_flows_once_the_water_runs_over_the_road(model, monkeypatch):
+    """FEMA has the ground beside a bridge still up to the height of the road there. The lidar's road can have a low place beside it, and HEC-RAS lets no water over a road in front of still ground: at a highway in Kentucky the design flood
+    stood 25 ft over such a place."""
+    from openeap.hec import road_ground, their_roads
+
+    monkeypatch.setattr(road_ground, "as_met", lambda gr, line, x, z, above, below: z)
+    monkeypatch.setattr(their_roads, "_feet", lambda *a: {-1: 60.0, 1: 60.0})
+    line = np.array([[-400.0, 850.0], [100.0, 850.0], [600.0, 850.0]])
+
+    def change(r):
+        r[0].sections[0].after = [[*deck(4, (1000, 1090, 1110, 1200), (114, 113, 113, 114), (None, 111, 111, None)), "BR Coef=-1 ", ""]]
+        for x in r[0].sections[:2]:
+            i, _ = x._still()
+            x.body[i:i] = T._still_lines([(1000.0, 1080.0, 119.0, "F"), (1120.0, 1140.0, 104.0, "T"), (1140.0, 1200.0, T.math.inf, "T")])
+
+    b = _scene(model, [(_way(), line)], change=change)
+    (k,) = b.scene.nodes
+    for x, top in ((k.up, k.top_up), (k.down, k.top_down)):
+        lo = x.theirs.sta[0]
+        first, second, third = x.theirs.still()
+        assert first[2] == pytest.approx(np.interp(1080.0 - lo, *top), abs=0.05) and first[2] < 114.5 and first[3] == "F"
+        assert second[2:] == (104.0, "T") and third[2] == pytest.approx(np.interp(1140.0 - lo, *top), abs=0.05) and third[3] == "T"
+    # an open road and one that holds nothing back leave FEMA's ground as it is
+    for how, at in (("open", line), ("wall", line[:1])):
+        b = _scene(model, [(_way(how), at)], change=(change if how == "open" else lambda r: (change(r), setattr(r[0].sections[0], "after", [[*deck(4, (1000, 1090, 1110, 1200), (99, 99, 99, 99), (None, 98, 98, None)), "BR Coef=-1 ", ""]]))))
+        assert not b.scene.nodes and [q[2] for q in b.scene.sections[3].theirs.still()] == [119.0, 104.0, T.math.inf]
 
 
 @pytest.mark.parametrize("still", ["F", "T"])
@@ -1375,3 +1532,9 @@ def test_the_crest_that_has_no_room_in_femas_lower_section(model):
     assert list(y.sta[-4:]) == [1200.5, 1201.0, 1251.0, 1252.0] and list(y.z[-3:]) == [111.0, 112.0, 173.0]
     assert y.still() == [*two.still(), (1200.0, 1252.0, 112.0, "T")] and y.body[-1] == "Bank Sta=1080,1120" and sum(q.startswith("#XS Ineff") for q in y.body) == 1
     assert replace(x, body=["Bank Sta=1080,1120"]).with_strip(np.array([[0.0, 112.0], [50.0, 113.0]]), 1.0).still() == [(1200.0, 1252.0, 112.0, "T")]
+    # some of FEMA's sections have all the points that HEC-RAS takes. The ones that change the ground least make room for the strip
+    sta = np.unique(np.r_[np.linspace(1000.0, 1200.0, 498).round(2), 1080.0, 1120.0])
+    full = replace(two, sta=sta, z=np.interp(sta, x.sta, x.z) + 0.02 * np.sin(sta))
+    y = full.with_strip(np.array([[0.0, 112.0], [50.0, 113.0]]), 1.0)
+    assert len(full.sta) >= 498 and len(y.sta) <= full.room() and list(y.sta[-4:]) == [1200.5, 1201.0, 1251.0, 1252.0] and {1000.0, 1080.0, 1120.0, 1200.0} <= set(y.sta)
+    assert np.interp(sta, y.sta, y.z) == pytest.approx(full.z, abs=0.05) and y.still() == [*two.still(), (1200.0, 1252.0, 112.0, "T")]

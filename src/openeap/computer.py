@@ -1,4 +1,4 @@
-"""What OpenEAP asks of the computer it runs on: to stay awake, when it was started, whether a program of a while ago still runs, that HEC-RAS ends with OpenEAP, and who has a file open.
+"""What OpenEAP asks of the computer it runs on: to stay awake, when it was started, whether a program of a while ago still runs, that HEC-RAS ends with OpenEAP, who has a file open, and how much room its disks have.
 
 Windows 11 puts a computer that nobody touches to sleep after 5 to 15 minutes, also when it is plugged in (Power settings in Windows 11, support.microsoft.com), and programs stand still until
 somebody comes back. A flood in HEC-RAS takes longer than that. A program at work may ask Windows to wait: plugged in it waits as long as it is asked to, on battery five minutes at most (Prepare
@@ -7,9 +7,12 @@ software for modern standby, learn.microsoft.com). A closed lid and the power bu
 
 from __future__ import annotations
 
+import math
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,6 +23,7 @@ MAY_ASK, RUNS = 0x1000, 259  # PROCESS_QUERY_LIMITED_INFORMATION and STILL_ACTIV
 TO_1970 = 11644473600  # Windows counts from 1601
 ENDS_WITH_JOB, LIMITS = 0x2000, 9  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE and JobObjectExtendedLimitInformation
 MORE_DATA = 234  # ERROR_MORE_DATA
+FULL_MB = 200.0  # with less free room than that a run is likely to stop at a file that it can't write to the end
 
 _job: list[int] = []  # what is started here belongs to it, and Windows closes it with OpenEAP
 
@@ -144,4 +148,25 @@ def who_has(path: Path) -> list[str]:
         return []
 
 
-__all__ = ["awake", "born", "ends_with_us", "run", "started", "who_has"]
+def room(*places: str | Path) -> tuple[float, Path]:
+    """The free room, in MB, on the fullest of the disks that these places are on, and the place there. One that does not exist counts by the folder that it would be in. The folder for passing files belongs to them always."""
+    least = math.inf, Path.cwd()
+    for x in (*places, Path.cwd(), tempfile.gettempdir()):
+        try:
+            p = Path(x).absolute()
+            at = next(q for q in (p, *p.parents) if q.exists())
+            free = shutil.disk_usage(at).free / 1e6
+        except (OSError, ValueError, StopIteration):  # no path at all, or a disk that is gone
+            continue
+        if free < least[0]:
+            least = free, at
+    return least
+
+
+def full(*places: str | Path) -> str:
+    """Said where one of these disks has hardly any room left, else nothing."""
+    mb, at = room(*places)
+    return f"The disk with {at} is full: {max(mb, 0.0):,.0f} MB of it are free." if mb < FULL_MB else ""
+
+
+__all__ = ["awake", "born", "ends_with_us", "full", "room", "run", "started", "who_has"]

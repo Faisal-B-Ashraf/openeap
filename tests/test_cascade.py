@@ -220,6 +220,26 @@ def test_a_yes_upstream_adds_its_reservoir_to_the_breach(river):
     assert after["cascade"] == [{"key": "XX00003", "name": "UPPER DAM", "position": "upstream", "volume_acft": 2500}]
 
 
+def test_a_room_that_nobody_knows_is_no_room_of_zero(river):
+    """The inventory has no volume at normal pool for a dam in Michigan. "Bryant Mill Dam has 0 ac-ft of room between normal pool and the top of dam" stood in the report, also after guided setup had that volume."""
+    run = reload(river)
+    dam, ev = run.project.dam, run.evidence()
+    upper = lambda: next(r for r in C.rows(run.project, ev) if r["key"] == "XX00003")  # noqa: E731
+    room, needs = dam.max_storage_acft - dam.normal_storage_acft, upper()["to_store_acft"]
+    assert room > needs and upper()["room_acft"] == round(room) and f"this dam has {round(room):,} ac-ft of room between normal pool and the top of dam, so it would likely hold from normal pool" in C.finding(upper())
+    dam.normal_storage_acft = None
+    assert upper()["room_acft"] is None and upper()["overtops"]
+    assert "How much room this dam has between its normal pool and the top of the dam is not known. Without any, it would likely be overtopped even from normal pool" in C.finding(upper())
+    r = C.screen_upstream(dict(upper()), dam)
+    assert r["room_acft"] is None and r["overtops"] and r["ask"]
+    dam.normal_storage_acft = 0.0  # it holds back floods and stands dry: all of it is room
+    assert upper()["room_acft"] == C.screen_upstream(dict(upper()), dam)["room_acft"] == round(dam.max_storage_acft) and not upper()["overtops"]
+    # the same for a dam below without that volume on record
+    lower = next(r for r in C.rows(run.project, ev) if r["key"] == "XX00002")
+    assert "ac-ft of room above normal pool" in C.finding(lower)
+    assert "Without its storage on a normal day no room above the pool is counted either. It " in C.finding({**lower, "normal_storage_acft": None})
+
+
 def test_gates_ask_then_sign_off_and_the_plans_carry_the_second_dam(river):
     by = {c.id: c for c in stage_research(reload(river)).checks}
     assert by["research.cascade.XX00002"].status == Status.WARN and by["research.cascade.XX00002"].value == "undecided"

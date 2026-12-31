@@ -1273,6 +1273,45 @@ def test_where_a_drawn_flood_goes_on_past_the_model_it_is_found():
     assert cut[0][:, 0].max() < -1900
 
 
+def test_beside_the_last_section_the_flood_goes_on_past_the_models_end():
+    """In Michigan a creek comes out on the plain of the Kalamazoo River, and the model ends there. The map drew the edges of its flood on that plain as shores, dead straight over half a mile, because the outline is cut at the model's end on
+    purpose. But the line on the map for that end is the last cross section, and these edges lay beside it."""
+    v = straight(100.0 - 0.001 * np.arange(9) * 500)
+    v[8].line = np.array([(-300.0, -4000.0), (0.0, -4200.0), (300.0, -4000.0)])  # with a bend, as they stand in a wide valley
+    gr = terrain(lambda X, Y: np.where((Y < -3500) & (np.abs(X) < 1500), 94.0, np.where(np.abs(X) < 300, 100.0 + 0.001 * Y, 130.0)))
+    past = shapely.box(-9000, -9000, 9000, -4000).difference(shapely.Polygon(v[8].line))
+    for beyond in (None, past):
+        sc = SimpleNamespace(valley=v, dam_line=np.array([(-250.0, 150.0), (250.0, 150.0)]), past=beyond, river_line=np.array([(0.0, 300.0), (0.0, 200.0), (0.0, 0.0), (0.0, -4200.0)]))
+        x = object.__new__(ras1d_run.Places1D)
+        x.pl, x.s, x.sea = lasting(np.array([q.low + 10.0 for q in v])), np.array([q.s for q in v]), shapely.Polygon()
+        x.depth = ras1d_run.Depth1D(x.pl, gr, sc)
+        assert x.depth.limit().bounds[0] < -1400 and x.depth.limit().bounds[2] > 1400
+        ends = sorted((line for line, _, _ in ras_read.goes_on(x.depth, x.depth.limit(), x.ends())), key=lambda q: q[:, 0].mean())
+        assert len(ends) == 2 and all(900 < np.hypot(*np.diff(q, axis=0).T).sum() < 1300 for q in ends)  # one on each side of the last section, and none along it
+        assert ends[0][:, 0].max() < -300 < 300 < ends[1][:, 0].min() and all(np.abs(q[:, 1] + 4000).max() < 60 for q in ends)
+
+
+@pytest.mark.parametrize("off", [0.0, 5.0, 9.0, 13.0, 17.0])  # where the ends of the sections lie in the pixels beside them, which are 20 ft wide and begin at the end that stands furthest out
+def test_no_place_beside_the_ends_of_the_sections_falls_out_of_the_flood(off):
+    """In Kentucky a bridge stood 43 ft from the stream, 2 ft past the straight line between the ends of two cross sections. The map had it under water, and the plan said "not reached": the grid of the sections' ground ended before it,
+    and that of the water beside them began behind it."""
+    v = straight(100.0 - 0.001 * np.arange(9) * 500)
+    v[8].line = v[8].line - [[off, 0.0], [0.0, 0.0]]
+    top = np.array([x.low + 10.0 for x in v])
+    gr = terrain(lambda X, Y: np.minimum(np.where((X < 0) & (X > -1500) & (Y < -1900) & (Y > -2300), 100.0, 130.0), np.where(np.abs(X) < 300, 100.0 + 0.001 * Y, 130.0)))
+    sc = SimpleNamespace(valley=v, dam_line=np.array([(-250.0, 150.0), (250.0, 150.0)]), past=None, river_line=np.array([(0.0, 300.0), (0.0, 200.0), (0.0, 0.0), (0.0, -4000.0)]))
+    d = ras1d_run.Depth1D(lasting(top), gr, sc)
+    at = np.array([(x, y) for x in np.arange(-340.0, -280.0, 1.0) for y in (-1950.0, -2100.0, -2250.0)])
+    assert (d.cell(at) == 4).all() and (d.at(at) > 7.5).all()  # 8 ft over the side valley, 10 over the river's
+    assert d.limit().covers(shapely.multipoints(at)) and d.area.covers(shapely.multipoints(at))
+    x0, y0, x1, y1 = d.limit().bounds
+    drawn = np.random.default_rng(3).uniform((x0, y0), (x1, y1), (40000, 2))
+    drawn = drawn[shapely.contains_xy(d.limit(), *drawn.T)]
+    assert len(drawn) > 5000 and (d.cell(drawn) >= 0).all()  # also where the drawn line rounds a corner
+    away = np.array([(-340.0, -1500.0), (-340.0, -2700.0), (320.0, -2100.0)])  # beside the flood, where no water gets to
+    assert (d.cell(away) == -1).all()
+
+
 def test_sections_stand_closer_where_the_streambed_drops():
     """A dam's stream in Indiana falls 5 ft over the bank of the Great Miami River. With one section 200 ft above that place and one 300 ft below it the flow between them swung."""
     X, Y = np.meshgrid(np.arange(-1000, 1000, 10.0) + 5, np.arange(0, -9000, -10.0) - 5)
@@ -1781,6 +1820,15 @@ def test_openeap_names_the_roads_whose_ponds_hec_ras_did_not_write():
     assert names(False, True) == ["Hwy 9"] and names(False, False) == []
 
 
+@pytest.mark.parametrize("unknown", [True, False])
+def test_openeap_says_when_it_does_not_know_a_version_s_result_files_in_full(one, fake, monkeypatch, unknown):  # noqa: F811
+    """With HEC-RAS 6.2 it found no tables of the solver's cells, because they have another name there. It kept silent and took HEC-RAS's own account of the water, which names some percent where nothing is lost."""
+    monkeypatch.setattr(ras_read, "uncounted", lambda f: unknown)
+    meta = ras_model.run_model(one.hms_run(one()), lambda s: None, PROG, http=object())
+    told = [x for x in meta["look"] if "does not find all of HEC-RAS" in x]
+    assert len(told) == unknown and all("less than usual" in x and x in meta["notes"] for x in told)
+
+
 def test_a_blocked_road_can_stand_in_the_model_as_a_weir_across_the_river():
     """Where HEC-RAS holds too much water above a closed bridge. The river's own flow gets past it by a rating curve, and stands above the road where it did before the flood."""
     from openeap.hec import road_tables
@@ -1810,6 +1858,43 @@ def test_the_lines_of_a_road_and_of_the_ground_never_meet_in_a_point():
     line = np.array(road_files.simple(s, top)).T
     at = np.unique(np.r_[line[0], x.sta])
     assert (np.interp(at, *line) > np.interp(at, x.sta, x.z) + 0.05).all()
+
+
+def _in_the_file(sta_z, kind="#Sta/Elev="):
+    from openeap.hec.ras_files import pairs
+
+    return [f"{kind} {len(sta_z)} ", *pairs(sta_z, 5, 8)]
+
+
+def _read(lines, kind="#Inline Weir SE="):
+    from openeap.hec.their_model import _numbers
+
+    i = next(k for k, x in enumerate(lines) if x.startswith(kind))
+    return np.array(_numbers(lines[i + 1:], 8, 2 * int(lines[i].split("=")[1]))).reshape(-1, 2)
+
+
+def test_the_line_of_an_open_road_passes_no_point_of_the_ground_at_almost_its_level():
+    """At a road in West Virginia it lay 0.00005 ft over a point of the cross section above it. HEC-RAS put the crossing of the two lines on that point ("station/elevation points out of order ... 675.00 675.00") and refused the whole
+    model. With one point of the road a thousandth of a foot higher or lower it took it."""
+    ground = [(0, 1790.0), (640, 1708.2), (660, 1707.19), (665, 1708.14), (670, 1708.14), (675, 1708.01), (690, 1707.5), (1370, 1790.0)]
+    road = [(0, 1722.61), (643.5, 1708.63), (681.1, 1707.89), (1069.1, 1707.89), (1370, 1786.98)]
+    file = lambda crest: [*_in_the_file(ground), "Type RM Length L Ch R = 5 ,33176   ,,,", *_in_the_file(crest, "#Inline Weir SE="), "IW Dist,WD,Coef,Skew,MaxSub,Min_El,Is_Ogee,SpillHt,DesHd", ""]  # noqa: E731
+    got = ras1d_files.clear_of_points(file(road))
+    assert _read(got) == pytest.approx(np.array(road) + [0.0, 0.01]) and _read(got, "#Sta/Elev=") == pytest.approx(np.array(ground)) and len(got) == len(file(road))
+    at = np.array([x for x, _ in ground])
+    assert np.abs(np.interp(at, *np.array(road, float).T) - np.interp(at, *np.array(ground, float).T)).min() == pytest.approx(0.00005, abs=0.00001)
+    for z in (1707.88, 1707.891, 1707.90):
+        there = file([(x, z if x == 681.1 else y) for x, y in road])
+        assert ras1d_files.clear_of_points(there) == there
+    same = file([*road[:2], (675, 1708.01), *road[2:]])  # exactly the same level: HEC-RAS takes it
+    assert ras1d_files.clear_of_points(same) == same
+
+
+def test_the_geometry_file_is_looked_over_for_such_places(one, fake, monkeypatch):  # noqa: F811
+    run = one.hms_run(one())
+    ras_model.run_model(run, lambda s: None, PROG, http=object())
+    monkeypatch.setattr(ras1d_files, "clear_of_points", lambda lines: ["looked over", *lines])
+    assert ras1d_files.geometry(fake["built"].scene, "6.60").startswith("looked over\nGeom Title=")
 
 
 def test_a_flow_that_jumps_up_and_down_is_told_from_a_flood():

@@ -167,6 +167,34 @@ def _leads(lines: list[str], now: dict[str, str]) -> list[str]:
     return out
 
 
+def _close(line: np.ndarray, ground: np.ndarray) -> bool:
+    """Whether a weir's line passes a point of its own or of the ground at almost, but not exactly, the ground's level."""
+    s = np.unique(np.r_[line[:, 0], ground[:, 0]])
+    s = s[(s >= max(line[0, 0], ground[0, 0])) & (s <= min(line[-1, 0], ground[-1, 0]))]
+    z = np.interp(s, *ground.T)
+    apart = np.abs(np.interp(s, *line.T) - z)
+    return bool(((apart > 1e-9) & (apart < 4 * np.spacing(np.abs(z).astype("float32")))).any())
+
+
+def clear_of_points(lines: list[str]) -> list[str]:
+    """A geometry file whose weirs across the river stand a hundredth of a foot higher, or a few, where their line would pass a point of the ground of the section above at almost its level. HEC-RAS puts a point of its own where the
+    two lines cross. It works that out in numbers of seven digits, and then the new point can fall on the old one: "The GUI sent the station/elevation points out of order", and it refuses the whole model. At an open road
+    in West Virginia they came within 0.00005 ft of each other. HEC-RAS 6.6 refused that and 0.0001 ft, and took 0.0002 ft and more, and exactly the same level."""
+    from .their_model import _numbers
+
+    out, ground = list(lines), None
+    for i, y in enumerate(lines):
+        if y.startswith(("#Sta/Elev=", "#Inline Weir SE=")) and (n := int(y.split("=")[1].split()[0])) > 1:
+            rows = lines[i + 1:i + 1 + -(-n // 5)]
+            q = np.array(_numbers(rows, 8, 2 * n)).reshape(-1, 2)
+            if y.startswith("#Sta"):
+                ground = q
+            elif ground is not None and np.isfinite(q).all() and _close(q, ground):
+                up = next((k for k in range(1, 21) if not _close(np.round(q + [0.0, 0.01 * k], 4), ground)), 0)
+                out[i + 1:i + 1 + len(rows)] = pairs(q + [0.0, 0.01 * up], 5, 8)
+    return out
+
+
 def geometry(sc: Scene1D, version: str, look: bool = False, falls: Optional[dict[str, Weir]] = None, title: str = "") -> str:
     """The .g01 file. look: for a first look at the highest water, with smaller tables for the roads. falls: weirs at steep falls of the ground, by the river station of the cross section right above each, see falls.py."""
     Q = np.vstack([sc.pool_polygon, sc.pool_polygon[:1]])
@@ -197,7 +225,7 @@ def geometry(sc: Scene1D, version: str, look: bool = False, falls: Optional[dict
             "Storage Area Is2D=0", "Storage Area Point Generation Data=,,,", "Storage Area 2D Points= 0 ", "Storage Area 2D PointsPerimeterTime=",
             "Storage Area Mannings=0.06", "", "LCMann Time=Dec/30/1899 00:00:00", "LCMann Region Time=Dec/30/1899 00:00:00", "LCMann Table=0", "Chan Stop Cuts=-1 ", "", "", "",
             "Use User Specified Reach Order=0", "GIS Ratio Cuts To Invert=-1", "GIS Limit At Bridges=0", "Composite Channel Slope=5"]
-    return "\n".join(out) + "\n"
+    return "\n".join(clear_of_points(out)) + "\n"
 
 
 def _location(rs: str = "", area: str = "") -> str:

@@ -839,7 +839,7 @@ def ahead_box(r: Run, what: str, to_mile: Optional[float] = None) -> None:
         if len(a["steps"]) > 1:
             st.markdown("\n".join(f"{i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)))
         st.caption(a["note"])
-        for x in a.get("ours") or []:
+        for x in [a["room"]] * bool(a["room"]) + (a.get("ours") or []):
             st.warning(x)
         if a.get("known"):
             with st.expander(f"What HEC lists about {a['known_for']} that touches this model ({len(a['known'])})"):
@@ -1045,6 +1045,6 @@ try:
 except Said as e:  # the project file, which is perhaps not complete yet, or the sign-offs
     st.error(str(e))
 except Exception as e:
-    st.error(mistakes.own(e, f"page {page}"))
+    st.error(mistakes.own(e, f"page {page}", path))
     with st.expander("The lines of the program where it happened"):
         st.exception(e)

@@ -1025,6 +1025,7 @@ def test_the_volume_error_of_a_finite_volume_run_comes_from_the_cells_and_not_fr
 
     from openeap.expert import checks, signs
     from openeap.expert.case import Case
+    from openeap.hec import ras_read
     from openeap.hec.ras_read import volume_error
 
     def of(*args, **kw):
@@ -1040,6 +1041,18 @@ def test_the_volume_error_of_a_finite_volume_run_comes_from_the_cells_and_not_fr
     # HEC-RAS 6.2 has another name for its tables: at a dam in Iowa OpenEAP took HEC-RAS's 7.9% there, tried other ways to compute the flood and asked about water that wasn't missing
     assert of((10, 10, 10), (5, 5, 5), tables="Hyd Property Tables") == pytest.approx((0.0, 0.0, 6.25), abs=1e-4)
     assert of((10, 10, 10), (5, 5, 5), reaches=2) == (-2.5, 6.25, 6.25)  # cells of several reaches are not told apart: HEC-RAS's own number then
+    assert of((10, 10, 10), (5, 5, 5), tables="Tables of 2027") == (-2.5, 6.25, 6.25)  # a version of HEC-RAS that nobody has seen yet
+
+    def uncounted(tables, solver=None, cells=True):
+        with h5py.File(river(tmp_path / "x.hdf", (10, 10, 10), (5, 5, 5), tables=tables), "r+") as f:
+            if solver:
+                f.require_group("Plan Data/Plan Parameters").attrs["1D Methodology"] = solver
+            if not cells:
+                del f[f"{ras_read.SERIES}/Cross Sections/Cells"]
+            return ras_read.uncounted(f)
+
+    assert not any(uncounted(x, b"Finite Volume") for x in ("Property Tables", "Hyd Property Tables")) and uncounted("Tables of 2027") and uncounted("Property Tables", b"Finite Volume", cells=False)
+    assert not uncounted("Tables of 2027", b"Finite Difference", cells=False)  # the other solver has no cells
 
     def says(own, hec, **known):
         c = Case(kind="1d", t=opening_pace()[0])
@@ -1448,6 +1461,25 @@ def test_a_flood_that_leaves_over_the_levees_is_not_held_by_a_road():
         return next(checks.flood_stopped(checks.Exam(c, {"peak.vs_own_breach": 0.0, "breach.wanted": 1.0})), None)
 
     assert "stops most of this flood" in ask(50.0).says and ask(700.0) is None
+
+
+def test_a_flood_that_hec_ras_itself_stops_at_a_road_has_one_reason():
+    """HEC-RAS's table for the road let next to nothing over it. The question about something across the valley said that a closed road does that."""
+    import numpy as np
+
+    from openeap.expert import checks
+
+    def ask(shut, at=7800.0):
+        c = wave_1d(roads=[{"rs": "4900", "s_ft": at, "table_cfs": 90.0, "flow_cfs": 90.0, "step": None, "part": None, "shut": {"table_cfs": 90.0, "crest_cfs": 9000.0, "over_ft": 11.0} if shut else None}])
+        low = c.s > 7900.0
+        c.flow[:, low] *= 0.1
+        c.along["path_top"] = np.where(low, c.along["path_top"], np.maximum(c.along["path_top"], np.interp(7900.0, c.s, c.along["path_top"]) + 12.0))
+        c.dam.update(breach=True, bottom_width_ft=50.0, breach_hr=1.0)
+        e = checks.Exam(c, {"peak.vs_own_breach": 0.0, "breach.wanted": 1.0})
+        return [f.id for f in [*checks.road_part(e), *checks.flood_stopped(e)]]
+
+    assert ask(False) == ["flood_stopped"] and ask(True) == ["road_part"] and ask(True, at=9000.0) == ["road_part", "flood_stopped"]
+    assert ask(True, at=2000.0) == ["road_part"]  # what is left of the flood below such a road means nothing
 
 
 def test_a_waiting_count_that_hec_ras_does_not_take_is_named_as_the_cause():
@@ -2590,12 +2622,13 @@ def test_the_flood_is_followed_through_a_junction_into_the_next_reach(tmp_path):
 
 
 @pytest.mark.parametrize("si, later, tail", [(False, 300.0, 17.0), (True, 300.0, 17.0), (False, 1000.0, 17.0), (False, 600.0, 23.0)])
-def test_the_checks_too_take_the_water_above_a_road_from_the_pond_there(tmp_path, si, later, tail):
+def test_the_checks_too_take_the_water_above_a_road_from_the_pond_there(tmp_path, monkeypatch, si, later, tail):
     """What HEC-RAS writes at the section right above a road can stand 11 ft under the pond, where the stream falls steeply under the road. See ras_read.above_roads."""
     import h5py
     import numpy as np
 
     from openeap.expert.case import SERIES, Reader, _one
+    from openeap.hec import road_tables
 
     m, n = 0.3048 if si else 1.0, 6
     with h5py.File(tmp_path / "one.hdf", "w") as f:
@@ -2627,6 +2660,14 @@ def test_the_checks_too_take_the_water_above_a_road_from_the_pond_there(tmp_path
         assert 0.5 < u["high_ft"] < 0.8
     else:
         assert 2.3 < u["high_ft"] < 2.55  # its own table has 500 cfs with 21.5 ft above the road, and in the stretch above it steady flow stands an inch higher
+    assert r.c.mesh["roads"][0]["shut"] is None  # a file without the road's crest
+    for crest, shut in ((18.0, {"table_cfs": 500.0, "crest_cfs": 2.6 * 200 * 3.0**1.5, "over_ft": 6.0}), (22.5, None)):  # a road 200 ft long. At 21 ft, the last level but one of its table, that has 500 cfs. The second time the water stands 1.5 ft over it
+        monkeypatch.setattr(road_tables, "crests", lambda f, every=False: {"Creek, Reach (350)": (None, None, np.full(round(200 * m), crest * m))} if every else {})  # noqa: B023
+        with h5py.File(tmp_path / "one.hdf") as f:
+            r = Reader(f)
+            r.c.t = np.arange(5.0)
+            _one(r)
+        assert r.c.mesh["roads"][0]["shut"] == (shut and pytest.approx(shut, rel=0.02))
 
 
 def test_a_plan_that_closes_part_of_the_valley_is_not_for_an_action_plan(tmp_path):
@@ -2694,10 +2735,10 @@ def test_a_storm_run_that_begins_with_the_valley_full_or_without_the_first_water
     t, s, ht = np.arange(0.0, 12.01, 0.1), np.linspace(100.0, 20000.0, 21), np.arange(0.0, 24.01, 0.5)
     storm = lambda h: 100.0 + 20000.0 * np.exp(-(((h - 10.0) / 3.0) ** 2))  # noqa: E731
 
-    def run(kind="1d", start=8.0, stood=0.9, ours=True, date=True, stream=1.0):
-        flow = np.repeat((storm(t + start) + 40000.0 * np.exp(-(((t - 6.0) / 0.4) ** 2)))[:, None], 21, axis=1)
+    def run(kind="1d", start=8.0, stood=0.9, ours=True, date=True, stream=1.0, size=1.0):
+        flow = np.repeat((size * storm(t + start) + 40000.0 * np.exp(-(((t - 6.0) / 0.4) ** 2)))[:, None], 21, axis=1)
         c = Case(kind=kind, t=t, s=s, flow=flow, level=100 - 0.002 * s + (flow / 100) ** 0.4)
-        c.series.update(pool=np.full(len(t), 130.0), dam_flow=flow[:, 0], pool_in=storm(t + start), in_flow=0.2 * storm(t + start))
+        c.series.update(pool=np.full(len(t), 130.0), dam_flow=flow[:, 0], pool_in=size * storm(t + start), in_flow=0.2 * size * storm(t + start))
         c.along.update(q_peak=flow.max(0), t_peak=t[flow.argmax(0)], bed=100 - 0.002 * s, top=108 - 0.002 * s, area=np.full(21, 4000.0), width=np.full(21, 400.0), n=np.full(21, 0.05))
         c.dam.update(breach=True, name="Dam", bottom_width_ft=60.0)
         c.quality.update(stood_acft=stood * 10000.0, came_acft=10000.0)
@@ -2721,6 +2762,8 @@ def test_a_storm_run_that_begins_with_the_valley_full_or_without_the_first_water
     # a model that somebody else made: only the water in it and the flows that come in can tell
     other = run(ours=False)
     assert other.severity == "wrong" and "of the storm's largest flow already comes in" in other.says and run(ours=False, start=2.0) is None and run(ours=False, stood=0.1) is None and run("2d", ours=False) is None
+    # a dam's failure on a sunny day, read without its project: 24 cfs that come down the stream every day are no storm. OpenEAP's own run in Kentucky was told so
+    assert run(ours=False, size=0.001) is None and run(ours=False, size=0.1).severity == "wrong"
 
 
 def test_a_valley_that_is_full_before_the_storm_is_asked_about():

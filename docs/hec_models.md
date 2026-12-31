@@ -89,7 +89,8 @@ opens more slowly. A breach of another width changes the first cross section bel
 
 OpenEAP also keeps every flood that HEC-RAS has finished (folder `finished` beside the model, at most 4 GB). When a run is cut off, for example because Windows starts the computer again for its
 updates, run it again: it goes on from there. After a change that touches only one flood, such as the breach on a sunny day, HEC-RAS computes that flood and OpenEAP takes the others as they are.
-It compares everything that HEC-RAS reads, to the last digit, and the version of HEC-RAS as well. To have all floods computed anyway, tick "Compute all floods again" below the button, or type `openeap models project.yaml --run ras --again`.
+It compares everything that HEC-RAS reads, to the last digit, and the version of HEC-RAS as well. After an update of OpenEAP that builds the model in another way, the page says that an older version made the results.
+Run HEC-RAS again then. The finished floods whose model comes out as it was are taken, too. To have all floods computed anyway, tick "Compute all floods again" below the button, or type `openeap models project.yaml --run ras --again`.
 
 ## 1D or 2D?
 
@@ -125,6 +126,9 @@ How far they are apart at 34 real dams in 15 states, over the first 1 to 4 miles
 | Design flood, the dam fails | 5% more | 22 of 33 | 30 of 33 | 25 of 33 |
 | Design flood, the dam holds | the same | 30 of 32 | 31 of 32 | 25 of 32 |
 | Sunny-day failure | 26% more | 9 of 27 | 12 of 27 | 23 of 27 |
+
+Where several blocked roads follow each other, 1D sends more of the flood on. At a dam in Lexington, Kentucky, with ten of them, 27% more water went over the second road than in 2D on the sunny day, and 81% more over the sixth, 3.8 miles down. The ponds between the roads hold less in 1D:
+a cross section stands for the whole stretch to the next one, and small side valleys are left out. The water above the roads stood within 0.7 ft of 2D. More flow is the safe side, and 2D shows how much of it the ponds hold back.
 
 That the two agree does not show that either is right. Held against FEMA's levels, OpenEAP's own models have missed by more than half a foot at most cross sections so far ([the numbers](training_record.md#which-of-these-models-an-official-source-confirms)). A flood that fills the valley comes out nearly the same in both. The much smaller one of a sunny-day failure does not: 1D gives more flow there, for the reason in the last paragraph of this section, while the water stands about as high.
 
@@ -694,7 +698,7 @@ sizeable dam that the flood would likely overtop; the HEC-RAS list has the same 
 1. OpenEAP looks for it in the lidar near the inventory's point: a bank across the stream, as high as on record or with that dam's water behind it. A road or a railroad
    close by is not taken for it. Where the lidar shows no such dam, the gate says so and the model goes on without it.
 2. Lidar shows the water of a reservoir and not its bed. OpenEAP digs the bed so deep that the reservoir holds the normal storage on record, and fills it to the level of the lidar
-   before the clock starts.
+   before the clock starts. Where that dam holds, OpenEAP does so in 1D only. There the river's own flow would run over the lake as a film of water an inch or two deep, and HEC-RAS's 1D solver can break off over that. In 2D such a lake stays level ground, as high as its water. On the maps the depth over it is counted from there either way.
 3. Its spillway is a rating curve: the largest discharge on record with the water at the top of the dam, less what low places along its top let past (in 2D those that the lidar shows, in 1D those of the dam's top in the model). Before the flood it lets out what all streams on the way bring.
 4. Its breach has the width, the slopes and the time of the breach stage, which asks you to approve them. It starts when the water reaches the top of that dam. So the run also
    tests your answer: a dam that the flood never reaches does not fail, and the gate, the maps and the EAP say so.
@@ -704,17 +708,19 @@ sizeable dam that the flood would likely overtop; the HEC-RAS list has the same 
 
 **A dam above yours** fails outside the model, which begins at your reservoir. Its breach flood, worked out from its record, runs into the reservoir whole. On the sunny day it fails first.
 If its flood brings your reservoir to the top of your dam, your dam fails then and not before. If not, your dam fails when its reservoir stands highest: FEMA P-946 (Section 8.2) wants the flood of an upstream dam
-routed through the reservoir below it, and the more water stands behind your dam when it fails, the larger the flood. *Fails at the start* (`above_sunny_day`) stays a choice, and the flood from above then comes on
+routed through the reservoir below it, and the more water stands behind your dam when it fails, the larger the flood. The breach stage works your dam's breach out for the reservoir as it stands then, not for the normal pool:
+with more water behind it the breach gets wider. *Fails at the start* (`above_sunny_day`) stays a choice, and the flood from above then comes on
 top. In the design flood both fail in the same storm, and the flood from above arrives when your reservoir is at its highest. What the valley between the two dams would hold back is left out, which is the safe side.
 
-*Tried in HEC-RAS 6.6 at a dam in Ohio* (28 ft high, 260 acre-feet at normal pool) with a made-up dam 1.2 miles above it (30 ft, 900 acre-feet). The flood from above raises the reservoir by 7.2 ft within an hour, to half a foot under the top
-of the dam.
+*Tried in HEC-RAS 6.6 at a dam in Ohio* (29 ft high, 260 acre-feet at normal pool and 1,000 at the top of the dam) with a made-up dam 1.2 miles above it, and a real one 1.05 miles below that holds. With 900 acre-feet behind the made-up dam its flood brings the reservoir to the top of the lower dam
+within an hour. With 450 the reservoir rises by 10 ft and stays 2.6 ft under the top.
 
 | Peak flow at the lower dam, cfs | 1D | 2D |
 |---|---|---|
-| Sunny day, it fails when its reservoir stands highest | 16,700 | 15,300 |
-| Sunny day, it fails at the start | 12,300 | 11,300 |
-| Design flood | 33,700 | 29,800 |
+| Sunny day, 900 acre-feet above: it fails when its reservoir reaches the top | 27,400 | 28,400 |
+| Sunny day, 450 acre-feet above: it fails when its reservoir stands highest | 12,300 | |
+| The same, it fails at the start | 12,100 | |
+| Design flood, 900 acre-feet above | 82,100 | |
 
 What each dam below yours did is in `other_dams.csv` beside the other results: how deep the flood ran over it and when, when its breach began, and the largest flow past it.
 
@@ -932,6 +938,8 @@ these things:
 - *The first feet below the dam.* The flood comes into dry ground there from rest, which FEMA's model never has to do. OpenEAP keeps two sections of its own close together above FEMA's first one.
 - *The stretch below FEMA's last section.* At about four of ten dams FEMA's model ends less than 5 miles below the dam. OpenEAP goes on from there with its own cross sections out of the lidar, and the notes of the run and the draft EAP say from which mile on no official source confirms the
   levels.
-- *Roads.* Your answer to the question about each road counts on FEMA's stretch, too. An open road keeps FEMA's bridge or culvert. A blocked one is closed up to the crest that the lidar shows, and the flood goes over it. The comparison with FEMA is always made with FEMA's own bridges.
+- *Roads.* Your answer to the question about each road counts on FEMA's stretch, too. An open road keeps FEMA's bridge or culvert. A blocked one is closed up to the crest that the lidar shows, and the flood goes over it. HEC-RAS lets water over a road only where the road stands over the ground of the cross sections right above and below it. FEMA's sections can stand
+  hundreds of feet from a road that its model lacks, and turned another way. So OpenEAP lays the crest on them by the road's own length across the valley, and what of it a section has no room for gets a strip past that section's end. Ground that FEMA's
+  file keeps still in front of a blocked road flows once the water runs over the road. The comparison with FEMA is always made with FEMA's own bridges.
 - *Dams and weirs in FEMA's model.* FEMA's model can hold your dam itself: OpenEAP takes that one out, because the dam that fails is already there. Other dams on the stretch stay as FEMA has them and hold. A weir that is no higher than the bed of the river below it is left out: it holds nothing
   back, and below a dam in Arkansas HEC-RAS sent the flood backwards over one until it lost the solution. FEMA's levels stayed as they were without it.

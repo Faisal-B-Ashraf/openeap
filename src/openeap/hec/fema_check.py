@@ -585,13 +585,14 @@ def cells_of(hdf: Path) -> list[tuple[int, object]]:
 # ------------------------------------------------------------------ the check of a project, for its owner
 
 
-def river_mark(run) -> str:
-    """What the river in the model is made of: ground, channel, roughness, sections or mesh, roads, and FEMA's own model where the project has it. A check holds for this and no other."""
+def river_mark(run, built: int = 0) -> str:
+    """What the river in the model is made of: ground, channel, roughness, sections or mesh, roads, and FEMA's own model where the project has it. A check holds for this and no other.
+    built: 0 for this OpenEAP's way of building the model, else that of an older one (ras_model.BUILT)."""
     from . import own_ground, survey
 
     sheet = RS.ras(run)
     v = {x.key: x.value for x in sheet.vars if x.group not in NOT_THE_RIVER}
-    return ras_model.fingerprint({"built": ras_model.BUILT, "river": v, "ground": own_ground.mark(run, sheet.values()), "theirs": their_model.mark(run), **({"survey": x} if (x := survey.mark(run, sheet.values())) else {}),
+    return ras_model.fingerprint({"built": built or ras_model.BUILT, "river": v, "ground": own_ground.mark(run, sheet.values()), "theirs": their_model.mark(run), **({"survey": x} if (x := survey.mark(run, sheet.values())) else {}),
                                    **({"one_equation": x} if (x := their_model.alone(run)) else {}), **({"over_the_roads": x} if (x := their_model.over(run)) else {}),
                                    **({"above_the_rims": x} if (x := their_model.calm(run)) else {}), **({"past_the_rims": x} if (x := their_model.past(run)) else {}), **their_model.drowned(run)})
 
@@ -736,6 +737,15 @@ def done(run) -> Optional[dict]:
         return {**d, "old": d["mark"] != river_mark(run)}
     except HecError:
         return {**d, "old": True}
+
+
+def by_an_older_one(run) -> bool:
+    """Whether the last check is old only because an older OpenEAP made it, which built the model in another way: nothing else in the river has changed since."""
+    d = done(run)
+    try:
+        return d is not None and d["old"] and d["mark"] in [river_mark(run, b) for b in range(1, ras_model.BUILT)]
+    except HecError:
+        return False
 
 
 @dataclass(frozen=True)

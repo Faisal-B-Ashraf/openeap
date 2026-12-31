@@ -448,15 +448,17 @@ def test_the_first_run_looks_for_femas_model_and_takes_it(searched, monkeypatch)
     run, checked, said = searched.run, [], []
     run.project.models.ras["method"] = "1d"
     step = lambda: [x.key for x in timing.ras_steps(run, ras(run))][0]  # noqa: E731
+    longer = lambda **more: "runs that flood again" in timing.ahead(run, "ras", more)["note"]  # noqa: E731 (in Michigan the six floods had to run again 21 times in all, for the tables of its bridges)
     monkeypatch.setattr(fema_check, "check", lambda run, prog, say, http, study: checked.append((their_model.mark(run), len(study.sections))))
     run.offline = True
     assert not fema_model.due(run) and step() == "ground" and "without the internet" in ras(run).var("river_model").why and "ran without the internet" in fema_model.noted(run)[0]
     run.offline = False
-    assert fema_model.due(run) and step() == "fema" and "looks for FEMA's in FEMA's Engineering Library first" in ras(run).var("river_model").why and fema_model.noted(run) == []
+    assert not longer() and fema_model.due(run) and step() == "fema" and "looks for FEMA's in FEMA's Engineering Library first" in ras(run).var("river_model").why and fema_model.noted(run) == []
     f = beside(geometry(searched.line, [0.1, 0.5, 0.9], "Right", searched.epsg), flows("Right"), "Right")
     searched.ready({"Right": [0.1, 0.0, -0.4, 0.2, 0.9]}, ("12-2S", "New study", {f"B/Middle River/{n}": b for n, b in f.items()}))
     fema_model.first(run, PROG, said.append)
     assert checked == [(their_model.mark(run), len(fema_model.kept_study(run).sections))] and their_model.mark(run) and level.whose(run) == level.FEMAS and fema_model.source(run)["case"] == "12-2S" and not fema_model.due(run) and step() == "ground"
+    assert longer() and not longer(method="2d") and not longer(river_model="leave") and any("runs that flood again" in x for x in said)
     assert any("become part of this model" in x for x in said) and "This project has FEMA's HEC-RAS model of Middle River (study 12-2S" in ras(run).var("river_model").why
     monkeypatch.setattr(fema_model, "find", lambda *a: pytest.fail("it looks only once"))
     fema_model.first(run, PROG, said.append)
@@ -656,6 +658,8 @@ def test_right_below_the_dam_femas_sections_get_the_roughness_that_hec_advises(s
 
 def test_a_river_that_the_floods_have_changed_is_held_against_femas_levels_once_more(searched, monkeypatch):
     """345: in Kentucky HEC-RAS got through only with other ground without flow on FEMA's sections. The model was a validated one when the run began, and at its end the comparison was that of another model."""
+    from openeap.hec import ras_model
+
     run, said, checked = searched.run, [], []
     run.project.models.ras["method"], run.offline = "1d", False
 
@@ -670,12 +674,16 @@ def test_a_river_that_the_floods_have_changed_is_held_against_femas_levels_once_
     fema_model.first(run, PROG, said.append)
     assert fema_model.held(run) and len(checked) == 1
     fema_model.again(run, PROG, said.append)
-    assert len(checked) == 1  # the floods have changed nothing
+    assert len(checked) == 1 and not fema_check.by_an_older_one(run)  # the floods have changed nothing
+    monkeypatch.setattr(ras_model, "BUILT", ras_model.BUILT + 1)  # 450: an update builds the model in another way, and the user has changed nothing
+    assert not fema_model.held(run) and fema_check.by_an_older_one(run)
+    fema_model.again(run, PROG, said.append)
+    assert len(checked) == 2 and fema_model.held(run) and not fema_check.by_an_older_one(run) and said[-1].startswith("An older OpenEAP had compared this river with FEMA's published levels")
     kept = folder(run) / their_model.FOLDER / their_model.CALM_THERE
     kept.write_text('["1000"]')
-    assert not fema_model.held(run)
+    assert not fema_model.held(run) and not fema_check.by_an_older_one(run)
     fema_model.again(run, PROG, said.append)
-    assert checked == [checked[0]] * 2 and fema_model.held(run) and "once more, as they are in the model now" in said[-1]
+    assert checked == [checked[0]] * 3 and fema_model.held(run) and said[-1].startswith("OpenEAP had to change how") and "once more, as they are in the model now" in said[-1]
     kept.write_text('["1000", "999"]')
     monkeypatch.setattr(fema_check, "check", lambda *a, **k: (_ for _ in ()).throw(HecError("HEC-RAS is not there.")))
     fema_model.again(run, PROG, said.append)  # the floods stay
@@ -778,6 +786,10 @@ def test_a_run_of_hec_ras_begins_with_the_search(dam, fake, monkeypatch):  # noq
     monkeypatch.setattr(fema_model, "held", lambda r: True)  # FEMA's levels have confirmed the river: they have to confirm the one that the floods ran through
     session.run_programs(dam.path, "ras", lambda s: None, offline=True)
     assert did[2:] == [(True, PROG), "ras", "again"]
+    monkeypatch.setattr(fema_model, "held", lambda r: False)
+    monkeypatch.setattr(fema_check, "by_an_older_one", lambda r: True)  # they had, before an update
+    session.run_programs(dam.path, "ras", lambda s: None, offline=True)
+    assert did[5:] == [(True, PROG), "ras", "again"]
 
 
 def test_whoever_takes_a_model_lets_it_in(dam, fake, monkeypatch):  # noqa: F811

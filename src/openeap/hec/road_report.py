@@ -166,7 +166,7 @@ def blocks(rows: list[dict[str, Any]], offset_ft: Optional[float] = None) -> lis
         for r in q.values():
             if r.get("guessed"):
                 guessed[name] = r["guessed"].replace("; ", ", ")
-        finds = [str(q[c]["what"]).split(":")[0] + (" (assumed)" if q[c].get("guessed") else "") if c in q else "" for c in runs]
+        finds = [str(q[c]["what"]).split(":")[0] + (" (assumed)" if q[c].get("guessed") else "") if c in q else "not in this model, no room for it" for c in runs]  # between FEMA's cross sections, or so close to the dam: the model's notes say which
         top = next((r["road_ft"] for r in q.values() if r["road_ft"] is not None), None)
         body.append([name, fmt(mile, 2), *finds, fmt(None if top is None else top + (offset_ft or 0.0))])
     did = [[name, fmt(mile, 2), *(x for s in floods for x in ((fmt(q[s]["peak_flow_cfs"], 0), back(q[s]), over(q[s])) if s in q else ("", "", "")))] for (mile, name), q in places.items()]

@@ -34,8 +34,14 @@ BACK = "did not get better that way. Going back to the best one"
 REFUSED = "was given without its wrong part, and HEC-RAS did not get through this flood with it. Going back to the best one of its own"
 PASSED_OVER = "was given without its wrong part, and HEC-RAS did not take it as it stands in the file. Going back to the best one of its own"
 DRY = "counts on ground beside it that this flood does not reach. Running it again with that ground still, as in FEMA's file"
+OF_SEVERAL = {  # the same said of several roads at once, see said
+    BACK: "did not get better that way. Going back to the best ones",
+    REFUSED: "were given without their wrong parts, and HEC-RAS did not get through this flood with them. Going back to the best ones of its own",
+    PASSED_OVER: "were given without their wrong parts, and HEC-RAS did not take them as they stand in the file. Going back to the best ones of its own",
+    DRY: "count on ground beside them that this flood does not reach. Running it again with that ground still, as in FEMA's file"}
 ENDS_FT = 1000.0  # what a table that ends below the flood counts: worse than any level it can have wrong
 CUT = 0.9  # a table that ends below this share of the flow asked for was cut off
+LETS_OVER, FROM_FT = 0.3, 2.0  # a table shuts a road where it holds less than this share of what the road's own crest lets over at the highest water of the flood, with so much water over the crest at least. Of 406 roads under finished floods two had 0.01, all others 0.43 or more
 SPIKE, STANDS_MIN = 1.5, 2.0  # a flow so many times larger than any that stands for so many minutes is none that comes to a road, see _comes
 KNOWN_FT = 0.3  # so far from HEC-RAS's steady flow a table may have FEMA's flood above one of FEMA's bridges. Of 196 bridges nine tenths are within 0.2 ft
 KNOWN_FROM = 0.5  # that says something about a flood with this share of FEMA's flow at least
@@ -58,6 +64,7 @@ class Step:
     comes: Optional[float] = None  # cfs, this flood's largest flow at the road
     stands_ft: float = math.inf  # how far its highest water above the road stands over the water below it at that moment
     of: Optional["Table"] = field(default=None, repr=False, compare=False)  # the table that it is in
+    shut: Optional[tuple] = None  # cfs, what the table holds and what the road's own crest lets over at the flood's highest water, where the table holds hardly any of it, see shut_off
 
     def off(self, peak: float) -> float:
         """How many feet too high it has the largest flow of a flood with this peak at the road, or a smaller one on the way there.
@@ -91,6 +98,7 @@ class Table:
     z: np.ndarray
     below: list = field(default_factory=list)  # (flow, level) with the water below the road at one level each
     crest: float = math.inf  # the road's lowest point
+    road: Optional[np.ndarray] = field(default=None, repr=False, compare=False)  # the crest's levels, one every CREST_STEP
 
     @property
     def most(self) -> float:
@@ -244,7 +252,7 @@ def hydraulic(f, of: str):
 def read(f) -> dict[str, Table]:
     """The tables in an open geometry or result file of HEC-RAS, by river station. A station that another reach has as well goes by its full name."""
     g, out = hydraulic(f, "Structures"), {}
-    tops = {k: float(x[2].min()) for k, x in crests(f, every=True).items()} if g else {}
+    tops = {k: x[2] for k, x in crests(f, every=True).items()} if g else {}
     for name in g or {}:
         x = g[name]
         if not hasattr(x, "keys") or "Info" not in x or "Values" not in x:
@@ -254,7 +262,8 @@ def read(f) -> dict[str, Table]:
         rs = re.search(r"\(([^()]*)\)\s*$", name)
         rs = rs.group(1).strip() if rs else ""
         if curves:
-            out[rs if rs and rs not in out else name] = Table(name, rs, curves[0][:, 0], curves[0][:, 1], [(c[:, 0], c[:, 1]) for c in curves[1:]], tops.get(name, math.inf))
+            top = tops.get(name)
+            out[rs if rs and rs not in out else name] = Table(name, rs, curves[0][:, 0], curves[0][:, 1], [(c[:, 0], c[:, 1]) for c in curves[1:]], math.inf if top is None else float(top.min()), top)
     return out
 
 
@@ -506,6 +515,22 @@ def ends_early(t: Optional[Table], q: float) -> Optional[Step]:
     return Step(t.most, q, float(t.z[-2 if len(t.z) > 1 else -1]), ENDS_FT, ends=True) if t is not None and t.most < q else None
 
 
+def shut_off(t: Optional[Table], level: float = math.inf, ft: float = 1.0) -> Optional[tuple[float, float]]:
+    """(what the table holds, what the road's own crest lets over by the weir formula), both in cfs with the water above the road at that level, where the table holds hardly any of it. Then no flood gets over that road, however high it
+    stands. level: the flood's highest water above the road, in the model's units; ft: feet in such a unit. ends_early does not see this: the flood is held back above the road, and what comes to it stays within the table.
+
+    At a highway in Lexington, Kentucky (KY00209) the table ended at 1,129 cfs, 27 ft over the road's lowest point. The ground beside it was still up to a level above that point (their_model.no_stiller). On a sunny day 25,400 cfs came down
+    the valley and 260 went on, a 2D model has 13,500, and all places below the highway looked dry. The check `road_holds` named the road, but took it for one that holds the flood back."""
+    from .road_files import WEIR
+
+    if t is None or t.road is None or len(t.q) < 2:
+        return None
+    level = min(level, float(t.z[-2]))  # the last one that HEC-RAS found, see ends_early
+    deep = (level - t.road) * ft
+    held, whole = float(np.interp(level + STILL_FT / ft, t.z, t.q)) * ft**3, WEIR * CREST_STEP * ft * float((np.clip(deep, 0.0, None) ** 1.5).sum())
+    return (held, whole) if deep.max() >= FROM_FT and held < LETS_OVER * whole else None
+
+
 def over_below(level: np.ndarray, i: int) -> float:
     """How far the highest water at section i stands over the water at the next one at that moment. level: by output and section."""
     if not 0 <= i < level.shape[1] - 1 or not np.isfinite(level[:, i]).any():
@@ -548,7 +573,10 @@ def wrong(hdf, sc, flows: np.ndarray, past: Optional[set] = None, every_min: flo
         there = _comes(np.abs(flows[:, at[id(k.up)]]), every_min)
         if past is not None and t is not None and rs in past and t.most < CUT * (asked := k.most if hasattr(k, "way") else k.up.table[1]):
             there = max(there, asked)
-        if short := ends_early(t, there):
+        short = ends_early(t, there)
+        if (shut := shut_off(t, math.inf if wse is None else float(np.nan_to_num(wse[:, at[id(k.up)]], nan=-np.inf).max()))) is not None:
+            short = replace(short or Step(shut[0], there, float(t.z[-2]), ENDS_FT, ends=True), shut=shut)
+        if short:
             out.setdefault(k.rs, (k, []))[1].append((ENDS_FT, short))
         if short or past is not None:
             continue
@@ -684,6 +712,20 @@ class Tries:
         return out
 
 
+def said(names: list[str], how: str) -> str:
+    """What has come of the tables of these roads, in one sentence. how: BACK, REFUSED, PASSED_OVER or DRY."""
+    names = list(dict.fromkeys(names))
+    if len(names) == 1:
+        return f"HEC-RAS's table for {names[0]} {how}"
+    from .their_model import _miles
+
+    before, after = "FEMA's bridge ", " miles below the dam"
+    at = [n[len(before):-len(after)] for n in names if n.startswith(before) and n.endswith(after)]
+    if len(at) > 1:  # five of them stood there with all of their words in Ohio
+        names = [n for n in names if not (n.startswith(before) and n.endswith(after))] + [f"FEMA's bridges {_miles(at)}{after}"]
+    return f"HEC-RAS's tables for {_miles(names)} {OF_SEVERAL[how]}"
+
+
 def as_made(sc) -> dict[str, tuple]:
     """How the table of each road is made at the moment, by river station: the road's name, and what the table hangs on. The ground beside a road that a flood does not reach is left out: every flood has that as its own water
     stands (Tries._dry)."""
@@ -751,7 +793,8 @@ def _same(a: tuple, b: tuple) -> bool:
 
 def _again(step: Step, of: _Tried, tables: list) -> bool:
     """Whether this step of one table stands in another one as well that has other points."""
-    return any(t.points != of.points and abs(s.level - step.level) < TOO_HIGH_FT and 0.8 < s.lo / max(step.lo, 1e-9) < 1.25 for t in tables for s in t.steps)
+    same = lambda s: step.shut is not None and s.shut is not None or abs(s.level - step.level) < TOO_HIGH_FT and 0.8 < s.lo / max(step.lo, 1e-9) < 1.25  # noqa: E731
+    return any(t.points != of.points and same(s) for t in tables for s in t.steps)
 
 
 def _other(sc, k, tables: list, water: Optional[tuple] = None) -> str:
@@ -766,4 +809,4 @@ def _other(sc, k, tables: list, water: Optional[tuple] = None) -> str:
     return k.more(MORE, worst.level, water, k.up.theirs.drowned or any(s.steady is not None for s in steps))
 
 
-__all__ = ["MORE", "SMALL_FLOW", "TRIES", "Given", "Step", "Table", "Tries", "against_steady", "as_made", "broken_off", "dam_flow", "ends_early", "leak", "most", "over_road", "read", "resize", "size", "standing", "told", "without_wrong", "wrong", "wrong_steps"]
+__all__ = ["MORE", "SMALL_FLOW", "TRIES", "Given", "Step", "Table", "Tries", "against_steady", "as_made", "broken_off", "dam_flow", "ends_early", "leak", "most", "over_road", "read", "resize", "shut_off", "size", "standing", "told", "without_wrong", "wrong", "wrong_steps"]

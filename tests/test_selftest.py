@@ -8,7 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 from openeap.cli import main
-from openeap.hec import ras_model, selftest, session
+from openeap.hec import kept_runs, ras_model, selftest, session
 from openeap.hec.hms_model import HecError
 from openeap.hec.programs import Program
 from openeap.project import Project
@@ -87,6 +87,20 @@ def test_the_floods_of_this_computer_beside_those_of_the_lab(tmp_path, ran):
     assert kept["made_with"]["HEC-RAS"] == "6.2" and list(kept["cases"]) == ["1D", "2D"] and str(tmp_path) not in json.dumps(kept)
     CliRunner().invoke(main, ["selftest", str(tmp_path / "try"), "--only", "1d", "--more"])
     assert [m[1:3] for m in ran.made[2:]] == [("1d", "each")]  # what ran with the same programs counts
+
+
+def test_after_an_update_the_test_computes_its_floods_again(tmp_path, ran, monkeypatch):
+    """OpenEAP takes the finished floods of an older version whose model comes out as it was. The test is there to show that the programs run on this computer, so it does not."""
+    folder = tmp_path / "try"
+    assert CliRunner().invoke(main, ["selftest", str(folder), "--only", "1d"]).exit_code == 0
+    here = ras_model.model_folder(session.open_run(selftest.make(folder), offline=True), "1d") / kept_runs.FOLDER / kept_runs.HERE
+    here.parent.mkdir(parents=True)
+    here.write_text("{}")
+    CliRunner().invoke(main, ["selftest", str(folder)])  # the 2D case is new, and the programs are the same
+    assert len(ran.made) == 2 and here.exists()
+    monkeypatch.setattr("openeap.__version__", "99.0")
+    CliRunner().invoke(main, ["selftest", str(folder), "--only", "1d"])
+    assert len(ran.made) == 3 and not here.parent.exists()
 
 
 def test_floods_that_differ_are_marked(tmp_path, ran):

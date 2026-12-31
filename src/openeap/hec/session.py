@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .. import progress
-from ..computer import awake, born, started
+from ..computer import awake, born, full, room, started
 from ..plain import read_kept, take_away, write_text
 from . import settings as ST
 from .hms_model import HecError
@@ -25,6 +25,7 @@ from .hms_model import HecError
 PROGRAMS = {"hms": "HEC-HMS", "ras": "HEC-RAS"}
 PROGRESS = "progress.json"
 AT_WORK = "at_work.json"  # which OpenEAP computes the project's models just now
+LEAST_MB = 500.0  # of free room on the disk, or nothing is begun
 INTRO = ("OpenEAP runs HEC-HMS (the flood into and out of the reservoir) and HEC-RAS (the flood below the dam) for you, and passes the "
          "flows from one to the other. Both programs must be installed on this computer. They are free, from the U.S. Army Corps of Engineers.")
 
@@ -114,12 +115,12 @@ def run_programs(project: Path, what: str, say: Callable[[str], None] = print, o
     model (kept_runs). test: the dam of the self-test, whose model is cut short and whose roads are a guess, so at the end only what looks wrong is said and not what a study would have to decide.
     to_mile: first make the HEC-RAS model go down to this river mile, and look so far down the river where nobody has yet.
     Raises HecError when one cannot run, and lengthen.Asks when the river further down brings a question for the user."""
-    from . import brought_in, fema_model, lengthen, ras_model, timing
+    from . import brought_in, fema_check, fema_model, lengthen, ras_model, timing
 
     need = _need(what)
     r = open_run(project, outdir, offline)
     _alone(r.outdir)
-    why = prepare(r)
+    why = prepare(r) or (little_room(r) if room(r.outdir, progress.home())[0] < LEAST_MB else "")
     if why:
         raise HecError(why)
     way = None if to_mile is None else lengthen.plan(r, to_mile)
@@ -160,7 +161,7 @@ def run_programs(project: Path, what: str, say: Callable[[str], None] = print, o
                 if why := _storm_wrong(r):
                     raise HecError(why)
                 fema_model.first(r, prog, p)
-                compared = fema_model.held(r)
+                compared = fema_model.held(r) or fema_check.by_an_older_one(r)
             r = _run_one(project, r, program, prog, p, outdir, offline)
             if program == "ras" and compared:
                 fema_model.again(r, prog, p)
@@ -168,6 +169,17 @@ def run_programs(project: Path, what: str, say: Callable[[str], None] = print, o
     _look_over(r, say, ("note", "check") if test else ("note",))
     if "ras" in dict(need) and (both := brought_in.beside(r)) is not None:
         say(f"{both.says()} {both.how()}")
+
+
+def little_room(run) -> str:
+    """Said where the disk may fill up while HEC-RAS writes. Two whole trials broke off so, and their last words were about files that nobody could open."""
+    from . import kept_runs
+
+    mb, at = room(run.outdir, progress.home())
+    if mb >= kept_runs.ROOM_GB * kept_runs.GB / 1e6:
+        return ""
+    return (f"Only {f'{mb:,.0f} MB' if mb < 1000 else f'{mb / 1000:.1f} GB'} are free on the disk with {at}. HEC-RAS can stop in the middle of a flood when it fills up. Make room there, {kept_runs.ROOM_GB:.0f} GB or more"
+            + (", and run again." if mb < LEAST_MB else ". Below that OpenEAP keeps no finished floods either, so a run that is cut off begins at the first one again."))
 
 
 def _need(what: str) -> list[tuple]:
@@ -207,6 +219,8 @@ def _run_one(project: Path, r, program: str, prog, say, outdir: Optional[Path], 
             err = hms_model.held(e, program)
         except HecError as e:
             err = e
+        if says := full(r.outdir, progress.home()):  # whatever else it looks like: no other time step helps there
+            raise HecError(f"{says} That is most likely why {PROGRAMS[program]} did not finish. Make room on that disk, 3 GB or more, and run again. It had stopped with these words: {err}", err.words, err.program or program) from None
         found = doctor.stopped(r, err, program)
         x = doctor.by_itself(found, tried)
         if x is None:
@@ -259,7 +273,7 @@ def ahead(run, what: str, changes: Optional[dict] = None, to_mile: Optional[floa
     that touches this model, known_page: HEC's list. ours: what OpenEAP's own trials showed about that version."""
     from . import timing
 
-    out = timing.ahead(run, what, changes, to_mile)
+    out = {**timing.ahead(run, what, changes, to_mile), "room": little_room(run)}
     if what in ("ras", "all"):
         from ..expert import versions
         from .programs import find_ras
@@ -298,7 +312,7 @@ def ahead_text(run, what: str, changes: Optional[dict] = None, to_mile: Optional
     a = ahead(run, what, changes, to_mile)
     name = ("a look further down the river, then " if to_mile else "") + " and ".join(PROGRAMS[k] for k in PROGRAMS if what in (k, "all"))
     known = [f"HEC lists this about {a['known_for']}:", *(f"  - {x}" for x in a["known"]), f"  Its list: {a['known_page']}"] if a.get("known") else []
-    return "\n".join([f"Now the modeling: {name}. It takes {a['total']} on this computer.", *(f"  {i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)), a["note"], *(a.get("ours") or []), *known])
+    return "\n".join([f"Now the modeling: {name}. It takes {a['total']} on this computer.", *(f"  {i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)), *filter(None, [a["room"]]), a["note"], *(a.get("ours") or []), *known])
 
 
 def _alone(outdir: Path) -> None:

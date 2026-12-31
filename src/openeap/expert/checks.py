@@ -25,7 +25,7 @@ from ..volumes import MOST
 from . import geometry, messages
 from .case import Case
 from .finding import Finding, Place, in_order
-from .signs import (FLIPPED, FLOW_COUNTS, MILE, NAN, SWINGS, Look, against_fema, came_before, curve_at, flickers, from_the_sides, held_up, log, middle, num, odd_section, over_step, pace, part_of_road, piled_up, pool_fall, quick_by_place, rocks, shakes, signs, start_wave, starts_from, steepest, still_rises, swings_without_the_flood,
+from .signs import (FLIPPED, FLOW_COUNTS, MILE, NAN, SWINGS, Look, against_fema, all_that_comes, came_before, curve_at, flickers, from_the_sides, held_up, log, middle, num, odd_section, over_step, pace, part_of_road, piled_up, pool_fall, quick_by_place, rocks, shakes, signs, start_wave, starts_from, steepest, still_rises, swings_without_the_flood,
                     table_passes, widening)
 
 BED_GONE = 0.2, 1.0, 40.0  # of FEMA's sections, by so many feet at least and at most: more is another unit
@@ -42,6 +42,7 @@ VOLUMES = {43.56: "thousands of cubic feet", 43560.0: "cubic feet", 1 / 3.0689: 
            1 / 1.2335: "a second conversion from thousands of cubic meters"}
 CMS = math.log(35.3147)
 MISSED, STOOD, MID_STORM = 0.03, 0.3, 0.15  # parts of the storm's water that had come, of the run's water that stood in the valley, and of the largest flow that came in when the run began
+NO_STORM = 0.05  # of the dam's own flood: what comes into a model at most, and is no storm but the stream's everyday flow. Of 83 storm runs of the lab the smallest storm had 0.12 of it
 FILLED, FILLED_WRONG = 0.05, 0.2  # so much of all that a storm brings stands in the valley when its run begins, more than on a day without a storm: ask, or call it wrong
 TRICKLE_CFS = 100.0  # what a dam's failure lets out is no flood below this: it stays in the stream's channel
 LITTLE = 0.01  # of what the reservoir holds in this flood at its highest, or of the full reservoir where the failure lets out next to nothing: so much more or less water at a low level is nothing to ask about. A dry dam has 0.1 acre-feet on
@@ -136,6 +137,13 @@ class Exam:
         if path and len(path) > 1:
             xy = tuple(float(np.interp(s, self.c.mesh["path_at"], np.array(path, float)[:, k])) for k in (0, 1))
         return Place(says or self.at(i, all), round(self.mile(s), 3), *xy)
+
+    def road(self, q: dict) -> list[Place]:
+        """The place of a road of a 1D model (case._roads_1d), by the cross section above it, among all of them and not only those that were measured: these can stand a third of a mile away."""
+        way = self.c.along.get("path_s")
+        every = way is not None and len(way) > 0
+        s = np.asarray(way if every else self.c.s, float)
+        return [self.place(int(np.argmin(np.abs(s - q["s_ft"]))), all=every)] if len(s) else []
 
     def beside(self, xy: Any) -> list[Place]:
         """A point of the model as a place beside the river. Nothing where the run was measured before such points were kept."""
@@ -1076,22 +1084,27 @@ def road_tables(e: Exam):
                         + (f" The flood there reaches {cfs(flow)}, so only the water that stands above the road before the flood comes is too high." if small else
                            (f" The flood there reaches {cfs(flow)}, where the table is right again," if flow > 1.1 * hi else
                             f" The highest water of this flood stands {ft(above)} above that, because the water below the road backs it up,")
-                           + " and the water that is held back before that is less than 2% of the flood. Its highest level stays right." if past else ""), 0.9, ("roads.table_over",), [e.place(i)], has=level, expected=level - over)
+                           + " and the water that is held back before that is less than 2% of the flood. Its highest level stays right." if past else ""), 0.9, ("roads.table_over",), e.road(q), has=level, expected=level - over)
         if flow > most > 0:
             yield e.say("road_table_short", "wrong", f"HEC-RAS's table for the road at {at} ends at {cfs(most)}, and {cfs(flow)} came to it. Past its end HEC-RAS guesses the water above the road, and the run often turns unstable there.", 0.9,
-                        ("roads.table_room",), [e.place(i)], has=most, expected=flow)
+                        ("roads.table_room",), e.road(q), has=most, expected=flow)
 
 
 @rule
 def road_part(e: Exam):
+    road = lambda q: f"the road at river station {q['rs']} ({e.mile(q['s_ft']):.2f} miles below the dam)"  # noqa: E731
+    for q in (q for q in e.c.mesh.get("roads") or () if q.get("shut")):
+        s = q["shut"]
+        yield e.say("road_part", "wrong", f"HEC-RAS lets hardly any water over {road(q)}, however high the flood stands above it. The highest water of this run stands {ft(s['over_ft'])} over the lowest point of the road, and HEC-RAS's table for that road "
+                    f"holds {cfs(s['table_cfs'])} there. By the weir formula the road's crest lets {cfs(s['crest_cfs'])} over. So the water above that road stands far too high, and the places below it get only a small part of the flood. Do not go by this "
+                    "run, neither above that road nor below it.", 0.95, ("roads.part",), e.road(q), has=s["table_cfs"], expected=s["crest_cfs"])
     high, q = part_of_road(e.c)
     if high >= PART_HIGH_FT:
-        p, i = q["part"], int(np.argmin(np.abs(e.c.s - q["s_ft"]))) if len(e.c.s) else 0
-        at = f"the road at river station {q['rs']} ({e.mile(q['s_ft']):.2f} miles below the dam)"
+        p, at = q["part"], road(q)
         yield e.say("road_part", "check", (f"HEC-RAS counts only {p['ft']:,.0f} ft of {at}, and the flood runs over {p['whole_ft']:,.0f} ft of it." if p["ft"] < 0.95 * p["whole_ft"] else  # as long, but higher
                                            f"The flood runs over {p['whole_ft']:,.0f} ft of {at}, and HEC-RAS counts a part of that as if the road stood higher there.")
                     + " HEC-RAS works out the flow over a road with its upper line and with its lower line, each only as far as its own cross section reaches, and where the ground beside it is ineffective only above that ground's level. It takes the "
-                    f"smaller one. At the highest water that is {cfs(p['cfs'])}. The whole road would let {cfs(p['whole_cfs'])} over, or the same flood with the water {ft(high)} lower.", 0.85, ("roads.part",), [e.place(i)],
+                    f"smaller one. At the highest water that is {cfs(p['cfs'])}. The whole road would let {cfs(p['whole_cfs'])} over, or the same flood with the water {ft(high)} lower.", 0.85, ("roads.part",), e.road(q),
                     has=p["cfs"], expected=p["whole_cfs"])
 
 
@@ -1101,12 +1114,12 @@ def fall_under_road(e: Exam):
     worst = max((q for q in e.c.mesh.get("roads") or () if q.get("under")), key=lambda q: (q["under"]["high_ft"] > POND_HIGH_FT, q["under"]["pond_ft"] - q["under"]["written_ft"]), default=None)
     if worst is None:
         return
-    u, i = worst["under"], int(np.argmin(np.abs(e.c.s - worst["s_ft"]))) if len(e.c.s) else 0
+    u = worst["under"]
     off, high = u["pond_ft"] - u["written_ft"], u["high_ft"]
     falls = f" The stream's bed falls {ft(u['falls_ft'])} under this road, and there HEC-RAS 6.6 writes a level between the pond and the water below the road." if u["falls_ft"] > 1.0 else ""
     yield e.say("fall_under_road", "check" if high > POND_HIGH_FT else "note", f"Right above the road at river station {worst['rs']} ({e.mile(worst['s_ft']):.2f} miles below the dam) HEC-RAS writes {ft(off)} less water than stands there: its finite volume "
                 f"solver has the pond at {u['pond_ft']:,.1f} ft, and the cross section got {u['written_ft']:,.1f} ft.{falls} OpenEAP goes by the pond. HEC-RAS's own maps and profiles show the lower level."
-                + (f" The pond itself stands {ft(high)} higher than {cfs(u['flow_cfs'])} over this road need by HEC-RAS's own table of it, so the solver holds back more water than the road does, and the flood further down can be too small." if high > POND_HIGH_FT else ""), 0.9, (), [e.place(i)],
+                + (f" The pond itself stands {ft(high)} higher than {cfs(u['flow_cfs'])} over this road need by HEC-RAS's own table of it, so the solver holds back more water than the road does, and the flood further down can be too small." if high > POND_HIGH_FT else ""), 0.9, (), e.road(worst),
                 has=u["written_ft"], expected=u["pond_ft"])
 
 
@@ -1322,6 +1335,8 @@ def start_of_the_storm(e: Exam):
     missed, stood, first = e("run.missed"), e("water.stood"), e("run.starts_at")
     full, late = e.kind == "1d" and stood > STOOD and not first < MID_STORM, missed > MISSED
     if e.flood == "sunny_day" or not (full and (late or first == first) or late and e.kind == "2d"):
+        return
+    if not e.x.storm and all_that_comes(e.c).max() < NO_STORM * e.x.peak:  # a dam's failure on a sunny day, in a run that is read without its project: nobody has said which flood it is
         return
     came, all_ = came_before(e.x)
     says = (f"The run begins {hrs(e.x.into_storm)} into the storm, when {acft(came)} of its {acft(all_)} have come already ({percent(missed)}). " if late else
@@ -1704,7 +1719,9 @@ def flood_stopped(e: Exam):
     """A closed road can stand up to a flood like a second dam. HEC-RAS lets it stand whatever runs over it, and the maps below it show next to nothing."""
     if not (e.x.broke and e.breaks):
         return
-    own, s, there = e("peak.vs_own_breach"), np.asarray(e.c.along.get("path_s", ()), float), banks(e.c, e.x.peak)
+    own, s = e("peak.vs_own_breach"), np.asarray(e.c.along.get("path_s", ()), float)
+    shut = min((q["s_ft"] for q in e.c.mesh.get("roads") or () if q.get("shut")), default=math.inf)  # HEC-RAS's own table stops the flood there, and no bank: road_part says so. What is left of it below means nothing
+    there = [b for b in banks(e.c, e.x.peak) if s[b.i] + 500.0 < shut]
     held = [b for b in there if b.pond <= 200.0 and s[b.i] <= 3000.0 and (_built(e, s[b.i])[0] or not _rubs(e, b))] if own <= math.log(0.9) else []  # the water above it stands against the dam
     first = next((b for b in there if b.past + b.aside < 0.5 * b.comes), max(held, key=lambda b: b.fall, default=None))
     if first is None:

@@ -969,19 +969,25 @@ def rest_of_crest(k) -> Optional[np.ndarray]:
     HEC-RAS works out the flow over a road with each of the two lines by itself, as far as its section reaches, and takes the smaller one. A line counts only above the ground of its section, and above the
     level up to which that ground is ineffective. The valley below a high bank is often much narrower than the pond above it. At the railroad below Lake Needwood 39,000 cfs passed over 825 ft of the bank,
     and 55,000 cfs in 2D over all 1,330 ft."""
+    return lacking(_counts(k.up, k.top_up), k.down, k.top_down)
+
+
+def _counts(x: Section, line: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+    """The level from which on HEC-RAS lets water over each foot of a road's line over a section, from low to high."""
+    at = np.arange(line[0][0] + 0.5, line[0][-1], 1.0)
+    z = np.interp(at, *line)
+    for a, b, level in x.ineffective if x.theirs is None else [(a - x.theirs.sta[0], b - x.theirs.sta[0], level) for a, b, level, _ in x.theirs.still()]:
+        z = np.where((at >= a) & (at <= b), np.maximum(z, level), z)
+    return np.sort(z[z < np.inf])  # some of FEMA's sections have ground that never carries flow
+
+
+def lacking(crest: np.ndarray, x: Section, line: tuple[np.ndarray, np.ndarray], near: float = 0.0) -> Optional[np.ndarray]:
+    """(width, level) from low to high: the part of a crest that a road's line over this section lacks, or None. crest: the whole of it foot by foot, from low to high; near: a foot of the line that counts from no more than this above a foot
+    of the crest stands for it."""
     from .road_files import simple
 
-    def crest(x: Section, line: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
-        """Foot by foot, from low to high."""
-        at = np.arange(line[0][0] + 0.5, line[0][-1], 1.0)
-        z = np.interp(at, *line)
-        for a, b, level in x.ineffective if x.theirs is None else [(a - x.theirs.sta[0], b - x.theirs.sta[0], level) for a, b, level, _ in x.theirs.still()]:
-            z = np.where((at >= a) & (at <= b), np.maximum(z, level), z)
-        return np.sort(z[z < np.inf])  # some of FEMA's sections have ground that never carries flow
-
-    above, below = crest(k.up, k.top_up), crest(k.down, k.top_down)
-    lacks = np.maximum.accumulate(np.arange(1, len(above) + 1) - np.searchsorted(below, above, side="right"))  # feet of it up to each level
-    foot = above[np.diff(np.r_[0, np.maximum(lacks, 0)]) > 0]
+    lacks = np.maximum.accumulate(np.arange(1, len(crest) + 1) - np.searchsorted(_counts(x, line), crest + near, side="right"))  # feet of it up to each level
+    foot = crest[np.diff(np.r_[0, np.maximum(lacks, 0)]) > 0]
     if len(foot) < LACKS_FT:
         return None
     x, z = np.arange(len(foot) + 1.0), np.r_[foot[0], foot]
@@ -991,12 +997,18 @@ def rest_of_crest(k) -> Optional[np.ndarray]:
     return np.column_stack([q, np.round(np.interp(q, x, z), 2)])
 
 
-def _joins(out: list[Section], nodes: list, s: float) -> int:
-    """The section where a side stream with its mouth at s comes in: the nearest one that HEC-RAS takes, on the stream's own side of every road. It refuses an inflow in the stretches that
-    touch a structure ("Lateral inflows cannot be within one cross section of an internal boundary")."""
+def takes_streams(out: list[Section], nodes: list) -> list[int]:
+    """The sections at which HEC-RAS takes a side stream. It refuses an inflow in the stretches that touch a structure ("Lateral inflows cannot be within one cross section of an internal boundary")."""
     at = {id(x): i for i, x in enumerate(out)}
     ups = [at[id(n.up)] for n in nodes]  # each road stands between this section and the next
-    free = [i for i in range(1, len(out) - 1) if all(i not in (u - 1, u, u + 1) for u in ups)] or list(range(1, len(out) - 1))
+    return [i for i in range(1, len(out) - 1) if all(i not in (u - 1, u, u + 1) for u in ups)]
+
+
+def _joins(out: list[Section], nodes: list, s: float) -> int:
+    """The section where a side stream with its mouth at s comes in: the nearest one that HEC-RAS takes, on the stream's own side of every road."""
+    free = takes_streams(out, nodes) or list(range(1, len(out) - 1))
+    at = {id(x): i for i, x in enumerate(out)}
+    ups = [at[id(n.up)] for n in nodes]
     roads_above = lambda x: sum((out[u].s + out[u + 1].s) / 2 < x for u in ups)  # noqa: E731
     mine = [i for i in free if roads_above(out[i].s) == roads_above(s)] or free
     return min(mine, key=lambda i: abs(out[i].s - s))
@@ -1032,7 +1044,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     river, secs = way.river, way.secs
     ways = roads.decide(sheet, run, rc, roads.measured(run, rc, v, http, say) or [], case) if str(v["banks"]) == "open" else []
     crests = road_ground.shape(gr, river, ways, off)
-    other_dams.prepare(gr, river, crests, off)
+    lakes = other_dams.prepare(gr, river, crests, off)
     n = S2._open_crossings(roads.others(rc, ways, v, case, to), gr, river, float(v.get("opening_ft") or 0.0))
     stays, beach = v.get("outlet_level_ft"), 0.0
     over_sea = max(float(secs[-1]["wse_ft"]), -math.inf if stays is None else float(stays) + 3.0)
@@ -1325,6 +1337,7 @@ def build(run, sheet, http=None, say: Callable[[str], None] = lambda s: None, wa
     if opens:
         notes.append(f"At {opens} of {len(out)} cross sections the valley opens faster than a flood spreads (1 foot to each side per foot down the valley). The ground beyond counts as storage: "
                      "it holds water but carries none.")
+    other_dams.put_back(gr, lakes)
     if water is not None:
         acres = _side_storage(out, water.at([x.s for x in out]) + OVER_LOOK_FT, gr, wet, way.past, [(m.up.s + m.down.s) / 2 for m in nodes], dam_line, water.stays)
         if acres >= 1.0:
@@ -1373,6 +1386,7 @@ class Sides:
     edge: np.ndarray  # points along the ends of the sections
     level: np.ndarray  # the river's water at each
     closed: object = None  # where the flood is not followed: behind the dam and past the end of the model
+    behind: object = None  # the first of the two
     banks: Optional[G.Ground] = None  # between the sections: how much lower the water stands behind a bank than HEC-RAS has it across the valley, because it comes through a gap further down; infinite where none comes
     x0: float = 0.0
     y1: float = 0.0
@@ -1411,6 +1425,7 @@ def side_valleys(v: list[Section], top: np.ndarray, ground: G.Ground, past: Opti
             level.append(top[k] * (1 - f) + top[k + 1] * f)
     out = Sides(MultiPolygon(), np.vstack(at), np.concatenate(level))
     behind = _far_side(v[0].line[0], v[0].line[-1], v[1].at, 1000.0) if dam is None else _far_side(dam[0], dam[-1], v[0].at, 0.0)
+    out.behind = behind
     out.closed = shapely.unary_union([behind, _far_side(v[-1].line[0], v[-1].line[-1], v[-2].at, 0.0), *([past] if past is not None else [])])
     _spread(out, ground, v, np.asarray(top, float), stays)
     return out

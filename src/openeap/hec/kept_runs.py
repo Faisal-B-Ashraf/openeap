@@ -2,7 +2,10 @@
 
 A flood in 2D can take HEC-RAS an hour, and a computer restarts for its updates when nobody looks. OpenEAP writes the whole model again at every run, the same to the last digit where nothing has
 changed. So what HEC-RAS made of a flood is kept under the content of everything it was given for it. When the same comes again, it is taken and not computed: after a run that was cut off, and
-after a change that only touches another flood. With one other digit in the files, or another version of HEC-RAS or of OpenEAP, the flood is computed. Results that can't be read are never kept.
+after a change that only touches another flood. With one other digit in the files, or another version of HEC-RAS, the flood is computed. Results that can't be read are never kept.
+
+Another version of OpenEAP that writes the same files takes the floods of the one before: HEC-RAS makes the same of them, whoever wrote them. Up to 0.14.1 OpenEAP counted its own version in, so after every
+update all floods were computed again.
 """
 
 from __future__ import annotations
@@ -17,12 +20,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
-from .. import __version__, progress
+from .. import progress
 from ..plain import read_kept, take_away, write_text
 from . import ras_cover, ras_files, ras_run
 
 FOLDER, HERE = "finished", "here.json"  # beside the model; here.json: which floods the results in the model's own folder are
 KEEP, MOST_GB, ROOM_GB = 16, 4.0, 3.0  # so many floods, the first looks among them, so much of the disk, and none where less than that is free
+WAY = 1  # one more when OpenEAP has HEC-RAS compute the same files in another way and the floods of the old way should not be taken any more
+COUNTED_IN = ("0.14.1", "0.14.0", "0.13.0")  # these versions of OpenEAP kept their floods under their own number
 GB = 1024 ** 3
 WRITTEN = re.compile(rb"(?m)^(?:\w+ Last Edited |Storage Area 2D PointsPerimeter)Time=[^\n]*\n")  # the lines of a geometry file that say when it was written
 
@@ -51,13 +56,23 @@ def _digest(file: Path) -> bytes:
     return h.digest()
 
 
+def _marks(prog, prj: Path, number: int) -> list[str]:
+    """The mark of a plan, and after it those under which the versions COUNTED_IN kept the same files."""
+    given = list(_given(prj, number))
+
+    def of(who: str) -> str:
+        h = hashlib.sha256(f"{who}, HEC-RAS {prog.version}, plan {number}".encode())
+        for x in given:
+            h.update(len(x).to_bytes(8, "little"))
+            h.update(x)
+        return h.hexdigest()[:24]
+
+    return [of(f"way {WAY}"), *(of(f"OpenEAP {v}") for v in COUNTED_IN)]
+
+
 def mark(prog, prj: Path, number: int) -> str:
     """The same for every plan that HEC-RAS would compute the same."""
-    h = hashlib.sha256(f"OpenEAP {__version__}, HEC-RAS {prog.version}, plan {number}".encode())
-    for x in _given(prj, number):
-        h.update(len(x).to_bytes(8, "little"))
-        h.update(x)
-    return h.hexdigest()[:24]
+    return _marks(prog, prj, number)[0]
 
 
 # ------------------------------------------------------------------ the results in the model's own folder
@@ -196,10 +211,10 @@ def flood(prog, prj: Path, number: int, timeout_s: float, say: Callable[[str], N
     """(what `read` makes of the plan's result file, whether HEC-RAS computed it now): ras_run.compute, or what it made of the same files before."""
     hdf = _results(prj, number)
     try:
-        m = mark(prog, prj, number)
+        m, *older = _marks(prog, prj, number)
     except OSError:  # HEC-RAS says what is missing
         return read(ras_run.compute(prog, prj, number, timeout_s, say)), True
-    if m == _here(prj, number) or _back(prj, number, m):
+    if any(x == _here(prj, number) or _back(prj, number, x) for x in (m, *older)):
         try:
             r = read(hdf)
         except Exception:  # noqa: BLE001 - whatever has happened to the file since, HEC-RAS makes it anew

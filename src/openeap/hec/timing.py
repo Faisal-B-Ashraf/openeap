@@ -22,6 +22,8 @@ FURTHER, BANKS = "further", "banks"  # what comes before the programs where the 
 NOTE = ("You can go on working on this computer meanwhile, and close this page: the run goes on. OpenEAP keeps the computer from falling asleep. Leave it switched on, and a laptop open and "
         "plugged in: on battery Windows slows programs whose windows are not in front, and goes to sleep all the same. "
         "HEC-RAS has a window of its own on the taskbar while it computes; leave it open.")
+AGAIN = ("HEC-RAS can work out a wrong table for one of FEMA's bridges. OpenEAP then mends the table and runs that flood again. In our trials that was needed from never to 21 times in one run, "
+         "so it can take several times as long as the size of the model says")  # 1D on FEMA's sections: road_tables.py, their_model.py
 
 
 def compute_s(method: str, what: str, size: float, hours: float, step_s: float) -> float:
@@ -153,11 +155,15 @@ def ahead(run, what: str, changes: Optional[dict] = None, to_mile: Optional[floa
     """What is said before the run: {"total": "about 35 to 50 minutes", "steps": [(what, how long)], "note"}. changes: variables of the list `what`
     that the user has just set. to_mile: for a model that goes down to this mile, further than anybody has looked."""
     from ..progress import paces
+    from .ras_settings import ras
+    from .their_model import mark
 
-    known, s = paces(), further(run, what, to_mile) if to_mile else steps(_with(run, what, changes) if changes else run, what)
+    p = _with(run, what, changes) if changes else run
+    again = what in ("ras", "all") and mark(p) and ras(p).values()["method"] == "1d"
+    known, s = paces(), further(run, what, to_mile) if to_mile else steps(p, what)
     sure = all(x.pace in known for x in s if x.pace in ("hms", "1d", "2d"))
     return {"total": total(s, known), "steps": [(x.label, about(x.base_s * known.get(x.pace, 1.0))) for x in s],
-            "note": NOTE + ("" if sure else " The times are estimates from the size of the model; they get closer once OpenEAP has run on this computer.")}
+            "note": NOTE + (f" FEMA's HEC-RAS model of the river is part of this model. {AGAIN}." if again else "") + ("" if sure else " The times are estimates from the size of the model; they get closer once OpenEAP has run on this computer.")}
 
 
 def of_methods(run) -> dict[str, str]:

@@ -40,6 +40,7 @@ UNSOLVED_PCT = {"1d": (2.0, 20.0), "2d": (2.0, 20.0)}  # so large a share of suc
 OFTEN = 5.0  # from this share of the steps on such cells are worth a note
 SPIKE_FT = 1.0  # and in 1D this much at a single step, because one cross section's highest water is the map there. The furthest in 402 unaltered runs: 0.71 ft
 WET_FT = 0.1  # the limit on the maps: ground under more water than this
+OVER_STREAM_FT = 300.0  # a road's crossing on the map lies no further than this from the stream in the lidar
 SWING_MIN = 20.0  # minutes: a flood rises and falls more slowly than this
 SWING_BAND = 0.1  # ups and downs smaller than this part of the flood at a section do not count: they move the water by inches
 AHEAD_HR = 0.25  # the volume that a failure adds makes the storm's flood run a little ahead further down: up to so much is not a flood of the failure's own
@@ -138,6 +139,7 @@ class Plan:
     held_up: list = field(default_factory=list)  # 1D: (road, how many feet too high the water stands above it), see road_tables.held_up
     held_falls: list = field(default_factory=list)  # 1D: the steep falls (falls.Fall) above which it stands too high in the end
     no_cells: bool = False  # 1D: HEC-RAS does not say how high the ponds above the roads stand, see no_cells below
+    uncounted: bool = False  # 1D: OpenEAP could not count the water itself, see uncounted below
     wrong_tables: list = field(default_factory=list)  # 1D: (road's name, level on the project's datum, road_tables.Step) where HEC-RAS's table for a road still holds the water too high
     at_dam: Optional[float] = None  # 1D: the highest water right above the dam, a little lower than the lake because the water already runs there
     unsolved: "Unsolved" = field(default_factory=lambda: Unsolved())
@@ -241,6 +243,14 @@ def no_cells(f) -> bool:
     how = _attr(f["Plan Data/Plan Parameters"], "1D Methodology", "") if "Plan Data/Plan Parameters" in f else ""
     how = how.decode(errors="replace") if isinstance(how, bytes) else str(how)
     return "Finite Volume" in how and f"{SERIES}/Cross Sections/Cells" not in f
+
+
+def uncounted(f) -> bool:
+    """Whether the 1D finite volume solver made this run and OpenEAP can't count the water in its cells, so that volume_error has HEC-RAS's own number. For a run with one reach, as OpenEAP's own have.
+
+    HEC-RAS 6.2 has its tables of the cells under another name than 6.6. OpenEAP found none, said nothing, took floods for unstable that were not and computed them in worse ways. The next version can have new names again."""
+    how = _attr(f["Plan Data/Plan Parameters"], "1D Methodology", "") if "Plan Data/Plan Parameters" in f else ""
+    return ("Finite Volume" in str(how) or f"{SERIES}/Cross Sections/Cells" in f) and _in_each_cell(f) is None
 
 
 def volume_error(f) -> tuple[float, float, float]:
@@ -1193,7 +1203,13 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
             c, z, d = dep.cell(xy), gr.at(xy), dep.at(xy)
             crossing = [(s.kind or "").startswith(("road", "rail")) or "crossing" in s.name.lower() for s, _ in at]
             roads = [road_results.at_road(built.ways, q, s.name, "rail" in (s.kind or "")) if x else None for x, (s, q) in zip(crossing, at)]
+            stream, points = LineString(river), shapely.points(xy)
+            along, over = shapely.line_locate_point(stream, points), ["" if not x else "ground" if road is None else "road" for x, road in zip(crossing, roads)]
+            past = along >= stream.length - 1.0  # beside the river's last point or further down
             for i, road in enumerate(roads):
+                if over[i] == "ground" and not past[i] and stream.distance(points[i]) <= OVER_STREAM_FT:  # the map's crossing can lie on the bank. In West Virginia the plan had "not reached" at three bridges with 3 to 9 ft of water in the stream
+                    c[i], over[i] = look.near(float(along[i])), "streambed"
+                    z[i], d[i] = pl.mesh.low[c[i]], max(float(pl.top[c[i]] - pl.mesh.low[c[i]]), 0.0)
                 if road is not None:  # how deep the water stands on the road, not over the streambed under it, and when the river right above it rises: the lidar's ground there is the road itself, or the next section stands below it
                     c[i] = look.beside(road.s, road.road.crest)[0]
                     z[i], d[i] = pl.mesh.low[c[i]], max(road_results.depth_over(road, pl, look, off), 0.0)
@@ -1203,14 +1219,14 @@ def write_results(plans: dict[str, Plan], built, run, out: Path, software: str, 
             for i, (s, _) in enumerate(at):
                 if ran_out < len(cells) and (s.river_mile or 0.0) > miles[ran_out] and np.isfinite(a[i]) and only_sooner(pl, ref, c[i], z[i]):
                     a[i] = np.nan
-                if s.river_mile is not None and s.river_mile > secs[-1][0] + 0.25:
-                    continue  # below the end of the model: no answer, not a dry one
                 wet = c[i] >= 0 and d[i] > WET_FT
+                if s.river_mile is not None and s.river_mile > secs[-1][0] + (0.02 if past[i] and not wet else 0.25):
+                    continue  # below the end of the model: no answer, not a dry one
                 places.append({"structure": s.name, "scenario": sid, "river_mile": s.river_mile if s.river_mile is not None else "",
                                "max_depth_ft": round(float(d[i]), 2) if wet else 0.0,
                                "arrival_hr": round(float(a[i]), 3) if wet and np.isfinite(a[i]) else "",
                                "peak_hr": round(float(pl.top_hr[c[i]]) - zero, 3) if wet else "",
-                               "over": ("road" if roads[i] is not None else "ground") if crossing[i] else ""})
+                               "over": over[i]})
         kept = openings.held(pl, look, built.banks, off)
         crossed += road_results.rows(sid, built.ways, pl, look, off, zero)
         dams += other_dams_results.rows(sid, built.of(sid).ways, built.of(sid).scene, pl, off, zero)

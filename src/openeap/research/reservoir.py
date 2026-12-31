@@ -753,8 +753,8 @@ def by_lidar(sources: Optional[dict], name: str) -> bool:
 
 
 def on_record(dam, sources: Optional[dict]):
-    """The project's dam without what the lidar has filled in, and without a normal pool that OpenEAP has worked out: neither can speak for the level of that pool."""
-    return dam.model_copy(update={"normal_pool_elev_ft": None} | {k: None for k in ("normal_storage_acft", "max_storage_acft", "surface_area_acres") if by_lidar(sources, k)})
+    """The project's dam without what the lidar has filled in, without a volume that OpenEAP has guessed, and without a normal pool that it has worked out: none of them can speak for the level of that pool."""
+    return dam.model_copy(update={"normal_pool_elev_ft": None} | {k: None for k in ("normal_storage_acft", "max_storage_acft", "surface_area_acres") if by_lidar(sources, k) or records.guessed(sources, k)})
 
 
 def gap(ev, dam, offset_ft: Optional[float], name: str) -> Optional[tuple[float, str]]:

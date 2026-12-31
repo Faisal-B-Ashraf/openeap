@@ -82,6 +82,13 @@ def start(dam, config) -> float:
     return dam.normal_pool_elev_ft if o is None else o.crest_elev_ft
 
 
+def calm(record) -> tuple[Optional[float], Optional[float]]:
+    """The level of the reservoir before anything happens on the sunny day, and the acre-feet above the bottom of the breach at it. The dam fails from there, but for one case: the flood of a dam above it fills the
+    reservoir first (hec/dams_above.py). Then the record of the breach is about the fuller reservoir, and these two stand beside it."""
+    own = record.get("breach.sunny_day.calm_pool_elev_ft")
+    return (own, record.get("breach.sunny_day.calm_acft")) if own is not None else (record.get("breach.sunny_day.failure_pool_elev_ft"), record.get("breach.sunny_day.vw_acft"))
+
+
 def at(dam, config) -> str:
     """That level in words: what the pool stands at when the dam fails."""
     level = start(dam, config)

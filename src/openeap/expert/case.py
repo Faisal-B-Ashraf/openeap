@@ -1729,7 +1729,8 @@ def _roads_1d(r: Reader, way: Way, q: np.ndarray) -> None:
         out.append({"rs": t.rs, "s_ft": float(way.s[i]), "table_cfs": t.most * r.cfs, "flow_cfs": most, "top_ft": float(t.z[-1]) * r.ft,
                     "step": [worst.lo, worst.hi, worst.level, worst.over_ft] if worst else None, "off_ft": worst.off(most) if worst else 0.0,
                     "part": _part_of_road(lines.get(t.name), r.ft, float(top[i]), float(top[i + 1])) if i + 1 < len(top) else None,
-                    "under": _under_the_pond(r, t, i, ponds) if i + 1 < len(top) else None})
+                    "under": _under_the_pond(r, t, i, ponds) if i + 1 < len(top) else None,
+                    "shut": {"table_cfs": shut[0], "crest_cfs": shut[1], "over_ft": float(top[i]) - t.crest * r.ft} if (shut := road_tables.shut_off(t, float(top[i]) / r.ft, r.ft)) else None})
     if out:
         r.c.mesh["roads"] = out
 

@@ -22,7 +22,7 @@ from shapely.ops import substring
 
 from . import roads, still, their_friction, their_roads
 from .hms_model import HecError
-from .ras1d import CALM, MAX_N, SWITCHES, Section, Water, _joins, low_water, switching
+from .ras1d import CALM, MAX_N, SWITCHES, Section, Water, _joins, _lowest_between, low_water, switching
 from .ras1d_files import BY_HAND, GATE, HEADWATER, TAILWATER
 from .ras_files import Inflow, fit
 from .ras_scene import FT_PER_MI, Reach, folder, projection
@@ -169,11 +169,21 @@ class TheirSection:
 
     def with_strip(self, crest: np.ndarray, under: float) -> "TheirSection":
         """With a strip past its end for the part of a closed road's crest that has no room in it, as ras1d_files._section has it for our own sections. crest: ras1d.rest_of_crest; under: so far its ground stands below."""
-        end, (i, j) = float(self.sta[-1]), self._still()
-        sta = np.r_[self.sta, end + 0.5, end + 1.0 + crest[:, 0], end + 2.0 + crest[-1, 0]]
-        z = np.r_[self.z, self.z[-1], crest[:, 1] - under, max(crest[-1, 1], self.z[-1]) + 60.0]
+        end, (i, j), most = float(self.sta[-1]), self._still(), self.room() - len(crest) - 2
+        x = self if len(self.sta) <= most else _thinner(self, most)  # some of FEMA's sections have all the points that HEC-RAS takes
+        sta = np.r_[x.sta, end + 0.5, end + 1.0 + crest[:, 0], end + 2.0 + crest[-1, 0]]
+        z = np.r_[x.z, x.z[-1], crest[:, 1] - under, max(crest[-1, 1], x.z[-1]) + 60.0]
         still = [*self.still(), (end, round(float(sta[-1]), 1), float(crest[0, 1]), "T")]
         return replace(self, sta=sta, z=z, body=[*self.body[:i], *_still_lines(still), *self.body[j:]])
+
+    def no_stiller(self, top: tuple[np.ndarray, np.ndarray]) -> "TheirSection":
+        """Beside a closed road: with ground without flow that carries water at the latest once it runs over the road there. top: the road by the stations from the section's left end.
+
+        FEMA has that ground still up to the level at which its flood would get over the road beside its bridge. Our road is the lidar's, and it can be lower there. HEC-RAS lets no water over a road in front of still ground: at a highway in
+        Kentucky (KY00209) a low place of the road stood behind ground that was still for 17.6 ft more, and the design flood stood 25 ft over it."""
+        (i, j), still = self._still(), self.still()
+        low = [(a, b, min(level, round(_lowest_between(top, a - self.sta[0], b - self.sta[0]), 2)), how) for a, b, level, how in still]
+        return self if low == still else replace(self, body=[*self.body[:i], *_still_lines(low), *self.body[j:]])
 
     def above_rims(self) -> "TheirSection":
         """With ground without flow that lets only the water above its rim flow. As in most of FEMA's files (F) it carries flow with all of its depth as soon as the water stands over the rim. A steady flood does not mind that.
@@ -1194,11 +1204,11 @@ def splice(b, reaches: list[TheirReach], to, level: Callable[[float], Optional[f
             _fit(row, [at.get(id(x), x.at) for x in row])
             row, was = their_roads.close_behind(row, was, at, [r.way.road.s for r in here if r.shut])
             their_friction.kept(row, was, level, lambda x: named.get(id(x)), published, lambda x: x.theirs.known)
-    stand = []
+    stand, reach = [], (lambda s: -math.inf) if water is None else (lambda s: float(water.at([s])[0]) + OVER_FT)
     # those in place of a crossing of the study come first: a second road between the same two sections has no room beside it
     for r in sorted((r for r in here if r.shut and (r.block is not None or r.way.road.s > keep[-1].s)), key=lambda r: r.block is None):
         x = None if r.block is None else of[id(r.above.body)]
-        if (k := their_roads.stand(b, r, row, [*own_roads, *stand], sc.river_line if b.channel is None else b.channel, weirs, x)) is not None:
+        if (k := their_roads.stand(b, r, row, [*own_roads, *stand], sc.river_line if b.channel is None else b.channel, weirs, x, reach)) is not None:
             stand.append(k)
             if k.up.theirs is not None:
                 k.up.theirs = replace(k.up.theirs, closed=True)
@@ -1213,6 +1223,8 @@ def splice(b, reaches: list[TheirReach], to, level: Callable[[float], Optional[f
     beside_ = lambda row: [_Beside(x, y) for x, y in zip(row[:-1], row[1:]) if x.theirs is not None and x.theirs.after]  # noqa: E731
     out = their_roads.for_the_streams(out, [*own_roads, *stand], [m for m, _ in joins if new[0].s < m < new[-1].s], at, beside_, bool(further or used))
     new = [x for x in out if x.theirs is not None]
+    for x, c in ((x, c) for k in stand for x, c in zip((k.up, k.down), k.rest) if c is not None):  # only now that each road has two sections of its own
+        x.crest = c
     for x, y in zip(new[:-1], new[1:]):
         x.theirs = replace(x.theirs, after=[_to_the_ends(k, x.theirs, y.theirs) for k in x.theirs.after])
     for x in new:  # a structure along the bank needs all sections beside it

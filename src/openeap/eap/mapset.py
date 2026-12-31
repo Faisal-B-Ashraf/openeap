@@ -25,6 +25,8 @@ from . import kept_sheets as KS
 from . import limits as LM
 from . import sheets as SH
 
+OVER = {"ground": "the ground at the stream, not the road", "streambed": "the streambed, not the road"}  # what the depth at a road's crossing is counted from (structures.csv)
+
 
 def _fc(features: list[dict]) -> dict:
     return {"type": "FeatureCollection", "features": features}
@@ -32,6 +34,17 @@ def _fc(features: list[dict]) -> dict:
 
 def _feature(geom: dict, **props) -> dict:
     return {"type": "Feature", "geometry": geom, "properties": props}
+
+
+def own_end(run) -> list:
+    """Where OpenEAP's own model ends: its last cross section or the lower edge of its 2D area (lon/lat)."""
+    from ..hec.ras_scene import folder
+
+    f = folder(run) / "layout.geojson"
+    parts = json.loads(f.read_text(encoding="utf-8"))["features"] if f.is_file() else []
+    line = next((x["geometry"]["coordinates"] for x in parts if x["properties"].get("name") == "Downstream end"), [])
+    # a cross section can have bends. The flood between two of them is drawn from end to end, so there its limits stop on the straight line
+    return [line[0], line[-1]] if line and any(str(x["properties"].get("name")).startswith("Cross section") for x in parts) else line
 
 
 def parcels_for(run) -> tuple[Optional[dict], str, list[str]]:
@@ -329,6 +342,7 @@ def collect_layers(run, scenario: str = "") -> SH.Layers:
         breaches = [sid for sid in want if sid in R.scenarios and sid != "sdf_no_breach"]
         lay.section_names = {sid: scen(sid)["label"].removesuffix(" breach") for sid in breaches}
         lay.sections = XS.collect(R, breaches, off)
+        lay.end_line = own_end(run) if R.meta.get("run_by") == "OpenEAP" and not p.ras_results_dir else []
         ends_at = lambda least_ft: SH.limits_end(line, [floods[sid] for sid in breaches if sid in floods], (d.longitude, d.latitude), least_ft)  # noqa: E731
         lay.model_end, mouth = ends_at(1000.0), river_end.of(run)
         if not lay.model_end and mouth is not None and mouth.water and mouth.ends(ends_at(0.0)):  # the map of the river ends here too
@@ -464,7 +478,7 @@ def write_layers(outdir: Path, layers: SH.Layers, sheets: list[SH.Sheet], dam) -
                                    name=x["name"], kind=x.get("kind"), river_mile=x.get("river_mile"),
                                    count=x.get("count"), population=x.get("population"), note=x.get("note"),
                                    reviewed=not x.get("from_research"),
-                                   depth_is_over="the ground at the stream, not the road" if any(r.get("over") == "ground" for r in (x.get("results") or {}).values()) else None,
+                                   depth_is_over=next((OVER[r["over"]] for r in (x.get("results") or {}).values() if r.get("over") in OVER), None),
                                    **{f"{k}_{sid}": r.get(k) for sid, r in (x.get("results") or {}).items()
                                       for k in ("max_depth_ft", "arrival_hr", "peak_hr")})
                           for x in layers.locations]))

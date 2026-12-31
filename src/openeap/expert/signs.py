@@ -837,9 +837,14 @@ def came_before(x: Look) -> tuple[float, float]:
     return _acft(before, np.interp(before, t, q)), max(_acft(t, q), 1.0)
 
 
+def all_that_comes(c: Case) -> np.ndarray:
+    """What comes into the model at each output, cfs: into the reservoir and from the side streams."""
+    return sum((v for v in (c.comes_in, c.series.get("in_flow")) if v is not None and len(v) == len(c.t)), np.zeros(len(c.t)))
+
+
 def _starts_at(c: Case) -> float:
     """The flows that come into the model at its first moment, against the largest they get: 0 for a flood from its beginning. NaN where they hardly change."""
-    q = sum((v for v in (c.comes_in, c.series.get("in_flow")) if v is not None and len(v) == len(c.t)), np.zeros(len(c.t)))
+    q = all_that_comes(c)
     return part(q[0], q.max()) if len(q) and q.max() > 1.5 * max(q[0], 1.0) else NAN
 
 

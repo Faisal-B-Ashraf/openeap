@@ -63,6 +63,19 @@ def test_one_number_for_both_volumes_does_not_put_the_pool_at_the_top_of_the_dam
     assert r.dam.normal_pool_elev_ft == pytest.approx(0.8 * 33) and "80%" in r.normal_pool_assumed
 
 
+def test_a_volume_that_openeap_has_guessed_does_not_tell_where_the_pool_stands():
+    """In Michigan the plan said that "the 57 acre-feet on record for it" put the pool there. OpenEAP had worked them out from the volume at the top of the dam, with the pool at the crest of the spillway."""
+    none = dict(normal_pool_elev_ft=None, crest_elev_ft=33.0)
+    got, _ = volumes.from_the_other(dam(**{**none, "normal_storage_acft": 0.0}), "normal_storage_acft")
+    d = lambda **more: dam(**{**none, "normal_storage_acft": round(got), **more})  # noqa: E731
+    r = Reservoir(d(), guessed=True)
+    assert r.dam.normal_pool_elev_ft == pytest.approx(0.8 * 33) and "80%" in r.normal_pool_assumed and "are OpenEAP's own guess" in r.normal_pool_unknown and not r.normal_pool_given
+    r = Reservoir(d(outlets=[dict(name="Spillway", crest_elev_ft=25.0, length_ft=40, source="test")]), guessed=True)
+    assert r.dam.normal_pool_elev_ft == 25.0 and "at the lowest spillway crest" in r.normal_pool_assumed
+    assert "OpenEAP's own guess" not in Reservoir(d()).normal_pool_unknown  # a volume of the record's does tell it
+    assert Reservoir(d(normal_pool_elev_ft=28.0), guessed=True).normal_pool_given
+
+
 def test_a_pool_above_an_open_spillway_is_asked_about():
     """WI00824: the lidar's water stands 3.9 ft above the crest that the record's width and discharge give. The model would run off through the spillway from its first minute."""
     weir = dict(name="Spillway", crest_elev_ft=24.0, length_ft=73.0, source="record drawings")

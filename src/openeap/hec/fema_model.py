@@ -247,7 +247,7 @@ def due(run) -> bool:
 def first(run, prog, say: Callable[[str], None] = lambda s: None, http=None) -> None:
     """The first step of a HEC-RAS run: look for FEMA's model where nobody has yet, and take it where it gives FEMA's published levels. In 1D the river is held against them again, as it is in the project then: that is what makes a
     model a validated one. The 2D model would need half an hour to two hours for it, so there it stays with the user. A search that does not work never stops the flood."""
-    from . import level
+    from . import level, timing
 
     if not their_model.let_in(run) or their_model.kept(run):
         return
@@ -259,7 +259,7 @@ def first(run, prog, say: Callable[[str], None] = lambda s: None, http=None) -> 
         if (d := last(run)) is None or (b := best(d)) is None or not b["validated"]:
             return
         one = RS.ras(run).values()["method"] == "1d"
-        say(f"{named(b)} gives FEMA's published levels. " + ("Its cross sections, bridges and roughness become part of this model" if one else
+        say(f"{named(b)} gives FEMA's published levels. " + (f"Its cross sections, bridges and roughness become part of this model. {timing.AGAIN}" if one else
             "Its channel with the roughness there, and its bridges, become part of this 2D model. A 1D model takes its cross sections whole and comes closer to FEMA's levels"))
         take(run)
         level.keep_whose(run, level.FEMAS)
@@ -279,10 +279,11 @@ def held(run) -> bool:
 
 def again(run, prog, say: Callable[[str], None] = lambda s: None, http=None) -> None:
     """After floods for which OpenEAP had to compute the study's bridges or the ground beside its stream in another way (their_model.alone, calm), and which began with a river that was held against FEMA's levels: once more, as the
-    river is in the model now. Else a validated model would not be one any more at the end of its run, and only through what OpenEAP did by itself."""
+    river is in the model now. Else a validated model would not be one any more at the end of its run, and only through what OpenEAP did by itself. The same after an update, where an older OpenEAP had made the comparison."""
     if held(run) or not their_model.mark(run) or (v := RS.ras(run).values())["method"] != "1d":
         return
-    say("OpenEAP had to change how HEC-RAS computes FEMA's cross sections in this flood. Holding them against FEMA's published levels once more, as they are in the model now")
+    say(("An older OpenEAP had compared this river with FEMA's published levels, and this one builds the model in another way. Holding it" if fema_check.by_an_older_one(run) else
+         "OpenEAP had to change how HEC-RAS computes FEMA's cross sections in this flood. Holding them") + " against FEMA's published levels once more, as they are in the model now")
     try:
         fema_check.check(run, prog, lambda s: say(s), http=http, study=their_model.load(run, int(v["epsg"])).study)
     except Exception as e:  # noqa: BLE001 (the floods are there, and the results say that this comparison is old)

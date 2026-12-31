@@ -14,6 +14,7 @@ from ..research.downstream import VALLEY_HALF_FT, Frame, _stations, project
 
 REACH_FT = 8000.0  # half the longest section drawn
 DRY_FT = 400.0  # a section goes on over dry ground up to this wide, such as a road bank, when the flood is on both sides of it
+TURNS, MUCH_SHORTER = (10, -10, 20, -20, 30, -30, 40, -40), 2 / 3  # a section turned by so many degrees from square is taken where it is no longer than this share of the square one
 CHAR_W, LINE_H, TYPE_PT = 0.0523, 0.107, 6.3  # a monospaced character and a line, in inches of paper
 APART_IN = 9.0  # one section for about this much river on the paper
 
@@ -70,15 +71,40 @@ def text(cells: list[list[str]]) -> str:
 
 
 def across(s: float, line: np.ndarray, sta: np.ndarray, flood) -> Optional[np.ndarray]:
-    """The section at a distance down the river: square to the valley, from one side of the flood to the other."""
-    import shapely
-    from shapely.geometry import LineString, Point
-
+    """The section at a distance down the river, from one side of the flood to the other: square to the valley, or turned a little where that makes it much shorter. In a bend in West Virginia the square line ran half a mile down the
+    next stretch of the valley, as if its level held there, too."""
     at = lambda v: np.array([np.interp(v, sta, line[:, 0]), np.interp(v, sta, line[:, 1])])  # noqa: E731
     p, d = at(s), at(min(s + VALLEY_HALF_FT, sta[-1])) - at(max(s - VALLEY_HALF_FT, 0.0))
     if not np.hypot(*d):
         return None
     n = np.array([-d[1], d[0]]) / np.hypot(*d)
+    square = _cut(p, n, flood)
+    if square is None:
+        return None
+    above, below = _goes_on(s, line, sta, flood)
+    turned = [q for a in np.radians(TURNS) if (q := _cut(p, np.array([n[0] * np.cos(a) - n[1] * np.sin(a), n[0] * np.sin(a) + n[1] * np.cos(a)]), flood)) is not None]
+    down = lambda q: (q - p) @ d / np.hypot(*d)  # noqa: E731 (how far down the valley its two ends lie)
+    turned = [q for q in turned if down(q).max() <= below / 2 and -down(q).min() <= above / 2]  # else it can leave the flood where the model ends or at the dam, and would be short for that
+    long = lambda q: float(np.hypot(*(q[0] - q[1])))  # noqa: E731
+    best = min(turned, key=long, default=square)
+    return best if long(best) < MUCH_SHORTER * long(square) else square
+
+
+def _goes_on(s: float, line: np.ndarray, sta: np.ndarray, flood) -> tuple[float, float]:
+    """How far the flood goes on along the river, up from a place and down from it."""
+    import shapely
+
+    at = np.arange(0.0, sta[-1] + 1.0, 100.0)
+    shapely.prepare(flood)
+    wet = at[shapely.contains_xy(flood, np.interp(at, sta, line[:, 0]), np.interp(at, sta, line[:, 1]))]
+    return (s - wet[0], wet[-1] - s) if len(wet) else (0.0, 0.0)
+
+
+def _cut(p: np.ndarray, n: np.ndarray, flood) -> Optional[np.ndarray]:
+    """The line through a point of the river in one direction, as far as the flood reaches along it on both sides."""
+    import shapely
+    from shapely.geometry import LineString, Point
+
     cut = shapely.intersection(LineString([p + REACH_FT * n, p - REACH_FT * n]), flood)
     parts = [g for g in getattr(cut, "geoms", [cut]) if g.geom_type == "LineString" and g.length > 0]
     if not parts:
