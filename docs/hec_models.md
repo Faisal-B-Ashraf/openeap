@@ -11,11 +11,11 @@ OpenEAP does not include either program. Install both on the computer that runs 
 | Program | Version | Download |
 |---|---|---|
 | HEC-HMS | 4.4 or newer (tested with 4.13 and 4.14) | <https://www.hec.usace.army.mil/software/hec-hms/downloads.aspx> |
-| HEC-RAS | 6.0 or newer, on Windows (tested with 6.2, 6.6 and 7.0.1), but not HEC-RAS 2025, which is another program. On Windows 11 take [version 7](#windows-11-and-hec-ras-60-to-66) | <https://www.hec.usace.army.mil/software/hec-ras/download.aspx> |
+| HEC-RAS | 6.0 or newer, on Windows (tested with 6.2, 6.6 and 7.0.1), but not HEC-RAS 2025, which is another program. For a 1D model take [6.6 and not 7](#hec-ras-7-in-1d) | <https://www.hec.usace.army.mil/software/hec-ras/download.aspx> |
 
 Guided setup starts by looking for them and says which it found. If yours is somewhere unusual, set `OPENEAP_HMS`
 or `OPENEAP_RAS` to its folder. Open HEC-RAS once by hand after you install it, so that you can read and accept its terms.
-Versions 6.6 and 7.0.1 gave the same floods at the dam of the self-test: within 0.05% in 2D and 2% in 1D ([training record](training_record.md#the-versions-of-hec-ras)).
+HEC's versions stand side by side on one computer. Where OpenEAP finds an older 6 beside version 7, it takes the 6 for 1D and the 7 for 2D.
 
 Without them, everything up to the breach stage still works: OpenEAP's own SCS and level-pool calculation stands in
 for HEC-HMS, with a warning in the gate report. The hydraulics stage stays closed until there are HEC-RAS results.
@@ -32,7 +32,7 @@ openeap selftest --more      # also with a culvert and bridges under the roads
 
 This runs a dam whose floods are known through the HEC-HMS and the HEC-RAS of your computer. Its ground, rain and records are part of OpenEAP, so it needs no
 network. It holds the largest flow, the highest water and the time until the water comes against the floods of OpenEAP's own lab, at four places below the dam.
-Within 3%, 0.5 ft and 3 minutes they count as the same; what lies outside is marked, and the command ends with exit code 1. Do it once after you install, and
+Within 3%, 0.5 ft and 3 minutes they count as the same; what lies outside is marked, and the command ends with exit code 1. HEC-RAS 7 has floods of its own there, because its 1D levels are up to 0.6 ft off those of 6.6. Do it once after you install, and
 again when you install a new version of a HEC program or of OpenEAP: what already ran with the same versions is not run again.
 
 The command writes to a folder `openeap-selftest` where you are, or to the one you name, and the page to the folder `selftest` beside what else OpenEAP keeps for the
@@ -755,10 +755,24 @@ and the same at 96 more places", and asks which run counts.
 To use a HEC-RAS model of your own instead, see [the results format](ras_results_format.md). The plan then goes by its results, also after OpenEAP has run HEC-RAS itself. OpenEAP says so, and `openeap models project.yaml --own` lets the plan go by
 OpenEAP's own floods again.
 
+## HEC-RAS 7 in 1D
+
+Version 7 can lose a dam failure in 1D. In December 2026 the design floods of five dams, each with its dam failure, ran in 7.0.1 with the very files that 6.6 had gone through:
+
+- At two dams the run broke off with the steps that 6.6 is calm with. The lake had run empty and the water below the dam stood almost as high as in it, and from there on the flow at the breach jumped from step to step. OpenEAP then tries steps of 1 second by itself. With them both floods got through.
+- In North Carolina the highest levels are then those of 6.6 to 0.4 ft, with up to 5% less flow right below the dam.
+- In Iowa a whole trial of OpenEAP's got through that way, with all three floods. In the design flood 92 of the 100 cross sections that the models of both versions have in common show the highest level of 6.6 to 0.25 ft, and three right below the dam are up to 2.6 ft lower. But in the first look at this flood, which OpenEAP takes before with shorter cross sections, the water at a road deep under it stood up to 10 ft too high.
+- At the other three the highest levels are those of 6.6, to 0.2 ft.
+
+Fifteen changes of steps, tolerances, solver settings, cross sections and bridge tables did not cure it ([training record](training_record.md#the-versions-of-hec-ras)). HEC does not list it among the [known issues](https://www.hec.usace.army.mil/confluence/rasdocs/raski/7.0.1). In 2D both versions gave the same floods in the valley of OpenEAP's self-test, to 1% and 0.3 ft. No real dam was tried in 2D with version 7.
+
+So keep a version 6 for 1D, best 6.6, which HEC's download page has among the older versions. HEC installs [each version independently of the others](https://www.hec.usace.army.mil/confluence/rasdocs/rasrn/7.0). OpenEAP finds both and says which one it takes for 1D. HEC's test versions 6.7 Beta count as version 7 here, because [7.0 grew out of them](https://www.hec.usace.army.mil/confluence/rasdocs/rasrn/7.0). Where OpenEAP finds version 7 only, it warns you before a 1D run, and it names the version when such a run breaks off or its flow jumps.
+`OPENEAP_RAS` with the folder of one version makes OpenEAP take that one for everything.
+
 ## Windows 11 and HEC-RAS 6.0 to 6.6
 
 These versions call a Windows tool, `wmic`, that newer Windows 11 no longer has, and stop with "forrtl: severe (24)". OpenEAP
-puts a small stand-in on the path while HEC-RAS computes. It changes nothing in Windows or in HEC-RAS. For runs that you start in HEC-RAS yourself, take version 7.0 or newer,
+puts a small stand-in on the path while HEC-RAS computes, so its own runs go on. It changes nothing in Windows or in HEC-RAS. For runs that you start in HEC-RAS yourself, install version 7.0 or newer beside the older one,
 which does without the tool, or bring it back as [HEC describes](https://www.hec.usace.army.mil/confluence/rasdocs/raski/latest/wmic-window-11-os-issue).
 
 ## The three levels of a model
@@ -912,7 +926,7 @@ these things:
 - *Bridges.* Before a run HEC-RAS works out a table for every bridge: how high the water stands above it for each flow. Many of FEMA's bridges use two equations for low flow, and the table can jump from the one to the other. At four bridges in Kansas it held the
   water up to 7 ft too high. OpenEAP then computes such a bridge with the energy equation alone, and only such a bridge: with that all 91 sections there still gave FEMA's levels within 0.5 ft, and with every bridge changed only 74. The project keeps the change, and
   the comparison with FEMA has to be made once more. FEMA's file can name the level from which on a road counts as a weir, and with one above the road's lowest point the table can stay at one
-  and the same level for all larger floods. OpenEAP leaves such a level out where the table shows this, and names the road. Right beside a road FEMA's file can hold ground without flow until the water is over its rim, and the table can get stuck at that rim. Then this ground flows from the bed up, in a flood that stands over the rim. A table can also be wrong at every flow, most often at a bridge deep under water. So OpenEAP holds each one against HEC-RAS's steady flow in FEMA's own model. Where FEMA's flood stands more than 0.3 ft higher or lower in the table, OpenEAP takes pressure flow and a weir in place of the study's energy equation for high water, and then leaves out the losses for a stream that narrows and widens. A single flow of a table can come out wrong with one equation too. OpenEAP then has the table made at other flows, up to four times for each flood, and keeps the best one. What is left it asks about. Not every such difference is a mistake in the table. At a bridge below a dam in South Carolina (SC01803) HEC-RAS's steady flow goes over to pressure flow right above FEMA's flow: it has 920.9 ft at FEMA's 5,297 cfs and 920.4 ft at 6,000. The table has pressure flow at both, 920.1 and 920.4 ft.
+  and the same level for all larger floods. OpenEAP leaves such a level out where the table shows this, and names the road. Right beside a road FEMA's file can hold ground without flow until the water is over its rim, and the table can get stuck at that rim. Then this ground flows from the bed up, in a flood that stands over the rim. With the energy equation for high water a table can go to the top of the bridge's deck in one step and stay there: at an old railroad bridge in Ohio the water stood 6.8 ft too high from 23,564 to 143,839 cfs. Such a bridge gets pressure flow and a weir for high water. A table can also be wrong at every flow, most often at a bridge deep under water. So OpenEAP holds each one against HEC-RAS's steady flow in FEMA's own model. Where FEMA's flood stands more than 0.3 ft higher or lower in the table, OpenEAP takes pressure flow and a weir in place of the study's energy equation for high water, and then leaves out the losses for a stream that narrows and widens. A single flow of a table can come out wrong with one equation too. OpenEAP then has the table made at other flows, up to four times for each flood, and keeps the best one. What is still wrong then it puts right in the table, or asks about. A wrong level counts from the last right flow of a table on, because from there HEC-RAS draws up to it. Above a highway bridge in Tennessee the design flood came up to such a level and no further, and stood about 6 ft too high. The same level came back with every way and with every set of flows. There OpenEAP gives HEC-RAS its own table without the wrong part, as the "user curves" of that bridge (6.2, 6.6 and 7.0.1 compute with them point by point): HEC-RAS's right levels stay, and between them the water runs over the road as over a weir with the road's profile. Above that highway the water came down by 6 ft. The wrong table had also kept back 11% of the flood's peak, so over the 5 miles below the road the water now stands about 1 ft higher. To see how near such a table comes to a right one, right tables were spoiled on purpose and put right in this way: at roads deep under the flood 96% of the levels were within 0.25 ft of HEC-RAS's own. Where HEC-RAS does not get through a flood with such a table, or runs on another one than the file has, OpenEAP goes back to the best of HEC-RAS's own. The notes of the run name each road with a table of either kind. If you change such a bridge in HEC-RAS, switch its curves off there first (Bridge and Culvert editor, HTAB Curves): as long as they are on, HEC-RAS makes no table of its own for that bridge, and the change does nothing. OpenEAP says so where it finds such a change. Not every such difference is a mistake in the table. At a bridge below a dam in South Carolina (SC01803) HEC-RAS's steady flow goes over to pressure flow right above FEMA's flow: it has 920.9 ft at FEMA's 5,297 cfs and 920.4 ft at 6,000. The table has pressure flow at both, 920.1 and 920.4 ft.
 - *Levees.* Where water runs over a levee, FEMA's model lets it go for good. Below a dam in Nebraska that was 64% of a sunny-day failure. The land behind the levee gets this water, and no map of the 1D model shows it. OpenEAP says where and how much, and offers
   2D, which follows it.
 - *The first feet below the dam.* The flood comes into dry ground there from rest, which FEMA's model never has to do. OpenEAP keeps two sections of its own close together above FEMA's first one.

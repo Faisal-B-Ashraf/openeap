@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openeap"
-version = "0.14.0"
+version = "0.14.1"
 description = "Open-source agent that drafts dam Emergency Action Plans (FEMA P-64) from public data, with checks at every stage and PE sign-offs."
 readme = "README.md"
 requires-python = ">=3.10,<3.15"  # h5py has no ready-made version for 3.15 yet (December 2026). starter.py and "Start OpenEAP.bat" name the same two

@@ -99,7 +99,7 @@ def test_when_the_floods_were_last_found_to_belong_to_their_model_is_kept(ras, m
 def test_a_roads_new_table_in_a_later_flood_makes_the_earlier_ones_no_older_than_the_model(ras, monkeypatch):
     """At a dam in New Hampshire HEC-RAS's table for a road got other points for the design flood. OpenEAP wrote the geometry again for it, and then asked whether the sunny-day breach of a minute
     before was older than the model."""
-    road = SimpleNamespace(way=SimpleNamespace(road=SimpleNamespace(name="Dogford Rd")), rs="5", most=1000.0, high=110.0)
+    road = SimpleNamespace(way=SimpleNamespace(road=SimpleNamespace(name="Dogford Rd")), rs="5", most=1000.0, high=110.0, given=())
     found = iter([[], [(road, [road_tables.Step(400.0, 2600.0, 100.0, 0.6)], 0.6)]])  # the sunny-day breach comes first
     prj = ras.model("1d") / "openeap.prj"
     geometry, here = prj.with_suffix(".g01"), prj.parent / kept_runs.FOLDER / kept_runs.HERE

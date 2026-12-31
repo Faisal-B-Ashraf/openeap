@@ -4,6 +4,7 @@ structure (HEC-RAS User's Manual, geometric data and unsteady flow data)."""
 
 from __future__ import annotations
 
+import itertools
 from datetime import datetime
 from typing import Optional
 
@@ -108,6 +109,9 @@ def _their_section(x: Section, sc: Scene1D, when: str, now: dict[str, str], look
             lines = _leads(lines, now)
         size = [*(road_files.look_table() if look else ()), f"BC HTab HWMax={x.table[0]:.1f}", f"BC HTab MaxFlow={x.table[1]:.0f}"] if x.table is not None and kind in ("2", "3", "4") else []
         lines = [y for y in lines[1:] if not y.startswith(GATE)]
+        if own := next((g for g in (x.table or ())[2:] if g.rs == rs), None):
+            i = next((i for i, y in enumerate(lines) if y.startswith("BC User HTab")), len(lines))
+            lines, size = [*lines[:i], *itertools.dropwhile(lambda y: y.startswith(("BC User HTab", " ")) or not y.strip(), lines[i:])], [*size, *own.lines()]
         if kind == "3" and below is not None and below.theirs is not None:
             lines = _own_inside(_own_inside(lines, x.theirs, "U"), below.theirs)
         out += [_head(int(kind), rs), *map(at, lines), *size, ""]  # with their blank rows: a deck without a low chord

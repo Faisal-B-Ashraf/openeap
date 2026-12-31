@@ -1,6 +1,8 @@
 """A stand-in for Ras.exe: result files in the layout HEC-RAS 6.2 writes, with a made-up flood wave running down the valley."""
 
+import re
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 from scipy.sparse import coo_matrix
@@ -37,6 +39,16 @@ def road_curve(k) -> tuple[np.ndarray, np.ndarray]:
     """The water above a road for flows up to the largest one its table was made for, nothing below it holding it back."""
     q = np.geomspace(100.0, k.most, 24)
     return q, float(k.top_up[1].min()) + (q / (2.6 * 300.0)) ** (2 / 3)
+
+
+def given(geometry: Path, rs: str) -> Optional[np.ndarray]:
+    """(flow, level) with nothing below the road that holds the water back, where the geometry file gives its table: HEC-RAS takes that and works none out."""
+    block = next((x for x in re.split(r"^(?=Type RM Length)", geometry.read_text(), flags=re.M) if x.split("\n")[0].split(",")[1:2] == [rs.ljust(8)] and "BC Use User HTab Curves=-1" in x), None)
+    if block is None:
+        return None
+    n, rows = re.search(r"^BC User HTab FreeFlow\(D\)= (\d+) \n((?:[ \d.]+\n)+)", block, re.M).groups()
+    text = "".join(rows.splitlines())
+    return np.array([float(text[i:i + 16]) for i in range(0, len(text), 16)]).reshape(int(n), 2)
 
 
 def reservoir(built, pl, t: np.ndarray, t0: float) -> tuple[np.ndarray, np.ndarray]:
@@ -81,7 +93,7 @@ def write_1d(hdf: Path, built, pl) -> Path:
         at = np.array([(b"River", b"Below dam", x.rs.encode()) for x in sc.sections], dtype=[("River", "S16"), ("Reach", "S16"), ("RS", "S8")])
         f["Geometry/Cross Sections/Attributes"] = at
         for k in sc.nodes:
-            v = np.column_stack(road_curve(k))
+            v = np.column_stack(road_curve(k)) if (own := given(hdf.with_name(f"{hdf.name.split('.')[0]}.g{pl.geometry:02d}"), k.rs)) is None else own
             f[f"Geometry/Structures/Property Tables/River, Below dam ({k.rs})/Info"] = np.array([[0, len(v)]])
             f[f"Geometry/Structures/Property Tables/River, Below dam ({k.rs})/Values"] = v
         ser = f.create_group("Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series")

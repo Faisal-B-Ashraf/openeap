@@ -416,7 +416,7 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
     allowed = 5.0 if look else 1.0
     tables = road_tables.Tries(b.scene, 0 if same_tables else road_tables.LOOK_TRIES if look else road_tables.TRIES)
     rounds, tries_up, never = 0 if look else falls.ROUNDS, falls.TRIES, set()  # of weirs at steep falls of the ground, of higher ones after HEC-RAS broke off, and the falls where one is wrong for this flood
-    why = ""
+    why, ways = "", list(tries)
 
     def as_then(roads: list, weirs_: dict, mark: str) -> None:
         """The model of the run that stays, for the floods after it, too. Another table for a bridge that came with a later try stayed in the model once. So in Indiana the design flood with the dam failing ran on another one than
@@ -472,9 +472,12 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
                     say(f"{b.scene.valley[far].s / 5280:.1f} miles below the dam the river had not settled after {was:g} hours: it carries {r.face_flow[0, far]:,.0f} cfs instead of {first[far]:,.0f} "
                         f"when the run starts. Running it again with {pl.one.warmup_hr:g} hours to settle")
                     continue
+                if new := tables.passed_over(hdf):
+                    other_tables(new)
+                    continue
                 # Of a flow that is held only what is left when the levels have come to rest: at its first moment a road can pass more than ever after, and that has nothing to do with its table
                 flows = r.face_flow if stands is None else r.face_flow[int(np.searchsorted(r.t_hr, r.t_hr[-1] * 2 / 3)):]
-                bad = road_tables.wrong(hdf, b.scene, flows, set() if look else None, 60.0 * float(np.diff(r.t_hr).min(initial=np.inf)))
+                bad = road_tables.wrong(hdf, b.scene, flows, set() if look else None, 60.0 * float(np.diff(r.t_hr).min(initial=np.inf)), r.wse)
                 r.wrong_tables = [(*called(k, steps[0].level), steps[0]) for k, steps, _ in bad]
                 if new := tables.next(bad, None if look else r.wse):
                     other_tables(new)
@@ -534,6 +537,9 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
                 if same:  # a shorter interval does not change the error, so the run is not unstable, and other ways of computing will not help
                     break
             except HecError as e:
+                if new := tables.refused():
+                    other_tables(new)
+                    continue
                 bad = _broken_off(hdf, b.scene, ras1d_files.first_flows(b.scene, pl)[2:]) if "unstable" in str(e).lower() else []
                 if bad and (new := tables.next(bad)):
                     other_tables(new)
@@ -549,6 +555,11 @@ def compute(prog, prj: Path, i: int, pl, b, tries: list[tuple[str, float]], time
                     progress.of(say).start(pl.sid, timing.plan_s(b, pl, fresh=True))
                     say(("HEC-RAS breaks off with weirs that stand so low over the ground at the steep falls. " if low else f"HEC-RAS does not get through with these weirs at the steep falls of the ground ({str(e)[:200]}). ")
                         + f"Trying again with {'higher ones' if any(w.over_ft > own[rs].over_ft for rs, w in up.items()) else 'fewer'}")
+                    continue
+                if len(tries) == 1 and best is None and not same_tables and another_way_may_help(str(e)) and (new := tables.plain()):
+                    tries[:] = ways
+                    pl.interval = _interval(tries[0][1])
+                    other_tables(new)
                     continue
                 if (len(tries) == 1 and best is None) or not another_way_may_help(str(e)):
                     if bad:

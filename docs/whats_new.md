@@ -1,3 +1,18 @@
+# What is new in OpenEAP 0.14.1
+
+A small version that mends nine mistakes of 0.14.0 ([the list](training_record.md#after-version-0140-december-30-2026)). Six came to light in longer trials, on rivers of FEMA's with many bridges and on made-up ones, and three in a check of HEC-RAS 7.
+
+- **OpenEAP could stop with "OpenEAP stopped at a mistake of its own (StopIteration)"** in the middle of the 1D floods. That needs a model on FEMA's cross sections, a blocked road at one of FEMA's crossings, and a flood whose flow jumps beside it.
+- **The water above a bridge could stand feet too high, and the flood below it come out too small.** HEC-RAS works out a table for every bridge before the run, and some tables hold a wrong level. Where a flood comes right up to the wrong part and no further, 0.14.0 did not notice. Now OpenEAP does, and it has two more ways to put such a table right. The last one is to give HEC-RAS its own table back without the wrong
+  part. Above a highway bridge in Tennessee the design flood stands 6 ft lower with that. Below it, over the last 5 miles of the model, the water is about 1 ft higher, because the wrong table had held the flood back. The notes of the run name every bridge with such a table, and say by how many feet the water is still too high where nothing helps.
+- **In 1D, HEC-RAS 7 can lose a dam failure, and OpenEAP did not know it.** The design floods of two of five dams broke off in 7.0.1, where 6.6 had gone through the same files. Much shorter steps, which OpenEAP then tries, take longer and can leave levels feet off. Where a version 6 stands beside version 7, OpenEAP now takes the 6 for 1D. Where it finds version 7 only, it warns you before a 1D run. [Keep HEC-RAS 6.6 for 1D](hec_models.md#hec-ras-7-in-1d). In 2D both versions gave the same floods in the valley of OpenEAP's self-test.
+- Two more mistakes concern blocked roads that stand close to a low dam or to each other on FEMA's cross sections.
+- Whoever gives OpenEAP the wrong HEC-RAS file as a model of the river now reads what is wrong with it. A run that broke off names its reason, without a harmless note of HEC-RAS before it. And `openeap selftest` knows the floods of HEC-RAS 7.
+
+**What to run again**: your 1D floods. OpenEAP builds the model once more. Floods whose model comes out as it was are taken as they are, and only the others are computed again. 2D floods are not concerned.
+
+What 0.14.0 brought:
+
 # What is new in OpenEAP 0.14.0
 
 OpenEAP looks for FEMA's own HEC-RAS model of the river below your dam, builds on it where it gives FEMA's published flood levels, and says after every run whether an official source confirms your model.

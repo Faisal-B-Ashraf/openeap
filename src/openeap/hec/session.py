@@ -156,6 +156,7 @@ def run_programs(project: Path, what: str, say: Callable[[str], None] = print, o
                 p.size(s.key, s.base_s)
         for program, prog in need:
             if program == "ras":
+                prog = _ras_for(r, prog)
                 if why := _storm_wrong(r):
                     raise HecError(why)
                 fema_model.first(r, prog, p)
@@ -177,6 +178,13 @@ def _need(what: str) -> list[tuple]:
     if gone := [p.message() for _, p in need if not p.usable]:
         raise HecError(" ".join(gone))
     return need
+
+
+def _ras_for(run, prog):
+    """HEC-RAS for the model of this project: where several versions are installed, 1D and 2D may not take the same one (programs.suited)."""
+    from .programs import suited
+
+    return suited(prog, str(sheet(run, "ras").values()["method"]))
 
 
 def _run_one(project: Path, r, program: str, prog, say, outdir: Optional[Path], offline: bool):
@@ -202,13 +210,20 @@ def _run_one(project: Path, r, program: str, prog, say, outdir: Optional[Path], 
         found = doctor.stopped(r, err, program)
         x = doctor.by_itself(found, tried)
         if x is None:
-            raise HecError(doctor.said(found, err), err.words, err.program or program) from None
+            raise HecError("\n".join([doctor.said(found, err), *_ours(r, program, prog)]), err.words, err.program or program) from None
         tried += 1
         say(f"{found[0].says} OpenEAP changes how HEC-RAS computes, not the flood that goes in, and runs it again. {x.label}")
         doctor.change(project, r, found[0], x.changes, who="OpenEAP", why=x.effect)
         r = open_run(project, outdir, offline)
         if why := prepare(r):
             raise HecError(why)
+
+
+def _ours(run, program: str, prog) -> list[str]:
+    """What OpenEAP's own trials showed about this version of HEC-RAS with such a model, for a run that it did not get through."""
+    from ..expert import versions
+
+    return versions.ours(prog.version, versions.expected(str(sheet(run, "ras").values()["method"]))) if program == "ras" and prog else []
 
 
 def _storm_wrong(run) -> str:
@@ -241,7 +256,7 @@ def _look_over(run, say: Callable[[str], None], leave: tuple[str, ...] = ("note"
 
 def ahead(run, what: str, changes: Optional[dict] = None, to_mile: Optional[float] = None) -> dict:
     """What the run will do and how long it takes, to say before it starts: see timing.ahead. known: what HEC lists as wrong with the installed version of HEC-RAS
-    that touches this model, known_page: HEC's list."""
+    that touches this model, known_page: HEC's list. ours: what OpenEAP's own trials showed about that version."""
     from . import timing
 
     out = timing.ahead(run, what, changes, to_mile)
@@ -249,8 +264,9 @@ def ahead(run, what: str, changes: Optional[dict] = None, to_mile: Optional[floa
         from ..expert import versions
         from .programs import find_ras
 
-        ras, v = find_ras(), sheet(run, "ras").values()
-        out.update(known=versions.before(ras.version, str(v["method"]), v) if ras.usable else [], known_page=versions.page(ras.version), known_for=f"{ras.name} {ras.version}")
+        ras, v = _ras_for(run, find_ras()), sheet(run, "ras").values()
+        out.update(known=versions.before(ras.version, str(v["method"]), v) if ras.usable else [], known_page=versions.page(ras.version), known_for=f"{ras.name} {ras.version}",
+                   ours=versions.ours(ras.version, versions.expected(str(v["method"]))) if ras.usable else [])
     return out
 
 
@@ -282,7 +298,7 @@ def ahead_text(run, what: str, changes: Optional[dict] = None, to_mile: Optional
     a = ahead(run, what, changes, to_mile)
     name = ("a look further down the river, then " if to_mile else "") + " and ".join(PROGRAMS[k] for k in PROGRAMS if what in (k, "all"))
     known = [f"HEC lists this about {a['known_for']}:", *(f"  - {x}" for x in a["known"]), f"  Its list: {a['known_page']}"] if a.get("known") else []
-    return "\n".join([f"Now the modeling: {name}. It takes {a['total']} on this computer.", *(f"  {i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)), a["note"], *known])
+    return "\n".join([f"Now the modeling: {name}. It takes {a['total']} on this computer.", *(f"  {i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)), a["note"], *(a.get("ours") or []), *known])
 
 
 def _alone(outdir: Path) -> None:
@@ -352,7 +368,7 @@ def _river_ready(project: Path, outdir: Optional[Path], offline: bool) -> tuple:
         s = sheet(r, "ras")
     if s.open:
         raise HecError(s.unanswered())
-    return r, prog
+    return r, _ras_for(r, prog)
 
 
 def _let_in(project: Path, r, outdir: Optional[Path], offline: bool):
@@ -403,6 +419,7 @@ def ahead_of_inputs(run) -> str:
 def test_inputs(project: Path, say: Callable[[str], None] = print, outdir: Optional[Path] = None, offline: bool = False, agreed: Callable[[str], bool] = lambda words: True) -> Optional[dict]:
     """How much each input moves the flood (input_tests.check). agreed: hears how many runs there will be and how long they take, and says whether to start."""
     from . import input_tests
+    from .programs import suited
 
     prog = dict(_need("ras"))["ras"]
     r = open_run(project, outdir, offline)
@@ -413,7 +430,7 @@ def test_inputs(project: Path, say: Callable[[str], None] = print, outdir: Optio
         raise HecError(s.unanswered())
     if not agreed(ahead_of_inputs(r)):
         return None
-    return input_tests.check(r, prog, say)
+    return input_tests.check(r, suited(prog, "1d"), say)
 
 
 def start_fema(project: Path, outdir: Path, model: Optional[tuple[Path, Optional[Path]]] = None, whose: str = "fema", way: str = "") -> None:

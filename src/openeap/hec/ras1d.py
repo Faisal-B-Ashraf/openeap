@@ -101,7 +101,7 @@ class Section:
     behind: bool = False  # it stands close behind the first section below the dam or a road, see `close_behind`
     above: bool = False  # it stands close above the last section before an open road, see `close_above`
     theirs: Optional[object] = None  # taken from FEMA's own model: their_model.TheirSection
-    table: Optional[tuple[float, float]] = None  # the highest water and the largest flow for HEC-RAS's table of the study's bridge below it
+    table: Optional[tuple] = None  # the highest water and the largest flow for HEC-RAS's table of the study's bridge below it, and road_tables.Given for each structure there whose table the model gives
 
     @property
     def low(self) -> float:
@@ -145,6 +145,7 @@ class Scene1D:
     past: Optional[Polygon] = None  # the ground beyond the lower end of the model
     outlet_level: Optional[float] = None  # the water level that stays at the lower end, like the sea's; None: normal depth on outlet_slope
     falls: dict[str, dict] = field(default_factory=dict)  # by flood: the weirs (falls.Weir) that its own geometry has at steep falls of the ground, by the river station above each
+    no_own: set = field(default_factory=set)  # the river stations of roads at which it did not help to give HEC-RAS the road's table (road_tables.Given)
 
     @property
     def valley(self) -> list[Section]:

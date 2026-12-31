@@ -839,6 +839,8 @@ def ahead_box(r: Run, what: str, to_mile: Optional[float] = None) -> None:
         if len(a["steps"]) > 1:
             st.markdown("\n".join(f"{i}. {x} ({t})" for i, (x, t) in enumerate(a["steps"], 1)))
         st.caption(a["note"])
+        for x in a.get("ours") or []:
+            st.warning(x)
         if a.get("known"):
             with st.expander(f"What HEC lists about {a['known_for']} that touches this model ({len(a['known'])})"):
                 st.markdown("\n".join(f"- {x}" for x in a["known"]) + f"\n\n[HEC's list of known problems of this version]({a['known_page']})")

@@ -1657,7 +1657,7 @@ ras_no_wmic:
   causes: ["An update of Windows 11 took wmic away. It has been switched off since 2024 and was removed in 2026."]
   look: "Type wmic in a Windows terminal. If Windows doesn't know the word, this is the reason."
   fix:
-    - Install HEC-RAS 7.0 or newer beside the older one. OpenEAP takes the newest that it finds.
+    - Install HEC-RAS 7.0 or newer beside the older one and keep both. OpenEAP takes the newest for 2D and the older one for 1D, where version 7 can lose a dam failure.
     - "Or bring wmic back as Microsoft describes. HEC's page has the steps, and they need an administrator: https://www.hec.usace.army.mil/confluence/rasdocs/raski/latest/wmic-window-11-os-issue"
     - Runs that OpenEAP starts do not need it. OpenEAP gives HEC-RAS the same answers while it computes and changes nothing in Windows.
   refs: ["Operating System Requirements", "Installing HEC-RAS"]

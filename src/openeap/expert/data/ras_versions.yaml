@@ -211,3 +211,13 @@ issues:
     when: [several_plans]
     tells: When you delete a plan in HEC-RAS, it also deletes the results of the plan that is open.
     do: Open the plan that you want to delete before you delete it, or copy the result files first.
+
+# What HEC does not list and OpenEAP's own trials showed, in the same form. The names of the versions: those that were tried, and their neighbors as long as HEC names no cure.
+seen:
+  breach_1d_jumps:  # December 30, 2026, with 7.0.1 and 6.6 on the same files: docs/training_record.md, "The versions of HEC-RAS"
+    first: "6.7"  # 6.7 Beta became 7.0 (HEC's release notes of 7.0)
+    last: "7.0.2"
+    when: [1d, breach]
+    serious: true
+    tells: "In 1D, HEC-RAS 7 can lose a dam failure, and its test versions 6.7 may, too. Once the lake has run empty, the flow at the breach can jump from step to step until the run breaks off, and at a road deep under the flood the water can come out feet too high. OpenEAP's own trials with 7.0.1 showed both, where 6.6 went through the same floods. Steps of 1 second, which OpenEAP then tries, can get through and take longer. HEC does not list it."
+    do: Install HEC-RAS 6.6 beside version 7, from HEC's page. OpenEAP takes it for 1D where it finds both. In 2D both versions gave the same floods in OpenEAP's self-test.

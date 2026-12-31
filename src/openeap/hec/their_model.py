@@ -26,7 +26,7 @@ from .ras1d import CALM, MAX_N, SWITCHES, Section, Water, _joins, low_water, swi
 from .ras1d_files import BY_HAND, GATE, HEADWATER, TAILWATER
 from .ras_files import Inflow, fit
 from .ras_scene import FT_PER_MI, Reach, folder, projection
-from .road_files import simple
+from .road_files import WEIR, simple
 from .roads import CULVERTS
 from .their_roads import SAME_ROAD_FT
 
@@ -468,7 +468,8 @@ def discharges(f: Path, reaches: list[TheirReach], profile: str = "") -> dict[in
     takes another one (entry_at). A pair of files that HEC-RAS refuses, because the geometry lacks some of the stations, is not the one that the study was computed with. That one is read as it is meant: below a dam in Iowa its flows stand
     out of order, too, and the study's levels belong to all of them. profile: its name, where none looks like one."""
     lines = Path(f).read_bytes().decode("cp1252", "replace").replace("\r\n", "\n").split("\n")
-    names = next(x for x in lines if x.startswith("Profile Names=")).split("=", 1)[1].split(",")
+    if (names := next((x.split("=", 1)[1].split(",") for x in lines if x.startswith("Profile Names=")), None)) is None:
+        raise HecError("That flow file names no profiles, so it is no steady flow file of HEC-RAS (.f01, .f02 and so on). An unsteady one (.u01) does not say which flow belongs to the 100-year flood.")
     looks = [i for i, x in enumerate(names) if x.strip() == profile] if profile and len(names) > 1 else hundred(names)
     if not looks:
         raise HecError(f"None of the profiles of {Path(f).name} looks like the 100-year flood: {', '.join(names)}.")
@@ -515,6 +516,8 @@ def coordinates(reaches: list[TheirReach], to_epsg: int, near: np.ndarray, known
     from pyproj.exceptions import ProjError
     from shapely import STRtree
 
+    if not any(r.sections for r in reaches):
+        raise HecError("That geometry file has no cross sections of a river. OpenEAP takes them, with the bridges and the roughness, out of the geometry file of a 1D model (.g01, .g02 and so on). A 2D model has none.")
     x, y = float(near[0]), float(near[1])
     tree = STRtree([Point(*np.mean(q, axis=0)) for q in (np.asarray(k)[[0, -1]] for k in known)] or [Point(1e12, 1e12)])
     points = np.vstack([s.line for r in reaches for s in r.sections])
@@ -1177,10 +1180,11 @@ def splice(b, reaches: list[TheirReach], to, level: Callable[[float], Optional[f
     keep[-1].lengths = (_way(keep[-1], new[0], start - keep[-1].s),) * 3
     new[-1].lengths = (_way(new[-1], rest[0], rest[0].s - new[-1].s),) * 3 if rest else (0.0, 0.0, 0.0)
     row, at = [keep[-1], *new, *rest[:1]], {id(x): q[2] for x, q in zip(new, take)}
+    of = {id(x.theirs.body): x for x in new}  # by the lines that they have here: a section whose ground is made calm gets other ones
     for x in new:
         x.theirs.known = _near(stood, x.s)
     if further or used:
-        was, named = [x.lengths for x in row], {id(x): flows.get(id(x.theirs.body)) for x in new}  # a section whose ground is made calm has other lines
+        was, named = [x.lengths for x in row], {id(x): flows.get(i) for i, x in of.items()}
         for x in new:
             if calm(x.s):
                 x.theirs = x.theirs.above_rims()
@@ -1191,14 +1195,16 @@ def splice(b, reaches: list[TheirReach], to, level: Callable[[float], Optional[f
             row, was = their_roads.close_behind(row, was, at, [r.way.road.s for r in here if r.shut])
             their_friction.kept(row, was, level, lambda x: named.get(id(x)), published, lambda x: x.theirs.known)
     stand = []
-    for r in [r for r in here if r.shut and (r.block is not None or r.way.road.s > keep[-1].s)]:
-        if (k := their_roads.stand(b, r, row, [*own_roads, *stand], sc.river_line if b.channel is None else b.channel, weirs)) is not None:
+    # those in place of a crossing of the study come first: a second road between the same two sections has no room beside it
+    for r in sorted((r for r in here if r.shut and (r.block is not None or r.way.road.s > keep[-1].s)), key=lambda r: r.block is None):
+        x = None if r.block is None else of[id(r.above.body)]
+        if (k := their_roads.stand(b, r, row, [*own_roads, *stand], sc.river_line if b.channel is None else b.channel, weirs, x)) is not None:
             stand.append(k)
             if k.up.theirs is not None:
                 k.up.theirs = replace(k.up.theirs, closed=True)
-        elif r.block is not None:  # it holds nothing back, so the study's own structure stays
-            x = next(x for x in new if x.theirs.body is r.above.body)
+        elif x is not None:  # it holds nothing back, so the study's own structure stays
             x.theirs = replace(x.theirs, after=[r.block], closed=False)
+    stand.sort(key=lambda k: k.up.s)
     row = their_roads.two_between(row, [*own_roads, *stand], at)
     out = keep + [x for x in row if x.theirs is not None] + rest
     line, below = LineString(b.river), float(out[-1].s)
@@ -1527,7 +1533,6 @@ def size(sc, plans: list, water=None) -> None:
     if not any(x.theirs is not None for x in sc.valley):
         return
     from . import road_tables
-    from .road_files import WEIR
 
     k = bridges(sc)
     for x, q in zip(k, road_tables.most(sc, plans, k)):
@@ -1587,7 +1592,10 @@ def under_water(x: TheirSection) -> TheirSection:
     HEC advises the energy equation for bridges deep under water, and steady flow is right with it. But HEC-RAS's table for the unsteady solver goes wrong with it there. In North Dakota (ND00039) and Nevada (NV00147) it had the water
     above such bridges 1 to 3 ft higher than HEC-RAS's own steady flow with the same bridge, equation and water below it, and FEMA's flood stood that much too high for miles. With pressure flow and a weir HEC-RAS goes over to the
     energy equation by itself where the road is drowned, and the tables came within 0.1 ft of that steady flow. Where they did not, the table's losses for the water that narrows above the bridge and widens below it were the reason
-    (OH00479): it was right without them (flat). The solver itself does not count them there anyway."""
+    (OH00479): it was right without them (flat). The solver itself does not count them there anyway.
+
+    With the energy equation alone the table can also go to the top of the deck in one step and stay there. An old railroad bridge in Ohio (OH00717) has its deck 6 ft above the banks that lead to it. From 23,564 to 143,839 cfs the table
+    had the water at that deck, 6.8 ft too high, and at the same level with other points in it. The flow in the river below jumped between 23,000 and 95,000 cfs. With pressure flow and a weir the table was right."""
     after = [[_HIGH_FLOW.sub(r"\g<1> 0 \g<2>", y) for y in block] for block in x.after]
     return x if after == x.after else replace(x, after=after, drowned=True)
 
@@ -1637,8 +1645,8 @@ def told(sc) -> list[str]:
     if deep:
         flat = any(k.up.theirs.flat for k in bridges(sc))
         out.append(f"The bridge{'s' if len(deep) > 1 else ''} {_miles(deep)} miles below the dam: high water there is computed as pressure flow under the bridge and a weir over the road, where FEMA's file has the energy equation"
-                   + (", and HEC-RAS's table counts no loss where the water narrows above a bridge and widens below it" if flat else "") + ". As FEMA's file has it, HEC-RAS's table had FEMA's 100-year flood there at another level than HEC-RAS's "
-                   "steady flow with the same water below the bridge. The comparison with FEMA's levels takes the same way.")
+                   + (", and HEC-RAS's table counts no loss where the water narrows above a bridge and widens below it" if flat else "") + ". As FEMA's file has it, HEC-RAS's table had the water above it at a wrong level: FEMA's 100-year flood at "
+                   "another one than HEC-RAS's steady flow with the same water below the bridge, or larger floods too high, by feet. The comparison with FEMA's levels takes the same way.")
     return out
 
 
@@ -1656,6 +1664,11 @@ class _Beside:
         return f"FEMA's bridge {self.up.s / FT_PER_MI:.2f} miles below the dam"
 
     @property
+    def crest(self) -> float:
+        """The lowest level at which water gets over the road, beside the opening."""
+        return min((float(over[1].min()) for y in self.up.theirs.after if (over := _over(y, self.up.theirs)) is not None), default=math.inf)
+
+    @property
     def beside(self) -> tuple[TheirSection, Optional[TheirSection]]:
         """The study's sections right above and right below it."""
         return self.up.theirs, self.down.theirs
@@ -1666,8 +1679,9 @@ class _Beside:
 
     def more(self, times: float, level: Optional[float] = None, water: Optional[tuple[float, float]] = None, deep: bool = False) -> str:
         """Another table for it, and how it is made: with one equation in place of several, and with a road that is a weir from its lowest point on where the wrong level (level) lies between that one and the one that FEMA's file
-        names for it. Then with ground beside it that flows from the bed up where that level is over its rim. Then, where the table has FEMA's flood at another level than HEC-RAS's steady flow (deep), as under_water has it. At last
-        with room for so many times the flow, and for the higher water that comes with it. water: how high this flood stands right above and right below it where that is less than a rim, see road_tables.Tries."""
+        names for it. Then with ground beside it that flows from the bed up where that level is over its rim. Then as under_water has it where the wrong level is over the road, or where the table has FEMA's flood at another level than
+        HEC-RAS's steady flow (deep). At last with room for so many times the flow, and for the higher water that comes with it. water: how high this flood stands right above and right below it where that is less than a rim, see
+        road_tables.Tries."""
         was = self.up.theirs
         energy = one_equation(was)
         self.up.theirs = from_its_crest(energy, level) if level is not None else energy
@@ -1679,15 +1693,23 @@ class _Beside:
         if any(a is not b for a, b in zip(now, self.beside)):
             self.beside = now
             return "with the ground beside that road open to the flow, as FEMA's file has it once the water stands over its rim"
-        if deep and (x := under_water(was)) is not was:
+        if (deep or level is not None and level > self.crest) and (x := under_water(was)) is not was:
             self.up.theirs = x
             return "with pressure flow and a weir at that bridge in high water"
         if deep and not was.flat:
             self.beside = tuple(x if x is None else replace(x, flat=True) for x in self.beside)
             return "without a loss where the water narrows above that bridge and widens below it"
-        top, q = self.up.table
+        top, q, *_ = self.up.table
         self.up.table = (round(top + TABLE_OVER_FT, 1), times * q)
         return "with other points in that table"
+
+    def over(self, i: int) -> Optional[tuple[tuple[np.ndarray, np.ndarray], float]]:
+        """What the water meets on its way over the road at structure number i there (_over), and the coefficient of the flow over it. None for one that is no bridge or culvert."""
+        block = self.up.theirs.after[i]
+        if block[0].split("=")[1].split(",")[0].strip() not in ("2", "3") or (road := _over(block, self.up.theirs)) is None:
+            return None
+        coef = (their_roads.deck(block)[0] + [""] * 3)[2]
+        return road, float(coef) if coef.strip() else WEIR
 
 
 __all__ = ["TheirModel", "TheirReach", "TheirSection", "along", "as_given", "beside", "bridges", "channel_n", "coordinates", "discharges", "into", "into_ground", "load", "moved", "on_their_sections", "read", "save", "size", "splice", "stretch"]

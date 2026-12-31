@@ -70,6 +70,15 @@ def test_what_hec_ras_refuses_before_computing_is_shown(tmp_path):
     assert "refused the data" in said and "Storage Area: Reservoir" in said and "does not have increasing volume" in said
 
 
+def test_a_note_on_hec_ras_s_own_map_does_not_stand_before_what_stopped_the_run(tmp_path):
+    """HEC-RAS 7.0.1 at a dam in Iowa: "not stable (... It says: The generated edge lines have self intersections ...)", and only behind it that the solution went unstable."""
+    note = "The generated edge lines have self intersections, the interpolation surface may not generate correctly because of this.  See the points in the error layer."
+    (tmp_path / "openeap.p03.computeMsgs.txt").write_text(f"Writing Geometry...\r\n{note}\r\n1D Solution went unstable\r\n")
+    assert ras_run.messages(tmp_path / "openeap.prj", 3) == "It says: 1D Solution went unstable"
+    (tmp_path / "openeap.p04.computeMsgs.txt").write_text(f"Writing Geometry...\r\n{note}\r\n")
+    assert note in ras_run.messages(tmp_path / "openeap.prj", 4)  # better than nothing
+
+
 def test_two_unnamed_streams_at_one_place_keep_their_own_floods():
     from openeap.side_inflows import coincident_inflows
 

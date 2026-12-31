@@ -169,7 +169,7 @@ def test_a_held_flow_that_stands_still_is_taken_whatever_its_steps_were(monkeypa
     pl = NS(sid="fema", title="FEMA's 100-year flood", geometry=1, breach=None, one=NS(warmup_hr=3.0), interval="")
     monkeypatch.setattr(ras1d_run, "_write", lambda prog, prj, i, pl, b, *way: ways.append(way))
     for of, name, gives in ((ras1d_run.kept_tables, "take", None), (ras1d_run.kept_runs, "flood", (r, False)), (ras1d_run.kept_runs, "back", None), (ras1d_run.kept_tables, "mark", ""), (ras1d_run.ras1d_files, "first_flows", [0, 0]), (road_tables, "held_up", []),
-                            (road_tables, "Tries", NS(next=lambda bad, wse: [], now=lambda: [])), (ras1d_run.falls, "seen", []), (ras1d_run.falls, "wanted", None), (ras1d_run, "swings", (0.0, 0)), (ras1d_run.timing, "plan_s", 1.0)):
+                            (road_tables, "Tries", NS(next=lambda bad, wse: [], now=lambda: [], passed_over=lambda hdf: [])), (ras1d_run.falls, "seen", []), (ras1d_run.falls, "wanted", None), (ras1d_run, "swings", (0.0, 0)), (ras1d_run.timing, "plan_s", 1.0)):
         monkeypatch.setattr(of, name, lambda *a, gives=gives, **k: gives)
     monkeypatch.setattr(road_tables, "wrong", lambda hdf, sc, flows, *_: looked_at.append(flows[:, 0].tolist()) or [])
     go = lambda **k: ras1d_run.compute(PROG, prj, 1, pl, NS(scene=NS(falls={}, valley=[NS(s=0.0)]), datum=0.0), [("fv", 6.0), ("fv", 2.0), ("fd", 6.0)], 60.0, said.append, **k)  # noqa: E731

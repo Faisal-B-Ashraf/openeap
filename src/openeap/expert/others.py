@@ -81,7 +81,7 @@ def _project(path: Optional[Path]) -> Any:
 
 
 def _ras(hdf: Path, project: Optional[Path], flood: str) -> Seen:
-    from . import doctor, messages
+    from . import doctor, messages, versions
     from .case import read_ras
 
     try:
@@ -98,6 +98,7 @@ def _ras(hdf: Path, project: Optional[Path], flood: str) -> Seen:
             found += doctor.led_to_it(c)
         except (KeyError, ValueError, TypeError):  # the file ends where the run did
             pass
+        versions.name(c, found)
     return Seen("HEC-RAS", c.finished, [], found, bool(c.known), any(f.id == "ras_steady_run" for f in found))
 
 

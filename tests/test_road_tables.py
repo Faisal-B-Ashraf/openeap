@@ -4,6 +4,7 @@ import re
 from dataclasses import replace
 from types import SimpleNamespace
 
+import h5py
 import numpy as np
 import pytest
 from scipy.spatial import cKDTree
@@ -44,6 +45,140 @@ def test_two_wrong_levels_one_above_the_other_are_found():
     assert (one.lo, one.hi, one.level) == (92092, 158569, 586.06) and one.over_ft == pytest.approx(10.0, abs=0.2) and one.matters(111100) and one.at_peak(111100)
     lower = np.array(TWO_STANDS[:12] + [(92092, 574.4), (97823, 574.6), (103912, 574.8), (110379, 575.0)], float)  # as it is before them, and a little higher after that: a wide road deep under water
     assert road_tables.wrong_steps(*lower.T) == []
+
+
+# the same bridge in another trial, with other points
+CLIMBS = [(46792, 572.54), (51253, 573.54), (56139, 573.93), (61491, 574.23), (67353, 574.28), (73773, 574.28), (80806, 574.28), (88509, 574.28), (96947, 580.93), (106189, 583.83), (116312, 586.73), (127400, 586.73), (139545, 586.73),
+          (152848, 586.73), (167419, 586.73), (183379, 586.73), (200861, 586.73), (220009, 586.73), (240982, 586.73), (263955, 586.73), (289118, 587.24), (290118, 601.2)]
+
+
+def test_a_level_that_climbs_to_the_wrong_one_over_some_points():
+    """The flood came to 100,800 cfs there and stood 2 ft too high, on the way up to the wrong level. OpenEAP took the point before that level for right, 9.5 ft up the climb, and said nothing."""
+    q, z = np.array(CLIMBS, float).T
+    one, = road_tables.wrong_steps(q, z, crest=571.66)
+    assert (one.begins, one.lo, one.hi, one.level) == (88509, 116312, 263955, 586.73) and one.over_ft == pytest.approx(9.45, abs=0.05) and one.matters(100800) and not one.matters(88000)
+    one, = road_tables.wrong_steps(q, z)  # where the road's crest is not known, only the last point counts
+    assert one.begins == 106189 and not one.matters(100800)
+    assert road_tables.wrong_steps(q, z, crest=585.0)[0].begins == 106189  # below a crest the level may climb as steeply as it likes: all of the water goes through the opening
+    assert road_tables.wrong_steps(q, z, crest=575.0)[0].begins == 96947
+    more = [(100, 90.0), (1000, 101.0), (1100, 105.0), (1210, 105.6), (1331, 105.61), (2200, 105.61), (2420, 105.9), (3000, 107.0)]  # the last point before it is right up at it, and only the climb tells
+    assert not road_tables.wrong_steps(*np.array(more).T) and [(s.begins, s.lo) for s in road_tables.wrong_steps(*np.array(more).T, crest=100.0)] == [(1000, 1210)]
+
+
+# a road with a dip, 1,500 ft long, and an opening under it
+ROAD = np.array([0.0, 500, 1000, 1500]), np.array([104.0, 100, 100, 103])
+
+
+def passes(level, tail=-1e9):
+    """What the opening and the road let through."""
+    head = np.clip(level - np.interp(np.linspace(0, 1500, 801), *ROAD), 0.0, None)
+    return 1300.0 * np.sqrt(max(level - max(95.0, tail), 0.0)) + 2.6 * 1500 / 800 * float((head**1.5).sum()) * (1.0 - max(min((tail - 100.0) / max(level - 100.0, 1e-9), 1.0), 0.0) ** 9) ** 0.385
+
+
+def its_table(spoiled=(), above=6.0, tails=(97.0, 99.0, 101.0, 103.0, 106.0, 109.0), climbs=0):
+    """The right table of that road, and one in which these points (from, to) stand too high by so much. climbs: so many points before them lie on the way up."""
+    def stands(q, tail=-1e9):
+        lo, hi = max(tail, 95.0), 140.0
+        for _ in range(50):
+            y = (lo + hi) / 2
+            lo, hi = (y, hi) if passes(y, tail) < q else (lo, y)
+        return hi
+
+    q = np.r_[0.0, np.geomspace(300.0, 90000.0, 30)]
+    right = np.array([stands(x) for x in q])
+    end = np.r_[q, q[-1] + 1000.0], np.r_[right, right[-1] + 5.0]  # HEC-RAS's last point is always one like that
+    wrong = end[1].copy()
+    if spoiled:
+        i, j = spoiled
+        wrong[i:j + 1] = max(right[i] + above, 0.0)
+        wrong[i - climbs - 1:i + 1] = np.linspace(wrong[i - climbs - 1], wrong[i], climbs + 2)
+        wrong = np.maximum.accumulate(wrong)
+        wrong[-1] = max(wrong[-1], wrong[-2] + 5.0)
+    below, whole = [], []
+    for tail in tails:
+        x = np.unique(np.r_[0.0, np.geomspace(300.0, 90000.0, 60)])
+        z = np.array([max(stands(v, tail), stands(v), tail) for v in x])
+        whole.append((x, z))
+        meets = np.flatnonzero(np.interp(x, end[0], wrong) >= z)  # there HEC-RAS ends such a curve
+        n = int(meets[0]) + 1 if len(meets) else len(x)
+        below.append((x[:n], np.r_[z[:n - 1], z[n - 1]]))
+    return road_tables.Table("River Reach (500)", "500", end[0], wrong, below, 100.0), end[1], whole
+
+
+@pytest.mark.parametrize("spoiled, climbs", [((22, 29), 0), ((22, 30), 0), ((15, 21), 0), ((20, 29), 2), ((22, 30), 3)])
+def test_a_table_without_its_wrong_levels_is_near_the_right_one(spoiled, climbs):
+    """At a highway in Tennessee every table of HEC-RAS had the same wrong level. It held the water above the road 6 ft too high and kept back so much of the flood that it came out more than a foot too low below the road."""
+    t, right, whole = its_table(spoiled, climbs=climbs)
+    assert [s.begins for s in t.steps()] == [t.q[spoiled[0] - climbs - 1]] and abs(t.z - right)[:-1].max() > 5
+    own = road_tables.without_wrong(t, ROAD, 2.6)
+    q, z = np.transpose(own.free)
+    assert np.array_equal(q, t.q) and np.all(np.diff(z) >= 0) and not road_tables.wrong_steps(q, z)
+    same = t.z == right
+    assert np.array_equal(z[:-1][same[:-1]], right[:-1][same[:-1]]) and abs(z - right)[:-1].max() < 0.3  # what HEC-RAS had right stays as it is
+    for (x, y), had, mine in zip(whole, t.below, own.below):
+        mine = np.transpose(mine)
+        assert mine[:, :len(had[0])].tolist() == [had[0].tolist(), had[1].tolist()] and np.all(np.diff(mine[1]) >= 0)
+        assert abs(np.maximum(np.interp(x, *mine), np.interp(x, q, z)) - y).max() < 0.35
+    assert own.wrong == tuple(t.steps()) and own.rs == "500" and not own.evenly
+
+
+def test_where_nothing_tells_the_right_levels_a_table_stays_as_it_is():
+    assert road_tables.without_wrong(its_table()[0], ROAD, 2.6) is None  # nothing wrong in it
+    q, z = np.geomspace(100, 90000, 25), np.r_[np.linspace(90, 96, 12), np.full(12, 108.0), 115.0]  # the last right level is far below the road's crest, and no other one follows
+    assert road_tables.without_wrong(t := road_tables.Table("", "500", q, z), ROAD, 2.6) is None and t.steps()
+    z[-6:] = np.r_[np.linspace(109, 111, 5), 116.0]
+    own = np.transpose(road_tables.without_wrong(road_tables.Table("", "500", q, z), ROAD, 2.6).free)
+    assert np.array_equal(own[1][-6:], z[-6:]) and np.all(np.diff(own[1]) > 0)  # with right ones after it there is a way between them
+    assert road_tables.without_wrong(road_tables.Table("", "500", q, z), ROAD, 2.6).evenly
+
+
+def test_the_lines_of_a_table_that_the_model_gives():
+    """As HEC-RAS writes them itself: a file of FEMA's below a dam in Nevada (NV00147) has such tables, beside the switch that takes them."""
+    own = road_tables.Given("500", ((0.0, 5053.5), (281.85083, 5054.7), (112740.328125, 5082.24853515625)), (((0.0, 5054.0), (300.0, 5054.25)), ((0.0, 5060.0), (90000.0, 5060.125))))
+    assert own.lines() == ["BC Use User HTab Curves=-1", "BC User HTab FreeFlow(D)= 3 ", "               0          5053.5       281.85083          5054.7", "   112740.328125     5082.248535",
+                           "BC User HTab Sub Curve(D)= 2 ", "               0            5054             300         5054.25", "BC User HTab Sub Curve(D)= 2 ", "               0            5060           90000        5060.125"]
+
+
+def test_hec_ras_has_to_run_on_the_table_that_it_was_given():
+    """6.6 has it in its results point by point. A version that reads the file in another way would run the flood on levels that nobody has looked at."""
+    t, *_ = its_table((22, 29))
+    own = road_tables.without_wrong(t, ROAD, 2.6)
+    its = lambda free, below: road_tables.Table(t.name, t.rs, *np.transpose(free), [tuple(np.transpose(c)) for c in below])  # noqa: E731
+    near = [(q * 1.00001, z + 0.0001) for q, z in own.free]
+    assert own.taken(its(own.free, own.below)) and own.taken(its(near, own.below)) and not own.taken(t)
+    assert not own.taken(its([(q, z + 0.05) for q, z in own.free], own.below)) and not own.taken(its(own.free[:-1], own.below)) and not own.taken(its(own.free, own.below[:-1]))
+    assert not own.taken(its(own.free, [own.below[0], *own.below[2:], own.below[1]])) and not own.taken(its([(1.01 * q, z) for q, z in own.free], own.below))
+
+
+def test_a_wrong_level_counts_from_the_last_right_flow_on(banks, fake):  # noqa: F811
+    """HEC-RAS draws straight up to a wrong level from the point before it. With other points in that table the design flood brought 93,233 cfs to that highway, the wrong level began at 93,340, and OpenEAP called the table right.
+    The water stood 6 ft too high above the bridge, and the flow could not grow past it."""
+    one, = road_tables.wrong_steps(*np.array(TWO_STANDS, float).T)
+    assert one.begins == 86696 and one.off(111100) == one.over_ft
+    assert not one.matters(80000) and one.off(80000) == 0 and not one.matters(86900) and one.off(86900) == pytest.approx(0.4, abs=0.1)
+    assert one.matters(92000) and one.at_peak(92000) and one.off(92000) == pytest.approx(0.983 * one.over_ft, abs=0.01)
+    run, _ = answer(banks, method="1d", roads="blocked")
+    ras_model.run_model(run, lambda s: None, PROG, http=object())
+    sc, hdf = fake["built"].scene, next((ras_model.folder(run) / "model_1d").glob("*.p01.hdf"))
+    k, flows = sc.nodes[0], np.full((60, len(sc.valley)), 100.0)
+    with h5py.File(hdf, "r+") as f:
+        g = f[f"Geometry/Structures/Property Tables/River, Below dam ({k.rs})"]
+        del g["Info"], g["Values"]
+        g["Info"], g["Values"] = np.array([[0, len(TWO_STANDS)]]), np.array(TWO_STANDS, float)
+    i = next(i for i, x in enumerate(sc.valley) if x is k.up)
+    for flow, off in ((86900.0, None), (92000.0, 0.983 * one.over_ft), (111100.0, one.over_ft)):
+        flows[20:40, i] = flow
+        found, wse = road_tables.wrong(hdf, sc, flows), np.full(flows.shape, 579.6)
+        assert bool(found) == (off is not None)
+        if found:
+            wse[30, i] = 586.2  # the road lies under water, and the water below it stands at 579.6 ft
+            (_, (deep,), _), = road_tables.wrong(hdf, sc, flows, None, np.inf, wse)
+            assert deep.high_ft == pytest.approx(6.6) and deep.comes == flow
+            (road, (step,), far), = found
+            assert road is k and far == pytest.approx(off, abs=0.01) and step.comes == flow and step.high_ft == pytest.approx(off, abs=0.01)
+            level = np.column_stack(([570.0, 586.2, 584.0], [569.0, 579.6, 579.0], [560.0, 561.0, 562.0]))
+            assert road_tables.over_below(level, 0) == pytest.approx(6.6)  # at its highest, 586.2 ft
+            assert road_tables.over_below(level, 2) == np.inf and road_tables.over_below(np.full((3, 3), np.nan), 0) == np.inf
 
 
 def test_the_table_holds_the_largest_flood_that_can_come(banks):  # noqa: F811
@@ -129,23 +264,104 @@ def test_a_wrong_table_is_made_again_with_other_points(banks, fake, monkeypatch)
     assert f"BC HTab MaxFlow={mine[-1]:.0f}" in prj.read_text()
 
 
-def test_a_table_that_stays_wrong_is_told(banks, fake, monkeypatch):  # noqa: F811
-    run, _ = answer(banks, method="1d", roads="blocked")
-    smooth, seen, said = fake_ras.road_curve, [], []
+def stays_wrong(monkeypatch):
+    """The first road's table gets the same wrong level whatever its points are."""
+    smooth, seen = fake_ras.road_curve, []
 
     def curve(k):
         q, z = smooth(k)
         seen.append(k.rs)
         if k.rs == seen[0]:
             z = z.copy()
-            z[8:] = np.maximum(z[8:], z[8] + 9.0)
+            z[8:-1] = np.maximum(z[8:-1], z[8] + 9.0)
+            z[-1] = max(z[-1], z[-2] + 5.0)
         return q, z
 
     monkeypatch.setattr(fake_ras, "road_curve", curve)
+
+
+def test_a_given_table_brings_no_more_tries_with_other_points(monkeypatch):
+    """A flood gets four of those. They cost a run each, a road that OpenEAP can not give a table to has none left after them."""
+    from types import SimpleNamespace as NS
+
+    monkeypatch.setattr(road_tables, "resize", lambda sc, k, q: vars(k).update(most=q, given=()))
+    a, b, weir = (NS(rs=rs, way=None, inline=rs == "100", top_up=ROAD, most=90000.0, high=120.0, given=()) for rs in ("500", "300", "100"))
+    t, tries = its_table((22, 29))[0], road_tables.Tries(NS(nodes=[a, b, weir], valley=[], no_own=set()), left=1)
+    then = lambda k: [how for _, how, _ in tries.next([(k, [replace(s, of=replace(t, rs=k.rs)) for s in t.steps()], 6.0)])]  # noqa: E731
+    assert then(a) == ["with other points in that table"] and then(a) == [road_tables.GIVEN] == then(b) and then(weir) == [] and tries.left == 0
+    assert [len(k.given) for k in (a, b, weir)] == [1, 1, 0] and weir.most == 90000.0
+
+
+def test_a_table_that_stays_wrong_goes_into_the_model_without_that_part(banks, fake, monkeypatch):  # noqa: F811
+    """The same level comes back with other points, so it is HEC-RAS's way with this road, and more of them would not help. HEC-RAS takes a table from the geometry file."""
+    run, _ = answer(banks, method="1d", roads="blocked")
+    stays_wrong(monkeypatch)
+    said = []
     meta = ras_model.run_model(run, said.append, PROG, http=object())
-    assert sum("ft too high. Running it again" in x for x in said) == 3  # once for each flood. The same level comes back, so it is HEC-RAS's way with this road, and more runs would not help
+    again = [x for x in said if "ft too high. Running it again" in x]
+    assert ["without that part of it" in x for x in again] == [False, True] and all("State Hwy 9" in x for x in again)  # in the first flood. The others have it
+    prj = ras_model.model_folder(run, "1d") / "openeap.g01"
+    k = fake["built"].scene.nodes[0]
+    assert prj.read_text().count("BC Use User HTab Curves=-1") == 1 and len(k.given) == 1 and not road_tables.wrong_steps(*fake_ras.given(prj, k.rs).T)
+    assert not any("still holds" in x for x in meta["notes"])
+    told, = (x for x in meta["notes"] if "user curves" in x)
+    assert told.startswith("State Hwy 9") and re.search(r"from [\d,]+ to [\d,]+ cfs, about \d\.\d ft too high", told) and told.endswith("the change does nothing.")
+    assert "the levels rise as those over a weir with the road's profile, up to the next right one. Whoever changes" in told
+
+
+def test_hec_ras_does_not_get_through_with_a_table_from_the_model(banks, fake, monkeypatch):  # noqa: F811
+    run, _ = answer(banks, method="1d", roads="blocked")
+    stays_wrong(monkeypatch)
+    said, hec = [], ras_run.compute
+
+    def compute(prog, prj, i, limit, say):
+        if "BC Use User HTab Curves=-1" in prj.with_suffix(".g01").read_text():
+            raise HecError("HEC-RAS did not finish the plan: Error processing geometry")
+        return hec(prog, prj, i, limit, say)
+
+    monkeypatch.setattr(ras_run, "compute", compute)
+    meta = ras_model.run_model(run, said.append, PROG, http=object())
+    assert sum("did not get through this flood with it" in x for x in said) == 1 and not any("Trying again with" in x for x in said)  # the next floods need not try it
+    assert "BC Use User HTab Curves=-1" not in (ras_model.model_folder(run, "1d") / "openeap.g01").read_text()
+    assert any("still holds the water above the road" in x for x in meta["notes"]) and not any("user curves" in x for x in meta["notes"])
+
+
+def test_a_later_flood_that_does_not_get_through_with_such_a_table(banks, fake, monkeypatch):  # noqa: F811
+    """The first flood ran with it, so the next one has it from the start. When no way of computing helps there, HEC-RAS gets its own table back before OpenEAP gives up."""
+    run, _ = answer(banks, method="1d", roads="blocked")
+    stays_wrong(monkeypatch)
+    said, hec, through, runs = [], ras_run.compute, [], []
+
+    def compute(prog, prj, i, limit, say):
+        given = "BC Use User HTab Curves=-1" in prj.with_suffix(".g01").read_text()
+        runs.append((i, given, [x for x in prj.with_suffix(f".p{i:02d}").read_text().splitlines() if x.startswith(("Computation Interval=", "UNET 1D Methodology="))]))
+        if given and through and i not in through:
+            raise HecError("HEC-RAS did not finish the plan: Unsteady Went Unstable")
+        r = hec(prog, prj, i, limit, say)
+        through.extend([i] if given else [])
+        return r
+
+    monkeypatch.setattr(ras_run, "compute", compute)
+    meta = ras_model.run_model(run, said.append, PROG, http=object())
+    back, = (n for n, x in enumerate(said) if "did not get through this flood with it" in x)
+    assert any("Trying again with" in x for x in said[:back]) and not any("Trying again with" in x for x in said[back:]) and len(through) == 1
+    late, = {i for i, given, _ in runs if given} - set(through)
+    ways = [(given, how) for i, given, how in runs if i == late]
+    assert [given for given, _ in ways[:5]] == [True] * 4 + [False] and len({str(how) for _, how in ways[:4]}) == 4 and ways[4][1] == ways[0][1]  # every other way first, and then the first one again
+    assert "BC Use User HTab Curves=-1" not in (ras_model.model_folder(run, "1d") / "openeap.g01").read_text() and any("still holds the water above the road" in x for x in meta["notes"])
+
+
+def test_a_table_that_stays_wrong_is_told(banks, fake, monkeypatch):  # noqa: F811
+    run, _ = answer(banks, method="1d", roads="blocked")
+    stays_wrong(monkeypatch)
+    said = []
+    monkeypatch.setattr(fake_ras, "given", lambda *a: None)  # a version of HEC-RAS that passes over the table in the file
+    meta = ras_model.run_model(run, said.append, PROG, http=object())
+    assert [("without that part of it" in x, "did not take it as it stands in the file" in x) for x in said if "Running it again" in x or "Going back" in x] == [(False, False), (True, False), (False, True), (False, False), (False, False)]
+    assert "BC Use User HTab Curves=-1" not in (ras_model.model_folder(run, "1d") / "openeap.g01").read_text() and not any("user curves" in x for x in meta["notes"])
     told = [x for x in meta["notes"] if "still holds the water above the road" in x]
-    assert told and all("State Hwy 9" in x and "too large by as much" in x for x in told)
+    assert told and all("State Hwy 9" in x and re.search(r"The depths behind the road are too large by up to \d\.\d ft|so its highest water there is right", x) for x in told)
+    assert all(0.5 < float(re.search(r"by up to (\d\.\d) ft", x).group(1)) <= 9.0 for x in told if "by up to" in x)
 
 
 def cut_off(k, share=0.2):
@@ -531,6 +747,7 @@ def test_the_checks_name_both_troubles_in_anybodys_model():
     found = {f.id: f for f in checks.examine(c, z)}
     assert {"road_table_step", "road_table_short"} <= set(found)
     assert "river station 150" in found["road_table_step"].says and "1,226.9" in found["road_table_step"].says.replace("1226.9", "1,226.9")
+    assert "right below that" not in found["road_table_step"].says
     assert "ends at 1,0" in found["road_table_short"].says and "26,000 cfs" in found["road_table_short"].says
 
 
@@ -582,7 +799,11 @@ def test_a_road_of_which_hec_ras_counts_only_a_part_is_found(tmp_path):
     with two_lines(tmp_path / "c.hdf", long, long) as f:
         assert _part_of_road(road_tables.crests(f)["Creek, Upper (150)"], 1.0, 124.0, 100.0) is None
     with two_lines(tmp_path / "d.hdf", long, ([(0, 95), (400, 95)], [(0, 120), (400, 120)]), method=0) as f:
-        assert road_tables.crests(f) == {}
+        assert road_tables.crests(f) == {} and list(road_tables.crests(f, every=True)) == ["Creek, Upper (150)"]
+    with h5py.File(tmp_path / "d.hdf", "r+") as f:  # a table knows the crest of its road, whatever counts the flow over it
+        for name in ("Creek, Upper (150)", "Creek, Upper (90)"):
+            f[f"Geometry/Structures/Property Tables/{name}/Info"], f[f"Geometry/Structures/Property Tables/{name}/Values"] = np.array([[0, 3]]), np.array([[0, 100.0], [10, 110], [20, 121]])
+        assert {k: t.crest for k, t in road_tables.read(f).items()} == {"150": 120.0, "90": np.inf}
 
 
 def test_the_checks_ask_about_a_road_that_counts_only_in_part():
@@ -632,6 +853,20 @@ def test_a_wrong_level_at_small_flows_only_gets_a_note():
         assert one.severity == severity and ("before the flood comes" in one.says) == (severity == "note") == (z["roads.table_over"] == 0)
 
 
+def test_a_flood_that_ends_right_below_a_wrong_level_is_asked_about():
+    """With the water below the road at 579.6 ft the 586.2 ft above it are 6.6 ft too high at most, however far the table is off."""
+    c = Case(kind="1d", s=np.array([0.0, 5000.0, 10000.0]), t=np.arange(4.0), flow=np.ones((4, 3)), level=np.tile([590.0, 586.2, 579.6], (4, 1)))
+    for flow, off, high, severity in ((93233.0, 10.1, 6.6, "wrong"), (87400.0, 1.3, 1.3, "check"), (111000.0, 10.3, 6.6, "wrong")):
+        c.mesh = {"stations": ["300", "200", "100"], "roads": [{"rs": "150", "s_ft": 5200.0, "table_cfs": 214161.0, "flow_cfs": flow, "top_ft": 586.5, "step": [93340.0, 214161.0, 586.45, 10.3], "off_ft": off}]}
+        z = signs.signs(c)
+        one, = (f for f in checks.examine(c, z) if f.id == "road_table_step")
+        assert one.severity == severity and z["roads.table_over"] > 0 and f"stands up to {high:.1f} ft too high" in one.says
+        assert ("right below that" in one.says) == ("keeps the flow from growing past it" in one.says) == (flow < 93340)
+    c.level[:, 2] = 586.0  # the water below the road stands as high, so its table holds nothing back
+    one, = (f for f in checks.examine(c) if f.id == "road_table_step")
+    assert one.severity == "note"
+
+
 @pytest.mark.parametrize("stands, severity", [(1248.0, "note"), (1240.9, "wrong")])
 def test_water_that_is_backed_up_from_below_does_not_come_by_the_wrong_level(stands, severity):
     """In HEC's own dam break a bridge's table is 4 ft too high up to the flood's peak flow, but the river below holds the water another 7 ft higher."""
@@ -651,7 +886,7 @@ def test_a_wrong_level_that_the_flood_grows_past_counts_by_the_water_it_holds_ba
 
     def seen(hours, peak=326000.0, slope=0.0006):
         c = Case(kind="1d", s=s, t=t, flow=np.repeat(1000.0 + peak * np.exp(-(((t - 20.0) / hours) ** 2))[:, None], len(s), axis=1))
-        c.level = np.ones_like(c.flow)
+        c.level = np.where(s < 59500.0, 574.9, 565.0) * np.ones_like(c.flow)
         c.along.update(path_s=s, path_bed=600.0 - slope * s, width=np.full(len(s), 3000.0))
         c.mesh = {"stations": [str(k) for k in range(len(s))], "roads": [{"rs": "21324", "s_ft": 59500.0, "table_cfs": 601000.0, "flow_cfs": peak, "top_ft": 590.0, "step": [108321, 166177, 574.8, 4.0]}]}
         one, = (f for f in checks.examine(c) if f.id == "road_table_step")
@@ -660,7 +895,8 @@ def test_a_wrong_level_that_the_flood_grows_past_counts_by_the_water_it_holds_ba
     one = seen(6.0)
     assert one.severity == "note" and "where the table is right again" in one.says and "less than 2%" in one.says
     assert seen(0.02).severity == "wrong"  # a flood of a few minutes has to fill that first
-    assert seen(6.0, peak=150000.0).severity == "wrong"  # the flood is highest right there
+    high = seen(6.0, peak=150000.0)
+    assert high.severity == "wrong" and "stands up to 4.0 ft too high" in high.says  # the flood is highest right there
 
 
 def test_the_first_flows_of_a_run_are_read_from_its_flow_file(banks):  # noqa: F811

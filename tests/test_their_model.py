@@ -3,6 +3,7 @@
 import json
 import math
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -47,6 +48,29 @@ def test_read(model):
     assert " " * 16 in a.after[0] and not any("HTab" in y for y in a.after[0])  # the blank low chord stays, the study's table goes
     assert T.beside(b.aside[0]) == {"200", "100"}  # 150 is not in the file any more
     assert not c.after and not any("Storage" in y for y in c.body)
+
+
+def test_a_bridge_gets_the_table_that_the_model_gives_and_none_of_the_studys(model):
+    """A study below a dam in Nevada (NV00147) has the tables of two bridges in its file, made for its own floods. OpenEAP does not use them: the only ones that it gives HEC-RAS are HEC-RAS's own without a wrong level."""
+    from openeap.hec.ras1d_files import structures
+    from openeap.hec.road_tables import Given
+
+    theirs = ["BC HTab HWMax=3", "BC Use User HTab Curves=-1", "BC User HTab FreeFlow(D)= 2 ", f"{0:16}{99:16}{500:16}{111:16}", "BC User HTab Sub Curve(D)= 1 ", f"{0:16}{101:16}"]
+    one = "\r\n".join(BRIDGE)
+    model.write_bytes(model.read_bytes().decode().replace(one, one + one.replace(",250 ", ",240 ")).replace("BC HTab HWMax=3", "\r\n".join(theirs)).encode())  # two openings in one road
+    a = T.read(model)[0].sections[0]
+    s = T._as_ours(0.0, a, np.array([100.0, 900.0]), 500.0)
+    s.rs, s.lengths = "20", (100.0,) * 3
+    assert structures(s) == ["19", "18"]
+
+    def written(*given):
+        s.table = (120.0, 1000.0, *given)
+        return ["Type RM" + y for y in "\n".join(_their_section(s, Scene(), "now", {"200": "10"})).split("\nType RM")[1:]]
+
+    plain, own = written(), Given("18", ((0.0, 100.0), (900.0, 113.5)), (((0.0, 105.0), (900.0, 113.75)),))
+    assert len(plain) == 2 and not any("Use User" in y for y in plain) and all("BC HTab HWMax=120.0\nBC HTab MaxFlow=1000" in y for y in plain)  # without the switch the study's numbers count for nothing
+    first, second = written(own)
+    assert first == plain[0] and second.endswith("BC HTab MaxFlow=1000\n" + "\n".join(own.lines()) + "\n") and second.count("BC User HTab") == 2 and "112     112" in second
 
 
 def test_water_over_a_bank_leads_only_to_sections_that_are_there(model):
@@ -174,6 +198,19 @@ def test_which_entry_hec_ras_takes_from_a_flow_file_out_of_order(many, at, runs)
 
 def _reach_of(names):
     return T.TheirReach("Creek", "Main", [T.TheirSection(rs, np.zeros((2, 2)), np.array([0.0, 100.0]), np.array([1.0, 1.0]), (40.0, 60.0), [(0.0, 0.04)], (100.0,) * 3, [rs]) for rs in names], np.zeros((2, 2)))
+
+
+def test_a_file_of_another_kind_is_named(model, tmp_path):
+    """Somebody who brings a river model of their own can pick its unsteady flow file, an empty one or the two files the wrong way round. OpenEAP said that it stopped at a mistake of its own."""
+    f, g = tmp_path / "x.f01", tmp_path / "x.g01"
+    for wrong in ("Flow Title=storm\nBoundary Location=Creek,Main,300\n", "", model.read_bytes().decode()):
+        f.write_text(wrong)
+        with pytest.raises(HecError, match="names no profiles, so it is no steady flow file"):
+            T.discharges(f, T.read(model))
+    for wrong in ("Geom Title=2D\nStorage Area=area,0,0\n", ""):
+        g.write_text(wrong)
+        with pytest.raises(HecError, match="has no cross sections of a river"):
+            T.coordinates(T.read(g), 2965, (-86.0, 40.0), [])
 
 
 def _flow_file(f, entries):
@@ -516,6 +553,33 @@ def test_a_bridge_whose_table_jumps_is_computed_with_one_equation(model):
     assert "other points" in k.more(1.35) and k.up.table == (120.0 + T.TABLE_OVER_FT, 1350.0)  # the next time there is nothing left to switch off
 
 
+def test_a_bridge_whose_table_sticks_at_its_deck_is_computed_as_pressure_flow_and_a_weir(model):
+    """An old railroad bridge in Ohio (OH00717) has its deck 6 ft above the banks that lead to it. With the energy equation alone for high water HEC-RAS's table had the water at that deck from 23,564 to 143,839 cfs, 6.8 ft too high, and
+    with other points in it at the same level again. The flow below it jumped between 23,000 and 95,000 cfs."""
+    a, b = T.read(model)[0].sections[:2]
+    road = deck(4, (1000, 1080, 1120, 1200), (112, 118, 118, 112), (None, 108, 108, None))
+    a = replace(a, after=[[*road, "BR Coef=-1 , 0 , 0 ,, 0 ,,,0.8,-1,,1,"]])
+
+    def node():
+        return T._Beside(*(Section(0.0, "9", x.line, 100.0, x.sta, x.z, (80.0, 120.0), x.n, x.lengths, theirs=x, table=(130.0, 1000.0)) for x in (a, b)))
+
+    k = node()
+    assert k.crest == 112.0 and "the ground beside that road open" in k.more(1.35, 118.2) and not k.up.theirs.drowned  # FEMA's file has it so in a flood this high
+    assert "with pressure flow and a weir at that bridge in high water" in k.more(1.35, 118.2)
+    assert k.up.theirs.drowned and k.up.theirs.after[0][-1] == "BR Coef=-1 , 0 , 0 ,, 0 ,,,0.8, 0 ,,1," and k.up.theirs.after[0][:-1] == road and k.up.table == (130.0, 1000.0)
+    assert "larger floods too high" in T.told(SimpleNamespace(valley=[k.up, k.down]))[-1]
+    assert "other points" in k.more(1.35, 118.2) and k.up.table[1] == 1350.0  # that way is taken
+    k = node()
+    assert "the ground beside that road open" in k.more(1.35, 111.5) and "other points" in k.more(1.35, 111.5) and not k.up.theirs.drowned  # a level below the road comes from the opening
+    k.up.theirs = replace(k.up.theirs, after=[["Type RM Length L Ch R = 2 ,250     ,,,", "BR Coef=-1 , 0 , 0 ,, 0 ,,,0.8,-1,,1,"]])
+    assert k.crest == math.inf and "other points" in k.more(1.35, 111.5) and not k.up.theirs.drowned  # nothing is known of its road
+    k = node()
+    tries, step = road_tables.Tries(SimpleNamespace(valley=[k.up, k.down], nodes=[])), road_tables.Step(23564.0, 143839.0, 118.2, 6.8)
+    k = T.bridges(tries.sc)[0]
+    assert ["the ground beside" in (x := tries.next([(k, [step], 6.8)])[0][1]) or x for _ in range(2)] == [True, "with pressure flow and a weir at that bridge in high water"]
+    assert tries.next([]) == [] and k.up.theirs.drowned
+
+
 def test_the_tables_of_femas_bridges_hold_the_flood_before_its_level_is_known(model, monkeypatch):
     """Below a dam in Kentucky HEC-RAS lost its solution at one of FEMA's bridges with every way of computing. The table ended 5 ft above the ends of the section, at 49,982 cfs, and up to 172,173 cfs came."""
     from types import SimpleNamespace as NS
@@ -801,6 +865,11 @@ def test_ground_beside_a_road_of_femas_that_flows_from_the_bed_up(model, tmp_pat
     ((back, how, none),) = tries.next([(k, [step], 2.0)], np.array([[112.0, 106.0], [111.0, 106.9]]))  # and a smaller one does not
     assert back.up is k.up and "this flood does not reach" in how and none is None and k.down.theirs.body is b.body and tries.had["9"][1] == [] and tries.water == {"9": (112.0, 106.9)}
     assert "other points" in tries.next([(k, [step], 2.0)], np.array([[112.0, 107.2]]))[0][1] and k.down.theirs.past is None  # not taken out again, though this run is a little higher
+    k.beside, k.up.table = now[0], (*now[1], road_tables.Given("8", ((0.0, 100.0), (900.0, 113.5)), ()))
+    later = road_tables.Tries(sc)
+    later.given.add("9")
+    ((back, how, none),) = later.next([], np.array([[112.0, 106.0]]))
+    assert "this flood does not reach" in how and k.up.table == now[1] and not later.given  # a table that the model gives goes with the ground that it was worked out for, and there can be another one
     k.beside, k.up.table = now
     assert not road_tables._same(was, now) and road_tables._same(now, road_tables._state(k)) and "other points" in k.more(1.35, 111.2) and k.down.theirs.past == 111.2
     T.keep_alone(run, sc)
@@ -1064,6 +1133,31 @@ def test_a_closed_road_stands_on_femas_sections_and_not_its_bridge(model, monkey
     assert not b.scene.nodes and b.scene.sections[3].theirs.after and not b.ways
 
 
+@pytest.mark.parametrize("still", ["F", "T"])
+def test_a_closed_road_stands_where_the_ground_beside_the_stream_is_made_calm(model, monkeypatch, still):
+    """Below a dam in Ohio (OH00717) the flow jumped at a road that was closed, OpenEAP made the ground beside it calm for the next run, and stopped with an error of its own: it looked for the road's section by the lines that it had in
+    FEMA's file. still: whether all of that ground flows once the water is over its rim, or only the water above."""
+    from openeap.hec import road_ground, their_roads
+
+    monkeypatch.setattr(road_ground, "as_met", lambda gr, line, x, z, above, below: z)
+    monkeypatch.setattr(their_roads, "_feet", lambda *a: {-1: 60.0, 1: 60.0})
+    line = np.array([[-400.0, 850.0], [100.0, 850.0], [600.0, 850.0]])
+
+    def change(r, top=113):
+        x = r[0].sections[0]
+        x.after = [[*deck(4, (1000, 1090, 1110, 1200), (top + 1, top, top, top + 1), (None, 111, 111, None)), "BR Coef=-1 ", ""]]
+        i, _ = x._still()
+        x.body[i:i] = T._still_lines([(1000.0, 1080.0, 107.0, still)])
+
+    b = _scene(model, [(_way(), line)], change=change, calm=lambda s: True)
+    (k,), x = b.scene.nodes, b.scene.sections[3]
+    assert k.up is x and x.theirs.closed and not x.theirs.after and x.theirs.calm == (still == "F") and [q[3] for q in x.theirs.still()] == ["T"]
+    # a road that holds nothing back: what FEMA has there stays
+    b = _scene(model, [(_way(), line[:1])], change=lambda r: change(r, 99), calm=lambda s: True)
+    x = b.scene.sections[3]
+    assert not b.scene.nodes and x.theirs.after and not x.theirs.closed and x.theirs.calm == (still == "F")
+
+
 @pytest.mark.parametrize("how", ["wall", "open"])
 def test_a_road_is_read_where_it_stands_in_the_model(model, monkeypatch, how):
     """403: on the map a road can lie up to 200 ft above or below FEMA's crossing. Its results were then read at two sections that are both on the same side of it: a road in South Carolina under 3 ft of water was called dry."""
@@ -1104,6 +1198,20 @@ def test_a_road_that_femas_model_does_not_have(model, monkeypatch):
     assert not b.scene.nodes and [w.said for w in b.ways] == ["open: FEMA's model has no road bank there"] and not any("Size from" in n for n in b.notes)
     b = _scene(model, [(_way(s=290.0), line)], change=lambda r: (change(r), setattr(r[0].sections[1], "lengths", (7.0, 7.0, 7.0))))  # no room for a road
     assert not b.scene.nodes and not b.ways and any(n.startswith("Not in this 1D model as you said") and "Mill Rd" in n for n in b.notes)
+
+
+def test_two_roads_between_the_same_two_sections_of_femas(model, monkeypatch):
+    """Two blocked roads beside each other, say a street and a railroad, can lie between the two sections at one bridge of FEMA's. Both came into that stretch under one river station."""
+    from openeap.hec import road_ground, their_roads
+
+    monkeypatch.setattr(road_ground, "as_met", lambda gr, line, x, z, above, below: z)
+    monkeypatch.setattr(their_roads, "_feet", lambda *a: {-1: 60.0, 1: 60.0})
+    line = lambda s: np.array([[x, 1040.0 - s] for x in (-400.0, 100.0, 600.0)])  # noqa: E731
+    for first, second in ((150.0, 185.0), (195.0, 230.0)):  # the bridge is the one nearer to the middle of the two sections
+        b = _scene(model, [(_way(s=s, name=name), line(190.0)) for s, name in sorted([(first, "One"), (second, "Two")])])
+        (k,) = b.scene.nodes
+        assert k.way.road.name == ("Two" if first < 160 else "One") and k.up.theirs.closed and not k.up.theirs.after
+        assert any(n.startswith("Not in this 1D model as you said") and ("One" if first < 160 else "Two") in n for n in b.notes)
 
 
 def test_another_dam_can_not_fail_on_femas_sections(model):
@@ -1147,10 +1255,10 @@ def test_a_second_section_stands_close_behind_a_low_dam_of_the_study(model, monk
 
     weir = ["Type RM Length L Ch R = 5 ,250     ,,,", "#Inline Weir SE= 2 ", "    1000     103    1200     103", "IW Dist,WD,Coef,Skew,MaxSub,Min_El,Is_Ogee,SpillHt,DesHd", "10,5,2.6,0,0.98,, 0 ,,,,,", ""]
 
-    def there(after=weir, aside=(), across=100.0, on=100.0, roads=(), **more):
+    def there(after=weir, aside=(), across=100.0, on=100.0, roads=(), under=(), **more):
         def change(r):
             a, b, _ = r[0].sections
-            a.after, a.lengths, b.aside, b.lengths = [after], (across,) * 3, list(aside), (on + 20.0, on, on - 20.0)
+            a.after, a.lengths, b.after, b.aside, b.lengths = [after], (across,) * 3, list(under), list(aside), (on + 20.0, on, on - 20.0)
         b = _scene(model, roads=roads, change=change, stood=[["300", 145.0, 113.0, 900.0], ["200", 245.0, 112.0, 900.0], ["100", 345.0, 111.0, 900.0]], **more)
         return b.scene, [x for x in b.scene.sections[2:] if x.theirs is not None]
 
@@ -1170,8 +1278,9 @@ def test_a_second_section_stands_close_behind_a_low_dam_of_the_study(model, monk
     assert single(on=70.0) and not single(on=80.0) and single(across=200.0, on=140.0) and not single(across=200.0, on=160.0)  # the next section is near anyhow
     monkeypatch.setattr(road_ground, "as_met", lambda gr, line, x, z, above, below: z)
     monkeypatch.setattr(their_roads, "_feet", lambda *a: {-1: 60.0, 1: 60.0})
-    scene, theirs = there(roads=[(_way(s=290.0), np.array([[-400.0, 750.0], [100.0, 750.0], [600.0, 750.0]]))])
-    assert scene.nodes[0].up is theirs[2] and [x.s for x in theirs] == [140.0, 230.0, 240.0, 340.0]  # a closed road stands between the two: the second section stands above it, see two_between
+    for s, under in ((290.0, ()), (355.0, [BRIDGE])):  # a closed road stands between the two: the second section stands above it, see two_between. Also where the map has FEMA's bridge a little further down the river
+        scene, theirs = there(roads=[(_way(s=s), np.array([[-400.0, 750.0], [100.0, 750.0], [600.0, 750.0]]))], under=under)
+        assert scene.nodes[0].up is theirs[2] and scene.nodes[0].down is theirs[3] and [x.s for x in theirs] == [140.0, 230.0, 240.0, 340.0], s
 
 
 def test_a_weir_that_holds_nothing_back_is_left_out(model):

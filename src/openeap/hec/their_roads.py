@@ -144,12 +144,12 @@ def _tops(b, r: Here, up: Section, down: Section, channel: np.ndarray) -> Option
     return out
 
 
-def stand(b, r: Here, row: list[Section], nodes: list, channel: np.ndarray, weirs: Collection[str] = ()) -> Optional[Node]:
+def stand(b, r: Here, row: list[Section], nodes: list, channel: np.ndarray, weirs: Collection[str] = (), above: Optional[Section] = None) -> Optional[Node]:
     """The road between two of these sections as the list says, or None where they have no room for it or its lowest place holds nothing back. row: the study's sections with our last one above and our first one below them;
-    nodes: the roads that stand already; weirs: as in ras1d._nodes."""
+    nodes: the roads that stand already; weirs: as in ras1d._nodes; above: the section of the row that the study has right above it, where it has this road, too."""
     s = r.way.road.s
-    if r.block is not None:
-        n = next(i for i, x in enumerate(row) if x.theirs is not None and x.theirs.body is r.above.body)
+    if above is not None:
+        n = next(i for i, x in enumerate(row) if x is above)
     else:
         n = next((i for i, (x, y) in enumerate(pairwise(row)) if x.s < s <= y.s), None)
         if n is None or row[n].theirs is not None and row[n].theirs.after or any(k.up is row[n] or row[n].theirs is None and k.down is row[n] or row[n + 1].theirs is None and k.up is row[n + 1] for k in nodes):
@@ -216,7 +216,7 @@ def two_between(row: list[Section], nodes: list, at: dict[int, np.ndarray]) -> l
 
 def close_behind(row: list[Section], was: list[tuple], at: dict[int, np.ndarray], shut: Sequence[float] = ()) -> tuple[list[Section], list[tuple]]:
     """The row of sections with a double close behind the first one below each inline weir of the study, and the study's own lengths of all of them (was). at: where the stream crosses each section, by its id; shut: how far down the
-    river closed roads of the list stand.
+    river closed roads of the list stand on the map. One in place of a crossing of the study can lie elsewhere there (matched), and closes its section.
 
     HEC-RAS's finite volume solver lets the water start from rest below such a weir. What that takes it counts over a quarter of the way across the weir and half of the way to the next section, HEC-RAS 6.2 twice of it (their_friction.py). At
     a low dam in Ohio (OH00515) with 254 ft across it and 807 ft to the next section that was 1.6 ft of height in 6.6 and 2.7 ft in 6.2, where FEMA's flood falls 0.9 ft in all. With 6.2 the river above the dam never came to rest, and only 109 of
@@ -225,7 +225,7 @@ def close_behind(row: list[Section], was: list[tuple], at: dict[int, np.ndarray]
     for i, (w, x) in enumerate(pairwise(row), 1):
         out.append(x)
         old.append(was[i])
-        if i + 1 == len(row) or x.theirs is None or x.theirs.after or x.theirs.aside or w.theirs is None or w.theirs.closed or not any(kind(k) == INLINE for k in w.theirs.after):
+        if i + 1 == len(row) or x.theirs is None or x.theirs.after or x.theirs.aside or x.theirs.closed or w.theirs is None or w.theirs.closed or not any(kind(k) == INLINE for k in w.theirs.after):
             continue  # a structure along the bank has the study's own list of the sections it passes
         y, long, across = row[i + 1], x.lengths[1], w.lengths[1]
         far = max(BEHIND_SHARE * across, BEHIND_FT)

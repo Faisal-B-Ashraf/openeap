@@ -689,6 +689,9 @@ def check(run, prog, say: Callable[[str], None] = lambda s: None, model: Optiona
     epsg = int(v["epsg"])
     if model:
         g, f = model
+        reaches = their_model.read(g)
+        if f is not None and not their_model.discharges(f, reaches) and any(r.sections for r in reaches):
+            raise HecError("The flow file has no flow for any cross section in the geometry file, so the two are not of the same model. HEC-RAS's plan file (.p01) names the two that belong together.")
         their_model.save(run, study, [(g, f or _flow_file(run, study, Path(g), epsg))], epsg, reach.line[len(reach.line) // 2][:2])
         level.keep_whose(run, whose, steady=f is not None)
     m = their_model.load(run, epsg)

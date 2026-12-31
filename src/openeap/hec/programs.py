@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -18,6 +18,7 @@ HMS_URL = "https://www.hec.usace.army.mil/software/hec-hms/downloads.aspx"
 RAS_URL = "https://www.hec.usace.army.mil/software/hec-ras/download.aspx"
 MIN_HMS = (4, 4)  # first version with the script interface OpenEAP uses
 MIN_RAS = (6, 0)  # first version that runs a plan from the command line
+JUMPS_1D = (6, 7)  # HEC-RAS 7 and the test versions that it grew out of, 6.7 Beta (HEC's release notes of 7.0): in 1D they can lose a dam failure once the lake has run empty, see suited
 
 
 @dataclass
@@ -29,6 +30,7 @@ class Program:
     folder: Optional[Path] = None
     version: str = ""
     others: list[str] = field(default_factory=list)  # other versions found
+    places: dict[str, Path] = field(default_factory=dict)  # each version that was found and its folder
     windows_only: bool = False
 
     @property
@@ -42,15 +44,17 @@ class Program:
     def message(self) -> str:
         least = ".".join(map(str, self.minimum))
         if self.usable:
-            more = f" (also installed: {', '.join(self.others)})" if self.others else ""
+            calm = suited(self, "1d").version
+            more = f" (also installed: {', '.join(self.others)}{f'. OpenEAP takes {calm} for 1D' if calm != self.version else ''})" if self.others else ""
             return f"{self.name} {self.version} found in {self.folder}{more}."
         if self.found:
             return f"{self.name} {self.version} is too old for OpenEAP to run: it needs {least} or later. Get it from {self.url}"
         if self.windows_only and sys.platform != "win32":
             return f"{self.name} runs on Windows only. Run OpenEAP on a Windows computer with it installed ({self.url})."
-        not_this = ", but not HEC-RAS 2025, which is another program" if self.name == "HEC-RAS" else ""
+        ras = self.name == "HEC-RAS"
+        not_this = ", but not HEC-RAS 2025, which is another program" if ras else ""
         return (f"{self.name} is not installed on this computer. OpenEAP runs it for you, so install it first (free, {least} or "
-                f"later{not_this}): {self.url}. If it is in an unusual folder, set {self.env} to that folder.")
+                f"later{not_this}): {self.url}.{' For a 1D model take 6.6, among the older versions there, and not 7.' if ras else ''} If it is in an unusual folder, set {self.env} to that folder.")
 
 
 def fast_cores() -> tuple[int, int]:
@@ -98,7 +102,22 @@ def _pick(p: Program, folders: Iterable[Path], exe: tuple[str, ...]) -> Program:
         best = max(found, key=version_key)
         p.folder, p.version = found[best], best
         p.others = sorted((v for v in found if v and v != best), key=version_key, reverse=True)
+        p.places = {v: f for v, f in found.items() if v}
     return p
+
+
+def suited(p: Program, method: str) -> Program:
+    """The version for this model, where more than one is installed: the newest, but for a 1D model with HEC-RAS the newest before 7 and its test versions 6.7.
+
+    HEC-RAS 7.0.1 lets the flow at a breach jump from step to step once the lake has run empty and the water below the dam stands almost as high as in it. In OpenEAP's trials (December 2026) that broke
+    off floods which 6.6 went through with the same files. In 2D both gave the same in the valley of the self-test."""
+    if method != "1d" or p.name != "HEC-RAS" or version_key(p.version) < JUMPS_1D:
+        return p
+    before = [v for v in p.others if v in p.places and MIN_RAS <= version_key(v) < JUMPS_1D]
+    if not before:
+        return p
+    best = max(before, key=version_key)
+    return replace(p, folder=p.places[best], version=best, others=[p.version, *(v for v in p.others if v != best)])
 
 
 def _program_files() -> list[Path]:

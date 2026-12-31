@@ -516,6 +516,16 @@ def test_whether_a_model_is_fitted_to_a_dam_failure_is_a_choice_on_the_list(sear
     assert all(x.key != "river_fit" for x in ras(run).vars)
 
 
+def test_two_files_that_are_not_of_the_same_model_are_not_taken(searched, tmp_path):
+    """The flows of another river's file were left aside without a word, and FEMA's published ones went through the model."""
+    run, study, g, f = searched.run, fema_check.Study("Middle River", "FEMA", []), tmp_path / "a.g01", tmp_path / "a.f01"
+    g.write_text("\n".join(["River Reach=Creek           ,Main            ", *xs("300", 900.0), *xs("200", 800.0), *xs("100", 700.0, "0,0,0"), ""]))
+    f.write_text("\n".join(["Number of Profiles= 1 ", "Profile Names=100YR", "River Rch & RM=Brook           ,Main            ,300     ", "    1000", ""]))
+    with pytest.raises(HecError, match="the two are not of the same model"):
+        fema_check.check(run, PROG, http=object(), study=study, model=(g, f))
+    assert not (folder(run) / their_model.FOLDER).exists()
+
+
 def test_the_reason_why_a_level_does_not_count_or_is_farther_off_is_told(searched, monkeypatch):
     """The Harpeth River in Tennessee is so flat that the level at the model's lower end moves all of FEMA's 48 sections in the first five miles. All of them are within 0.2 ft, and none of them counts: a model twice as long is needed.
     And where HEC-RAS's level goes up and down for ever the kept comparison left out by how much, so that nobody was told (find 373)."""

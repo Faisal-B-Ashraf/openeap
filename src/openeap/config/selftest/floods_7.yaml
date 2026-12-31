@@ -1,0 +1,78 @@
+# What the lab got at these miles below the dam: largest flow (cfs), highest water (ft above the streambed at the dam) and hours until it comes. Written by tools/selftest_floods.py
+made_with: {"openeap": "0.14.1", "HEC-HMS": "4.13", "HEC-RAS": "7.0.1"}
+miles: [0.1, 0.4, 0.7, 1.0]
+cases:
+  1D:
+    set: {method: 1d, roads: blocked}
+    floods:
+      sdf_no_breach:
+        - {mile: 0.1, cfs: 3185.0, ft: 8.04, hr: null}
+        - {mile: 0.4, cfs: 3184.2, ft: -4.764, hr: null}
+        - {mile: 0.7, cfs: 3183.0, ft: -21.45, hr: null}
+        - {mile: 1.0, cfs: 3183.0, ft: -36.53, hr: null}
+      sdf:
+        - {mile: 0.1, cfs: 34868.0, ft: 17.145, hr: 0.078}
+        - {mile: 0.4, cfs: 33211.6, ft: 1.25, hr: 0.156}
+        - {mile: 0.7, cfs: 31199.0, ft: -14.48, hr: 0.199}
+        - {mile: 1.0, cfs: 30091.333, ft: -31.337, hr: 0.256}
+      sunny_day:
+        - {mile: 0.1, cfs: 10884.0, ft: 11.71, hr: 0.032}
+        - {mile: 0.4, cfs: 8879.6, ft: -2.992, hr: 0.108}
+        - {mile: 0.7, cfs: 7506.0, ft: -19.83, hr: 0.203}
+        - {mile: 1.0, cfs: 7009.333, ft: -35.217, hr: 0.279}
+  2D:
+    set: {method: 2d, roads: blocked, cell_ft: 100}
+    floods:
+      sdf_no_breach:
+        - {mile: 0.1, cfs: 3219.0, ft: 5.595, hr: null}
+        - {mile: 0.4, cfs: 3218.2, ft: -4.748, hr: null}
+        - {mile: 0.7, cfs: 3218.0, ft: -22.57, hr: null}
+        - {mile: 1.0, cfs: 3217.0, ft: -35.58, hr: null}
+      sdf:
+        - {mile: 0.1, cfs: 34997.5, ft: 15.31, hr: 0.073}
+        - {mile: 0.4, cfs: 33437.4, ft: 0.77, hr: 0.157}
+        - {mile: 0.7, cfs: 31982.0, ft: -14.47, hr: 0.2}
+        - {mile: 1.0, cfs: 30653.667, ft: -30.91, hr: 0.279}
+      sunny_day:
+        - {mile: 0.1, cfs: 11336.0, ft: 9.56, hr: 0.039}
+        - {mile: 0.4, cfs: 9920.2, ft: -2.798, hr: 0.137}
+        - {mile: 0.7, cfs: 8898.0, ft: -19.66, hr: 0.239}
+        - {mile: 1.0, cfs: 8055.667, ft: -34.9, hr: 0.325}
+  1D, open roads:
+    more: true
+    set: {method: 1d, roads: each, road_hudgins_ln: structure, road_hudgins_ln_kind: box, road_hwy_70_e: structure, road_hwy_70_e_kind: bridge}
+    floods:
+      sdf_no_breach:
+        - {mile: 0.1, cfs: 3185.0, ft: 7.905, hr: null}
+        - {mile: 0.4, cfs: 3178.6, ft: -6.4, hr: null}
+        - {mile: 0.7, cfs: 3171.0, ft: -21.69, hr: null}
+        - {mile: 1.0, cfs: 3171.333, ft: -36.46, hr: null}
+      sdf:
+        - {mile: 0.1, cfs: 34510.5, ft: 17.03, hr: 0.077}
+        - {mile: 0.4, cfs: 32800.6, ft: 0.794, hr: 0.143}
+        - {mile: 0.7, cfs: 30904.0, ft: -14.94, hr: 0.219}
+        - {mile: 1.0, cfs: 29791.333, ft: -31.307, hr: 0.271}
+      sunny_day:
+        - {mile: 0.1, cfs: 10904.0, ft: 11.57, hr: 0.031}
+        - {mile: 0.4, cfs: 9018.0, ft: -3.736, hr: 0.107}
+        - {mile: 0.7, cfs: 7630.0, ft: -20.09, hr: 0.157}
+        - {mile: 1.0, cfs: 7171.333, ft: -35.113, hr: 0.237}
+  2D, open roads:
+    more: true
+    set: {method: 2d, roads: each, cell_ft: 100, road_hudgins_ln: structure, road_hudgins_ln_kind: pipe, road_hwy_70_e: structure, road_hwy_70_e_kind: bridge}
+    floods:
+      sdf_no_breach:
+        - {mile: 0.1, cfs: 3219.0, ft: 5.505, hr: null}
+        - {mile: 0.4, cfs: 3215.8, ft: -7.24, hr: null}
+        - {mile: 0.7, cfs: 3213.0, ft: -22.57, hr: null}
+        - {mile: 1.0, cfs: 3212.0, ft: -35.58, hr: null}
+      sdf:
+        - {mile: 0.1, cfs: 34997.0, ft: 15.28, hr: 0.073}
+        - {mile: 0.4, cfs: 33450.8, ft: 0.054, hr: 0.14}
+        - {mile: 0.7, cfs: 31953.0, ft: -14.48, hr: 0.215}
+        - {mile: 1.0, cfs: 30599.667, ft: -30.92, hr: 0.29}
+      sunny_day:
+        - {mile: 0.1, cfs: 11336.5, ft: 9.5, hr: 0.038}
+        - {mile: 0.4, cfs: 10152.4, ft: -3.902, hr: 0.137}
+        - {mile: 0.7, cfs: 9230.0, ft: -19.53, hr: 0.205}
+        - {mile: 1.0, cfs: 8559.0, ft: -34.763, hr: 0.305}

@@ -30,10 +30,12 @@ OWN = re.compile(r"\.([gup]\d\d|basin|met|control|gage|pdata|run)$", re.I)
 HMS = re.compile(r"\.(basin|met|control|gage|pdata|run)$", re.I)
 HMS_KEY = re.compile(r"^(\s*)([^:]+):(?:\s+(.*))?$")
 HMS_QUIET = re.compile(r"Last (Modified|Execution)|Version|(From )?Canvas|(Default )?Description|Filepath|(Log |DSS )?File$|DSS|Is Save|Time.Series|Unit System|Label|Color|Latitude|Longitude|Created|Reference|Computation Point", re.I)
+CURVES = "BC Use User HTab Curves"
 KEY = re.compile(r"^([A-Za-z#][^=]*?) *=(.*)$")
 FLAG = re.compile(r"^[A-Za-z#](?!\s+[TF]\b)[^=]*$")
 SAME = 1e-5  # numbers this close are the same number, written in another way
-WIDE = ("Reach XY", "XS GIS Cut Line", "Storage Area Surface Line", "Storage Area 2D Points", "Connection Line", "BC Line Arc", "BreakLine Polyline")  # map points have 16 characters each, all else has 8
+WIDE = ("Reach XY", "XS GIS Cut Line", "Storage Area Surface Line", "Storage Area 2D Points", "Connection Line", "BC Line Arc", "BreakLine Polyline",  # map points have 16 characters each, all else has 8
+        "BC User HTab FreeFlow(D)", "BC User HTab Sub Curve(D)")  # and so do the curves of a bridge
 
 # what begins a new part of a file, and what that part is called
 BLOCKS = {"Type RM Length L Ch R": "", "Storage Area": "", "Connection": "", "BC Line Name": "the boundary line ", "River Reach": "the river ", "Junct Name": "the junction ", "Boundary Location": "",
@@ -53,6 +55,7 @@ NAMES = {
     "Storage Area Vol Elev": "the storage curve", "Storage Area 2D Points": "the cells of the mesh", "Storage Area Surface Line": "its outline", "Storage Area Mannings": "Manning's n",
     "Storage Area Point Generation Data": "the size of its cells", "Conn Weir Coef": "the weir coefficient", "Conn Weir SE": "the line of its top", "Conn Weir WD": "the width of its top", "Connection Line": "where it stands on the map",
     "Connection Culv": "a culvert", "LCMann Table": "Manning's n by land cover", "Conn HTab HWMax": "the highest level of its table", "Storage Area Is2D": "whether it is a 2D area", "Conn OverFlow Method 2D": "how the flow over it is computed",
+    "BC Use User HTab Curves": "the choice of the table", "BC User HTab FreeFlow(D)": "the table", "BC User HTab Sub Curve(D)": "the table",
     # flows
     "Flow Hydrograph": "the flow", "Lateral Inflow Hydrograph": "the flow", "Uniform Lateral Inflow Hydrograph": "the flow", "Stage Hydrograph": "the water level", "Friction Slope": "the slope at the end of the model",
     "Interval": "the time between two values", "Flow Hydrograph Slope": "the slope at its cells", "Flow Hydrograph QMult": "the factor on the flow", "Rating Curve": "the rating curve",
@@ -313,7 +316,9 @@ def differences(was: str, now: str, hms: bool = False) -> list[tuple[str, str, s
         elif name in NAMES and any(x not in ("", "0") for x in v):
             out.append((at, NAMES.get(name, f'"{name}"'), "is gone"))
     out += [(k[0], NAMES.get(k[1], f'"{k[1]}"'), "is new") for k, v in b.items() if k not in a and k[0] in here and ADDED.match(k[1]) and any(x not in ("", "0") for x in v)]
-    return out
+    given = {k[0] for k, v in b.items() if k[1] == CURVES and v[:1] not in ([], [""], ["0"])}  # with its table in the file HEC-RAS does not work out that structure again (road_tables.without_wrong)
+    return out + [(at, "the table", "still the one in the file, so HEC-RAS did not see the other changes there. Switch HTAB Curves off in its Bridge and Culvert editor")
+                  for at in dict.fromkeys(at for at, what, _ in out if at in given and what not in (NAMES[CURVES], "the table"))]
 
 
 def _in_words(file: str, found: list[tuple[str, str, str]]) -> list[str]:

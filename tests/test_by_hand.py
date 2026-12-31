@@ -8,6 +8,7 @@ from openeap.expert import cards, doctor
 from openeap.gates import Status
 from openeap.eap import words
 from openeap.hec import as_built, by_hand, hms_model, ras_model, ras_read, ras_taken, session
+from openeap.hec.road_tables import Given
 from openeap.pipeline import stage_hydraulics, stage_hydrology
 from openeap.plain import read_rows
 from test_doctor import ran
@@ -60,6 +61,20 @@ def test_what_was_changed_is_told_number_by_number(model):
         assert words in said, (words, said)
     computed(model / "openeap.p02.hdf")
     assert by_hand.changed(model).plans == [2]
+
+
+def test_the_table_of_a_bridge_in_the_model():
+    """The model can give HEC-RAS the table of a bridge (road_tables.without_wrong). HEC-RAS writes its numbers in its own way, and without the switch it works out one of its own again."""
+    own = Given("500", ((0.0, 5053.5), (281.85083, 5054.7), (112740.328125, 5082.24853515625)), (((0.0, 5054.0), (300.0, 5054.25)), ((0.0, 5060.0), (90000.0, 5060.125))))
+    a = "\n".join(["Type RM Length L Ch R = 3 ,500    ,,,", "BC HTab HWMax=5090", "BC HTab MaxFlow=112740.3", *own.lines(), "Type RM Length L Ch R = 1 ,400    ,500,500,500", "Bank Sta=50,100"])
+    b = a.replace("   112740.328125     5082.248535", "        112740.3        5082.249").replace("BC User HTab FreeFlow(D)= 3 ", "BC User HTab FreeFlow(D)=3").replace("            5054             300", "          5054.0           300.0")
+    assert b != a and by_hand.differences(a, b) == []
+    assert by_hand._in_words("x.g01", by_hand.differences(a, a.replace("Curves=-1", "Curves=0"))) == ["x.g01: the choice of the table of the bridge at 500 (0 instead of -1)"]
+    assert by_hand._in_words("x.g01", by_hand.differences(a, a.replace("5082.248535", "5090.248535"))) == ["x.g01: the table of the bridge at 500 (5090.249 instead of 5082.249)"]
+    # As long as the table stands there, HEC-RAS does not work out the bridge, whatever somebody changes in it
+    higher = a.replace("BC HTab HWMax=5090", "BC HTab HWMax=5095")
+    assert [x.split(",")[0] for x in by_hand._in_words("x.g01", by_hand.differences(a, higher))][1:] == ["x.g01: the table of the bridge at 500 (still the one in the file"]
+    assert len(by_hand.differences(a, higher.replace("Curves=-1", "Curves=0"))) == 2 and len(by_hand.differences(a, a.replace("Bank Sta=50,100", "Bank Sta=50,90"))) == 1
 
 
 def test_places_with_the_same_change_are_counted_and_new_ones_are_named():

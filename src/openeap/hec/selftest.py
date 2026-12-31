@@ -2,7 +2,7 @@
 
 HEC-RAS changes from version to version, and OpenEAP writes its files and reads its results without HEC-RAS's own windows. A new version, a computer that is set to another language or a virus
 scanner that holds a file can spoil a run. This shows it at a dam whose floods are known, before a study depends on it. Everything the models need lies in config/selftest, so the test needs no
-network and gives the same every time. The floods of the lab stand in floods.yaml there, with the versions that made them."""
+network and gives the same every time. The floods of the lab stand in floods.yaml there, with the versions that made them, and those for HEC-RAS 7 in floods_7.yaml."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from ..mistakes import ISSUES
 from ..plain import read_kept, read_text, whole, write_text
 from ..progress import Bar, home, paces
 from .hms_model import HecError
+from .programs import suited, version_key
 from .ras import load_results
 
 DATA = Path(__file__).resolve().parents[1] / "config" / "selftest"
@@ -42,7 +43,7 @@ def made_with(programs: list) -> dict[str, str]:
     """What a test stands for. Nothing about who uses the computer."""
     from .. import __version__
 
-    return {"openeap": __version__, **{p.name: p.version for p in programs}, "system": f"{platform.system()} {platform.release()}", "python": platform.python_version()}
+    return {"openeap": __version__, **{p.name: p.version for p in programs}, **{f"{p.name} in 1D": v for p in programs if (v := suited(p, "1d").version) != p.version}, "system": f"{platform.system()} {platform.release()}", "python": platform.python_version()}
 
 
 def untried(programs: list, how: str = " `openeap selftest` in a terminal tries both at a small dam whose floods are known.") -> str:
@@ -55,9 +56,17 @@ def untried(programs: list, how: str = " `openeap selftest` in a terminal tries 
     return "" if paces() else f"OpenEAP has not run them on this computer yet.{how}"
 
 
-def lab() -> dict[str, Any]:
-    """floods.yaml: {made_with, miles, cases: {name: {more, set, floods}}}."""
-    return yaml.safe_load(read_text(DATA / "floods.yaml"))
+def lab(programs: list = ()) -> dict[str, Any]:
+    """The floods of the lab for these programs: {made_with, miles, cases: {name: {more, set, floods}}}, each case with those of the version that computes it here (programs.suited)."""
+    ras = next((p for p in programs if p.name == "HEC-RAS"), None)
+    of = {m: yaml.safe_load(read_text(DATA / floods_file(suited(ras, m).version if ras else ""))) for m in ("1d", "2d")}
+    return {**of["2d"], "cases": {name: of[case["set"]["method"]]["cases"][name] for name, case in of["2d"]["cases"].items()}}
+
+
+def floods_file(ras: str) -> str:
+    """HEC-RAS 7 has floods of its own. Its 1D solver lets more water over a closed road deep in the flood than that of 6.6, which holds back more than its own table for the road says.
+    Right below the dam of the test, above its first road, the water stands half a foot lower with 7.0.1, and the test said that these are not the floods of the lab."""
+    return "floods_7.yaml" if version_key(ras) >= (7,) else "floods.yaml"
 
 
 def make(folder: Path) -> Path:
@@ -129,7 +138,7 @@ def verdict(name: str, rows: list[dict]) -> str:
 
 def outcome(folder: Path, programs: list) -> list[dict[str, Any]]:
     """[{name, same, said, table}] for each case that ran in this folder with these programs and this version of OpenEAP."""
-    done, known = read_kept(Path(folder) / RESULT, {}), lab()["cases"]
+    done, known = read_kept(Path(folder) / RESULT, {}), lab(programs)["cases"]
     if done.get("made_with") != made_with(programs):
         return []
     out = []
@@ -145,7 +154,8 @@ def run(folder: Path, name: str, bar: Callable[[], Any]) -> list[dict[str, Any]]
     from . import ras_model, session
     from .programs import find_all
 
-    folder, known, programs = Path(folder), lab(), find_all()
+    folder, programs = Path(folder), find_all()
+    known = lab(programs)
     if gone := [p.message() for p in programs if not p.usable]:
         raise HecError(" ".join(gone))
     f, kept = make(folder), folder / RESULT

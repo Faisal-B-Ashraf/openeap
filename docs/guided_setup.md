@@ -13,6 +13,7 @@ edit (add a state-specific input, tighten a range, change a fallback).
 
 OpenEAP runs both programs, so both must be installed on the same computer. Setup looks for them first, says which it
 found and links to the official download page of any that is missing. You can do the whole setup before you install them.
+For a 1D model take HEC-RAS 6.6 and not 7 ([why](hec_models.md#hec-ras-7-in-1d)).
 Their variables are not setup questions: OpenEAP fills in every one and shows you the two lists before it runs each
 program. See [HEC-HMS and HEC-RAS](hec_models.md).
 

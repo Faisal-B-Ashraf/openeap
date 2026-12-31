@@ -18,7 +18,7 @@ from ..breach import rigid_kind
 from ..hec import ras_settings as RS
 from ..hec.ras_files import MOST_BEFORE_DOUBLE
 from ..hec.ras_read import UNSOLVED_FT, UNSOLVED_PCT, left_of
-from ..hec.road_tables import SMALL_FLOW
+from ..hec.road_tables import SMALL_FLOW, TOO_HIGH_FT, over_below
 from ..research.place import toward
 from ..research.reservoir import said_by
 from ..volumes import MOST
@@ -1068,9 +1068,11 @@ def road_tables(e: Exam):
         at, most, flow = f"river station {q['rs']} ({e.mile(q['s_ft']):.2f} miles below the dam)", q["table_cfs"], q["flow_cfs"]
         if q["step"]:
             lo, hi, level, over = q["step"]
-            small, past, above = hi < SMALL_FLOW * flow, table_passes(e.c, q), over_step(e.c, q)
-            yield e.say("road_table_step", "note" if past else "wrong" if over > 2 else "check", f"HEC-RAS's table for the road at {at} holds the water above it at {level:.1f} ft for every flow from {cfs(lo)} to {cfs(hi)}, "
+            small, past, above, off = hi < SMALL_FLOW * flow, table_passes(e.c, q), over_step(e.c, q), min(q.get("off_ft", over), over_below(e.c.level, i) if e.c.level.ndim == 2 else over)
+            yield e.say("road_table_step", "note" if past or off < TOO_HIGH_FT else "wrong" if off > 2 else "check", f"HEC-RAS's table for the road at {at} holds the water above it at {level:.1f} ft for every flow from {cfs(lo)} to {cfs(hi)}, "
                         f"and {cfs(lo)} stands about {ft(over)} lower by the points around it. HEC-RAS solved one point too high and carried it on."
+                        + ("" if past else f" The flood there reaches {cfs(flow)}, right below that. HEC-RAS draws straight up to the wrong level from the last right point of the table, so the water above the road stands up to {ft(off)} too high, "
+                           "and what is held back there keeps the flow from growing past it." if flow <= lo else f" The flood there reaches {cfs(flow)}, so the water above the road stands up to {ft(off)} too high.")
                         + (f" The flood there reaches {cfs(flow)}, so only the water that stands above the road before the flood comes is too high." if small else
                            (f" The flood there reaches {cfs(flow)}, where the table is right again," if flow > 1.1 * hi else
                             f" The highest water of this flood stands {ft(above)} above that, because the water below the road backs it up,")

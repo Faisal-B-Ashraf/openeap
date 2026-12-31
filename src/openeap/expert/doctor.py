@@ -165,8 +165,8 @@ def seen(c) -> list[Finding]:
     z, known = signs(c), c.known or {}
     found = checks.examine(c, z)
     if c.kind in ("1d", "2d") and (rigid_kind((known.get("dam") or {}).get("kind")) or checks.no_flood(checks.Exam(c, z))):
-        return in_order(found)
-    return in_order(trained.join(c.kind, z, found, known.get("flood", "")))
+        return versions.name(c, in_order(found))
+    return versions.name(c, in_order(trained.join(c.kind, z, found, known.get("flood", ""))))
 
 
 def _today(run) -> dict[str, Optional[str]]:

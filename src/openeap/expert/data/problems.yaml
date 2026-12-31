@@ -599,7 +599,7 @@ road_table_step:
   title: HEC-RAS's table for a road holds one wrong water level
   of: ras
   kinds: [1d]
-  means: Before the run HEC-RAS works out how high the water stands above every bridge and culvert for each flow, and the run only reads that table. The levels in it never fall, so one level that came out too high holds for all the larger flows until the true level passes it. The water above the road then stands too high, the valley above it stores too much, and the flood below comes out too small.
+  means: Before the run HEC-RAS works out how high the water stands above every bridge and culvert for each flow, and the run only reads that table. The levels in it never fall, so one level that came out too high holds for all the larger flows until the true level passes it. Between the last right flow and the first wrong one HEC-RAS draws a straight line, so a flood that stays right below the wrong one has much of it, too. The water above the road then stands too high, the valley above it stores too much, and the flood below comes out too small.
   causes:
     - HEC-RAS did not find the right level for one flow. It happens at culverts that are small for the flood and lie deep under water.
     - No largest flow is named for the table, so HEC-RAS picks the points itself.
@@ -608,6 +608,8 @@ road_table_step:
     - "Bridge and Culvert editor, HTab Parameters: enter the highest headwater and the largest flow that can come, a bit above the peak of the flood. HEC says the curves come out better with both. Run the preprocessor again and look at the plot."
     - Change the largest flow by a third if the level piece is still there. The points move, and the wrong one goes.
     - A road that is blocked needs no culvert. A very small bridge opening gives a smooth curve.
+    - "If the wrong level comes back whatever the points are: HEC-RAS's steady flow does not use that table. Send the flood's largest flow through the same model in steady flow to see how high the water really stands there, or compute the flood in 2D."
+    - "HEC-RAS also takes a table that somebody has put right. With the button HTAB Curves in the Bridge and Culvert editor the curves can be looked at and edited (HEC's release notes for version 5.0.7). Take the wrong levels out of the free-flow curve, and let the curves for water below the road go on where they end at a wrong level. OpenEAP does this in its own models when nothing else helps, and says so in the notes."
   keys: {ras: [roads]}
   refs: ["Geometric Preprocessor", "HTAB Internal Boundaries Table", "Model Accuracy, Stability, and Sensitivity"]
 

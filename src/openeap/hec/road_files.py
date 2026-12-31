@@ -286,6 +286,7 @@ class Node:
     room_ft: float  # from there to just before the lower section: what a culvert can take up
     most: float = 0.0  # the largest flow and the highest water that its table has to hold (road_tables.size)
     high: float = 0.0
+    given: tuple = ()  # HEC-RAS's own table for it without its wrong levels (road_tables.Given), where the model gives it one
     stands: float = 0.0  # how deep the river stands above a blocked one before the flood (road_tables.leak)
     leak: tuple[float, float] = DRAIN  # the width and height of the opening left in a blocked one
     brim: bool = False  # the lidar shows a pond above it, full to its lowest place, so there is no room for an opening: the river's own flow runs over the top
@@ -335,7 +336,7 @@ def node(k: Node, look: bool = False) -> list[str]:
     head = [f"Type RM Length L Ch R = {2 if pipe else 3} ,{_name(k.rs, 8)},,,", f"Node Name={k.way.road.name[:40]}", f"Node Last Edited Time={datetime.now():%b/%d/%Y %H:%M:%S}",
             "Bridge Culvert--1,0,-1,-1, 0 ", "Deck Dist Width WeirC Skew NumUp NumDn MinLoCord MaxHiCord MaxSubmerge Is_Ogee"]
     size = look_table() if look else []
-    tail = ["BC Design=,, 0 ,, 0 ,,,,,,", *size, f"BC HTab HWMax={top:.1f}", *([f"BC HTab MaxFlow={k.most:.0f}"] if k.most else []), "BC Use User HTab Curves=0", "BC User HTab FreeFlow(D)= 0 ", ""]
+    tail = ["BC Design=,, 0 ,, 0 ,,,,,,", *size, f"BC HTab HWMax={top:.1f}", *([f"BC HTab MaxFlow={k.most:.0f}"] if k.most else []), *(k.given[0].lines() if k.given else ("BC Use User HTab Curves=0", "BC User HTab FreeFlow(D)= 0 ")), ""]
     pro = "WSPro=,,,, 1 ,,,, 0 ,,,, 0 ,,,,-1 ,-1 ,-1 , 0 , 0 , 0 , 0 , 0 "
     if not pipe:  # a culvert as small as the leak of a blocked road gives wrong tables
         wide, tall = (float(p["width_ft"]), float(p["height_ft"])) if kind == "bridge" else k.leak

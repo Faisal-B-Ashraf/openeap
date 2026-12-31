@@ -80,7 +80,7 @@ Every run is measured, and the numbers are held against physics, against HEC's g
 | Solution | interval too long for the cells; diffusion wave used for a dam failure; results written too seldom to catch the peak; loose tolerances; cells that never settle; water made or lost; ground beside the river that begins to carry flow all at once, where HEC-RAS did not settle; a flow that swings; a flood at the start that is not real |
 | Storm model (HEC-HMS) | see below |
 | Files | results that are older than the plan, flow or geometry beside them: somebody changed the model and did not run it again. In OpenEAP's own models, whatever somebody changed in HEC-RAS or HEC-HMS: every change is listed, and you say [which run counts](hec_models.md#if-you-change-the-model-in-hec-ras-or-hec-hms) |
-| Version | a problem that HEC itself lists for the version of HEC-RAS that made the run, where the model uses that feature |
+| Version | a problem that HEC itself lists for the version of HEC-RAS that made the run, where the model uses that feature. Where a 1D dam failure swings or breaks off in version 7, the version stands first among the reasons ([why](hec_models.md#hec-ras-7-in-1d)) |
 | OpenEAP itself | a look at the run that broke off by a mistake of OpenEAP's own, with the part of the run that nobody has checked |
 
 ### Models that somebody else made

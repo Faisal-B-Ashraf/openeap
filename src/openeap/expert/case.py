@@ -1724,10 +1724,10 @@ def _roads_1d(r: Reader, way: Way, q: np.ndarray) -> None:
         i = int(above[-1])
         first = [v for k, v in sorted(begins, reverse=True) if k >= here]
         most = max(float(np.nan_to_num(np.abs(q[:, i])).max()), first[-1] if first else 0.0)
-        steps = [x for x in road_tables.wrong_steps(t.q * r.cfs, t.z * r.ft) if x.lo < most]
-        worst = max(steps, key=lambda x: (x.matters(most), x.over_ft)) if steps else None
+        steps = [x for x in road_tables.wrong_steps(t.q * r.cfs, t.z * r.ft, crest=t.crest * r.ft) if x.lo < most or x.matters(most)]
+        worst = max(steps, key=lambda x: (x.matters(most), x.off(most))) if steps else None
         out.append({"rs": t.rs, "s_ft": float(way.s[i]), "table_cfs": t.most * r.cfs, "flow_cfs": most, "top_ft": float(t.z[-1]) * r.ft,
-                    "step": [worst.lo, worst.hi, worst.level, worst.over_ft] if worst else None,
+                    "step": [worst.lo, worst.hi, worst.level, worst.over_ft] if worst else None, "off_ft": worst.off(most) if worst else 0.0,
                     "part": _part_of_road(lines.get(t.name), r.ft, float(top[i]), float(top[i + 1])) if i + 1 < len(top) else None,
                     "under": _under_the_pond(r, t, i, ponds) if i + 1 < len(top) else None})
     if out:

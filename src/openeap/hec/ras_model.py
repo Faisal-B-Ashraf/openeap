@@ -614,7 +614,7 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
     if weirs:
         notes.append(f"{_listed(list(weirs.values()))}: this model has a weir across the river there (an inline structure with the road's crest) and no closed bridge. The stream falls steeply under the road, and above a "
                      "bridge HEC-RAS held more water than its own table for the road asks for. The river's own flow gets past the weir by a rating curve.")
-    notes += falls.told(b.scene, plans) + their_model.told(b.scene)
+    notes += falls.told(b.scene, plans) + their_model.told(b.scene) + road_tables.told(b.scene, b.datum)
     if plans[0].one.warmup_hr > float(v["warmup_hr"]):
         notes.append(f"The river needed more than {v['warmup_hr']:g} hours to settle at its first flows, so it had {plans[0].one.warmup_hr:g}. A pond below the dam does that.")
     if tries[0] != (first := ras1d_run.attempts(v, sheet)[0]):
@@ -635,7 +635,10 @@ def _floods_1d(run, sheet, v: dict, prog: Program, http, timeout_s: float, say, 
                             "than HEC-RAS's steady flow in FEMA's own model, also with its other ways of computing a bridge. A flood of that size can be off by as much there. Look at the depths above it, or use 2D for this dam.")
                 continue
             wide.append(f"In the {pl.title.lower()} run HEC-RAS's table for {name} still holds the water above the road at {level:.1f} ft from {step.lo:,.0f} to {step.hi:,.0f} cfs, about {step.over_ft:.1f} ft too "
-                        f"high, also after new runs with other points in that table. The depths behind the road are too large by as much. Look at them, or use 2D for this dam.")
+                        "high, also after new runs with other points in that table. "
+                        + (f"This flood brings up to {step.comes:,.0f} cfs there, right below that. HEC-RAS draws straight up to the wrong level before it, and what is held back there keeps the flow from growing past it. " if step.comes is not None and step.comes <= step.lo else "")
+                        + (f"The depths behind the road are too large by up to {step.high_ft:.1f} ft. Look at them, or use 2D for this dam." if step.comes is None or step.at_peak(step.comes) else
+                           f"This flood grows past that, to {step.comes:,.0f} cfs, so its highest water there is right, but until then it stands too high."))
         for name, high in done[pl.sid].held_up:
             wide.append(f"In the {pl.title.lower()} run HEC-RAS holds the water above {name} about {high:.1f} ft higher than its own table for that road asks for, and it did not get through with the road as a weir across "
                         "the river. The depths behind the road are too large by about as much, and the flood below it can be too small. Look at them, or use 2D for this dam.")

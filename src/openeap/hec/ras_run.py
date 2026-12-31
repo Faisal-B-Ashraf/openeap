@@ -469,6 +469,7 @@ def messages(prj: Path, number: int) -> str:
     text = re.sub(r"(For the SA Connection)\s+(\S[^\n]*?)\s*\n\s*(between[^\n]*)\n([^\n]*error with the model data[^\n]*\n(?:[^\n]*\S[^\n]*\n){1,4})", lambda m: " ".join(" ".join(m.groups()).split()) + "\n", text)
     bad = [ln.strip() for ln in text.splitlines() if re.search(r"error|unstable|abort|fail|not found|invalid", ln, re.I) and not table.search(ln.strip())]
     bad = [x for x in bad if not re.match(r"HDF5-DIAG|HDF_ERROR|#\d+:|major:|minor:", x)] or bad  # what the file library says after it, about a geometry that was never written
+    bad = [x for x in bad if "edge lines have self intersections" not in x] or bad  # about its map of the cross sections alone, and it stood in front of what stopped the run
     return "It says: " + " | ".join(dict.fromkeys(bad))[:600] if bad else (f"Last lines: {_last(text)}" if text.strip() else "")
 
 

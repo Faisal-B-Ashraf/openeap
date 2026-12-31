@@ -10,7 +10,7 @@ It then pulls rainfall from NOAA Atlas 14, sizes the spillway design flood for t
 >
 > **Is a flood validated?** OpenEAP sets its HEC models up by the guides and looks for known mistakes, and a run in which it finds none can still be wrong. Only an official source can confirm a model. So OpenEAP looks for FEMA's own HEC-RAS model of the river below your dam, builds on its cross sections and bridges, and holds it against FEMA's published levels of the 100-year flood. It calls a model **validated** only where at least 80% of FEMA's cross sections, and no fewer than five, are within half a foot, and says from which mile to which mile. That is so at 79 dams in 19 states so far. In the solver that a dam failure runs on 74 of these 79 meet the rule, too (December 30, 2026). Such a model is rare: of 4,714 earth dams that were searched for one, about 2 in 100 have it. Everywhere else the model comes from lidar and public bridge records. OpenEAP calls it a **screening** model, and it is not validated: of 74 such models none reached the 80%, and 423 of 2,222 cross sections were within half a foot. FEMA's levels confirm the river, not a dam failure: no official source has one. The report, the engineer's sign-off, the draft EAP and the maps say which of these your model is. [More about it](docs/training_record.md#which-of-these-models-an-official-source-confirms)
 
-What is new in this version, and what to run again if you used 0.13: [docs/whats_new.md](docs/whats_new.md).
+What is new in this version, and what to run again if you used an older one: [docs/whats_new.md](docs/whats_new.md).
 
 <p align="center">
   <img src="docs/img/flowchart_level3.png" width="58%"/>
@@ -57,7 +57,7 @@ The full list of checks and their limits is in [docs/validation_checks.md](docs/
 OpenEAP runs both programs, so **both must be installed on your computer**. They are free, from the US Army Corps of Engineers:
 
 - [HEC-HMS](https://www.hec.usace.army.mil/software/hec-hms/downloads.aspx) computes the design flood, the reservoir and the side streams.
-- [HEC-RAS](https://www.hec.usace.army.mil/software/hec-ras/download.aspx) 6.0 or newer (Windows) routes the breach down the valley.
+- [HEC-RAS](https://www.hec.usace.army.mil/software/hec-ras/download.aspx) 6.0 or newer (Windows) routes the breach down the valley. For a 1D model take 6.6, which stands there among the older versions, and not 7 ([why](docs/hec_models.md#hec-ras-7-in-1d)).
 
 OpenEAP finds them, asks whether you want HEC-RAS in 1D (fast) or 2D (better maps), fills in every variable of both models (storm type, curve number, mesh cell size or cross section spacing, computation interval, breach width, all of them) with a suggestion and the reason for it, and shows you the list before each run. Before the first HEC-RAS run it looks through FEMA's library for FEMA's own model of your river. It asks what the flood finds at each road that stands on a bank across the valley: blocked (the suggestion), open, or the culvert, bridge or gates that you enter. It says what the run will do and how long it takes on your computer, and shows a progress bar with the time left while it goes on. Change what you like and press Run. HEC-HMS results go straight into HEC-RAS, and HEC-RAS results into the maps. See [docs/hec_models.md](docs/hec_models.md).
 

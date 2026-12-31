@@ -14,14 +14,15 @@ from openeap.hec.programs import Program
 from openeap.project import Project
 
 HERE = [Program("HEC-HMS", "", "", (4,), folder=".", version="4.12"), Program("HEC-RAS", "", "", (6,), folder=".", version="6.2")]
+SEVEN = [HERE[0], Program("HEC-RAS", "", "", (6,), folder=".", version="7.0.2")]
 
 
 @pytest.fixture
 def ran(monkeypatch):
-    """HEC programs that give the floods of the lab, times `ran.flow`. ran.made: what was run."""
+    """HEC programs that give the floods of the lab, times `ran.flow`. ran.made: what was run. ran.gives: the programs whose floods they give."""
     def programs(f, what, say, offline=False, announce=False, test=False):
         run = session.open_run(f, offline=offline)
-        case = next(c for c in selftest.lab()["cases"].values() if all(run.project.models.ras.get(k) == c["set"][k] for k in ("method", "roads")))
+        case = next(c for c in selftest.lab(programs.gives)["cases"].values() if all(run.project.models.ras.get(k) == c["set"][k] for k in ("method", "roads")))
         out = ras_model.results(run)
         out.mkdir(parents=True, exist_ok=True)
         rows = ["scenario,xs,river_mile,peak_flow_cfs,peak_wse_ft,max_depth_ft,arrival_hr,peak_hr"]
@@ -31,7 +32,7 @@ def ran(monkeypatch):
         programs.made.append((what, run.project.models.ras["method"], run.project.models.ras["roads"], offline))
         say("ran")
 
-    programs.flow, programs.made = 1.0, []
+    programs.flow, programs.made, programs.gives = 1.0, [], HERE
     monkeypatch.setattr(session, "run_programs", programs)
     monkeypatch.setattr("openeap.hec.programs.find_all", lambda: HERE)
     return programs
@@ -48,8 +49,9 @@ def test_the_project_of_the_test_needs_nothing_more(tmp_path):
     assert Project.load(f).dam.height_ft == 52
 
 
-def test_every_case_of_the_lab_can_be_set_and_has_its_floods(tmp_path):
-    known, f = selftest.lab(), selftest.make(tmp_path / "new")
+@pytest.mark.parametrize("programs", [HERE, SEVEN], ids=["6", "7"])
+def test_every_case_of_the_lab_can_be_set_and_has_its_floods(tmp_path, programs):
+    known, f = selftest.lab(programs), selftest.make(tmp_path / "new")
     assert known["made_with"]["HEC-RAS"] and [n for n, c in known["cases"].items() if not c.get("more")] == ["1D", "2D"]
     for case in known["cases"].values():
         run = session.open_run(f, offline=True)
@@ -60,6 +62,20 @@ def test_every_case_of_the_lab_can_be_set_and_has_its_floods(tmp_path):
         for places in case["floods"].values():
             assert [p["mile"] for p in places] == known["miles"] and all(p["cfs"] > 0 for p in places)
             assert all(a["ft"] > b["ft"] for a, b in zip(places, places[1:]))  # above the streambed at the dam, and the valley falls
+
+
+def test_hec_ras_7_is_held_against_floods_of_its_own(tmp_path, ran, monkeypatch):
+    """7.0.1 lets more water over a closed road deep in the flood than 6.6 does. Right below the dam its water stood 0.54 ft lower, and the test said that these are not the floods of the lab."""
+    six, seven = selftest.lab(HERE), selftest.lab(SEVEN)
+    assert six == selftest.lab() and six["made_with"]["HEC-RAS"].startswith("6.") and seven["made_with"]["HEC-RAS"].startswith("7.")
+    assert six["miles"] == seven["miles"] and [(n, c["set"], c.get("more")) for n, c in six["cases"].items()] == [(n, c["set"], c.get("more")) for n, c in seven["cases"].items()]
+    monkeypatch.setattr("openeap.hec.programs.find_all", lambda: SEVEN)
+    of_six = CliRunner().invoke(main, ["selftest", str(tmp_path / "six"), "--only", "1d"])
+    assert of_six.exit_code == 1 and "1D: these are not the floods of the lab" in of_six.output and of_six.output.count("!") == 2  # the one place, and the word about it
+    ran.gives = SEVEN
+    r = CliRunner().invoke(main, ["selftest", str(tmp_path / "seven")])
+    assert r.exit_code == 0 and "1D: these are the floods of the lab, within 0.0% in flow" in r.output and "!" not in r.output
+    assert all(x["same"] for x in selftest.outcome(tmp_path / "seven", SEVEN)) and len(selftest.outcome(tmp_path / "seven", SEVEN)) == 2
 
 
 def test_the_floods_of_this_computer_beside_those_of_the_lab(tmp_path, ran):

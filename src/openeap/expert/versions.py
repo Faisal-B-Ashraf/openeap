@@ -1,7 +1,7 @@
 """What HEC says is wrong with the HEC-RAS version at hand, as far as it touches this model.
 
 HEC keeps a page of known issues for every version. data/ras_versions.yaml holds the ones that matter for a dam failure model, each with what a
-model must have for it to matter, how to get around it and the version that cures it.
+model must have for it to matter, how to get around it and the version that cures it. What OpenEAP's own trials showed stands there by itself (seen).
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ from typing import Iterable, Optional
 import yaml
 
 from .finding import Finding
+
+LOST = {"flow_jump_1d", "oscillation", "dam_flow_apart", "not_converged", "flow_flips", "volume_error", "ras_unstable", "ras_stuck", "ras_too_long", "ras_unknown"}  # the solution swings, or HEC-RAS lost it
 
 
 @dataclass(frozen=True)
@@ -52,9 +54,28 @@ def _data() -> dict:
     return yaml.safe_load(resources.files("openeap.expert").joinpath("data", "ras_versions.yaml").read_text(encoding="utf-8"))
 
 
-@lru_cache(maxsize=1)
-def issues() -> tuple[Known, ...]:
-    return tuple(Known(k, **{a: tuple(b) if isinstance(b, list) else b for a, b in v.items()}) for k, v in _data()["issues"].items())
+@lru_cache(maxsize=2)
+def issues(whose: str = "issues") -> tuple[Known, ...]:
+    """whose: "issues" for HEC's list, "seen" for what OpenEAP's own trials showed."""
+    return tuple(Known(k, **{a: tuple(b) if isinstance(b, list) else b for a, b in v.items()}) for k, v in _data()[whose].items())
+
+
+def ours(version: str, has: Iterable[str]) -> list[str]:
+    """Lines about this version that HEC does not list and OpenEAP's own trials showed. has: what the model has, traits or expected."""
+    return [f"{k.tells} {k.do}" for k in issues("seen") if k.has(version) and set(has).issuperset(k.when)]
+
+
+def name(c, found: list[Finding]) -> list[Finding]:
+    """The same findings of a run (case.Case). Where one of them says that the flow swings or that HEC-RAS lost the solution, its evidence begins with what OpenEAP's own trials showed about this version."""
+    f, lines = next((f for f in found if f.id in LOST), None), ours(c.program, traits(c)) if c.program.startswith("HEC-RAS") else []
+    if f and lines:
+        f.evidence[:0] = [f"This run was made with {_called(c.program)}. {x}" for x in lines]
+    return found
+
+
+def _called(program: str) -> str:
+    v = key(program)
+    return "HEC-RAS " + ".".join(str(x) for x in (v if v[2] else v[:2]))
 
 
 def newest() -> str:
@@ -97,9 +118,8 @@ def examine(c, ours: bool = True) -> list[Finding]:
     found = touching(c.program, traits(c), ours) if v and c.program.startswith("HEC-RAS") else []
     if not found:
         return []
-    name = "HEC-RAS " + ".".join(str(x) for x in (v if v[2] else v[:2]))
     n = len(found)
-    return [Finding("old_version", "check" if any(k.serious for k in found) else "note", f"HEC lists {n} problem{'s' if n > 1 else ''} of {name} that touch{'' if n > 1 else 'es'} this model. {found[0].tells}",
+    return [Finding("old_version", "check" if any(k.serious for k in found) else "note", f"HEC lists {n} problem{'s' if n > 1 else ''} of {_called(c.program)} that touch{'' if n > 1 else 'es'} this model. {found[0].tells}",
                     evidence=[f"{k.tells} {k.do}" + (f" (Cured in {k.cured}.)" if k.cured and k.cured not in k.do else "") for k in found] + [f"HEC's list for this version: {page(c.program)}"],
                     confidence=0.9, source="hec")]
 
@@ -110,5 +130,5 @@ def before(version: str, kind: str, v: Optional[dict] = None) -> list[str]:
         return []
     out = [f"{k.tells} {k.do}" for k in touching(version, expected(kind, v))]
     if key(version) < key(newest()):
-        out.append(f"HEC's newest version is {newest()} (as of {_data()['as_of']}).")
+        out.append(f"HEC's newest version is {newest()} (as of {_data()['as_of']})." + (" For 1D keep a version 6." if ours(newest(), expected(kind)) and not ours(version, expected(kind)) else ""))
     return out

@@ -1193,6 +1193,6 @@ def _one(x: Look, c: Case, o: dict) -> None:
         o["sections.n_contrast"] = middle(np.log(a["n_beside"] / a["n_channel"]))
     roads = m.get("roads") or []
     if roads:
-        o["roads.table_over"] = max((q["step"][3] for q in roads if q["step"] and not table_passes(c, q)), default=0.0) / x.sane
+        o["roads.table_over"] = max((q.get("off_ft", q["step"][3]) for q in roads if q["step"] and not table_passes(c, q)), default=0.0) / x.sane
         o["roads.table_room"] = min(log(q["table_cfs"], q["flow_cfs"]) for q in roads)
         o["roads.part"] = part_of_road(c)[0] / x.sane
